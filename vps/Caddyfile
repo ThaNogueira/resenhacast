@@ -1,0 +1,10 @@
+# TROQUE "seudominio.com" pelos seus domínios reais (2 lugares).
+# O Caddy emite e renova os certificados sozinho (Let's Encrypt).
+
+app.seudominio.com {
+	reverse_proxy 127.0.0.1:3000
+}
+
+livekit.seudominio.com {
+	reverse_proxy 127.0.0.1:7880
+}

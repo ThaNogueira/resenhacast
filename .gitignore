@@ -1,0 +1,15 @@
+node_modules/
+dist/
+server/public/
+.env
+certs/
+*.log
+.local/
+.env.*
+!.env.example
+vps/livekit.yaml
+vps/Caddyfile.local
+*.pem
+*.key
+*.tar.gz
+*.bundle

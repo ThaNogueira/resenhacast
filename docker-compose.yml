@@ -1,0 +1,29 @@
+services:
+  resenhacast:
+    build: .
+    container_name: resenhacast
+    restart: unless-stopped        # ← liga sozinho quando a NAS liga
+    ports:
+      - "${PORT:-3000}:${PORT:-3000}"
+    env_file: .env
+    volumes:
+      - ./certs:/certs:ro          # certificados HTTPS opcionais (pode ficar vazio)
+
+  # ------------------------------------------------------------------
+  # TURN (opcional, deixe comentado). Só é necessário se broadcaster e
+  # viewer estiverem em redes com NAT restritivo/CGNAT e o P2P falhar.
+  # Depois de descomentar: preencha TURN_URL/TURN_USER/TURN_PASS no .env
+  # e abra a porta 3478 (UDP e TCP) no roteador.
+  # ------------------------------------------------------------------
+  # coturn:
+  #   image: coturn/coturn:latest
+  #   container_name: resenhacast-turn
+  #   restart: unless-stopped
+  #   network_mode: host
+  #   command: >
+  #     -n --listening-port=3478
+  #     --realm=resenhacast
+  #     --user=${TURN_USER}:${TURN_PASS}
+  #     --lt-cred-mech --fingerprint
+  #     --no-multicast-peers --no-cli
+  #     --min-port=49160 --max-port=49200

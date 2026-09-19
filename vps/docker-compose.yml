@@ -1,0 +1,36 @@
+# RESENHACAST — stack completo na VPS (app + SFU + HTTPS automático)
+# Uso:  cd ~/resenhacast/vps && docker compose up -d --build
+services:
+  # O aplicativo (signaling + frontend) — só escuta localmente; o Caddy expõe.
+  resenhacast:
+    build: ..
+    container_name: resenhacast
+    restart: unless-stopped
+    env_file: ../.env
+    ports:
+      - "127.0.0.1:3000:3000"
+
+  # Servidor de mídia (SFU) — modelo Discord.
+  livekit:
+    image: livekit/livekit-server:latest
+    container_name: livekit
+    restart: unless-stopped
+    network_mode: host # precisa das portas UDP direto no host
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+    command: --config /etc/livekit.yaml
+
+  # HTTPS automático (Let's Encrypt) para os dois domínios.
+  caddy:
+    image: caddy:2
+    container_name: caddy
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:
