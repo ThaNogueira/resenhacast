@@ -5,3 +5,12 @@ server/public
 .env
 certs
 *.md
+.local
+docs
+scripts
+vps
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.tar.gz

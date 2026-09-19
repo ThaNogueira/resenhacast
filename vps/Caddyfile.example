@@ -1,0 +1,10 @@
+# Fragmentos APENAS do ResenhaCast. O arquivo real contem outros sites.
+# Nao substituir /etc/caddy/Caddyfile inteiro.
+app.resenhacast.online {
+    reverse_proxy 127.0.0.1:3000
+    encode gzip
+}
+
+livekit.resenhacast.online {
+    reverse_proxy 127.0.0.1:7880
+}

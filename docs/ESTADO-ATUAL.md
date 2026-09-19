@@ -1,0 +1,59 @@
+# Estado verificado — 19/09/2026
+
+Esta é uma fotografia obtida via SSH aproximadamente às 22:40–23:00 UTC. Revalidar antes de deploy; não tratar como monitoramento contínuo.
+
+## Origem e integridade
+
+Fontes recuperadas de `/opt/resenhacast`, diretório root, 364 KiB no momento da inspeção. Não havia `.git`, lockfiles no diretório fonte, testes automatizados ou instruções AGENTS. `.env` real e `vps/livekit.yaml` com segredo não foram copiados. Configurações exemplificativas e arquivos originais sem segredo foram preservados.
+
+Commit inicial: `d9c3419`, tag `v0.1.0-import`. Identifica o snapshot de fontes, não uma release anterior comprovada. Os arquivos de código importados permanecem sem alterações funcionais nesta recuperação.
+
+## Infraestrutura encontrada
+
+| Item | Evidência |
+| --- | --- |
+| VPS | `187.127.55.142`, host `srv1911612`, Ubuntu 24.04.4 LTS |
+| SSH | Usuário `bxdeploy`, chave `C:\Users\tharc\.ssh\ssh_beyxlab_codex.txt`, sudo não interativo disponível |
+| App | Contêiner `resenhacast`, projeto Compose `vps`, porta host `127.0.0.1:3000` |
+| Compose original | `/opt/resenhacast/vps/docker-compose.yml`, versão CLI 5.5.0 |
+| App em execução | Node v22.23.2, express 4.22.2, livekit-server-sdk 2.17.0, ws 8.21.3 |
+| LiveKit | Contêiner `livekit`, v1.13.5, rede host; arquivo `/opt/resenhacast/vps/livekit.yaml` |
+| URL de mídia no app | `wss://livekit.resenhacast.online`; key/secret presentes, valores não expostos |
+| HTTPS ativo | Serviço systemd `caddy`, configuração `/etc/caddy/Caddyfile` |
+| Domínio app | `https://app.resenhacast.online/health` respondeu `ok: true`, zero salas/peers |
+| Domínio SFU | `https://livekit.resenhacast.online` respondeu HTTP 200; não comprova WebRTC |
+| Caddy Docker antigo | `caddy:2`, reiniciando por conflito na porta admin `127.0.0.1:2019` |
+
+O Caddy Docker monta `/opt/resenhacast/vps/Caddyfile`, que ainda contém domínios de exemplo. Quem atende os domínios reais é o Caddy do sistema. `/etc/caddy/Caddyfile` também atende GLC Hub e BX Deck Lab. A porta 8080 pertence a acesso de outro projeto. Nenhum desses serviços foi modificado.
+
+Firewall UFW ativo com 22/TCP, 80/TCP, 443/TCP, 7881/TCP, 50000–60000/UDP e 8080/TCP, incluindo IPv6. LiveKit escuta 7880/7881 no host; 7880 é encaminhada por Caddy e não aparece liberada no UFW. Não inferir do firewall a existência de proteção contra toda exposição Docker.
+
+## Identificadores observados
+
+- App image ID: `sha256:8bbdd86b54d07b2fd999e9c722717d71b95f819b8aaf4b5e431b52b665989b66`.
+- LiveKit image ID: `sha256:3497163e15c48fef6e7830c78716f9e9d5edc28abf7aa90b61c86e93bbc306b1`.
+- Caddy Docker image ID: `sha256:df7f1c2fb114453b951de51a98efc010db1655a92c2e86be6706714e2417a78d`.
+- SHA256 de `/app/dist/index.js` do contêiner: `858a67d7a38f159aef10c948aea2693ba3c43431e38bc697199006ce50d4c90c`.
+- SHA256 do fonte servidor recuperado: `e09e423c3a2f54e56a066d2a67262fce75cbf236e092e668b57772caaa095d6c`.
+- SHA256 de `client/src/App.tsx` recuperado: `1e9e37bb64a96dfb13e8037107337e48799c6188f0311a07a6ad86143bdbc32c`.
+
+Image IDs são identificadores locais, não garantia de que possam ser baixados de um registry. Não há proveniência Git da imagem existente. Preservar imagem anterior antes de qualquer deploy.
+
+O build local do backend gerou exatamente o SHA256 acima de `dist/index.js`, e os hashes dos dois fontes destacados também coincidem com a VPS. Essa verificação não estabelece igualdade de todos os artefatos ou dependências do frontend.
+
+Todos os 21 arquivos originais de `client` e `server` foram comparados por SHA256 e coincidem. Os novos lockfiles resolvem React/ReactDOM 18.3.1, livekit-client 2.22.3, Express 4.22.3, livekit-server-sdk 2.19.0 e ws 8.21.3. Express e SDK do servidor diferem da instalação em execução (4.22.2/2.17.0). Um próximo build Docker adotará essas versões fixadas; validar compatibilidade audiovisual antes de publicar. O bundle JS local também tem nome diferente do da imagem antiga.
+
+## Pendências conhecidas
+
+1. Caddy Docker em loop; remover/desabilitar requer tarefa operacional própria, coordenada com o Caddy do sistema. Não é necessário reiniciar proxy/SFU para atualizar somente a aplicação.
+2. Convites por querystring cortam códigos a seis caracteres, mas códigos customizados públicos aceitam 12.
+3. Moderação do signaling não revoga JWTs nem remove explicitamente participantes no LiveKit; revisar antes de prometer controle forte.
+4. Validar estrutura de mensagens, limitar tentativas de senha/criação/entrada e tratar rejeições assíncronas em `joinRoom`.
+5. Senhas de salas usam SHA256 simples com código; não há contas ou política de autenticação mais robusta.
+6. Documentos originais misturam NAS/P2P/SFU; estão em `docs/legacy`, não usar como runbook atual.
+7. Tags Docker antigas `latest` e `caddy:2` são móveis. Não atualizar SFU/proxy implicitamente. Releases da aplicação passam a usar tag por commit, mas a base `node:22-alpine` ainda é móvel.
+8. Git remoto na mesma VPS não substitui backup externo. Não há CI/CD nem proteção de branch configurados.
+
+## Verificações desta preparação
+
+SSH, sudo de leitura, saúde local da aplicação e HTTPS público foram verificados. O código foi importado e versionado. Builds e smoke test locais estão registrados no `CHANGELOG.md` após a execução. Não foi realizado deploy, reinício de produção nem teste audiovisual entre dispositivos reais. Os manifests de release e o procedimento de rollback são preparados para uso futuro; precisam da verificação operacional no primeiro deploy.

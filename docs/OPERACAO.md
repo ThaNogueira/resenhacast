@@ -1,0 +1,56 @@
+# Operação, diagnóstico e recuperação
+
+Leia `DEPLOY.md` antes de acessar a VPS. Os exemplos a seguir rodam no shell SSH; use sudo para Docker/configuração. São verificações sem alteração da aplicação.
+
+## Diagnóstico por camada
+
+```bash
+curl -fsS http://127.0.0.1:3000/health
+curl -fsS https://app.resenhacast.online/health
+sudo docker inspect resenhacast --format '{{.State.Status}} {{json .State.Health}}'
+sudo docker inspect livekit --format '{{.State.Status}} {{.Image}}'
+sudo systemctl is-active caddy
+sudo ss -lntup
+```
+
+Saúde local OK e domínio falhando sugere investigar DNS/TLS/Caddy antes de reiniciar o Node. Site e chat OK com mídia falhando requerem investigar SFU, credenciais/URL e conectividade TCP/UDP. `/health` não valida SFU. Vitrine vazia pode ser normal, especialmente depois de reinício.
+
+Para identificar o fonte da release atual, consulte `docker inspect resenhacast --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}'` e o SHA da imagem por `docker image inspect` com formato limitado à label `org.opencontainers.image.revision`. A imagem antiga não tem proveniência confirmada.
+
+## Logs
+
+```bash
+sudo docker logs --tail 100 resenhacast
+sudo docker logs --tail 100 livekit
+sudo journalctl -u caddy -n 100 --no-pager
+sudo docker logs --tail 10 caddy
+```
+
+Esses logs podem conter nomes/códigos de sala e, em debug, trechos de chat; revisar localmente e sanitizar antes de compartilhar. Não coletar ambiente inteiro nem JWTs. O último comando lê o Caddy Docker antigo, que não é o proxy ativo. O erro observado é `bind: address already in use` na porta 2019, ocupada pelo Caddy do sistema. Um futuro trabalho pode desabilitar o contêiner duplicado depois de conferir responsabilidades; isso não foi feito nesta recuperação.
+
+No navegador: console com prefixo `[resenhacast]`, requisição `/ws` e mensagens de erro de conexão SFU. Evitar exportar frames de `joined` sem remover `lkToken` e `token`. Verificar permissões de câmera/microfone, escolha de captura com áudio, gesto de usuário para autoplay e contexto seguro.
+
+## Casos frequentes
+
+| Sintoma | Verificação |
+| --- | --- |
+| Build local falha com npm ausente | Usar o npm local documentado ou instalar Node 22 com npm |
+| `.env` parece não funcionar | Carregar com `node --env-file`; dev não usa dotenv |
+| Chat funciona, tela/câmera não | URL LiveKit, emissão de JWT, SFU, TLS e portas de mídia |
+| Convite longo não entra | Bug conhecido: leitura de `?s=` corta em seis caracteres |
+| Peer sai/reconecta | WebSocket, heartbeat, rede mobile/suspensão, eventos SFU |
+| Sala desapareceu após atualização | Estado em RAM, comportamento esperado de reinício |
+| Microfone ecoa ao compartilhar | Separar áudio da tela/voz e revisar fonte escolhida no navegador |
+| Caddy Docker reinicia | Conflito com serviço do sistema, não assumir que site está fora |
+
+## Backups
+
+Código: Git local + bare remoto + bundle externo. Configurações: `.env`, LiveKit real, Compose efetivo, Caddyfile do sistema; guardar com acesso restrito e criptografia fora da VPS. Imagem anterior: `docker image save`, conforme deploy. Guardar release e registro do commit. O Caddy do sistema pode precisar de backup de seus dados TLS (consultar sua unidade/configuração efetiva para localização); os volumes `vps_caddy_data`/`vps_caddy_config` pertencem ao Docker antigo, não presumir que sejam o armazenamento TLS ativo.
+
+Não há banco do ResenhaCast nem procedimento de migration. Não incluir bancos dos outros projetos. Não há backup de salas em RAM. Validar restauração do bundle (`git bundle verify`) e testar recuperação de imagem/configurações em ambiente separado antes de depender delas.
+
+## Recuperação e manutenção
+
+Em falha de release, usar a imagem anterior e o manifesto app-only do backup. Em perda de VPS, recuperar Git/bundle e configurações privadas, provisionar infraestrutura, carregar imagem testada, apontar DNS e validar mídia de fora da rede. O Git remoto atualmente reside na mesma VPS e não protege contra perda dessa máquina sem cópia externa.
+
+Não rodar prune global nem apagar releases/backups automaticamente. Uma política futura de retenção deve identificar versões em uso, última versão saudável e cópias externas verificadas antes de qualquer exclusão. Não reiniciar ou substituir o proxy compartilhado durante manutenção comum do app.

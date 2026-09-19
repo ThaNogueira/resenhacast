@@ -1,0 +1,11 @@
+# Release da aplicacao na VPS existente. Caddy e LiveKit sao externos.
+# Executar com -p vps para manter o projeto Compose original.
+services:
+  resenhacast:
+    image: ${RESENHACAST_IMAGE:?Defina a imagem da release}
+    container_name: resenhacast
+    restart: unless-stopped
+    env_file:
+      - ${RESENHACAST_ENV_FILE:-/opt/resenhacast/.env}
+    ports:
+      - "127.0.0.1:3000:3000"

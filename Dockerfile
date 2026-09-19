@@ -2,7 +2,7 @@
 FROM node:22-alpine AS client
 WORKDIR /build/client
 COPY client/package*.json ./
-RUN npm install
+RUN npm ci
 COPY client/ ./
 # o vite.config aponta o build para ../server/public
 RUN npm run build
@@ -11,7 +11,7 @@ RUN npm run build
 FROM node:22-alpine AS server
 WORKDIR /build/server
 COPY server/package*.json ./
-RUN npm install
+RUN npm ci
 COPY server/src ./src
 COPY server/tsconfig.json ./
 RUN npm run build
@@ -21,7 +21,7 @@ FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production
 COPY server/package*.json ./
-RUN npm install --omit=dev && npm cache clean --force
+RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=server /build/server/dist ./dist
 COPY --from=client /build/server/public ./public
 
