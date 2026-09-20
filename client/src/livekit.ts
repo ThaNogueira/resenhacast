@@ -11,6 +11,8 @@ import {
   Room,
   RoomEvent,
   Track,
+  type AudioProcessorOptions,
+  type RemoteVideoTrack,
   createLocalAudioTrack,
   createLocalVideoTrack,
   type LocalAudioTrack,
@@ -46,6 +48,38 @@ export function loadQuality(): Quality {
 
 const log = (...a: unknown[]) => console.log("[resenhacast]", ...a);
 
+export interface AudioPreferences {
+  noiseSuppression: boolean;
+  echoCancellation: boolean;
+  autoGainControl: boolean;
+  inputVolume: number;
+}
+
+// Lightweight gain only. Noise/echo processing stays in the browser's WebRTC stack.
+class InputGain {
+  name = 'resenhacast-input-gain';
+  processedTrack?: MediaStreamTrack;
+  private source?: MediaStreamAudioSourceNode;
+  private gain?: GainNode;
+  private destination?: MediaStreamAudioDestinationNode;
+  constructor(private volume: number) {}
+  setVolume(value: number) { this.volume = value; if (this.gain) this.gain.gain.value = value / 100; }
+  async init(options: AudioProcessorOptions) {
+    this.source = options.audioContext.createMediaStreamSource(new MediaStream([options.track]));
+    this.gain = options.audioContext.createGain();
+    this.destination = options.audioContext.createMediaStreamDestination();
+    this.gain.gain.value = this.volume / 100;
+    this.source.connect(this.gain).connect(this.destination);
+    this.processedTrack = this.destination.stream.getAudioTracks()[0];
+    await options.audioContext.resume();
+  }
+  async restart(options: AudioProcessorOptions) { await this.destroy(); await this.init(options); }
+  async destroy() {
+    this.source?.disconnect(); this.gain?.disconnect(); this.processedTrack?.stop();
+    this.source = undefined; this.gain = undefined; this.destination = undefined; this.processedTrack = undefined;
+  }
+}
+
 export class MediaRoom {
   private room: Room | null = null;
   private myId = "";
@@ -53,6 +87,11 @@ export class MediaRoom {
   private camTrackLK: LocalVideoTrack | null = null;
   private streamCache = new Map<string, MediaStream>();
   private qualityMap = new Map<string, ConnectionQuality>();
+  private generation = 0;
+  private gainProcessor: InputGain | null = null;
+  private audioContext: AudioContext | null = null;
+  audioPreferences: AudioPreferences = { noiseSuppression: true, echoCancellation: true, autoGainControl: true, inputVolume: 100 };
+  onconnection: (state: string) => void = () => {};
 
   // superfície compatível com o antigo LocalMedia
   readonly mediaStream = new MediaStream(); // preview local (mic+cam)
@@ -85,8 +124,10 @@ export class MediaRoom {
       throw new Error("Servidor de mídia (LiveKit) não configurado — veja DEPLOY-VPS.md");
     }
     this.myId = myId;
+    const generation = ++this.generation;
     const room = new Room({ adaptiveStream: true, dynacast: true });
     this.room = room;
+    room.on(RoomEvent.ConnectionStateChanged, state => { if (generation === this.generation) this.onconnection(state); });
 
     const bump = () => this.onchange();
     room.on(RoomEvent.TrackSubscribed, bump);
@@ -111,6 +152,7 @@ export class MediaRoom {
     });
 
     await room.connect(url, token);
+    if (generation !== this.generation) { await room.disconnect(); throw new Error('Conexão cancelada.'); }
     log("mídia conectada ao SFU");
 
     // publica o que o usuário já tinha ligado no lobby
@@ -131,13 +173,21 @@ export class MediaRoom {
 
   // ---------------------------------------------------------------- mic
   async toggleMic(): Promise<boolean> {
+    const generation = this.generation;
     if (!this.micTrackLK) {
       const t = await createLocalAudioTrack({
-        echoCancellation: true,
-        noiseSuppression: true,
+        echoCancellation: this.audioPreferences.echoCancellation,
+        noiseSuppression: this.audioPreferences.noiseSuppression,
+        autoGainControl: this.audioPreferences.autoGainControl,
         ...(this.micDeviceId ? { deviceId: { exact: this.micDeviceId } } : {}),
       });
+      if (generation !== this.generation) { t.stop(); return false; }
       this.micTrackLK = t;
+      this.audioContext ??= new AudioContext();
+      t.setAudioContext(this.audioContext);
+      this.gainProcessor = new InputGain(this.audioPreferences.inputVolume);
+      await t.setProcessor(this.gainProcessor);
+      if (generation !== this.generation) { t.stop(); return false; }
       this.mediaStream.addTrack(t.mediaStreamTrack);
       if (this.room)
         await this.room.localParticipant.publishTrack(t, { source: Track.Source.Microphone });
@@ -161,6 +211,7 @@ export class MediaRoom {
 
   // ---------------------------------------------------------------- cam
   async toggleCam(): Promise<boolean> {
+    const generation = this.generation;
     if (this.camOn) {
       const t = this.camTrackLK;
       this.camTrackLK = null;
@@ -175,6 +226,7 @@ export class MediaRoom {
         resolution: { width: 1280, height: 720, frameRate: 30 },
         ...(this.camDeviceId ? { deviceId: { exact: this.camDeviceId } } : {}),
       });
+      if (generation !== this.generation) { t.stop(); return false; }
       this.camTrackLK = t;
       this.mediaStream.addTrack(t.mediaStreamTrack);
       if (this.room)
@@ -192,6 +244,8 @@ export class MediaRoom {
   /** Compartilha com a qualidade escolhida (480/720/1080). */
   async startScreen(): Promise<string> {
     if (!this.room) throw new Error("Entre na sala antes de compartilhar.");
+    const room = this.room;
+    const generation = this.generation;
     const q = QUALITIES[this.quality];
     const pubs = await this.room.localParticipant.setScreenShareEnabled(
       true,
@@ -206,6 +260,10 @@ export class MediaRoom {
         screenShareEncoding: { maxBitrate: q.maxBitrate, maxFramerate: q.frameRate },
       }
     );
+    if (generation !== this.generation) {
+      await room.localParticipant.setScreenShareEnabled(false);
+      throw new Error('Compartilhamento cancelado.');
+    }
     const videoPub = this.room.localParticipant.getTrackPublication(Track.Source.ScreenShare);
     const audioPub = this.room.localParticipant.getTrackPublication(
       Track.Source.ScreenShareAudio
@@ -247,7 +305,7 @@ export class MediaRoom {
   }
 
   // ---------------------------------------------------------------- dispositivos
-  async listDevices(): Promise<{ mics: DeviceInfo[]; cams: DeviceInfo[] }> {
+  async listDevices(): Promise<{ mics: DeviceInfo[]; cams: DeviceInfo[]; outputs: DeviceInfo[] }> {
     const all = await navigator.mediaDevices.enumerateDevices();
     const map = (d: MediaDeviceInfo, i: number, kind: string): DeviceInfo => ({
       deviceId: d.deviceId,
@@ -256,12 +314,27 @@ export class MediaRoom {
     return {
       mics: all.filter((d) => d.kind === "audioinput").map((d, i) => map(d, i, "Microfone")),
       cams: all.filter((d) => d.kind === "videoinput").map((d, i) => map(d, i, "Câmera")),
+      outputs: all.filter((d) => d.kind === "audiooutput").map((d, i) => map(d, i, "Saída")),
     };
   }
 
   async setMicDevice(deviceId: string) {
     this.micDeviceId = deviceId;
-    if (this.micTrackLK) await this.micTrackLK.restartTrack({ deviceId: { exact: deviceId } });
+    if (this.micTrackLK) await this.micTrackLK.restartTrack({ ...this.audioPreferences, deviceId: deviceId ? { exact: deviceId } : undefined });
+  }
+
+  async setAudioPreferences(prefs: AudioPreferences) {
+    const old = this.audioPreferences;
+    this.audioPreferences = prefs;
+    this.gainProcessor?.setVolume(prefs.inputVolume);
+    if (this.micTrackLK && (old.noiseSuppression !== prefs.noiseSuppression || old.echoCancellation !== prefs.echoCancellation || old.autoGainControl !== prefs.autoGainControl)) {
+      await this.micTrackLK.applyConstraints({ noiseSuppression: prefs.noiseSuppression, echoCancellation: prefs.echoCancellation, autoGainControl: prefs.autoGainControl });
+    }
+  }
+
+  getVideoTrack(id: string, source: 'camera' | 'screen'): RemoteVideoTrack | undefined {
+    const track = this.remote(id)?.getTrackPublication(source === 'screen' ? Track.Source.ScreenShare : Track.Source.Camera)?.track;
+    return track?.kind === Track.Kind.Video ? track as RemoteVideoTrack : undefined;
   }
 
   async setCamDevice(deviceId: string) {
@@ -322,6 +395,7 @@ export class MediaRoom {
 
   // ---------------------------------------------------------------- limpeza
   closeAll() {
+    this.generation++;
     void this.room?.disconnect();
     this.room = null;
     this.streamCache.clear();
@@ -346,5 +420,7 @@ export class MediaRoom {
       this.micOn = false;
     }
     this.closeAll();
+    this.gainProcessor = null;
+    if (this.audioContext) { void this.audioContext.close(); this.audioContext = null; }
   }
 }

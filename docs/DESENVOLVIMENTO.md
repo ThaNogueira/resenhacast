@@ -2,7 +2,7 @@
 
 ## Ferramentas e dependências
 
-Use Node 22 (mesma linha principal do Dockerfile) e npm 10. Cliente e servidor possuem `package-lock.json` independentes. Use `npm ci` dentro de cada diretório. Não existe `package.json` na raiz, monorepo npm workspace ou script `npm test` original.
+Use Node 22.16+ ou 24 e npm 10. SQLite usa a API nativa do Node. Cliente e servidor possuem `package-lock.json` independentes. Use `npm ci` dentro de cada diretório. Não existe `package.json` na raiz ou monorepo npm workspace.
 
 Neste PC, há `node.exe` disponível pelo runtime do aplicativo, mas `npm` não estava no PATH. Foi obtido o npm 10.9.4 em `.local/package`, ignorado pelo Git. Nesta instalação, substitua `npm` por `node F:\resnehudo\.local\package\bin\npm-cli.js`, sempre dentro de `client` ou `server`. Para uso fora deste PC, instale Node 22 com npm. `.local` não é requisito do projeto e não é enviado ao remoto.
 
@@ -19,7 +19,7 @@ As versões resolvidas diferem em parte da imagem antiga; a comparação está e
 
 ## Configuração sem mídia
 
-Execute `npm run dev` em `server`, e em outro terminal execute `npm run dev` em `client`. Vite usa porta 5173 e encaminha `/ws`, `/config`, `/health` ao Node em 3000. Permite desenvolver lobby, chat, temas e boa parte da interface. Ao entrar numa sala sem LiveKit, a UI informa indisponibilidade de mídia.
+Execute `npm run dev` em `server`, e em outro terminal execute `npm run dev` em `client`. Vite usa porta 5173 e encaminha `/api`, `/ws`, `/config`, `/health` ao Node em 3000. Crie uma conta de teste; servidores/canais/chat são persistidos no SQLite. Sem LiveKit, entrar em voz retorna indisponibilidade explícita.
 
 ## Configuração com mídia
 
@@ -74,10 +74,14 @@ node scripts/smoke-test.mjs
 
 Cliente executa `tsc && vite build`, gerando `server/public`; Vite esvazia somente esse diretório gerado. Servidor executa `tsc`, gerando `server/dist`. Para abrir build final: `cd server`, `npm start`, acessar `http://localhost:3000`.
 
-O smoke test inicia um servidor isolado em porta efêmera, sem credenciais SFU, verifica saúde, entrega do HTML, criação de sala privada, entrada de outro participante, chat, transferência de host, encerramento da sala e rejeição de senha errada/aceitação de senha correta numa sala pública. Encerra o processo criado. Não usa a VPS.
+O smoke test usa servidor/SQLite temporários, valida cadastro/login, cookies, CSRF, membership/owner, convites, chat realtime, edição/exclusão, paginação, hashes e persistência após reinício. Encerra o processo e remove apenas a pasta temporária criada. Não usa a VPS.
+
+`scripts/browser-test.cjs` valida dois usuários no Edge headless, convites, chat, sessão/preferências e quatro resoluções. Requer Playwright disponível por `PLAYWRIGHT_MODULE` e backend em `PREVIEW_URL` (padrão `http://localhost:3100`). Com `TEST_RTC=1`, usa dispositivos sintéticos e captura canvas para validar mídia com um LiveKit de desenvolvimento; não captura hardware/tela reais. No ambiente desta implementação, LiveKit 1.13.5 Windows foi obtido do release oficial, checksum verificado, e executado em `.local/livekit/livekit-server.exe --dev --bind 127.0.0.1`.
+
+`DATABASE_PATH` controla o arquivo SQLite; executar em `server` sem variável cria `server/data/resenhacast.sqlite`. Não excluir esse diretório para resolver erros: contém contas/mensagens. `APP_ORIGIN` em dev pode ficar ausente (validação usa Host), em produção deve ser a origem HTTPS. `npm run backup -- CAMINHO_NOVO.sqlite` dentro de `server` faz backup consistente após build.
 
 ## Testes manuais necessários para alterações de mídia/UI
 
-Abra dois perfis de navegador/dispositivos; verifique criação/entrada por convite, mic, câmera, tela com/sem áudio, dispositivos, qualidade, volume de voz/tela independentes, saída e retorno. Teste host/cohost, mute, pedido de unmute, kick, troca de senha e sala pública na vitrine. Teste mobile, suspensão/retorno à aba, reconexão, temas e foco/grade/cinema.
+Abra dois perfis de navegador/dispositivos; verifique conta/convite privado, mic, câmera, tela com/sem áudio, dispositivos, qualidade, volumes de voz/tela independentes, mute/deafen, saída e retorno. Teste owner/member, persistência e isolamento entre servidores. Navegue em chats/servidores durante a chamada, abra AO VIVO, fullscreen e confira suspensão/retorno à aba, reconexão e temas. Não há vitrine pública, host/cohost ou senha de sala no modelo novo.
 
 Permissões e suporte de captura dependem de navegador/SO. `localhost` é tratado como contexto seguro, mas um IP LAN por HTTP geralmente não é. O build e o teste de signaling não comprovam qualidade de transmissão nem comportamento de autoplay.

@@ -1,0 +1,386 @@
+import crypto from 'node:crypto';
+import type { IncomingMessage, Server } from 'node:http';
+import express, { type Express, type Request, type Response, type NextFunction } from 'express';
+import { WebSocketServer, WebSocket } from 'ws';
+import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
+import { all, one, run, transaction } from './database.js';
+
+type User = { id: string; username: string; display_name: string; email: string; avatar: string };
+type Session = { user: User; hash: string; expires: number };
+type Voice = { userId: string; channelId: string; serverId: string; name: string; avatar: string;
+  mic: boolean; cam: boolean; screen: boolean; deafened: boolean; speaking: boolean };
+type Client = { ws: WebSocket; session: Session; alive: boolean; voice?: Voice; queue: Promise<void>; times: number[] };
+const COOKIE = 'resenhacast_session';
+const SESSION_AGE = 30 * 86400_000;
+const LK_URL = process.env.LIVEKIT_URL || '';
+const LK_KEY = process.env.LIVEKIT_API_KEY || '';
+const LK_SECRET = process.env.LIVEKIT_API_SECRET || '';
+const rtc = LK_URL && LK_KEY && LK_SECRET
+  ? new RoomServiceClient(LK_URL.replace(/^ws/, 'http'), LK_KEY, LK_SECRET) : null;
+const digest = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
+const id = () => crypto.randomUUID();
+const publicUser = (u: User) => ({ id: u.id, username: u.username, display_name: u.display_name, avatar: u.avatar });
+class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
+function fail(status: number, message: string): never { throw new ApiError(status, message); }
+function text(value: unknown, min: number, max: number, field: string): string {
+  if (typeof value !== 'string' || value.trim().length < min || value.trim().length > max) fail(400, `${field}: use de ${min} a ${max} caracteres.`);
+  return value.trim();
+}
+function image(value: unknown): string {
+  if (value === '' || value == null) return '';
+  if (typeof value === 'string' && value.length <= 60_000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(value)) return value;
+  return fail(400, 'Use uma imagem JPG, PNG ou WebP de até 45 KB.');
+}
+function derive(password: string, salt: string): Promise<Buffer> {
+  return new Promise((resolve, reject) => crypto.scrypt(password, salt, 64,
+    { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 }, (err, key) => err ? reject(err) : resolve(key)));
+}
+async function hashPassword(password: string) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return `scrypt$${salt}$${(await derive(password, salt)).toString('hex')}`;
+}
+async function verifyPassword(password: string, hash: string) {
+  const [, salt, expected] = hash.split('$');
+  if (!salt || !expected) return false;
+  const actual = await derive(password, salt);
+  const bytes = Buffer.from(expected, 'hex');
+  return actual.length === bytes.length && crypto.timingSafeEqual(actual, bytes);
+}
+function sessionOf(req: IncomingMessage): Session | undefined {
+  const token = req.headers.cookie?.split(';').map(v => v.trim()).find(v => v.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
+  if (!token || !/^[a-f0-9]{64}$/.test(token)) return;
+  const hash = digest(token);
+  const row = one('SELECT u.id,u.username,u.email,u.display_name,u.avatar,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?', hash, Date.now());
+  if (row) return { user: row as User, hash, expires: row.expires_at };
+}
+function originAllowed(req: IncomingMessage): boolean {
+  const origin = req.headers.origin;
+  if (!origin) return true; // native/API clients; browser mutations also require a custom header.
+  if (process.env.APP_ORIGIN) return origin === process.env.APP_ORIGIN;
+  try { return new URL(origin).host === req.headers.host; } catch { return false; }
+}
+function membership(userId: string, serverId: string) {
+  return one('SELECT role FROM server_members WHERE server_id=? AND user_id=?', serverId, userId);
+}
+function member(userId: string, serverId: string, owner = false) {
+  const row = membership(userId, serverId);
+  if (!row || (owner && row.role !== 'owner')) fail(403, owner ? 'Somente o owner pode fazer isso.' : 'Você não participa deste servidor.');
+  return row;
+}
+function channel(userId: string, channelId: string, owner = false) {
+  const row = one('SELECT * FROM channels WHERE id=?', channelId);
+  if (!row) fail(404, 'Canal não encontrado.');
+  member(userId, row.server_id, owner);
+  return row;
+}
+const messageSQL = 'SELECT m.*,u.username,u.display_name,u.avatar FROM messages m JOIN users u ON u.id=m.user_id';
+
+export function createCommunity(app: Express) {
+  const clients = new Set<Client>();
+  const limits = new Map<string, { count: number; until: number }>();
+  function limit(key: string, max: number, windowMs: number) {
+    const now = Date.now();
+    const entry = limits.get(key);
+    if (!entry || entry.until < now) { limits.set(key, { count: 1, until: now + windowMs }); return; }
+    if (++entry.count > max) fail(429, 'Muitas tentativas. Aguarde um pouco e tente novamente.');
+  }
+  function send(client: Client, value: unknown) {
+    if (client.ws.readyState === WebSocket.OPEN) {
+      if (client.ws.bufferedAmount > 1024 * 1024) { client.ws.close(1013, 'Slow connection'); return; }
+      client.ws.send(JSON.stringify(value));
+    }
+  }
+  function broadcast(serverId: string, value: Record<string, unknown>) {
+    for (const client of clients) if (membership(client.session.user.id, serverId)) send(client, { ...value, serverId });
+  }
+  function notifyPresence(userId: string) {
+    const online = [...clients].some(c => c.session.user.id === userId && c.ws.readyState === WebSocket.OPEN);
+    for (const row of all('SELECT server_id FROM server_members WHERE user_id=?', userId))
+      broadcast(row.server_id, { type: 'presence:update', userId, online });
+  }
+  async function leaveVoice(client: Client) {
+    const voice = client.voice;
+    if (!voice) return;
+    client.voice = undefined;
+    broadcast(voice.serverId, { type: 'voice:leave', userId: voice.userId, channelId: voice.channelId });
+    if (rtc) {
+      try { await rtc.removeParticipant(voice.channelId, voice.userId); }
+      catch { /* disconnected participants may already have left the SFU */ }
+    }
+  }
+  const api = express.Router();
+  app.disable('x-powered-by');
+  app.use('/api', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
+  api.use(express.json({ limit: '100kb' }));
+  api.use((req, _res, next) => {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && (!originAllowed(req) || req.get('X-ResenhaCast') !== '1')) return next(new ApiError(403, 'Origem da solicitação inválida.'));
+    next();
+  });
+  const route = (fn: (req: Request, res: Response) => unknown) => (req: Request, res: Response, next: NextFunction) => {
+    Promise.resolve().then(() => fn(req, res)).catch(next);
+  };
+  function newSession(req: Request, res: Response, userId: string) {
+    const token = crypto.randomBytes(32).toString('hex');
+    const existing = sessionOf(req);
+    if (existing) {
+      run('DELETE FROM sessions WHERE token_hash=?', existing.hash);
+      for (const client of clients) if (client.session.hash === existing.hash) client.ws.close(4001, 'Session replaced');
+    }
+    run('INSERT INTO sessions VALUES (?,?,?)', digest(token), userId, Date.now() + SESSION_AGE);
+    res.cookie(COOKIE, token, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: SESSION_AGE, path: '/' });
+  }
+  api.post('/auth/register', route(async (req, res) => {
+    limit(`auth:${req.socket.remoteAddress}`, 20, 15 * 60_000);
+    const username = text(req.body?.username, 3, 24, 'Username').toLowerCase();
+    const email = text(req.body?.email, 3, 254, 'Email').toLowerCase();
+    const password = req.body?.password;
+    if (!/^[a-z0-9_]+$/.test(username)) fail(400, 'Username aceita letras, números e underscore.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Email inválido.');
+    if (typeof password !== 'string' || password.length < 8 || password.length > 128) fail(400, 'Senha precisa ter de 8 a 128 caracteres.');
+    if (one('SELECT id FROM users WHERE username=? OR email=?', username, email)) fail(409, 'Username ou email já cadastrado.');
+    const hash = await hashPassword(password);
+    // Recheck after asynchronous hashing; the unique constraints remain authoritative.
+    if (one('SELECT id FROM users WHERE username=? OR email=?', username, email)) fail(409, 'Username ou email já cadastrado.');
+    const userId = id();
+    run('INSERT INTO users VALUES (?,?,?,?,?,?,?)', userId, username, email, username, hash, '', Date.now());
+    newSession(req, res, userId);
+    res.status(201).json({ user: { id: userId, username, email, display_name: username, avatar: '' } });
+  }));
+  api.post('/auth/login', route(async (req, res) => {
+    limit(`auth:${req.socket.remoteAddress}`, 20, 15 * 60_000);
+    const login = text(req.body?.login, 1, 254, 'Username ou email').toLowerCase();
+    limit(`account:${digest(login)}`, 12, 15 * 60_000);
+    const password = req.body?.password;
+    if (typeof password !== 'string' || password.length > 128) fail(400, 'Senha inválida.');
+    const user = one('SELECT * FROM users WHERE username=? OR email=?', login, login);
+    // Spend the same password-hash work when the account does not exist.
+    const valid = await verifyPassword(password, user?.password_hash || `scrypt$${'0'.repeat(32)}$${'0'.repeat(128)}`);
+    if (!user || !valid) fail(401, 'Login ou senha incorretos.');
+    newSession(req, res, user.id);
+    res.json({ user: { ...publicUser(user as User), email: user.email } });
+  }));
+  api.use((req, res, next) => {
+    const session = sessionOf(req);
+    if (!session) return next(new ApiError(401, 'Entre na sua conta para continuar.'));
+    res.locals.session = session;
+    next();
+  });
+  const me = (res: Response): Session => res.locals.session;
+  api.get('/auth/me', route((_req, res) => res.json({ user: me(res).user })));
+  api.post('/auth/logout', route(async (_req, res) => {
+    const session = me(res);
+    run('DELETE FROM sessions WHERE token_hash=?', session.hash);
+    for (const client of clients) if (client.session.hash === session.hash) { await leaveVoice(client); client.ws.close(4001, 'Logout'); }
+    res.clearCookie(COOKIE, { path: '/', httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production' });
+    res.json({ ok: true });
+  }));
+  api.patch('/auth/me', route((req, res) => {
+    const user = me(res).user;
+    const name = text(req.body?.display_name, 1, 32, 'Nome');
+    const avatar = image(req.body?.avatar);
+    run('UPDATE users SET display_name=?,avatar=? WHERE id=?', name, avatar, user.id);
+    for (const c of clients) if (c.session.user.id === user.id) {
+      c.session.user = { ...c.session.user, display_name: name, avatar };
+      if (c.voice) { c.voice.name = name; c.voice.avatar = avatar; broadcast(c.voice.serverId, { type: 'voice:update', voice: c.voice }); }
+    }
+    for (const row of all('SELECT server_id FROM server_members WHERE user_id=?', user.id)) broadcast(row.server_id, { type: 'member:update', userId: user.id });
+    res.json({ user: { ...user, display_name: name, avatar } });
+  }));
+  api.get('/servers', route((_req, res) => res.json({ servers: all('SELECT s.*,m.role FROM servers s JOIN server_members m ON m.server_id=s.id WHERE m.user_id=? ORDER BY m.joined_at,s.id', me(res).user.id) })));
+  api.post('/servers', route((req, res) => {
+    const userId = me(res).user.id;
+    limit(`server:${userId}`, 10, 3600_000);
+    const name = text(req.body?.name, 1, 60, 'Nome do servidor');
+    const serverId = id();
+    const icon = image(req.body?.icon);
+    transaction(() => {
+      run('INSERT INTO servers VALUES (?,?,?,?,?)', serverId, name, icon, userId, Date.now());
+      run('INSERT INTO server_members VALUES (?,?,?,?)', serverId, userId, 'owner', Date.now());
+      for (const [label, type, channelName] of [['CANAIS DE TEXTO', 'text', 'geral'], ['CANAIS DE VOZ', 'voice', 'Geral']]) {
+        const categoryId = id();
+        run('INSERT INTO categories VALUES (?,?,?,?)', categoryId, serverId, label, type === 'text' ? 0 : 1);
+        run('INSERT INTO channels VALUES (?,?,?,?,?,?,?)', id(), serverId, categoryId, channelName, type, 0, Date.now());
+      }
+    });
+    res.status(201).json({ server: one('SELECT * FROM servers WHERE id=?', serverId) });
+  }));
+  api.get('/servers/:id', route((req, res) => {
+    const serverId = String(req.params.id);
+    const role = member(me(res).user.id, serverId).role;
+    const online = new Set([...clients].filter(c => c.ws.readyState === WebSocket.OPEN).map(c => c.session.user.id));
+    res.json({ server: { ...one('SELECT * FROM servers WHERE id=?', serverId), role },
+      categories: all('SELECT * FROM categories WHERE server_id=? ORDER BY position,rowid', serverId),
+      channels: all('SELECT * FROM channels WHERE server_id=? ORDER BY position,rowid', serverId),
+      members: all('SELECT u.id,u.username,u.display_name,u.avatar,m.role FROM server_members m JOIN users u ON u.id=m.user_id WHERE m.server_id=? ORDER BY m.role DESC,u.display_name', serverId).map(u => ({ ...u, online: online.has(u.id) })),
+      voices: [...clients].flatMap(c => c.voice?.serverId === serverId ? [c.voice] : []) });
+  }));
+  api.patch('/servers/:id', route((req, res) => {
+    const serverId = String(req.params.id); member(me(res).user.id, serverId, true);
+    const name = text(req.body?.name, 1, 60, 'Nome');
+    const existing = one('SELECT icon FROM servers WHERE id=?', serverId)!;
+    run('UPDATE servers SET name=?,icon=? WHERE id=?', name, req.body.icon === undefined ? existing.icon : image(req.body.icon), serverId);
+    broadcast(serverId, { type: 'server:update' }); res.json({ ok: true });
+  }));
+  api.post('/servers/:id/categories', route((req, res) => {
+    const serverId = String(req.params.id); member(me(res).user.id, serverId, true);
+    const name = text(req.body?.name, 1, 40, 'Categoria');
+    const categoryId = id();
+    run('INSERT INTO categories VALUES (?,?,?,?)', categoryId, serverId, name, Date.now());
+    broadcast(serverId, { type: 'channel:create' }); res.status(201).json({ id: categoryId });
+  }));
+  api.post('/servers/:id/channels', route((req, res) => {
+    const serverId = String(req.params.id); member(me(res).user.id, serverId, true);
+    const name = text(req.body?.name, 1, 40, 'Canal');
+    if (!['text','voice'].includes(req.body?.type)) fail(400, 'Tipo de canal inválido.');
+    const categoryId = req.body.category_id || null;
+    if (categoryId && !one('SELECT id FROM categories WHERE id=? AND server_id=?', String(categoryId), serverId)) fail(400, 'Categoria inválida.');
+    const channelId = id();
+    run('INSERT INTO channels VALUES (?,?,?,?,?,?,?)', channelId, serverId, categoryId, name, req.body.type, Date.now(), Date.now());
+    broadcast(serverId, { type: 'channel:create' }); res.status(201).json({ id: channelId });
+  }));
+  api.patch('/channels/:id', route((req, res) => {
+    const row = channel(me(res).user.id, String(req.params.id), true);
+    const name = text(req.body?.name, 1, 40, 'Canal');
+    run('UPDATE channels SET name=? WHERE id=?', name, row.id);
+    broadcast(row.server_id, { type: 'channel:update' }); res.json({ ok: true });
+  }));
+  api.delete('/channels/:id', route(async (req, res) => {
+    const row = channel(me(res).user.id, String(req.params.id), true);
+    run('DELETE FROM channels WHERE id=?', row.id);
+    for (const c of clients) if (c.voice?.channelId === row.id) { await leaveVoice(c); send(c, { type: 'voice:ended', reason: 'Canal excluído.' }); }
+    broadcast(row.server_id, { type: 'channel:delete', channelId: row.id }); res.json({ ok: true });
+  }));
+  api.post('/servers/:id/invites', route((req, res) => {
+    const serverId = String(req.params.id); member(me(res).user.id, serverId, true);
+    limit(`invite:${me(res).user.id}`, 20, 3600_000);
+    const code = crypto.randomBytes(18).toString('base64url');
+    const expires = Date.now() + 7 * 86400_000;
+    run('INSERT INTO invites VALUES (?,?,?,?,?)', code, serverId, me(res).user.id, Date.now(), expires);
+    res.status(201).json({ code, expires_at: expires });
+  }));
+  function invite(code: string) {
+    const row = one('SELECT i.*,s.name,s.icon FROM invites i JOIN servers s ON s.id=i.server_id WHERE i.code=? AND i.expires_at>?', code, Date.now());
+    if (!row) fail(404, 'Convite inválido ou expirado.');
+    return row;
+  }
+  api.get('/invites/:code', route((req, res) => {
+    const row = invite(String(req.params.code));
+    res.json({ invite: { code: row.code, server_id: row.server_id, name: row.name, icon: row.icon, expires_at: row.expires_at } });
+  }));
+  api.post('/invites/:code/accept', route((req, res) => {
+    const row = invite(String(req.params.code));
+    const inserted = run('INSERT OR IGNORE INTO server_members VALUES (?,?,?,?)', row.server_id, me(res).user.id, 'member', Date.now());
+    if (inserted.changes) broadcast(row.server_id, { type: 'member:join', userId: me(res).user.id });
+    res.json({ serverId: row.server_id });
+  }));
+  api.get('/channels/:id/messages', route((req, res) => {
+    const row = channel(me(res).user.id, String(req.params.id));
+    if (row.type !== 'text') fail(400, 'Escolha um canal de texto.');
+    const before = req.query.before === undefined ? Number.MAX_SAFE_INTEGER : Number(req.query.before);
+    if (!Number.isSafeInteger(before) || before < 1) fail(400, 'Cursor inválido.');
+    const messages = all(`${messageSQL} WHERE m.channel_id=? AND m.id<? ORDER BY m.id DESC LIMIT 51`, row.id, before);
+    const hasMore = messages.length > 50;
+    res.json({ messages: messages.slice(0,50).reverse(), hasMore });
+  }));
+  api.post('/channels/:id/messages', route((req, res) => {
+    const row = channel(me(res).user.id, String(req.params.id));
+    if (row.type !== 'text') fail(400, 'Escolha um canal de texto.');
+    limit(`chat:${me(res).user.id}`, 8, 3000);
+    const content = text(req.body?.content, 1, 4000, 'Mensagem');
+    const result = run('INSERT INTO messages(channel_id,user_id,content,created_at) VALUES (?,?,?,?)', row.id, me(res).user.id, content, Date.now());
+    const message = one(`${messageSQL} WHERE m.id=?`, Number(result.lastInsertRowid));
+    broadcast(row.server_id, { type: 'message:new', message }); res.status(201).json({ message });
+  }));
+  for (const method of ['patch', 'delete'] as const) api[method]('/messages/:id', route((req, res) => {
+    const message = one('SELECT * FROM messages WHERE id=?', String(req.params.id));
+    if (!message) fail(404, 'Mensagem não encontrada.');
+    const row = channel(me(res).user.id, message.channel_id);
+    if (message.user_id !== me(res).user.id) fail(403, 'Você só pode alterar suas mensagens.');
+    if (method === 'patch') {
+      run('UPDATE messages SET content=?,edited_at=? WHERE id=?', text(req.body?.content, 1, 4000, 'Mensagem'), Date.now(), message.id);
+      broadcast(row.server_id, { type: 'message:update', message: one(`${messageSQL} WHERE m.id=?`, message.id) });
+    } else {
+      run('DELETE FROM messages WHERE id=?', message.id);
+      broadcast(row.server_id, { type: 'message:delete', channelId: message.channel_id, id: message.id });
+    }
+    res.json({ ok: true });
+  }));
+  api.use((_req, _res, next) => next(new ApiError(404, 'Rota não encontrada.')));
+  api.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+    const status = err instanceof ApiError ? err.status : err.type === 'entity.too.large' ? 413 : err instanceof SyntaxError ? 400 : 500;
+    if (status === 500) console.error('[api]', err.code || err.name || 'Error');
+    res.status(status).json({ error: status === 500 ? 'Não foi possível concluir a operação.' : status === 413 ? 'Arquivo muito grande.' : err.message });
+  });
+  app.use('/api', api);
+
+  return {
+    authenticated: (req: IncomingMessage) => !!sessionOf(req),
+    stats: () => ({ rooms: new Set([...clients].flatMap(c => c.voice ? [c.voice.channelId] : [])).size, peers: [...clients].filter(c => c.voice).length }),
+    attach(server: Server) {
+      const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024,
+        verifyClient: (info, done) => done(originAllowed(info.req) && !!sessionOf(info.req), 401, 'Authentication required') });
+      wss.on('connection', (ws, req) => {
+        const session = sessionOf(req);
+        if (!session) { ws.close(4001); return; }
+        const client: Client = { ws, session, alive: true, queue: Promise.resolve(), times: [] };
+        clients.add(client);
+        send(client, { type: 'ready', userId: session.user.id }); notifyPresence(session.user.id);
+        ws.on('pong', () => { client.alive = true; });
+        ws.on('error', () => {});
+        ws.on('close', () => {
+          clients.delete(client);
+          client.queue = client.queue.finally(async () => { await leaveVoice(client); notifyPresence(session.user.id); });
+        });
+        ws.on('message', raw => {
+          const now = Date.now(); client.times = client.times.filter(t => now - t < 1000);
+          if (client.times.length >= 20) { ws.close(1008, 'Rate limit'); return; }
+          client.times.push(now);
+          client.queue = client.queue.then(async () => {
+            if (ws.readyState !== WebSocket.OPEN) return;
+            if (!one('SELECT user_id FROM sessions WHERE token_hash=? AND expires_at>?', session.hash, Date.now())) { ws.close(4001); return; }
+            let msg: any;
+            try { msg = JSON.parse(raw.toString()); } catch { fail(400, 'Mensagem inválida.'); }
+            if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') fail(400, 'Mensagem inválida.');
+            if (msg.type === 'voice:join') {
+              const row = channel(session.user.id, text(msg.channelId, 1, 64, 'Canal'));
+              if (row.type !== 'voice') fail(400, 'Escolha um canal de voz.');
+              if (!rtc) fail(503, 'Servidor de mídia não configurado. Chat e servidores continuam disponíveis.');
+              for (const other of clients) if (other !== client && other.session.user.id === session.user.id && other.voice) {
+                await leaveVoice(other); send(other, { type: 'voice:ended', reason: 'Chamada aberta em outra aba.' });
+              }
+              await leaveVoice(client);
+              const token = new AccessToken(LK_KEY, LK_SECRET, { identity: session.user.id, name: session.user.display_name, ttl: '10m' });
+              token.addGrant({ room: row.id, roomJoin: true, canPublish: true, canSubscribe: true });
+              const jwt = await token.toJwt();
+              if (ws.readyState !== WebSocket.OPEN || !sessionOf(req)) return;
+              channel(session.user.id, row.id); // Recheck after asynchronous SFU cleanup/token work.
+              client.voice = { userId: session.user.id, channelId: row.id, serverId: row.server_id, name: session.user.display_name,
+                avatar: session.user.avatar, mic: false, cam: false, screen: false, deafened: false, speaking: false };
+              send(client, { type: 'voice:joined', channelId: row.id, serverId: row.server_id, channelName: row.name, lkUrl: LK_URL, lkToken: jwt, userId: session.user.id });
+              broadcast(row.server_id, { type: 'voice:join', voice: client.voice });
+              send(client, { type: 'voice:snapshot', voices: [...clients].flatMap(c => c.voice?.channelId === row.id ? [c.voice] : []) });
+            } else if (msg.type === 'voice:leave') { await leaveVoice(client); send(client, { type: 'voice:ended' }); }
+            else if (msg.type === 'voice:update' && client.voice) {
+              const v = client.voice;
+              for (const key of ['mic','cam','screen','deafened','speaking'] as const) if (typeof msg[key] === 'boolean') v[key] = msg[key];
+              broadcast(v.serverId, { type: 'voice:update', voice: v });
+            } else if (msg.type === 'reaction' && client.voice) {
+              limit(`reaction:${session.user.id}`, 2, 1000);
+              if (!['❤️','😂','🔥','👏','👍','😮','🎉','💀','🤣'].includes(msg.emoji)) fail(400, 'Reação inválida.');
+              broadcast(client.voice.serverId, { type: 'reaction', userId: session.user.id, channelId: client.voice.channelId, emoji: msg.emoji });
+            }
+          }).catch(error => send(client, { type: 'error', message: error instanceof ApiError ? error.message : 'Falha na conexão de voz.' }));
+        });
+      });
+      const timer = setInterval(() => {
+        run('DELETE FROM sessions WHERE expires_at<?', Date.now());
+        for (const [key, value] of limits) if (value.until < Date.now()) limits.delete(key);
+        for (const client of clients) {
+          if (!client.alive || !one('SELECT user_id FROM sessions WHERE token_hash=?', client.session.hash)) { client.ws.terminate(); continue; }
+          client.alive = false; client.ws.ping();
+        }
+      }, 30_000);
+      timer.unref(); wss.on('close', () => clearInterval(timer));
+    }
+  };
+}

@@ -1,5 +1,13 @@
 # Estado verificado — 19/09/2026
 
+## Atualização local — 20/09/2026
+
+Branch `feat/private-communities`: contas e sessões persistentes, SQLite com migration 1, servidores privados por convite, owner/member, canais, chat com histórico/edição/exclusão e novo layout. `Workspace.tsx` é o frontend ativo; `community.ts` do servidor controla API e `/ws` autenticado. A v7 abaixo descreve a produção anterior, que não foi atualizada.
+
+Validação local: builds; suíte de integração com autorização, persistência após reinício e paginação; dois contextos Edge com cadastro/convite/chat; LiveKit 1.13.5 local com microfone/câmera sintéticos e canvas/áudio sintético para screen share, frames remotos contínuos, deafen e chat sem desconectar. Layout inspecionado em 1366×768 e chamadas, capturado também em 1920×1080, 2560×1440 e 390×844. Não houve teste com hardware humano/rede WAN, seletor nativo de captura ou deploy Docker de produção.
+
+Nenhum pacote de runtime foi adicionado. SQLite usa `node:sqlite` (Node 22.16+); a máquina de desenvolvimento usa Node 24.19.0. Banco real precisa de volume persistente e backup consistente. O Git/backup de código não contém contas nem mensagens.
+
 Esta é uma fotografia obtida via SSH aproximadamente às 22:40–23:00 UTC. Revalidar antes de deploy; não tratar como monitoramento contínuo.
 
 ## Origem e integridade

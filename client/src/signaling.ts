@@ -65,9 +65,9 @@ export type ServerMessage =
   | { type: "token"; code: string; token: string }
   | { type: "error"; code: string; message: string };
 
-export class Signaling {
+export class Signaling<Message extends { type: string } = ServerMessage> {
   private ws: WebSocket | null = null;
-  onmessage: (m: ServerMessage) => void = () => {};
+  onmessage: (m: Message) => void = () => {};
   onclose: () => void = () => {};
 
   /** true se o socket está aberto e utilizável agora */
@@ -103,7 +103,7 @@ export class Signaling {
       };
       ws.onmessage = (e) => {
         try {
-          const msg = JSON.parse(e.data) as ServerMessage;
+          const msg = JSON.parse(e.data) as Message;
           console.log("[resenhacast] ←", msg.type);
           this.onmessage(msg);
         } catch {

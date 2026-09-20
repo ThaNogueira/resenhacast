@@ -1,66 +1,45 @@
-# Arquitetura e mapa do código
+# Arquitetura — comunidades privadas
 
-## Caminho ativo da v7
+Atualizada em 20/09/2026. A implementação local evolui a v7 sem trocar React/Vite, Express, WebSocket ou LiveKit. Produção ainda não recebeu esta versão.
 
-O navegador abre HTTP/HTTPS no aplicativo e um WebSocket `/ws` na mesma origem. O servidor Node cria a sala e o identificador de participante, emite um JWT LiveKit e responde com `joined`. O navegador então abre uma segunda conexão com o LiveKit e publica/assina tracks de mídia. Cada participante envia seus tracks ao SFU, que os distribui aos demais. O signaling próprio continua responsável por lobby, chat, reações, estado e cargos.
-
-```text
-Navegador ── HTTPS + /ws ── Caddy do sistema ── Node :3000
-     │                                           │
-     │                                  salas e tokens em RAM
-     └── WSS via Caddy + WebRTC ── LiveKit :7880/:7881/UDP
-```
-
-O processo Node não retransmite áudio/vídeo. O LiveKit participa do transporte de mídia. Não afirmar que toda a infraestrutura é P2P, que o servidor nunca recebe mídia ou que há criptografia ponta a ponta implementada: essas afirmações não correspondem ao caminho atual.
-
-## Componentes
+## Componentes ativos
 
 | Arquivo | Responsabilidade |
 | --- | --- |
-| `client/src/main.tsx` | Monta React em StrictMode e importa CSS |
-| `client/src/App.tsx` | Componente central (~2.100 linhas): lobby, entrada, salas, reconexão, grade/foco/cinema, chat, cargos, dispositivos, convites, reações, controles e estados |
-| `client/src/livekit.ts` | `MediaRoom`: conexão SFU, tracks locais/remotos, mic/câmera/tela, dispositivos, qualidade, limpeza |
-| `client/src/signaling.ts` | Contratos de mensagens recebidas, conexão WebSocket, timeout, envio e helper ICE legado |
-| `client/src/components.tsx` | Vídeo/áudio, volume de voz e tela, avatar, temas, confirmação e menu do participante |
-| `client/src/profile.ts` | Perfil local, leitura/gravação, imagem de avatar redimensionada |
-| `client/src/avatars.ts` | Geração local de avatar SVG e nome |
-| `client/src/recents.ts` | Oito salas recentes e tokens de autorização das salas públicas no localStorage |
-| `client/src/icons.tsx`, `styles.css` | Ícones SVG e apresentação/responsividade |
-| `client/src/webrtc.ts`, `media.ts`, `speaking.ts` | Implementação anterior de mesh/captura/detecção de voz; fora do caminho ativo de mídia de `App.tsx` |
-| `client/src/capture.ts` | Arquivo mínimo, sem implementação ativa |
-| `server/src/index.ts` | Express, HTTP/HTTPS, WebSocket, salas em Map, moderação, emissão de JWT, heartbeat e expiração |
-| `client/vite.config.ts` | Proxy de `/ws`, `/health`, `/config`; build em `server/public` |
-| `Dockerfile` | Build frontend e backend em Node 22 Alpine; imagem final com dependências de produção |
-| `vps/compose.app.yml` | Definição da aplicação para releases; não gerencia o proxy compartilhado nem o SFU |
+| `client/src/main.tsx` → `Workspace.tsx` | Autenticação, servidores/canais, chat, chamada independente da navegação, convites e configurações |
+| `client/src/community.ts` | Tipos e cliente HTTP com credenciais same-origin |
+| `client/src/signaling.ts` | Transporte WebSocket existente, agora genérico para eventos de comunidades |
+| `client/src/livekit.ts` | Transporte SFU preservado, captura, dispositivos, processamento nativo, ganho local e limpeza |
+| `client/src/components.tsx` | Avatares, temas, vídeo, áudio, volumes separados; vídeos remotos usam attach/detach do SDK e IntersectionObserver |
+| `client/src/workspace.css` | Layout compacto em quatro colunas, reutilizando tokens de tema existentes |
+| `server/src/index.ts` | Express/HTTP/HTTPS, estáticos e health; anexa módulo de comunidades |
+| `server/src/community.ts` | API, autenticação, autorização, mensagens, presença e signaling de voz |
+| `server/src/database.ts` | SQLite, helpers parametrizados e migrations incrementais em transação |
+| `server/src/backup.ts` | Backup consistente online de SQLite, sem executar migrations |
 
-## Estado e persistência
+`App.tsx`, os módulos mesh e handlers antigos de sala em `index.ts` foram preservados como referência para evolução incremental, mas não têm rota ativa. O WebSocket antigo usa `noServer` sem upgrade. Não religar descoberta pública ou entrada anônima.
 
-Não há ORM, banco, fila, API de contas, armazenamento de gravações ou migrações no código recuperado. Os outros bancos encontrados na VPS pertencem a outros projetos.
+## Persistência e privacidade
 
-No Node, `rooms: Map<string, Room>` contém peers, tipo, nome, expiração, hash da senha e tokens de autorização. Cada peer tem WebSocket, identificador, perfil, cargo, estado de mídia, stream IDs e controles de flood. Os dados desaparecem quando o processo reinicia. Chat é transmitido e guardado temporariamente no estado React; não há histórico no servidor. Logs `debug` incluem um trecho do texto de chat.
+SQLite em WAL com foreign keys. Tabelas: users, sessions, servers, server_members, categories, channels, messages e invites. `PRAGMA user_version` identifica a migration aplicada. Nenhum banco dos outros aplicativos da VPS é utilizado. Não há tabela de sessão de voz: presença e chamada são transitórias.
 
-No navegador, `resenhacast:profile`, `resenhacast:theme`, `resenhacast:quality`, `resenhacast:recents` e `resenhacast:tokens` persistem em localStorage por origem. Senhas de salas não são salvas por `recents.ts`; tokens de autorização são. Trocar domínio/porta muda esse armazenamento.
+Senhas usam scrypt assíncrono com salt aleatório (`N=32768,r=8,p=3`); tokens de sessão de 32 bytes são guardados como SHA256 no banco. Cookie HttpOnly, SameSite=Lax, Secure em produção, duração de 30 dias. Mutações HTTP exigem `X-ResenhaCast: 1` e origem permitida. WebSocket exige cookie válido e origem permitida; logout revoga sessão e fecha sockets. Cadastro/login têm limitação em memória. Atrás do proxy, o limite por conexão pode ser compartilhado entre usuários; não habilitar trust-proxy global sem revisar os hops.
 
-## Regras de salas
+Todos os servidores são privados. Criação concede owner, convite aleatório de 18 bytes concede member. Convites duram sete dias e podem ser reutilizados nesse período. Cada consulta/mutação valida membership; gestão de servidor/canais/convites exige owner. Mensagens só podem ser editadas/apagadas pelo próprio autor. Realtime é distribuído apenas a membros do servidor. Sem confirmação de email, recuperação de senha, anexos, DMs ou permissões avançadas nesta versão.
 
-- Privada: código aleatório de seis caracteres, entrada por código, removida quando fica vazia.
-- Pública: aparece na vitrine, exige senha de pelo menos quatro caracteres, nome até 32 caracteres, código customizado de 4 a 12 caracteres alfanuméricos ou aleatório. Expira 24 horas após criação, mesmo ocupada, com varredura a cada minuto. Persiste vazia até expirar/encerrar.
-- Criador é host. Ao sair, assume primeiro cohost disponível, senão o membro mais antigo. Uma sala pública vazia dá host a quem entrar em seguida.
-- Trocar a senha invalida os tokens de reentrada do signaling; não expulsa conexões existentes nem revoga automaticamente JWTs LiveKit.
-- Host/cohost têm moderação; somente host encerra, troca senha ou concede/remove cohost. Ninguém modera o host.
+## Mídia
 
-## Mídia e experiência
+Cada canal de voz corresponde a uma sala LiveKit, com identidade do usuário autenticado. JWT limitado ao canal e com TTL de 10 minutos. Apenas uma chamada por usuário é anunciada; entrar por outra aba encerra a anterior. Troca de canal/saída/logout tenta remover o participante via RoomService. Tokens já emitidos têm vida curta, mas não há revogação criptográfica instantânea desses JWTs.
 
-`MediaRoom` usa `adaptiveStream` e `dynacast`; câmera publica com simulcast. Qualidade de tela: 480p/1,2 Mbps, 720p/2,8 Mbps (padrão), 1080p/5 Mbps, todas com alvo de 30 fps. A câmera usa 1280×720 a 30 fps. Voz e áudio de tela são tracks separados. Captura pede áudio e exclui a própria superfície quando o navegador aceita a opção; disponibilidade real depende do navegador/SO e da escolha do usuário.
+O estado de navegação (servidor/chat/view) é separado da conexão de mídia. O usuário pode continuar ouvindo/falando enquanto navega. Voz e som de tela são tracks/volumes distintos; deafen silencia recebimento e microfone, preservando a intenção anterior ao reativar. Mídia usa `adaptiveStream`, dynacast, câmera com simulcast e attach/detach de vídeos visíveis. A qualidade de recepção é automática; a qualidade de envio da próxima transmissão pode ser 480/720/1080p. Não prometer camadas que a publicação não fornece.
 
-O componente central reutiliza o WebSocket do lobby para reduzir tempo de entrada. Timeout de conexão é 8 segundos; lobby tenta novamente após 5 segundos. A indicação visual de fala usa eventos do SFU e retenção de 350 ms; lista pública recebe estado de fala com limitação no cliente. A função `measureRtt` atual retorna `null`; não representa medição real de RTT.
+Supressão de ruído, eco e ganho automático usam constraints nativas do navegador; um GainNode leve implementa volume de entrada. Detecção de fala vem do LiveKit. Dispositivos e opções dependem de suporte do navegador; saída usa setSinkId quando disponível. Teste de microfone apenas mostra nível local, sem enviar áudio ao servidor. Sem modelos de IA adicionais ou serviço pago.
 
-## Invariantes para modificações
+## Decisões e referências pesquisadas
 
-Mantenha a identidade do participante coerente entre signaling e LiveKit. Sincronize mudanças de contrato em cliente e servidor. Não confunda desconexão do signaling com revogação de acesso de mídia. Preserve controles separados de voz/tela e a liberação de tracks no ciclo de vida. Teste entrada/saída/reconexão com microfone e câmera ligados; React StrictMode pode expor problemas de limpeza.
+- [LiveKit JS, Apache-2.0](https://github.com/livekit/client-sdk-js): SDK já instalado e documentação correspondente à versão 2.22.3; preservado.
+- [AudioCaptureOptions](https://docs.livekit.io/reference/client-sdk-js/interfaces/AudioCaptureOptions.html): suporte nativo a noiseSuppression/echoCancellation/autoGainControl.
+- [RNNoise, BSD-3-Clause](https://github.com/xiph/rnnoise): alternativa estudada, não incorporada; não há medição que justifique adicionar modelo/WASM agora.
+- [SQLite do Node](https://nodejs.org/download/release/latest-jod/docs/api/sqlite.html): evita serviço/binding adicional para poucos amigos. Requer Node 22.16+ (ou 24); API ainda traz ressalvas de estabilidade conforme a linha do Node.
 
-## Limitações identificadas por leitura
-
-O convite lê `?s=` limitado a seis caracteres em `App.tsx`, enquanto salas públicas admitem até 12; convites longos precisam de correção futura. Mensagens JSON não recebem validação estrutural completa: `null` ou formatos inesperados podem causar erro no handler. `joinRoom` é assíncrono e chamado com `void`, sem tratamento explícito da rejeição. Não há rate limit geral de criação/entrada/tentativas de senha, verificação explícita de Origin ou quota de salas.
-
-Mute/kick/stop-screen são majoritariamente comandos para o cliente; não há uso de RoomService para revogar no LiveKit. JWTs têm TTL de 12 horas. Não interpretar moderação como barreira forte contra clientes modificados. Essas observações são pontos de revisão, não mudanças realizadas nesta recuperação.
+Não foi copiado código de outro aplicativo de comunicação nem branding proprietário. A referência visual define organização/densidade, não reprodução pixel a pixel.

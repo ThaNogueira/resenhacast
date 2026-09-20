@@ -6,7 +6,11 @@ services:
     ports:
       - "${PORT:-3000}:${PORT:-3000}"
     env_file: .env
+    environment:
+      DATABASE_PATH: /app/data/resenhacast.sqlite
+      NODE_ENV: ${NODE_ENV:-development}
     volumes:
+      - ./data:/app/data
       - ./certs:/certs:ro          # certificados HTTPS opcionais (pode ficar vazio)
 
   # ------------------------------------------------------------------

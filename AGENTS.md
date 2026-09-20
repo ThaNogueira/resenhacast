@@ -14,8 +14,9 @@ Os comandos necessários para ler estes documentos são a exceção à regra de 
 
 ## Contexto que precisa ser preservado
 
-- ResenhaCast v7 usa LiveKit SFU. O caminho ativo é `App.tsx` → `livekit.ts`. `webrtc.ts`, `media.ts` e `speaking.ts` são código legado; não restaurar mesh por engano.
-- O Node controla salas/chat/permissões e emite tokens LiveKit. Estado de salas e autorizações é volátil. Reiniciar a aplicação elimina as salas.
+- O caminho ativo é `main.tsx` → `Workspace.tsx` → `livekit.ts`. Reutilizamos mídia/componentes da v7. `App.tsx`, mesh e o handler de salas antigo são referências sem rota ativa; não restaurar acesso anônimo por engano.
+- Contas, sessões, servidores privados, canais, convites e mensagens ficam em SQLite (`server/src/database.ts`). Presença e chamada ficam em memória. Reiniciar desconecta chamadas, mas preserva usuários e histórico. Nunca publicar sem o volume de dados configurado.
+- Autorização de membership/owner é obrigatória no backend. Cookie HttpOnly, validação de origem/header e sessão no WebSocket devem ser preservados. Toda alteração do schema precisa de nova migration; nunca editar migration já publicada.
 - A VPS hospeda outros projetos. O Caddy do sistema é compartilhado. Não executar `docker compose down`, `--remove-orphans`, limpeza global do Docker, mudanças globais de firewall ou substituir `/etc/caddy/Caddyfile` em uma atualização comum da aplicação.
 - `git push` não é deploy. Uma solicitação de documentação, análise ou mudança local não inclui publicar a aplicação. Quando o usuário pedir deploy, siga o procedimento já documentado, confirme o commit, faça os backups e verifique o resultado.
 - Nunca colocar `.env`, `livekit.yaml` real, chaves SSH, tokens, senhas, dados de sessões ou certificados em commits, logs de ferramentas ou documentação. Não imprimir `docker inspect` completo ou `docker compose config` interpolado com segredos.

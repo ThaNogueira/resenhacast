@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import type { Role } from "./signaling";
+import type { RemoteVideoTrack } from "livekit-client";
 import {
   IcClose,
   IcContrast,
@@ -69,20 +70,26 @@ export function MediaVideo({
   stream,
   mirror = false,
   fit = "cover",
+  remoteTrack,
 }: {
   stream: MediaStream;
   mirror?: boolean;
   fit?: "cover" | "contain";
+  remoteTrack?: RemoteVideoTrack;
 }) {
-  const ref = useCallback(
-    (el: HTMLVideoElement | null) => {
-      if (el && el.srcObject !== stream) {
-        el.srcObject = stream;
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        if (remoteTrack) remoteTrack.attach(el); else el.srcObject = stream;
         void el.play().catch(() => {});
-      }
-    },
-    [stream]
-  );
+      } else { remoteTrack?.detach(el); el.pause(); el.srcObject = null; }
+    });
+    observer.observe(el);
+    return () => { observer.disconnect(); remoteTrack?.detach(el); el.pause(); el.srcObject = null; };
+  }, [stream, remoteTrack]);
   return (
     <video
       ref={ref}
@@ -101,17 +108,21 @@ export function RemoteAudio({
   volume,
   muted,
   onBlocked,
+  outputDevice = '',
 }: {
   stream: MediaStream;
   volume: number; // 0–100 final
   muted: boolean;
   onBlocked: () => void;
+  outputDevice?: string;
 }) {
   const elRef = useRef<HTMLAudioElement | null>(null);
   const ref = useCallback(
     (el: HTMLAudioElement | null) => {
       elRef.current = el;
       if (el && el.srcObject !== stream) {
+        el.volume = Math.max(0, Math.min(1, volume / 100));
+        el.muted = muted;
         el.srcObject = stream;
         el.play().catch(() => onBlocked());
       }
@@ -125,6 +136,10 @@ export function RemoteAudio({
       el.muted = muted;
     }
   }, [volume, muted]);
+  useEffect(() => {
+    const el = elRef.current as (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }) | null;
+    if (el?.setSinkId) void el.setSinkId(outputDevice).catch(onBlocked);
+  }, [outputDevice, onBlocked]);
   return <audio ref={ref} autoPlay />;
 }
 

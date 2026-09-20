@@ -1,5 +1,17 @@
 # Histórico
 
+## Comunidades privadas — 2026-09-20 (local, não publicado)
+
+- Contas com scrypt, sessões HttpOnly persistentes, username/email únicos, perfil/avatar e logout; sem serviço externo de auth.
+- SQLite com migration inicial, backup online e volume persistente preparado no Compose.
+- Backup online validado com leitura da cópia, integridade SQLite e conferência de contas/mensagens; configuração legada exige sessão autenticada.
+- Servidores privados, owner/member, categorias, canais de texto/voz, convites de sete dias e autorização por membership no backend.
+- Chat WebSocket com histórico paginado, edição/exclusão pelo autor e presença; sem polling.
+- Layout compacto próprio em quatro colunas; chamada independente do chat, AO VIVO clicável, vídeo principal/tiles, fullscreen, volumes separados e reações.
+- LiveKit/controles existentes preservados; detecção de fala do SFU, deafen, dispositivos, ganho de entrada e processamento nativo de ruído/eco/ganho automático. Vídeo remoto conectado ao SDK via attach/detach para adaptação/visibilidade.
+- Builds e integração backend aprovados. Teste Edge com duas contas aprovou cadastro, servidor, canal, convite, realtime, reload e quatro resoluções. LiveKit 1.13.5 local aprovou dois peers, voz/câmera sintéticas, screen share sintético com frames contínuos, deafen e navegação no chat sem desconectar.
+- Limites da validação: não houve teste humano com hardware/WAN, seletor nativo de screen share, Docker final ou deploy. Nenhum serviço da VPS foi alterado.
+
 ## v0.1.1 — preparação local e documentação — 2026-09-19
 
 - Documentação interna refeita a partir de leitura do código e inspeção SSH: arquitetura, protocolo, desenvolvimento, estado atual, operação, Git, deploy e rollback.

@@ -13,7 +13,7 @@ sudo systemctl is-active caddy
 sudo ss -lntup
 ```
 
-Saúde local OK e domínio falhando sugere investigar DNS/TLS/Caddy antes de reiniciar o Node. Site e chat OK com mídia falhando requerem investigar SFU, credenciais/URL e conectividade TCP/UDP. `/health` não valida SFU. Vitrine vazia pode ser normal, especialmente depois de reinício.
+Saúde local OK e domínio falhando sugere investigar DNS/TLS/Caddy antes de reiniciar o Node. Site e chat OK com mídia falhando requerem investigar SFU, credenciais/URL e conectividade TCP/UDP. `/health` não valida SFU. Na versão de comunidades, zero peers após reinício é normal; servidores e mensagens devem permanecer no SQLite.
 
 Para identificar o fonte da release atual, consulte `docker inspect resenhacast --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}'` e o SHA da imagem por `docker image inspect` com formato limitado à label `org.opencontainers.image.revision`. A imagem antiga não tem proveniência confirmada.
 
@@ -37,9 +37,9 @@ No navegador: console com prefixo `[resenhacast]`, requisição `/ws` e mensagen
 | Build local falha com npm ausente | Usar o npm local documentado ou instalar Node 22 com npm |
 | `.env` parece não funcionar | Carregar com `node --env-file`; dev não usa dotenv |
 | Chat funciona, tela/câmera não | URL LiveKit, emissão de JWT, SFU, TLS e portas de mídia |
-| Convite longo não entra | Bug conhecido: leitura de `?s=` corta em seis caracteres |
+| Convite não entra | Conferir `/invite/codigo`, login e validade de sete dias; `?s=` pertence à versão antiga |
 | Peer sai/reconecta | WebSocket, heartbeat, rede mobile/suspensão, eventos SFU |
-| Sala desapareceu após atualização | Estado em RAM, comportamento esperado de reinício |
+| Servidor/chat desapareceu após atualização | Conferir DATABASE_PATH e volume; não é esperado perder dados persistidos. Somente chamadas ficam em RAM |
 | Microfone ecoa ao compartilhar | Separar áudio da tela/voz e revisar fonte escolhida no navegador |
 | Caddy Docker reinicia | Conflito com serviço do sistema, não assumir que site está fora |
 
@@ -47,7 +47,7 @@ No navegador: console com prefixo `[resenhacast]`, requisição `/ws` e mensagen
 
 Código: Git local + bare remoto + bundle externo. Configurações: `.env`, LiveKit real, Compose efetivo, Caddyfile do sistema; guardar com acesso restrito e criptografia fora da VPS. Imagem anterior: `docker image save`, conforme deploy. Guardar release e registro do commit. O Caddy do sistema pode precisar de backup de seus dados TLS (consultar sua unidade/configuração efetiva para localização); os volumes `vps_caddy_data`/`vps_caddy_config` pertencem ao Docker antigo, não presumir que sejam o armazenamento TLS ativo.
 
-Não há banco do ResenhaCast nem procedimento de migration. Não incluir bancos dos outros projetos. Não há backup de salas em RAM. Validar restauração do bundle (`git bundle verify`) e testar recuperação de imagem/configurações em ambiente separado antes de depender delas.
+Na versão de comunidades, há SQLite próprio em `/opt/resenhacast/data/resenhacast.sqlite`. Use `node dist/backup.js CAMINHO_NOVO.sqlite` no contêiner para backup consistente online, conforme `DEPLOY.md`; não copie só o arquivo principal enquanto WAL está em uso. Migrations são numeradas em `database.ts`, aplicadas em transação no início; nunca alterar uma migration já publicada. Não incluir bancos dos outros projetos. Não há backup de chamadas em RAM. Validar restauração do bundle e do SQLite em ambiente separado.
 
 ## Recuperação e manutenção
 

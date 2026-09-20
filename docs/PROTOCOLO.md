@@ -1,56 +1,42 @@
-# HTTP e protocolo WebSocket
+# API e realtime — comunidades
 
-Fonte de verdade: `server/src/index.ts` e `client/src/signaling.ts`. Não há OpenAPI nem compartilhamento automático de tipos entre os dois projetos.
+Fonte: `server/src/community.ts`. API JSON em `/api`, autenticação por cookie HttpOnly. Mutações exigem `Content-Type: application/json`, `X-ResenhaCast: 1` e mesma origem (ou `APP_ORIGIN` exata). Respostas de erro: `{error}` com status 400/401/403/404/409/429/500.
 
-## HTTP
-
-| Rota | Resposta/uso |
+| Endpoint | Acesso e uso |
 | --- | --- |
-| `GET /health` | JSON `{ok, rooms, peers, uptimeSeconds}`; mede o processo Node, não valida áudio/vídeo |
-| `GET /config` | JSON `{iceServers}` com STUN e TURN opcionais do caminho antigo; inclui credencial TURN se configurada |
-| `/ws` | Upgrade WebSocket, mesmo host/origem do frontend |
-| Demais caminhos | Arquivos de `server/public` e fallback para `index.html` |
+| `POST /auth/register` | Público: username, email, password; cria conta e sessão |
+| `POST /auth/login` | Público: login (username/email), password |
+| `GET /auth/me`, `POST /auth/logout` | Usuário autenticado; lê conta/revoga sessão |
+| `PATCH /auth/me` | display_name e avatar dataURL JPG/PNG/WebP até 60.000 caracteres |
+| `GET /servers`, `POST /servers` | Lista somente memberships/cria servidor privado; aceita name e icon opcional |
+| `GET /servers/:id` | Membro; retorna server, categories, channels, members, voices |
+| `PATCH /servers/:id` | Owner; renomear/ícone |
+| `POST /servers/:id/categories` | Owner; name |
+| `POST /servers/:id/channels` | Owner; name, type=text/voice, category_id opcional |
+| `PATCH /channels/:id`, `DELETE /channels/:id` | Owner; renomear/excluir, com cascade de mensagens |
+| `POST /servers/:id/invites` | Owner; retorna code e expires_at (7 dias) |
+| `GET /invites/:code`, `POST /invites/:code/accept` | Autenticado; prévia do nome/ícone e aceite explícito |
+| `GET /channels/:id/messages?before=<id>` | Membro; últimas 50, cursor exclusivo, hasMore |
+| `POST /channels/:id/messages` | Membro; content de 1–4.000 caracteres |
+| `PATCH /messages/:id`, `DELETE /messages/:id` | Autor, ainda membro; edição/exclusão |
 
-Não existe endpoint HTTP de criação de sala nem `/api/token`. O JWT LiveKit é enviado na mensagem `joined`. Não registrar a mensagem completa em ferramentas de diagnóstico.
+Cadastro: username único case-insensitive, 3–24 letras/números/underscore; email único e formato válido; senha 8–128 caracteres. Sem verificação de email. Senhas/cookies/tokens nunca devem ser registrados. Avatares só aceitam imagens raster dataURL; texto de chat é renderizado como texto por React.
 
-## Cliente → servidor
+## WebSocket `/ws`
 
-Toda mensagem é um objeto JSON com `type`.
+Upgrade autenticado por sessão e origem. Reutiliza a biblioteca `ws`; não há polling. `ready {userId}` indica conexão pronta, após a qual o cliente sincroniza a estrutura uma vez. Após perda de conexão, reconecta e sincroniza novamente; chamada interrompida precisa ser reaberta explicitamente.
 
-| `type` | Campos principais | Semântica |
-| --- | --- | --- |
-| `browse` | nenhum | Assina vitrine e recebe `public-rooms` |
-| `create` | `profile`, `state`, `mediaStreamId`, `screenStreamId`, `kind?`, `name?`, `password?`, `customCode?` | Cria sala e entra como host |
-| `join` | `code`, perfil/estado/streams, `password?`, `token?` | Entra em sala existente; pública exige autorização |
-| `state` | `state: {mic,cam,screen}`, IDs de streams | Atualiza estado anunciado |
-| `speaking` | `active` | Alimenta indicador de fala na vitrine |
-| `chat` | `text` | Texto, até 500 caracteres, até cinco mensagens por três segundos/peer |
-| `reaction` | `emoji` | Allowlist no servidor, intervalo mínimo de 500 ms/peer |
-| `signal` | `to`, `data` | Relay legado de SDP/ICE entre peers na mesma sala |
-| `mod` | `action`, `target?`, `password?` | Moderação |
-| `leave` | nenhum | Sai da sala; não precisa fechar o WebSocket |
+Cliente → servidor: `voice:join {channelId}`, `voice:leave`, `voice:update {mic?,cam?,screen?,deafened?,speaking?}`, `reaction {emoji}`. Campos booleanos são validados; mensagens JSON inválidas retornam erro e não derrubam o processo. Payload máximo 16 KiB, máximo 20 mensagens/segundo por socket.
 
-Perfil: `{name, avatar}`; nome aparado até 24 caracteres, padrão Anônimo. Avatar aceita string curta até oito caracteres ou `data:image/` até 60.000 caracteres. Payload máximo do WebSocket é 1 MiB. JSON inválido é ignorado, mas JSON válido com estrutura inválida não tem tratamento completo.
+Servidor → cliente:
 
-## Servidor → cliente
+- `message:new {message}`, `message:update {message}`, `message:delete {id,channelId}`.
+- `server:update`, `member:join`, `member:update`, `presence:update {userId,online}`.
+- `channel:create`, `channel:update`, `channel:delete {channelId}`.
+- `voice:joined {channelId,serverId,channelName,userId,lkUrl,lkToken}` somente para quem entrou.
+- `voice:join {voice}`, `voice:update {voice}`, `voice:leave {userId,channelId}`, `voice:snapshot {voices}`, `voice:ended {reason?}`.
+- `reaction {userId,channelId,emoji}`, `error {message}`.
 
-`joined` retorna `code`, `id`, `role`, `participants`, `kind`, `name`, `expiresAt`, `lkUrl`, `lkToken` e `token` opcional de reentrada pública. Os participantes contêm `id`, `name`, `avatar`, `role`, flags de mídia e IDs de streams. `lkToken` é JWT de acesso ao SFU e `token` é autorização aleatória do signaling: não são intercambiáveis.
+Eventos de comunidade incluem serverId e são enviados apenas a membros. `voice` inclui identidade, canal/servidor, nome/avatar e flags mic/cam/screen/deafened/speaking. Presence vem de sockets ativos; estado de fala da infraestrutura RTC é anunciado pelo cliente. Heartbeat/expiração de sessão a cada 30 segundos.
 
-Eventos: `peer-joined {participant}`, `peer-left {id}`, `peer-state {participant}`, `chat {from,text,ts}`, `reaction {from,emoji}`, `signal {from,data}`, `role {role}`, `force-mute {by}`, `unmute-request {by}`, `force-stop-screen {by}`, `kicked {by}`, `room-ended`, `token {code,token}`, `public-rooms {rooms}`, `error {code,message}`.
-
-Chat e reação são enviados aos outros participantes; a UI trata o envio local. `public-rooms` inclui código, nome, contagem, datas e até oito perfis resumidos; não inclui senha/token. Broadcast da vitrine é agregado em janelas de 300 ms.
-
-## Moderação
-
-| Ação | Quem pode | Efeito |
-| --- | --- | --- |
-| `mute`, `unmute`, `stop-screen`, `kick` | host/cohost | Comando ao destino, ou retirada do signaling no kick |
-| `cohost`, `uncohost` | host | Atualiza cargo e avisa participantes |
-| `set-password` | host, sala pública | Troca hash, limpa tokens de reentrada e emite token novo para host |
-| `end` | host | Remove sala, envia `room-ended` e fecha sockets |
-
-Não é possível agir sobre si mesmo ou o host. Cohost pode moderar outro cohost nas ações permitidas. Não há banimento persistente. Unmute é pedido ao usuário, não ativação forçada do microfone.
-
-## Erros e tempo
-
-Erros conhecidos: `BAD_CODE`, `CODE_TAKEN`, `BAD_PASSWORD`, `ROOM_NOT_FOUND`, `WRONG_PASSWORD`, `AUTH_REQUIRED`. Ping/pong do WebSocket é verificado a cada 30 segundos; peer sem resposta é terminado na verificação posterior. Salas públicas vencem por relógio do servidor. Tokens LiveKit autorizam entrar/publicar/assinar somente na sala indicada, TTL de 12 horas.
+HTTP `/health` permanece público e retorna ok, contagem de canais de voz ocupados/peers e uptime; não comprova funcionamento audiovisual. O protocolo antigo create/join/browse de salas anônimas não aceita conexões nesta versão.

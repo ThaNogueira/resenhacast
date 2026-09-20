@@ -1,97 +1,134 @@
-// Integration test against an isolated child process, never the VPS.
+// Isolated HTTP/WebSocket integration checks, including database persistence.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import net from 'node:net';
 import { once } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
 
 const require = createRequire(new URL('../server/package.json', import.meta.url));
 const { WebSocket } = require('ws');
-const probe = net.createServer();
-probe.listen(0, '127.0.0.1');
-await once(probe, 'listening');
-const port = probe.address().port;
-await new Promise(resolve => probe.close(resolve));
-const child = spawn(process.execPath, ['dist/index.js'], {
-  cwd: fileURLToPath(new URL('../server/', import.meta.url)),
-  env: { ...process.env, PORT: String(port), LOG_LEVEL: 'error',
-    LIVEKIT_URL: '', LIVEKIT_API_KEY: '', LIVEKIT_API_SECRET: '',
-    SSL_CERT_FILE: '', SSL_KEY_FILE: '' },
-  windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
-});
-let errors = '';
-child.stderr.on('data', data => { errors += data; });
-const sockets = [];
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'resenhacast-test-'));
+const dbPath = path.join(directory, 'test.sqlite');
+const listener = net.createServer().listen(0, '127.0.0.1');
+await once(listener, 'listening');
+const port = listener.address().port;
+await new Promise(resolve=>listener.close(resolve));
 const base = `http://127.0.0.1:${port}`;
-
-async function connect() {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
-  sockets.push(ws);
-  const messages = [];
-  ws.on('message', raw => messages.push(JSON.parse(raw.toString())));
-  await Promise.race([once(ws, 'open'), delay(5000).then(() => { throw Error('WS timeout'); })]);
-  return {
-    send: value => ws.send(JSON.stringify(value)),
-    async next(type) {
-      for (let i = 0; i < 100; i++) {
-        const idx = messages.findIndex(msg => msg.type === type);
-        if (idx !== -1) return messages.splice(idx, 1)[0];
-        await delay(30);
-      }
-      throw Error(`Missing message: ${type}`);
-    },
-  };
+const sockets = [];
+const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
+let child;
+async function start() {
+  child = spawn(process.execPath,['dist/index.js'],{
+    cwd:fileURLToPath(new URL('../server/',import.meta.url)),windowsHide:true,
+    env:{...process.env,PORT:String(port),DATABASE_PATH:dbPath,NODE_ENV:'test',LIVEKIT_URL:'',LIVEKIT_API_KEY:'',LIVEKIT_API_SECRET:'',SSL_CERT_FILE:'',SSL_KEY_FILE:'',APP_ORIGIN:base},
+    stdio:['ignore','ignore','pipe']
+  });
+  let error=''; child.stderr.on('data',data=>{error+=data;});
+  for(let attempt=0;attempt<100;attempt++) {
+    if(child.exitCode!==null) throw Error(error);
+    try { if((await fetch(`${base}/health`)).ok) return; } catch {}
+    await delay(50);
+  }
+  throw Error('Startup timed out');
 }
-const profile = name => ({ profile: { name, avatar: 'X' }, state: { mic: false, cam: false, screen: false } });
-
+async function stop() {
+  for(const ws of sockets) ws.terminate();
+  if(child && child.exitCode===null) {const exit=once(child,'exit');child.kill();await exit;}
+}
+function client() {
+  let cookie='';
+  return { get cookie(){return cookie;}, async request(url,method='GET',body,expected=200,headers={}) {
+    const res=await fetch(`${base}/api${url}`,{method,headers:{Cookie:cookie,'Content-Type':'application/json','X-ResenhaCast':'1',Origin:base,...headers},body:body===undefined?undefined:JSON.stringify(body)});
+    const result=await res.json(); assert.equal(res.status,expected,`${method} ${url}: ${JSON.stringify(result)}`);
+    if(res.headers.get('set-cookie'))cookie=res.headers.get('set-cookie').split(';')[0];
+    return result;
+  }};
+}
+async function wsClient(account) {
+  const ws=new WebSocket(base.replace('http','ws')+'/ws',{headers:{Cookie:account.cookie,Origin:base}});sockets.push(ws);
+  const queue=[];ws.on('message',raw=>queue.push(JSON.parse(raw.toString())));
+  await once(ws,'open');
+  return { ws, send:value=>ws.send(JSON.stringify(value)), async next(type) {
+    for(let i=0;i<100;i++){const index=queue.findIndex(x=>x.type===type);if(index>=0)return queue.splice(index,1)[0];await delay(20);}
+    throw Error(`Missing ${type}`);
+  }};
+}
 try {
-  let ready = false;
-  for (let i = 0; i < 100; i++) {
-    if (child.exitCode !== null) throw Error(`Server exited: ${errors}`);
-    try {
-      const response = await fetch(`${base}/health`);
-      if (response.ok) { ready = true; break; }
-    } catch { /* startup */ }
-    await delay(100);
-  }
-  assert.ok(ready, `Server startup timed out: ${errors}`);
-  assert.equal((await (await fetch(`${base}/health`)).json()).ok, true);
-  assert.match(await (await fetch(base)).text(), /<div id="root"><\/div>/);
-  const first = await connect();
-  first.send({ type: 'create', ...profile('smoke-host') });
-  const created = await first.next('joined');
-  assert.equal(created.role, 'host');
-  assert.equal(created.lkToken, '');
-  const second = await connect();
-  second.send({ type: 'join', code: created.code, ...profile('smoke-member') });
-  const joined = await second.next('joined');
-  assert.equal(joined.participants[0].id, created.id);
-  second.send({ type: 'chat', text: 'smoke-test' });
-  assert.equal((await first.next('chat')).text, 'smoke-test');
-  first.send({ type: 'leave' });
-  assert.equal((await second.next('role')).role, 'host');
-  second.send({ type: 'mod', action: 'end' });
-  await second.next('room-ended');
-  const publicHost = await connect();
-  publicHost.send({ type: 'create', kind: 'public', name: 'Smoke', password: 'test-only', ...profile('public-host') });
-  const publicRoom = await publicHost.next('joined');
-  assert.ok(publicRoom.token);
-  const guest = await connect();
-  guest.send({ type: 'join', code: publicRoom.code, password: 'wrong', ...profile('guest') });
-  assert.equal((await guest.next('error')).code, 'WRONG_PASSWORD');
-  guest.send({ type: 'join', code: publicRoom.code, password: 'test-only', ...profile('guest') });
-  assert.equal((await guest.next('joined')).role, 'member');
-  publicHost.send({ type: 'mod', action: 'end' });
-  await guest.next('room-ended');
-  assert.equal((await (await fetch(`${base}/health`)).json()).rooms, 0);
-  console.log('PASS: HTTP/static, private room, join/chat, host transfer, public password and room cleanup.');
+  await start();
+  assert.match(await(await fetch(base)).text(),/id="root"/);
+  const owner=client(),member=client(),outsider=client(),anon=client();
+  await anon.request('/servers','GET',undefined,401);
+  assert.equal((await fetch(`${base}/config`)).status,401);
+  await anon.request('/auth/register','POST',{username:'bad',email:'bad',password:'short'},400);
+  const ownerUser=(await owner.request('/auth/register','POST',{username:'owner',email:'owner@example.test',password:'testing-pass-123'},201)).user;
+  const memberUser=(await member.request('/auth/register','POST',{username:'friend',email:'friend@example.test',password:'testing-pass-123'},201)).user;
+  await outsider.request('/auth/register','POST',{username:'outside',email:'outside@example.test',password:'testing-pass-123'},201);
+  await anon.request('/auth/register','POST',{username:'OWNER',email:'other@example.test',password:'testing-pass-123'},409);
+  await anon.request('/auth/register','POST',{username:'other',email:'OWNER@example.test',password:'testing-pass-123'},409);
+  await anon.request('/auth/login','POST',{login:'owner',password:'wrong'},401);
+  await anon.request('/auth/login','POST',{login:'owner',password:'testing-pass-123'},403,{Origin:'https://evil.invalid'});
+  const a=await wsClient(owner),b=await wsClient(member);await a.next('ready');await b.next('ready');
+  const server=(await owner.request('/servers','POST',{name:"Big Pelota's Club"},201)).server;
+  assert.equal((await outsider.request('/servers')).servers.length,0);
+  await outsider.request(`/servers/${server.id}`,'GET',undefined,403);
+  const invite=await owner.request(`/servers/${server.id}/invites`,'POST',{},201);
+  await anon.request(`/invites/${invite.code}`,'GET',undefined,401);
+  assert.equal((await member.request(`/invites/${invite.code}`)).invite.name,server.name);
+  await member.request(`/invites/${invite.code}/accept`,'POST',{});
+  await a.next('member:join');
+  const detail=await owner.request(`/servers/${server.id}`);
+  assert.equal(detail.members.length,2);assert.equal(detail.categories.length,2);
+  const textChannel=detail.channels.find(c=>c.type==='text'),voiceChannel=detail.channels.find(c=>c.type==='voice');
+  await member.request(`/servers/${server.id}/channels`,'POST',{name:'forbidden',type:'text'},403);
+  await member.request(`/servers/${server.id}/invites`,'POST',{},403);
+  await outsider.request(`/channels/${textChannel.id}/messages`,'GET',undefined,403);
+  const message=(await owner.request(`/channels/${textChannel.id}/messages`,'POST',{content:'Mensagem de teste'},201)).message;
+  assert.equal((await b.next('message:new')).message.id,message.id);
+  await member.request(`/messages/${message.id}`,'PATCH',{content:'forbidden'},403);
+  await member.request(`/messages/${message.id}`,'DELETE',undefined,403);
+  await owner.request(`/messages/${message.id}`,'PATCH',{content:'Editada'});
+  assert.equal((await b.next('message:update')).message.content,'Editada');
+  // Populate only this isolated database to exercise pagination without throttling delays.
+  const db=new DatabaseSync(dbPath);db.exec('PRAGMA foreign_keys=ON');
+  const insert=db.prepare('INSERT INTO messages(channel_id,user_id,content,created_at) VALUES (?,?,?,?)');
+  for(let i=0;i<60;i++)insert.run(textChannel.id,ownerUser.id,`History ${i}`,Date.now());
+  const first=await member.request(`/channels/${textChannel.id}/messages`);assert.equal(first.messages.length,50);assert.ok(first.hasMore);
+  const second=await member.request(`/channels/${textChannel.id}/messages?before=${first.messages[0].id}`);assert.equal(second.messages.length,11);assert.equal(second.hasMore,false);
+  assert.ok(second.messages.at(-1).id<first.messages[0].id);
+  assert.ok(db.prepare('SELECT password_hash FROM users WHERE id=?').get(ownerUser.id).password_hash.startsWith('scrypt$'));
+  assert.equal(db.prepare('SELECT count(*) AS n FROM sessions WHERE token_hash=?').get(owner.cookie.split('=')[1]).n,0);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version,1);db.close();
+  const snapshot=path.join(directory,'snapshot.sqlite');
+  execFileSync(process.execPath,['dist/backup.js',snapshot],{cwd:fileURLToPath(new URL('../server/',import.meta.url)),env:{...process.env,DATABASE_PATH:dbPath},windowsHide:true,stdio:'pipe'});
+  const restored=new DatabaseSync(snapshot,{readOnly:true});
+  assert.equal(restored.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  assert.equal(restored.prepare('SELECT count(*) AS n FROM messages').get().n,61);
+  assert.equal(restored.prepare('SELECT count(*) AS n FROM users').get().n,3);
+  restored.close();
+  await owner.request(`/messages/${message.id}`,'DELETE');assert.equal((await b.next('message:delete')).id,message.id);
+  a.send(null);assert.match((await a.next('error')).message,/inválida/);
+  a.send({type:'voice:join',channelId:voiceChannel.id});assert.match((await a.next('error')).message,/mídia não configurado/);
+  const category=await owner.request(`/servers/${server.id}/categories`,'POST',{name:'JOGOS'},201);
+  const extra=await owner.request(`/servers/${server.id}/channels`,'POST',{name:'memes',type:'text',category_id:category.id},201);
+  await owner.request(`/channels/${extra.id}`,'PATCH',{name:'memes-renamed'});
+  await owner.request(`/channels/${extra.id}`,'DELETE');
+  await owner.request('/auth/me','PATCH',{display_name:'Owner Test',avatar:''});
+  await stop();await start();
+  assert.equal((await owner.request('/auth/me')).user.display_name,'Owner Test');
+  assert.equal((await owner.request(`/servers/${server.id}`)).members.length,2);
+  assert.equal((await member.request(`/channels/${textChannel.id}/messages`)).messages.length,50);
+  const reconnected=await wsClient(member);await reconnected.next('ready');
+  const closed=once(reconnected.ws,'close');await member.request('/auth/logout','POST',{});await closed;
+  await member.request('/auth/me','GET',undefined,401);
+  assert.equal(memberUser.username,'friend');
+  console.log('PASS: auth, unique identities, CSRF, private membership, invites, owner permissions, realtime edits/deletes, pagination, password/session hashing, malformed WS, unavailable SFU, migrations, online backup integrity, persistence/restart and logout.');
 } finally {
-  for (const ws of sockets) ws.terminate();
-  if (child.exitCode === null) {
-    const exited = once(child, 'exit');
-    child.kill();
-    await exited;
-  }
+  await stop();
+  // Only the unique directory created by this test is removed.
+  fs.rmSync(directory,{recursive:true,force:true});
 }

@@ -13,3 +13,6 @@ vps/Caddyfile.local
 *.key
 *.tar.gz
 *.bundle
+data/
+*.sqlite*
+*.db

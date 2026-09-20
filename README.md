@@ -1,8 +1,8 @@
 # ResenhaCast — desenvolvimento e operação
 
-Aplicação web de salas para conversar, compartilhar câmera e tela, trocar mensagens e reações. Sem contas de usuário ou banco de dados. React/TypeScript no navegador, Node/Express/WebSocket para controle e LiveKit SFU para mídia.
+Aplicação de comunicação privada: contas, servidores por convite, categorias, canais de texto/voz, câmera e compartilhamento de tela. React/TypeScript/Vite no navegador, Node/Express/WebSocket, SQLite para persistência e LiveKit SFU para mídia.
 
-Este repositório foi recuperado de `/opt/resenhacast` na VPS em **19/09/2026**. A versão funcional se identifica no código como **v7**, mas os `package.json` continuam em `1.0.0`. As tags Git novas identificam a recuperação e a preparação do desenvolvimento; não comprovam qual commit gerou a imagem antiga.
+Recuperado da VPS em **19/09/2026**. A reestruturação em comunidades foi implementada localmente em **20/09/2026**, na branch `feat/private-communities`; ainda não foi publicada na VPS. A produção inspecionada permanece na versão anterior de salas temporárias. Não confundir estado local com estado publicado.
 
 ## Leitura inicial
 
@@ -36,7 +36,7 @@ O repositório remoto é um Git bare na VPS, sem interface GitHub e sem deploy a
 
 ## Começar a trabalhar
 
-Use Node 22 e npm. Há dois projetos npm independentes, em `client` e `server`.
+Use Node 22.16+ ou 24 e npm. Há dois projetos npm independentes, em `client` e `server`.
 
 ```powershell
 cd F:\resnehudo\server
@@ -52,7 +52,7 @@ npm ci
 npm run dev
 ```
 
-Abra `http://localhost:5173`. Sem configurar as três variáveis `LIVEKIT_*`, salas/chat funcionam, mas áudio e vídeo não. A configuração da VPS não foi copiada para o PC. O servidor não carrega `.env` automaticamente; o guia de desenvolvimento mostra como carregá-lo explicitamente e como usar um LiveKit de desenvolvimento.
+Abra `http://localhost:5173` e crie uma conta. Sem as três variáveis `LIVEKIT_*`, contas/servidores/chat funcionam, mas entrar em voz retorna um erro explícito. O SQLite é criado em `server/data/resenhacast.sqlite` quando executado dentro de `server`. A configuração da VPS não foi copiada. Node não carrega `.env` automaticamente; consulte o guia de desenvolvimento.
 
 ## Escopo desta recuperação
 

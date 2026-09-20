@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import { AccessToken } from "livekit-server-sdk";
+import { createCommunity } from "./community.js";
 
 // v7: mídia via SFU (LiveKit na VPS). O signaling continua aqui; este servidor
 // só emite tokens de acesso por sala. Sem essas variáveis, salas/chat seguem
@@ -203,17 +204,18 @@ function buildIceServers(): RTCIceServerLike[] {
 
 // ---------------------------------------------------------------- HTTP + estático
 const app = express();
+const community = createCommunity(app);
 
 app.get("/health", (_req, res) => {
   res.json({
     ok: true,
-    rooms: rooms.size,
-    peers: [...rooms.values()].reduce((n, r) => n + r.peers.size, 0),
+    ...community.stats(),
     uptimeSeconds: Math.round(process.uptime()),
   });
 });
 
-app.get("/config", (_req, res) => {
+app.get("/config", (req, res) => {
+  if (!community.authenticated(req)) { res.status(401).json({ error: 'Autenticação necessária.' }); return; }
   res.json({ iceServers: buildIceServers() });
 });
 
@@ -237,7 +239,10 @@ if (certFile && keyFile && fs.existsSync(certFile) && fs.existsSync(keyFile)) {
 
 // ---------------------------------------------------------------- WebSocket (signaling)
 // maxPayload 1MB: avatares em dataURL são pequenos (<60KB); SDP é texto.
-const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 1 << 20 });
+community.attach(server);
+// Historical room protocol is retained for reference but has no upgrade route.
+// All live connections now use authenticated community channels at /ws.
+const wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 });
 
 function send(peer: Peer, msg: unknown) {
   if (peer.ws.readyState === WebSocket.OPEN) peer.ws.send(JSON.stringify(msg));
@@ -627,8 +632,8 @@ setInterval(() => {
 }, 30_000);
 
 server.listen(PORT, () => {
-  log("info", `ResenhaCast v7 no ar → ${scheme}://0.0.0.0:${PORT}`);
+  log("info", `ResenhaCast Comunidades no ar → ${scheme}://0.0.0.0:${PORT}`);
   log("info", `Signaling WebSocket em ${scheme === "https" ? "wss" : "ws"}://.../ws`);
   if (LK_URL && LK_KEY && LK_SECRET) log("info", `SFU (LiveKit): ${LK_URL}`);
-  else log("error", "LiveKit NÃO configurado — salas funcionam, mas SEM áudio/vídeo. Veja DEPLOY-VPS.md");
+  else log("error", "LiveKit NÃO configurado — servidores e chat disponíveis, canais de voz indisponíveis. Veja DEPLOY-VPS.md");
 });

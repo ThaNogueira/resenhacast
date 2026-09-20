@@ -2,6 +2,8 @@
 
 Este runbook foi preparado a partir da inspeção de 19/09/2026. O primeiro deploy pelo novo fluxo **ainda não foi executado**. O pedido de recuperação/documentação criou o Git remoto, mas não alterou a aplicação em execução.
 
+Atualização 20/09: a versão de comunidades agora usa SQLite. O manifesto monta `/opt/resenhacast/data` em `/app/data` e define `DATABASE_PATH=/app/data/resenhacast.sqlite`, `APP_ORIGIN=https://app.resenhacast.online`. Não publicar sem esse volume. O primeiro início aplica migrations e cria um banco vazio: não há contas/histórico persistente na versão anterior que possam ser convertidos automaticamente. A nova interface exige cadastro e não aceita os convites `?s=` de salas antigas.
+
 ## Acesso e responsabilidades
 
 No PowerShell:
@@ -18,6 +20,7 @@ O caminho efetivamente existente é `ssh_beyxlab_codex.txt`, não os subdiretór
 | Fontes/configuração antigas | `/opt/resenhacast` |
 | Segredos da aplicação | `/opt/resenhacast/.env` |
 | LiveKit real | `/opt/resenhacast/vps/livekit.yaml` |
+| Banco de comunidades | `/opt/resenhacast/data/resenhacast.sqlite` e arquivos WAL/SHM |
 | Proxy efetivo compartilhado | `/etc/caddy/Caddyfile`, serviço systemd `caddy` |
 | Novas releases, após primeiro deploy | `/opt/resenhacast-releases/<SHA>-<data>` |
 | Backups, após primeiro deploy | `/opt/resenhacast-backups/<data>` |
@@ -30,7 +33,7 @@ O Compose pode avisar que `livekit` e `caddy` são órfãos em relação ao arqu
 
 Leia AGENTS e documentos, revise `git status`, execute builds e smoke test em `docs/DESENVOLVIMENTO.md`, faça commit e envie `main`/tag ao remoto. Anote `git rev-parse HEAD`. Não publicar arquivos não commitados nem segredos.
 
-`git push` não publica a aplicação. O deploy abaixo é a etapa que substitui o contêiner e desconecta sessões. Use uma janela adequada; consulte `/health` antes. O estado das salas não é recuperável por rollback.
+`git push` não publica a aplicação. O deploy abaixo substitui o contêiner e desconecta chamadas; sessões de login, canais e mensagens persistem no volume. Use janela adequada e consulte `/health`. Chamadas em andamento não voltam por rollback.
 
 ## 2. Inspeção e preparação na VPS
 
@@ -84,6 +87,17 @@ printf 'commit=%s\nrelease=%s\nimage=%s\nprevious_image=%s\nrollback_image=%s\n'
   "$REV" "$RELEASE" "$IMAGE" "$OLD_IMAGE" "$ROLLBACK_IMAGE" > "$BACKUP/deploy-record.txt"
 ```
 
+Se a versão em execução já usa SQLite, faça também o backup consistente abaixo antes da troca (o tar acima, sozinho, não garante consistência de um banco em uso). Na primeira migração da v7 sem banco, pule apenas esse bloco:
+
+```bash
+DB_BACKUP="/app/data/backup-$STAMP.sqlite"
+docker exec resenhacast node dist/backup.js "$DB_BACKUP"
+docker cp "resenhacast:$DB_BACKUP" "$BACKUP/resenhacast.sqlite"
+chmod 600 "$BACKUP/resenhacast.sqlite"
+```
+
+O arquivo gerado no volume é uma cópia privada intencional; inclua sua retenção no plano de backups. Nunca restaurar um SQLite sobre um processo em execução. O código recusa schema mais novo que suas migrations; para uma reversão incompatível, desligar apenas o app, preservar o banco atual, restaurar uma cópia compatível e validar antes de atender usuários. Voltar à imagem v7 torna as comunidades indisponíveis, mas não deve apagar seu volume.
+
 O tar de configuração contém segredos, portanto permanece em diretório root 700 e deve ir somente para backup privado/criptografado. Não adicionar ao Git. O Git é uma cópia do código, não das configurações reais nem das imagens. O tar contém o Caddyfile compartilhado para recuperação; não restaurá-lo indiscriminadamente por causa de uma falha da aplicação.
 
 ## 5. Testar a imagem antes da troca
@@ -112,6 +126,7 @@ Em caso de falha anterior à remoção, remova somente o contêiner temporário 
 ```bash
 export RESENHACAST_IMAGE="$IMAGE"
 export RESENHACAST_ENV_FILE=/opt/resenhacast/.env
+install -d -m 700 /opt/resenhacast/data
 docker compose -p vps -f "$RELEASE/vps/compose.app.yml" config --quiet
 docker compose -p vps -f "$RELEASE/vps/compose.app.yml" up -d --no-deps resenhacast
 docker inspect resenhacast --format '{{.State.Status}} {{json .State.Health}}'
@@ -137,7 +152,7 @@ curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 2
 curl --fail --silent --show-error --retry 5 --retry-delay 2 https://app.resenhacast.online/health
 ```
 
-Esse rollback troca somente a imagem do app. Se houve mudança intencional de variáveis, restaurar apenas as configurações compatíveis após comparar; não sobrescrever todos os arquivos do servidor. Salas e mensagens em RAM não voltam. Não executar apenas `git revert` esperando que o contêiner mude.
+Esse rollback troca somente a imagem do app e mantém o volume SQLite. Confirmar compatibilidade do schema antes de voltar a uma imagem antiga. Se houve mudança intencional de variáveis, restaurar apenas configurações compatíveis após comparar. Não restaurar banco automaticamente: isso pode descartar mensagens recentes. Não executar apenas `git revert` esperando que o contêiner mude.
 
 ## Configuração de uma VPS nova
 
