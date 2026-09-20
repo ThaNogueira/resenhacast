@@ -2,7 +2,7 @@
 
 Aplicação de comunicação privada: contas, servidores por convite, categorias, canais de texto/voz, câmera e compartilhamento de tela. React/TypeScript/Vite no navegador, Node/Express/WebSocket, SQLite para persistência e LiveKit SFU para mídia.
 
-Recuperado da VPS em **19/09/2026**. A reestruturação em comunidades foi implementada localmente em **20/09/2026**, na branch `feat/private-communities`; ainda não foi publicada na VPS. A produção inspecionada permanece na versão anterior de salas temporárias. Não confundir estado local com estado publicado.
+Recuperado da VPS em **19/09/2026**. A reestruturação em comunidades foi publicada em **20/09/2026 às 04:07 UTC**, commit `47ec310`, branch `feat/private-communities`. Produção usa contas e SQLite persistente. Veja o registro em `docs/ESTADO-ATUAL.md`.
 
 ## Leitura inicial
 

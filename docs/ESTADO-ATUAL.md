@@ -1,5 +1,15 @@
 # Estado verificado — 19/09/2026
 
+## Produção atual — deploy 20/09/2026 04:07 UTC
+
+- Commit: `47ec310bc03255f365dbc3efb1dc6558a9b01e4b` (comunidades).
+- Imagem: `sha256:fe1520ba9df0694e8ff94c58fc7243a64aa0b6032cc27ddf8e8c48ef523d2687`.
+- Release: `/opt/resenhacast-releases/47ec310bc03255f365dbc3efb1dc6558a9b01e4b-20260920-communities-47ec310`.
+- Backup/rollback: `/opt/resenhacast-backups/20260920-communities-47ec310`; tag anterior `resenhacast:rollback-20260920-communities-47ec310`.
+- Docker healthy, health local/público e HTML HTTPS verificados; API sem sessão retorna 401. Volume `/opt/resenhacast/data:/app/data` confirmado, backup online pós-deploy executado.
+- LiveKit manteve imagem e StartedAt de 21/08; Caddy do sistema ativo, nenhum comando de reinício. Caddy Docker legado permanece fora do escopo.
+- Sem teste de hardware/rede externa após publicação. Os registros abaixo são históricos, anteriores a este deploy.
+
 ## Atualização local — 20/09/2026
 
 Branch `feat/private-communities`: contas e sessões persistentes, SQLite com migration 1, servidores privados por convite, owner/member, canais, chat com histórico/edição/exclusão e novo layout. `Workspace.tsx` é o frontend ativo; `community.ts` do servidor controla API e `/ws` autenticado. A v7 abaixo descreve a produção anterior, que não foi atualizada.

@@ -1,5 +1,13 @@
 # Histórico
 
+## Deploy de comunidades — 2026-09-20 04:07 UTC
+
+- Publicado `47ec310bc03255f365dbc3efb1dc6558a9b01e4b`, somente serviço resenhacast. LiveKit e Caddy do sistema não foram reiniciados.
+- Imagem Docker construída com lockfiles; teste isolado de inicialização aprovado; aplicação healthy e HTTPS/API respondendo. Volume SQLite confirmado e backup online pós-deploy realizado.
+- Backup anterior: `/opt/resenhacast-backups/20260920-communities-47ec310`, com imagem, configurações e registro de rollback.
+- Audit do backend: zero alertas. Ferramentas de build frontend Vite/esbuild têm dois alertas (moderado/alto); não integram o runtime final. Atualização de tooling fica pendente; não expor dev server publicamente.
+- Mídia com hardware real e rede externa ainda precisa de validação manual; não foi criado usuário real como teste.
+
 ## Comunidades privadas — 2026-09-20 (local, não publicado)
 
 - Contas com scrypt, sessões HttpOnly persistentes, username/email únicos, perfil/avatar e logout; sem serviço externo de auth.

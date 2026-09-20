@@ -1,6 +1,6 @@
 # Deploy e rollback — VPS existente
 
-Este runbook foi preparado a partir da inspeção de 19/09/2026. O primeiro deploy pelo novo fluxo **ainda não foi executado**. O pedido de recuperação/documentação criou o Git remoto, mas não alterou a aplicação em execução.
+Este runbook foi preparado a partir da inspeção de 19/09/2026. O primeiro deploy foi executado em 20/09/2026, às 04:07 UTC, com autorização do usuário: commit `47ec310`. Registro e backup em `docs/ESTADO-ATUAL.md`. O primeiro curl durante a troca recebeu reset transitório; verificações posteriores e healthcheck Docker passaram.
 
 Atualização 20/09: a versão de comunidades agora usa SQLite. O manifesto monta `/opt/resenhacast/data` em `/app/data` e define `DATABASE_PATH=/app/data/resenhacast.sqlite`, `APP_ORIGIN=https://app.resenhacast.online`. Não publicar sem esse volume. O primeiro início aplica migrations e cria um banco vazio: não há contas/histórico persistente na versão anterior que possam ser convertidos automaticamente. A nova interface exige cadastro e não aceita os convites `?s=` de salas antigas.
 
