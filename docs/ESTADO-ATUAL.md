@@ -1,18 +1,14 @@
 # Estado verificado — 19/09/2026
 
-## Alteração local — 21/09/2026: áudio e layouts
+## Produção atual — 21/09/2026 02:29 UTC
 
-Não publicada. Correção de constraints exclusiva do microfone, layouts estáveis e múltiplas telas. Build, smoke de backend e teste Edge/LiveKit com dois peers e duas telas sintéticas passaram. A produção continua no commit `91239e3` até um deploy autorizado.
+Publicado `1ba8679bd8dcc44d58999e95d374822c85119ef5` (isolamento de áudio de tela e layouts de chamada). Imagem `resenhacast:1ba8679bd8dcc44d58999e95d374822c85119ef5`; release `/opt/resenhacast-releases/1ba8679bd8dcc44d58999e95d374822c85119ef5-20260921-audio-layout-1ba8679`. Backup privado `/opt/resenhacast-backups/20260921-audio-layout-1ba8679` contém imagem anterior, código/configuração e `data-consistent.tar.gz`, copiado com somente o app parado. Rollback image `resenhacast:rollback-20260921-audio-layout-1ba8679`; ao voltar para uma imagem anterior, preservar os dados posteriores e confirmar compatibilidade de schema.
 
-## Produção atual — 21/09/2026 01:41 UTC
+A imagem compilou com os lockfiles e respondeu healthcheck em container isolado. Após a troca, o container ficou healthy, health público OK e JS/CSS HTTPS responderam 200. Não havia peers antes do restart. LiveKit manteve StartedAt de 21/08 e Caddy permaneceu ativo. Build, smoke de backend e teste Edge/LiveKit com dois peers e duas telas sintéticas passaram antes do deploy; não houve teste com hardware, rede externa ou contas reais de produção. Os registros abaixo são históricos.
 
-Publicado `91239e3ebab2dd90ceaae8411fc3dc8388d63e58` (emojis/anexos). Imagem `sha256:87a18300bf5e6b3109490035cea15dbc8e76fea912e990301ab2eb9f5e90ad63`. Release `/opt/resenhacast-releases/91239e3ebab2dd90ceaae8411fc3dc8388d63e58-20260921-attachments`. Backup privado `/opt/resenhacast-backups/20260921-attachments-91239e3`: imagem anterior, configurações e `data-consistent.tar.gz`, copiado com somente o app parado. Rollback image `resenhacast:rollback-20260921-91239e3`; restaurar snapshot schema 1 antes de usar essa imagem, preservando dados posteriores.
+## Alteração local — 21/09/2026 (já publicada no commit `91239e3`)
 
-Health local/público OK, Docker healthy, JS/CSS HTTPS 200, schema 2 e quick_check=ok, uploads no volume confirmado. Havia seis peers; usuário autorizou interrupção. LiveKit manteve StartedAt e Caddy permaneceu ativo. Teste de upload com contas de produção não realizado; fluxo já validado localmente em dois navegadores. Registros abaixo são históricos.
-
-## Alteração local — 21/09/2026
-
-Emojis e anexos implementados, ainda não publicados. Schema 2, arquivos em uploads junto ao SQLite. Builds, integração de autorização/download/remoção e teste Edge com dois usuários (emoji, GIF e vídeo WebM) aprovados. Produção permanece no commit indicado abaixo. Backup de futuros deploys deve preservar banco e arquivos juntos.
+Emojis e anexos publicados no commit `91239e3`, preservados na release atual. Schema 2, arquivos em `uploads` junto ao SQLite. Builds, integração de autorização/download/remoção e teste Edge com dois usuários (emoji, GIF e vídeo WebM) aprovados. Backups de qualquer rollback continuam precisando preservar banco e arquivos juntos.
 
 ## Produção atual — deploy 20/09/2026 04:07 UTC
 

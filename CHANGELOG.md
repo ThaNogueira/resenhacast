@@ -1,11 +1,17 @@
 # Histórico
 
-## Correção de áudio e layouts de call — 2026-09-21 (local, não publicado)
+## Deploy de áudio e layouts de call — 2026-09-21 02:29 UTC
+
+- Publicado `1ba8679`, somente no container `resenhacast`. LiveKit manteve o processo iniciado em 21/08 e o Caddy do sistema permaneceu ativo.
+- Antes da troca, a imagem anterior foi preservada como `resenhacast:rollback-20260921-audio-layout-1ba8679`; código/configuração e um snapshot consistente de `data` foram guardados em `/opt/resenhacast-backups/20260921-audio-layout-1ba8679`.
+- A imagem compilou com os lockfiles e passou por healthcheck isolado antes da publicação. Após a troca, Docker ficou healthy e HTML/JS/CSS públicos responderam 200. Não houve teste com hardware, rede externa ou contas reais de produção.
+
+## Correção de áudio e layouts de call — 2026-09-21
 
 - Processamento de ruído/eco/ganho limitado explicitamente ao microfone. Áudio de sistema/tela solicita constraints sem esses filtros e mantém reprodução local; não há controle de mixer/ducking/volume global do PC.
 - Participantes ficam em ordem alfabética fixa; fala somente mostra indicador visual.
 - Adicionados layouts manuais de câmeras, telas, misto, destaque de tela, destaque de câmera e participantes; várias telas aparecem simultaneamente.
-- Build e dois peers LiveKit sintéticos aprovados com duas telas/áudio, layouts e ordem estável. Sem publicação ou teste em hardware/rede externa.
+- Build e dois peers LiveKit sintéticos aprovados com duas telas/áudio, layouts e ordem estável. Sem teste em hardware/rede externa.
 
 ## Deploy emojis/anexos — 2026-09-21 01:41 UTC
 

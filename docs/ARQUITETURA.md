@@ -41,9 +41,9 @@ O estado de navegação (servidor/chat/view) é separado da conexão de mídia. 
 
 Supressão de ruído, eco e ganho automático usam constraints nativas do navegador; um GainNode leve implementa volume de entrada. Detecção de fala vem do LiveKit. Dispositivos e opções dependem de suporte do navegador; saída usa setSinkId quando disponível. Teste de microfone apenas mostra nível local, sem enviar áudio ao servidor. Sem modelos de IA adicionais ou serviço pago.
 
-### Correção local de áudio e layouts — 21/09/2026
+### Correção de áudio e layouts — publicada em 21/09/2026, commit `1ba8679`
 
-Ainda não publicada: NS/EC/AGC e `InputGain` ficam exclusivamente na trilha `Microphone`. A captura de tela solicita sua trilha de áudio com essas três constraints em `false`, tem `suppressLocalAudioPlayback: false` e é publicada/recebida como `ScreenShareAudio` separado. O player de voz e o player de tela têm volumes HTML por peer distintos; não existe API do app para alterar mixer, volume global, ducking ou configuração de comunicações do sistema operacional.
+NS/EC/AGC e `InputGain` ficam exclusivamente na trilha `Microphone`. A captura de tela solicita sua trilha de áudio com essas três constraints em `false`, tem `suppressLocalAudioPlayback: false` e é publicada/recebida como `ScreenShareAudio` separado. O player de voz e o player de tela têm volumes HTML por peer distintos; não existe API do app para alterar mixer, volume global, ducking ou configuração de comunicações do sistema operacional.
 
 Participantes são ordenados por nome, depois por ID como desempate, em toda renderização. O evento de fala muda apenas a borda/anel visual. Layouts manuais: câmeras, telas, misto, destaque de tela, destaque de câmera e participantes. Múltiplas telas aparecem uma por card em tela/misto e como miniaturas nos modos de destaque. O layout nunca troca automaticamente por atividade de voz.
 
