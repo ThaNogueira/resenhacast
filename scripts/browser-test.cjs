@@ -13,7 +13,8 @@ const suffix = Date.now().toString(36);
  page.setDefaultTimeout(10000);second.setDefaultTimeout(10000);
  if(process.env.TEST_RTC)for(const context of [owner,friend])await context.addInitScript(()=>{
   // Synthetic test pattern only; does not capture the user's desktop or microphone.
-  navigator.mediaDevices.getDisplayMedia=async()=>{
+  navigator.mediaDevices.getDisplayMedia=async options=>{
+   window.__resenhaDisplayOptions=options;
    const canvas=document.createElement('canvas');canvas.width=1280;canvas.height=720;
    const paint=()=>{const ctx=canvas.getContext('2d');ctx.fillStyle='#252038';ctx.fillRect(0,0,1280,720);ctx.fillStyle='#a694ff';ctx.font='48px sans-serif';ctx.fillText('ResenhaCast · transmissão de teste',80,220);ctx.font='30px monospace';ctx.fillText(String(Date.now()),80,320);};paint();const timer=setInterval(paint,100);
    const stream=canvas.captureStream(10);const audio=new AudioContext();const oscillator=audio.createOscillator();const gain=audio.createGain();gain.gain.value=.03;const output=audio.createMediaStreamDestination();oscillator.connect(gain).connect(output);oscillator.start();stream.addTrack(output.stream.getAudioTracks()[0]);
@@ -85,8 +86,25 @@ const suffix = Date.now().toString(36);
    await page.getByRole('button',{name:'Ligar câmera',exact:true}).click();
    await second.waitForFunction(()=>[...document.querySelectorAll('.rc-video-grid video')].some(video=>video.videoWidth>0),{timeout:15000});
    await page.getByRole('button',{name:'Compartilhar tela',exact:true}).first().click();
+   assert.deepEqual(await page.evaluate(()=>window.__resenhaDisplayOptions.audio),{echoCancellation:false,noiseSuppression:false,autoGainControl:false});
+   assert.equal(await page.evaluate(()=>window.__resenhaDisplayOptions.suppressLocalAudioPlayback),false);
    await second.locator('.rc-voice-person button.rc-live').click();
    await second.waitForFunction(()=>{const video=document.querySelector('.rc-stream-stage video');return video?.videoWidth>=640&&video.currentTime>1;},{timeout:15000});
+   await second.getByRole('button',{name:'Compartilhar tela',exact:true}).first().click();
+   assert.deepEqual(await second.evaluate(()=>window.__resenhaDisplayOptions.audio),{echoCancellation:false,noiseSuppression:false,autoGainControl:false});
+   assert.equal(await second.evaluate(()=>window.__resenhaDisplayOptions.suppressLocalAudioPlayback),false);
+   await second.getByRole('button',{name:'Telas',exact:true}).click();
+   await second.waitForFunction(()=>document.querySelectorAll('.rc-screen-tile video').length===2,{timeout:15000});
+   await second.getByRole('button',{name:'Misto',exact:true}).click();
+   await second.waitForFunction(()=>document.querySelectorAll('.rc-screen-tile').length===2,{timeout:15000});
+   const ordered=await second.locator('.rc-layout-mixed .rc-tile-label span').allTextContents();
+   assert.deepEqual([...ordered].sort((a,b)=>a.localeCompare(b,'pt-BR')),ordered);
+   await second.getByLabel('Layout da chamada').getByRole('button',{name:'Destacar tela',exact:true}).click();
+   assert.equal(await second.locator('.rc-focus-stage').count(),1);
+   await second.getByLabel('Layout da chamada').getByRole('button',{name:'Destacar câmera',exact:true}).click();
+   assert.equal(await second.locator('.rc-focus-stage').count(),1);
+   await second.getByRole('button',{name:'Participantes',exact:true}).click();
+   assert.ok(await second.locator('.rc-layout-participants .rc-video-tile').count()>=2);
    await second.screenshot({path:path.resolve('.local/resenhacast-call.png')});
    await second.getByRole('button',{name:'# geral',exact:true}).click();
    await second.getByRole('textbox',{name:'Conversar em geral'}).fill('Continuo na chamada enquanto navego no chat.');

@@ -1,5 +1,9 @@
 # Estado verificado — 19/09/2026
 
+## Alteração local — 21/09/2026: áudio e layouts
+
+Não publicada. Correção de constraints exclusiva do microfone, layouts estáveis e múltiplas telas. Build, smoke de backend e teste Edge/LiveKit com dois peers e duas telas sintéticas passaram. A produção continua no commit `91239e3` até um deploy autorizado.
+
 ## Produção atual — 21/09/2026 01:41 UTC
 
 Publicado `91239e3ebab2dd90ceaae8411fc3dc8388d63e58` (emojis/anexos). Imagem `sha256:87a18300bf5e6b3109490035cea15dbc8e76fea912e990301ab2eb9f5e90ad63`. Release `/opt/resenhacast-releases/91239e3ebab2dd90ceaae8411fc3dc8388d63e58-20260921-attachments`. Backup privado `/opt/resenhacast-backups/20260921-attachments-91239e3`: imagem anterior, configurações e `data-consistent.tar.gz`, copiado com somente o app parado. Rollback image `resenhacast:rollback-20260921-91239e3`; restaurar snapshot schema 1 antes de usar essa imagem, preservando dados posteriores.

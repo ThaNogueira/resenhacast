@@ -1,5 +1,12 @@
 # Histórico
 
+## Correção de áudio e layouts de call — 2026-09-21 (local, não publicado)
+
+- Processamento de ruído/eco/ganho limitado explicitamente ao microfone. Áudio de sistema/tela solicita constraints sem esses filtros e mantém reprodução local; não há controle de mixer/ducking/volume global do PC.
+- Participantes ficam em ordem alfabética fixa; fala somente mostra indicador visual.
+- Adicionados layouts manuais de câmeras, telas, misto, destaque de tela, destaque de câmera e participantes; várias telas aparecem simultaneamente.
+- Build e dois peers LiveKit sintéticos aprovados com duas telas/áudio, layouts e ordem estável. Sem publicação ou teste em hardware/rede externa.
+
 ## Deploy emojis/anexos — 2026-09-21 01:41 UTC
 
 - Publicado `91239e3`, com autorização para interromper seis peers. Somente app substituído; SFU/proxy preservados.

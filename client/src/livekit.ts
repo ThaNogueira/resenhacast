@@ -15,8 +15,8 @@ import {
   type RemoteVideoTrack,
   createLocalAudioTrack,
   createLocalVideoTrack,
-  type LocalAudioTrack,
-  type LocalVideoTrack,
+  LocalAudioTrack,
+  LocalVideoTrack,
   type RemoteParticipant,
 } from "livekit-client";
 
@@ -85,6 +85,8 @@ export class MediaRoom {
   private myId = "";
   private micTrackLK: LocalAudioTrack | null = null;
   private camTrackLK: LocalVideoTrack | null = null;
+  private screenTrackLK: LocalVideoTrack | null = null;
+  private screenAudioTrackLK: LocalAudioTrack | null = null;
   private streamCache = new Map<string, MediaStream>();
   private qualityMap = new Map<string, ConnectionQuality>();
   private generation = 0;
@@ -247,59 +249,60 @@ export class MediaRoom {
     const room = this.room;
     const generation = this.generation;
     const q = QUALITIES[this.quality];
-    const pubs = await this.room.localParticipant.setScreenShareEnabled(
-      true,
-      {
-        audio: true,
-        contentHint: "detail",
-        resolution: { width: q.width, height: q.height, frameRate: q.frameRate },
-        selfBrowserSurface: "exclude",
-        systemAudio: "include",
-      },
-      {
-        screenShareEncoding: { maxBitrate: q.maxBitrate, maxFramerate: q.frameRate },
-      }
-    );
+    // Capture directly because the LiveKit helper in the installed SDK does
+    // not forward suppressLocalAudioPlayback to the browser.
+    const capture = await navigator.mediaDevices.getDisplayMedia({
+      video: { width: { ideal: q.width }, height: { ideal: q.height }, frameRate: { ideal: q.frameRate } },
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      selfBrowserSurface: 'exclude', systemAudio: 'include', suppressLocalAudioPlayback: false,
+    } as DisplayMediaStreamOptions & { selfBrowserSurface: 'exclude'; systemAudio: 'include'; suppressLocalAudioPlayback: boolean });
     if (generation !== this.generation) {
-      await room.localParticipant.setScreenShareEnabled(false);
+      capture.getTracks().forEach(track => track.stop());
       throw new Error('Compartilhamento cancelado.');
     }
-    const videoPub = this.room.localParticipant.getTrackPublication(Track.Source.ScreenShare);
-    const audioPub = this.room.localParticipant.getTrackPublication(
-      Track.Source.ScreenShareAudio
-    );
-    const vt = videoPub?.track?.mediaStreamTrack ?? null;
-    if (!pubs && !vt) throw new Error("Captura cancelada.");
+    const rawVideo = capture.getVideoTracks()[0];
+    if (!rawVideo) { capture.getTracks().forEach(track => track.stop()); throw new Error("Captura cancelada."); }
+    rawVideo.contentHint = 'detail';
+    const video = new LocalVideoTrack(rawVideo, undefined, false); video.source = Track.Source.ScreenShare;
+    const rawAudio = capture.getAudioTracks()[0];
+    const audio = rawAudio ? new LocalAudioTrack(rawAudio, undefined, false) : null;
+    if (audio) audio.source = Track.Source.ScreenShareAudio;
+    try {
+      await room.localParticipant.publishTrack(video, { source: Track.Source.ScreenShare, screenShareEncoding: { maxBitrate: q.maxBitrate, maxFramerate: q.frameRate } });
+      if (audio) await room.localParticipant.publishTrack(audio, { source: Track.Source.ScreenShareAudio });
+    } catch (error) { video.stop(); audio?.stop(); throw error; }
+    if (generation !== this.generation) { video.stop(); audio?.stop(); throw new Error('Compartilhamento cancelado.'); }
+    this.screenTrackLK = video;
+    this.screenAudioTrackLK = audio;
     this.screenOn = true;
-    this.screenHasAudio = !!audioPub?.track;
+    this.screenHasAudio = !!audio;
     this.screenAudioOn = this.screenHasAudio;
-    const tracks: MediaStreamTrack[] = [];
-    if (vt) tracks.push(vt);
-    this.screenStream = new MediaStream(tracks);
-    if (vt)
-      vt.addEventListener("ended", () => {
+    this.screenStream = new MediaStream([video.mediaStreamTrack]);
+    rawVideo.addEventListener("ended", () => {
         this.stopScreen();
         this.onScreenEnded?.();
       });
     this.onchange();
     const surface =
-      (vt?.getSettings() as (MediaTrackSettings & { displaySurface?: string }) | undefined)
+      (rawVideo.getSettings() as (MediaTrackSettings & { displaySurface?: string }) | undefined)
         ?.displaySurface ?? "";
     return surface;
   }
 
   stopScreen() {
     if (!this.screenOn) return;
+    const video = this.screenTrackLK, audio = this.screenAudioTrackLK;
+    this.screenTrackLK = null; this.screenAudioTrackLK = null;
     this.screenOn = false;
     this.screenHasAudio = false;
     this.screenStream = null;
-    void this.room?.localParticipant.setScreenShareEnabled(false);
+    if (video) { void this.room?.localParticipant.unpublishTrack(video.mediaStreamTrack); video.stop(); }
+    if (audio) { void this.room?.localParticipant.unpublishTrack(audio.mediaStreamTrack); audio.stop(); }
     this.onchange();
   }
 
   setScreenAudio(on: boolean) {
-    const pub = this.room?.localParticipant.getTrackPublication(Track.Source.ScreenShareAudio);
-    const t = pub?.track;
+    const t = this.screenAudioTrackLK;
     if (t) void (on ? t.unmute() : t.mute());
     this.screenAudioOn = on && !!t;
   }

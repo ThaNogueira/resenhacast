@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Avatar, MediaVideo, RemoteAudio, ThemeSelector, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs } from './components';
-import { IcMic, IcMicOff, IcCam, IcScreen, IcVolume, IcVolumeOff, IcSettings, IcLeave, IcUsers, IcChat, IcClose, IcExpand, IcSend, IcGrid, IcLink } from './icons';
+import { IcMic, IcMicOff, IcCam, IcScreen, IcVolume, IcVolumeOff, IcSettings, IcLeave, IcUsers, IcChat, IcClose, IcExpand, IcSend, IcGrid, IcLink, IcFoco } from './icons';
 import { MediaRoom, QUALITIES, type AudioPreferences, type Quality } from './livekit';
 import { avatarFromFile } from './profile';
 import { Signaling } from './signaling';
@@ -9,6 +9,8 @@ import './workspace.css';
 import { Attachment, EmojiPicker, FilePreview } from './ChatExtras';
 
 type Call = { channelId: string; serverId: string; name: string };
+type CallLayout = 'cameras' | 'screens' | 'mixed' | 'focus-screen' | 'focus-camera' | 'participants';
+type CallTile = { kind: 'camera' | 'screen'; voice: Voice };
 type Modal = { kind: 'server' | 'category' | 'channel' | 'rename-server' | 'rename-channel' | 'delete-channel' | 'delete-message' | 'join'; channel?: Channel; message?: Message } | null;
 type Preferences = AudioPreferences & { outputVolume: number; outputDevice: string; micDevice: string; camDevice: string };
 const defaults: Preferences = { noiseSuppression: true, echoCancellation: true, autoGainControl: true, inputVolume: 100, outputVolume: 100, outputDevice: '', micDevice: '', camDevice: '' };
@@ -101,6 +103,8 @@ export default function Workspace() {
   const [voices, setVoices] = useState<Voice[]>([]);
   const [callView, setCallView] = useState(false);
   const [watching, setWatching] = useState<string | null>(null);
+  const [callLayout, setCallLayout] = useState<CallLayout>('mixed');
+  const [focusedCamera, setFocusedCamera] = useState<string | null>(null);
   const [connection, setConnection] = useState('disconnected');
   const [realtime, setRealtime] = useState(false);
   const [joining, setJoining] = useState(false);
@@ -187,10 +191,10 @@ export default function Workspace() {
   }
   async function joinVoice(channel: Channel, watch?: string) {
     if (!socket.current?.open) { setError('A conexão está sendo restabelecida. Tente novamente.'); return; }
-    if (current.current.call?.channelId === channel.id) { setCallView(true); setWatching(watch || null); return; }
+    if (current.current.call?.channelId === channel.id) { setCallView(true); setWatching(watch || null); if (watch) setCallLayout('focus-screen'); return; }
     if (joining) return;
     current.current.call = null; local.stopAll(); callGeneration.current++; setCall(null); setJoining(true); setConnection('connecting');
-    setCallView(true); setWatching(watch || null); setDeafened(false); deafenRestore.current = false;
+    setCallView(true); setWatching(watch || null); if (watch) setCallLayout('focus-screen'); setDeafened(false); deafenRestore.current = false;
     socket.current.send({ type: 'voice:join', channelId: channel.id });
   }
 
@@ -392,9 +396,16 @@ export default function Workspace() {
   if (loading) return <div className="rc-loading"><span className="rc-mark">R</span><p>Abrindo sua resenha…</p></div>;
   if (!user) return <Auth onLogin={setUser} />;
   const owner = detail?.server.owner_id === user.id;
-  const callPeers = voices.filter(v=>v.channelId===call?.channelId);
-  const live = callPeers.find(v=>v.userId===watching && v.screen);
-  const focusedStream = live ? local.getScreenStream(live.userId) : null;
+  const callPeers = voices.filter(v=>v.channelId===call?.channelId).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR',{sensitivity:'base'}) || a.userId.localeCompare(b.userId));
+  const screens = callPeers.filter(v=>v.screen);
+  const cameras = callPeers.filter(v=>v.cam);
+  const focusScreen = screens.find(v=>v.userId===watching) || screens[0] || null;
+  const focusCamera = cameras.find(v=>v.userId===focusedCamera) || cameras[0] || null;
+  const layoutTiles: CallTile[] = callLayout==='screens' ? screens.map(voice=>({kind:'screen',voice}))
+    : callLayout==='mixed' ? [...screens.map(voice=>({kind:'screen' as const,voice})),...callPeers.filter(v=>!v.screen).map(voice=>({kind:'camera' as const,voice}))]
+    : callLayout==='focus-screen' ? [...screens.filter(v=>v.userId!==focusScreen?.userId).map(voice=>({kind:'screen' as const,voice})),...callPeers.map(voice=>({kind:'camera' as const,voice}))]
+    : callLayout==='focus-camera' ? [...screens.map(voice=>({kind:'screen' as const,voice})),...callPeers.filter(v=>v.userId!==focusCamera?.userId).map(voice=>({kind:'camera' as const,voice}))]
+    : callPeers.map(voice=>({kind:'camera',voice}));
   const personPrefs = (id:string) => audioPrefs[id] || DEFAULT_PREFS;
   const showCall = callView && !!call;
   const selectedVoice = volumeUser ? callPeers.find(v=>v.userId===volumeUser) : undefined;
@@ -454,18 +465,23 @@ export default function Workspace() {
       </header>
       {!realtime&&<div className="rc-connection-banner" role="status">Conectando à resenha…</div>}
       {showCall ? <div className="rc-call-content" ref={stage}>
-        <div className="rc-call-heading"><div><span className="rc-eyebrow">CANAL DE VOZ</span><h1>{call.name}</h1><p>{callPeers.length} {callPeers.length===1?'pessoa na chamada':'pessoas na chamada'}</p></div>{watching&&<button className="rc-quiet" onClick={()=>setWatching(null)}>← Voltar à chamada</button>}</div>
-        {live&&<div className="rc-stream-stage">{focusedStream?<MediaVideo stream={focusedStream} fit="contain" remoteTrack={local.getVideoTrack(live.userId, 'screen')}/>:<div className="rc-stream-wait">Aguardando transmissão de {live.name}…</div>}<div className="rc-stream-label"><span className="rc-live">AO VIVO</span> Tela de {live.name}</div><div className="rc-stream-controls">
-          <label>Volume<input aria-label="Volume da transmissão" type="range" min={0} max={100} value={personPrefs(live.userId).screenVol} onChange={e=>setAudioPrefs(previous=>({...previous,[live.userId]:{...personPrefs(live.userId),screenVol:Number(e.target.value)}}))}/></label>
-          <IconButton title="Tela cheia" onClick={()=>safe(async()=>{await stage.current?.querySelector('.rc-stream-stage')?.requestFullscreen();})}><IcExpand size={18}/></IconButton>
-        </div></div>}
-        <div className={`rc-video-grid ${live?'with-stream':''}`}>
-          {callPeers.map(v=>{const cam=local.getCamStream(v.userId);return <div className={`rc-video-tile ${v.speaking?'speaking':''}`} key={v.userId}>
-            {v.cam&&cam?<MediaVideo stream={cam} mirror={v.userId===user.id} remoteTrack={local.getVideoTrack(v.userId, 'camera')}/>:<div className="rc-video-avatar"><Avatar avatar={avatar(v.avatar,v.name)} size={live?48:76} speaking={v.speaking}/></div>}
-            <div className="rc-tile-label"><span>{v.name}{v.userId===user.id?' (você)':''}</span>{!v.mic&&<IcMicOff size={14}/>}</div>
-            {v.screen&&<button className="rc-tile-live" onClick={()=>setWatching(v.userId)}><span className="rc-live">AO VIVO</span> Assistir tela</button>}
-            {v.userId!==user.id&&<button className="rc-tile-volume" aria-label={`Volume de ${v.name}`} onClick={()=>setVolumeUser(v.userId)}><IcVolume size={16}/></button>}
-          </div>;})}
+        <div className="rc-call-heading"><div><span className="rc-eyebrow">CANAL DE VOZ</span><h1>{call.name}</h1><p>{callPeers.length} {callPeers.length===1?'pessoa na chamada':'pessoas na chamada'} · ordem alfabética fixa</p></div></div>
+        <div className="rc-layout-picker" role="group" aria-label="Layout da chamada">
+          {([['cameras','Câmeras'],['screens','Telas'],['mixed','Misto'],['focus-screen','Destacar tela'],['focus-camera','Destacar câmera'],['participants','Participantes']] as [CallLayout,string][]).map(([layout,label])=><button key={layout} className={callLayout===layout?'selected':''} onClick={()=>setCallLayout(layout)}>{layout.startsWith('focus')&&<IcFoco size={14}/>} {label}</button>)}
+        </div>
+        {(callLayout==='focus-screen'&&focusScreen)&&<div className="rc-stream-stage rc-focus-stage">{local.getScreenStream(focusScreen.userId)?<MediaVideo stream={local.getScreenStream(focusScreen.userId)!} fit="contain" remoteTrack={local.getVideoTrack(focusScreen.userId,'screen')}/>:<div className="rc-stream-wait">Aguardando transmissão de {focusScreen.name}…</div>}<div className="rc-stream-label"><span className="rc-live">AO VIVO</span> Tela de {focusScreen.name}</div><div className="rc-stream-controls"><label>Volume<input aria-label="Volume da transmissão em destaque" type="range" min={0} max={100} value={personPrefs(focusScreen.userId).screenVol} onChange={e=>setAudioPrefs(previous=>({...previous,[focusScreen.userId]:{...personPrefs(focusScreen.userId),screenVol:Number(e.target.value)}}))}/></label><IconButton title="Tela cheia" onClick={()=>safe(async()=>{await stage.current?.querySelector('.rc-focus-stage')?.requestFullscreen();})}><IcExpand size={18}/></IconButton></div></div>}
+        {(callLayout==='focus-camera'&&focusCamera)&&<div className="rc-stream-stage rc-focus-stage">{local.getCamStream(focusCamera.userId)?<MediaVideo stream={local.getCamStream(focusCamera.userId)!} mirror={focusCamera.userId===user.id} remoteTrack={local.getVideoTrack(focusCamera.userId,'camera')}/>:<div className="rc-stream-wait">Câmera de {focusCamera.name} indisponível.</div>}<div className="rc-stream-label">Câmera de {focusCamera.name}</div></div>}
+        <div className={`rc-video-grid rc-layout-${callLayout} ${callLayout.startsWith('focus')?'with-stream':''}`}>
+          {layoutTiles.map(item=>{const v=item.voice;const screen=item.kind==='screen';
+            const cam=local.getCamStream(v.userId), shared=local.getScreenStream(v.userId);
+            return <div className={`rc-video-tile ${screen?'rc-screen-tile':''} ${v.speaking?'speaking':''}`} key={`${item.kind}-${v.userId}`}>
+              {screen&&shared?<MediaVideo stream={shared} fit="contain" remoteTrack={local.getVideoTrack(v.userId,'screen')}/>:v.cam&&cam?<MediaVideo stream={cam} mirror={v.userId===user.id} remoteTrack={local.getVideoTrack(v.userId,'camera')}/>:<div className="rc-video-avatar"><Avatar avatar={avatar(v.avatar,v.name)} size={callLayout.startsWith('focus')?48:76} speaking={v.speaking}/></div>}
+              <div className="rc-tile-label"><span>{screen?'Tela de ':''}{v.name}{v.userId===user.id?' (você)':''}</span>{!screen&&!v.mic&&<IcMicOff size={14}/>}</div>
+              {v.screen&&!screen&&<button className="rc-tile-live" onClick={()=>{setWatching(v.userId);setCallLayout('focus-screen');}}><span className="rc-live">AO VIVO</span> Destacar tela</button>}
+              {!screen&&v.cam&&<button className="rc-tile-live rc-camera-focus" onClick={()=>{setFocusedCamera(v.userId);setCallLayout('focus-camera');}}>Destacar câmera</button>}
+              {v.userId!==user.id&&<button className="rc-tile-volume" aria-label={`Volume de ${v.name}`} onClick={()=>setVolumeUser(v.userId)}><IcVolume size={16}/></button>}
+            </div>;
+          })}
         </div>
         {!callPeers.length&&<p className="rc-muted">Conectando à chamada…</p>}
         <footer className="rc-call-controls"><IconButton title={local.micOn?'Mutar microfone':'Ativar microfone'} disabled={deafened} active={!local.micOn} onClick={()=>safe(async()=>{await local.toggleMic();publishState();})}>{local.micOn?<IcMic/>:<IcMicOff/>}</IconButton><IconButton title="Câmera" active={local.camOn} onClick={()=>safe(async()=>{await local.toggleCam();publishState();})}><IcCam/></IconButton><IconButton title="Compartilhar tela" active={local.screenOn} onClick={()=>safe(async()=>{if(local.screenOn)local.stopScreen();else await local.startScreen();publishState();})}><IcScreen/></IconButton><IconButton title="Ensurdecer" active={deafened} onClick={()=>safe(toggleDeafen)}><IcVolumeOff/></IconButton><IconButton title="Desconectar" danger onClick={disconnect}><IcLeave/></IconButton>

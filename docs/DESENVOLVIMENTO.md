@@ -85,3 +85,5 @@ O smoke test usa servidor/SQLite temporários, valida cadastro/login, cookies, C
 Abra dois perfis de navegador/dispositivos; verifique conta/convite privado, mic, câmera, tela com/sem áudio, dispositivos, qualidade, volumes de voz/tela independentes, mute/deafen, saída e retorno. Teste owner/member, persistência e isolamento entre servidores. Navegue em chats/servidores durante a chamada, abra AO VIVO, fullscreen e confira suspensão/retorno à aba, reconexão e temas. Não há vitrine pública, host/cohost ou senha de sala no modelo novo.
 
 Permissões e suporte de captura dependem de navegador/SO. `localhost` é tratado como contexto seguro, mas um IP LAN por HTTP geralmente não é. O build e o teste de signaling não comprovam qualidade de transmissão nem comportamento de autoplay.
+
+Para validar layouts de call, `TEST_RTC=1 node scripts/browser-test.cjs` sobe dois peers sintéticos: câmera, duas capturas de tela com áudio sintético, grids de telas/misto, destaques e participantes. O teste também confirma que `getDisplayMedia` recebe NS/EC/AGC desligados para áudio de tela. Não altera volume do sistema operacional e não substitui validação em hardware real.
