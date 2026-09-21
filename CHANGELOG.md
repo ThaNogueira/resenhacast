@@ -1,5 +1,11 @@
 # Histórico
 
+## Deploy emojis/anexos — 2026-09-21 01:41 UTC
+
+- Publicado `91239e3`, com autorização para interromper seis peers. Somente app substituído; SFU/proxy preservados.
+- Imagem testada isoladamente; backup consistente do diretório de dados com app parado e imagem anterior guardada em `/opt/resenhacast-backups/20260921-attachments-91239e3`.
+- Docker healthy, HTTPS/arquivos JS/CSS respondendo, schema 2 com integridade OK e diretório de uploads persistente. Sem teste com contas reais.
+
 ## Emojis e anexos — 2026-09-21 (local, não publicado)
 
 - Seletor de emojis Unicode por categoria, mantendo o visual nativo do sistema e inserção na posição do cursor.

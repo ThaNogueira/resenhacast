@@ -6,6 +6,8 @@ Recuperado da VPS em **19/09/2026**. A reestruturação em comunidades foi publi
 
 ## Leitura inicial
 
+Atualização de produção: **21/09/2026 01:41 UTC**, commit `91239e3`, adiciona seletor de emojis e anexos privados (foto/GIF/vídeo/áudio/arquivos até 25 MiB). Banco em schema 2; backups precisam incluir também `data/uploads`.
+
 Antes de qualquer tarefa, leia [AGENTS.md](AGENTS.md), este README, [contexto técnico](docs/ARQUITETURA.md), [estado verificado](docs/ESTADO-ATUAL.md) e [histórico](CHANGELOG.md). Para executar comandos de desenvolvimento, consulte [DESENVOLVIMENTO.md](docs/DESENVOLVIMENTO.md). Para acessar produção, leia [DEPLOY.md](DEPLOY.md).
 
 | Documento | Conteúdo |

@@ -27,7 +27,7 @@ Senhas usam scrypt assíncrono com salt aleatório (`N=32768,r=8,p=3`); tokens d
 
 Todos os servidores são privados. Criação concede owner, convite aleatório de 18 bytes concede member. Convites duram sete dias e podem ser reutilizados nesse período. Cada consulta/mutação valida membership; gestão de servidor/canais/convites exige owner. Mensagens só podem ser editadas/apagadas pelo próprio autor. Realtime é distribuído apenas a membros do servidor. Sem confirmação de email, recuperação de senha, DMs ou permissões avançadas nesta versão.
 
-## Anexos e emojis (local, ainda não publicado)
+## Anexos e emojis (publicado em 21/09/2026, commit 91239e3)
 
 Migration 2 adiciona metadados de anexos; arquivos ficam em `uploads/` ao lado do SQLite, dentro do volume persistente. Um arquivo por mensagem, até 25 MiB; quota de 250 MiB por autor e 2 GiB total, 12 envios/minuto/usuário e quatro uploads simultâneos. Download exige sessão e membership; nunca servir uploads como diretório estático público. Tipos binários reconhecidos renderizam imagem/GIF/vídeo/áudio; demais tipos, incluindo SVG/HTML, são download com nosniff/sandbox. Não há antivírus ou transcodificação; codecs dependem do navegador. Exclusão de mensagem/canal remove os arquivos associados; falha abrupta pode deixar arquivo órfão, sem rotina automática de limpeza.
 
