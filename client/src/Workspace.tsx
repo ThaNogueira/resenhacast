@@ -105,6 +105,7 @@ export default function Workspace() {
   const [watching, setWatching] = useState<string | null>(null);
   const [callLayout, setCallLayout] = useState<CallLayout>('mixed');
   const [focusedCamera, setFocusedCamera] = useState<string | null>(null);
+  const [callControlsHidden, setCallControlsHidden] = useState(false);
   const [connection, setConnection] = useState('disconnected');
   const [realtime, setRealtime] = useState(false);
   const [joining, setJoining] = useState(false);
@@ -177,7 +178,7 @@ export default function Workspace() {
     renderMedia(n => n + 1);
   }
   function endLocalCall() {
-    callGeneration.current++; current.current.call = null; local.stopAll(); setCall(null); setCallView(false); setWatching(null); setJoining(false); setConnection('disconnected'); setDeafened(false);
+    callGeneration.current++; current.current.call = null; local.stopAll(); setCall(null); setCallView(false); setWatching(null); setCallControlsHidden(false); setJoining(false); setConnection('disconnected'); setDeafened(false);
   }
   function disconnect() { socket.current?.send({ type: 'voice:leave' }); endLocalCall(); }
   function selectServer(target: string) {
@@ -194,7 +195,7 @@ export default function Workspace() {
     if (current.current.call?.channelId === channel.id) { setCallView(true); setWatching(watch || null); if (watch) setCallLayout('focus-screen'); return; }
     if (joining) return;
     current.current.call = null; local.stopAll(); callGeneration.current++; setCall(null); setJoining(true); setConnection('connecting');
-    setCallView(true); setWatching(watch || null); if (watch) setCallLayout('focus-screen'); setDeafened(false); deafenRestore.current = false;
+    setCallView(true); setWatching(watch || null); setCallControlsHidden(false); if (watch) setCallLayout('focus-screen'); setDeafened(false); deafenRestore.current = false;
     socket.current.send({ type: 'voice:join', channelId: channel.id });
   }
 
@@ -484,9 +485,7 @@ export default function Workspace() {
           })}
         </div>
         {!callPeers.length&&<p className="rc-muted">Conectando à chamada…</p>}
-        <footer className="rc-call-controls"><IconButton title={local.micOn?'Mutar microfone':'Ativar microfone'} disabled={deafened} active={!local.micOn} onClick={()=>safe(async()=>{await local.toggleMic();publishState();})}>{local.micOn?<IcMic/>:<IcMicOff/>}</IconButton><IconButton title="Câmera" active={local.camOn} onClick={()=>safe(async()=>{await local.toggleCam();publishState();})}><IcCam/></IconButton><IconButton title="Compartilhar tela" active={local.screenOn} onClick={()=>safe(async()=>{if(local.screenOn)local.stopScreen();else await local.startScreen();publishState();})}><IcScreen/></IconButton><IconButton title="Ensurdecer" active={deafened} onClick={()=>safe(toggleDeafen)}><IcVolumeOff/></IconButton><IconButton title="Desconectar" danger onClick={disconnect}><IcLeave/></IconButton>
-          <div className="rc-reactions">{['👍','😂','🔥','❤️'].map(emoji=><button key={emoji} title={`Reagir ${emoji}`} onClick={()=>socket.current?.send({type:'reaction',emoji})}>{emoji}</button>)}</div>
-        </footer>{reaction&&<div className="rc-reaction-pop" aria-live="polite">{reaction}</div>}
+        {reaction&&<div className="rc-reaction-pop" aria-live="polite">{reaction}</div>}
       </div> : selected?.type==='text' ? <>
         <div className="rc-messages" ref={scroll} onScroll={()=>{if(scroll.current&&scroll.current.scrollTop<30&&hasMore&&!historyBusy)safe(older);}}>
           {hasMore?<button className="rc-history" disabled={historyBusy} onClick={()=>safe(older)}>{historyBusy?'Carregando…':'Carregar mensagens anteriores'}</button>:<div className="rc-chat-start"><div>#</div><h1>Bem-vindo a #{selected.name}</h1><p>O começo de uma boa resenha. Manda a primeira mensagem.</p></div>}
@@ -511,6 +510,12 @@ export default function Workspace() {
         <div className="rc-composer-hint">Enter envia · Arraste ou cole um arquivo · Até 25 MB</div>
         {emojiOpen&&<Dialog title="Emojis" onClose={()=>setEmojiOpen(false)}><EmojiPicker onPick={emoji=>{const {start,end}=selection.current;const value=draft.slice(0,start)+emoji+draft.slice(end);if(value.length>4000)return;setDraft(value);setEmojiOpen(false);requestAnimationFrame(()=>{composerInput.current?.focus();composerInput.current?.setSelectionRange(start+emoji.length,start+emoji.length);});}}/></Dialog>}
       </> : <div className="rc-welcome"><span className="rc-mark">R</span><span className="rc-eyebrow">RESENHACAST</span><h1>Junta a galera.<br/>Deixa a resenha rolar.</h1><p>Um espaço privado para conversar, jogar e compartilhar o que está na sua tela.</p><div><button className="rc-primary" onClick={()=>{openModal({kind:'server'});setFormIcon('');}}>Criar um servidor</button><button className="rc-secondary" onClick={()=>openModal({kind:'join'})}>Tenho um convite</button></div>{servers.length>0&&<small>Ou escolha um servidor na barra ao lado.</small>}</div>}
+      {call&&<div className={`rc-floating-call ${callControlsHidden?'is-hidden':''}`}>
+        <footer className="rc-call-controls" aria-label="Controles da chamada"><IconButton title={local.micOn?'Mutar microfone':'Ativar microfone'} disabled={deafened} active={!local.micOn} onClick={()=>safe(async()=>{await local.toggleMic();publishState();})}>{local.micOn?<IcMic/>:<IcMicOff/>}</IconButton><IconButton title="Câmera" active={local.camOn} onClick={()=>safe(async()=>{await local.toggleCam();publishState();})}><IcCam/></IconButton><IconButton title="Compartilhar tela" active={local.screenOn} onClick={()=>safe(async()=>{if(local.screenOn)local.stopScreen();else await local.startScreen();publishState();})}><IcScreen/></IconButton><IconButton title="Ensurdecer" active={deafened} onClick={()=>safe(toggleDeafen)}><IcVolumeOff/></IconButton><IconButton title="Desconectar" danger onClick={disconnect}><IcLeave/></IconButton>
+          <div className="rc-reactions">{['👍','😂','🔥','❤️'].map(emoji=><button key={emoji} title={`Reagir ${emoji}`} onClick={()=>socket.current?.send({type:'reaction',emoji})}>{emoji}</button>)}</div><button type="button" className="rc-call-controls-hide" title="Esconder controles" aria-label="Esconder controles" onClick={()=>setCallControlsHidden(true)}>⌄</button>
+        </footer>
+        <button type="button" className="rc-call-controls-show" aria-label="Mostrar controles da chamada" onClick={()=>setCallControlsHidden(false)}>⌃ Mostrar controles</button>
+      </div>}
     </main>
 
     {membersOpen&&<aside className="rc-members" aria-label="Membros"><header>MEMBROS — {detail?.members.length||0}</header>{[true,false].map(online=>{const list=detail?.members.filter(m=>m.online===online)||[];if(!list.length)return null;return <section key={String(online)}><h3>{online?'ONLINE':'OFFLINE'} — {list.length}</h3>{list.map(member=>{const v=voices.find(v=>v.userId===member.id);return <div className={`rc-member ${online?'':'offline'}`} key={member.id}><button onClick={()=>{if(v&&call?.channelId===v.channelId&&member.id!==user.id)setVolumeUser(member.id);}}><span className="rc-member-avatar"><Avatar avatar={avatar(member.avatar,member.display_name)} size={32} speaking={!!v?.speaking}/><i className={`rc-presence ${online?'online':''}`}/></span><span><strong>{member.display_name} {member.role==='owner'&&<b title="Owner">♛</b>}</strong><small>{v?'Em voz':online?'Disponível':'Offline'}</small></span></button>{v?.screen&&<button className="rc-live" onClick={()=>{const channel=detail?.channels.find(c=>c.id===v.channelId);if(channel)safe(()=>joinVoice(channel,v.userId));}}>AO VIVO</button>}</div>;})}</section>;})}{!detail&&<p className="rc-muted">Os membros do servidor aparecem aqui.</p>}</aside>}

@@ -1,5 +1,11 @@
 # Histórico
 
+## Controles flutuantes da call — 2026-09-21 (local, não publicado)
+
+- Os controles principais permanecem flutuando sobre a área central enquanto a pessoa está na call, inclusive ao navegar para o chat.
+- A ação de esconder recolhe a barra para baixo com animação e mantém uma aba acessível para exibi-la novamente. Sair da chamada restaura o estado aberto para a próxima entrada.
+- Build do cliente e smoke test do servidor aprovados. O teste de navegador inclui o cenário de recolher e reabrir durante uma call sintética, mas não pôde ser executado nesta sessão porque o módulo Playwright não está instalado no ambiente atual.
+
 ## Deploy de áudio e layouts de call — 2026-09-21 02:29 UTC
 
 - Publicado `1ba8679`, somente no container `resenhacast`. LiveKit manteve o processo iniciado em 21/08 e o Caddy do sistema permaneceu ativo.

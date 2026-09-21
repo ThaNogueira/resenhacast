@@ -1,5 +1,9 @@
 # Estado verificado — 19/09/2026
 
+## Alteração local — 21/09/2026: controles flutuantes
+
+Ainda não publicada. Barra de mute, câmera, tela, áudio, reações e saída agora flutua sobre a área principal, inclusive no chat; pode deslizar para baixo e voltar por uma aba. Build do cliente aprovado. A validação completa de chamada continuará usando dois navegadores/sinais sintéticos; não houve teste em hardware real ou deploy desta alteração.
+
 ## Produção atual — 21/09/2026 02:29 UTC
 
 Publicado `1ba8679bd8dcc44d58999e95d374822c85119ef5` (isolamento de áudio de tela e layouts de chamada). Imagem `resenhacast:1ba8679bd8dcc44d58999e95d374822c85119ef5`; release `/opt/resenhacast-releases/1ba8679bd8dcc44d58999e95d374822c85119ef5-20260921-audio-layout-1ba8679`. Backup privado `/opt/resenhacast-backups/20260921-audio-layout-1ba8679` contém imagem anterior, código/configuração e `data-consistent.tar.gz`, copiado com somente o app parado. Rollback image `resenhacast:rollback-20260921-audio-layout-1ba8679`; ao voltar para uma imagem anterior, preservar os dados posteriores e confirmar compatibilidade de schema.

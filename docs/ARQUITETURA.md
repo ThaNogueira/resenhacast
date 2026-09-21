@@ -47,6 +47,8 @@ NS/EC/AGC e `InputGain` ficam exclusivamente na trilha `Microphone`. A captura d
 
 Participantes são ordenados por nome, depois por ID como desempate, em toda renderização. O evento de fala muda apenas a borda/anel visual. Layouts manuais: câmeras, telas, misto, destaque de tela, destaque de câmera e participantes. Múltiplas telas aparecem uma por card em tela/misto e como miniaturas nos modos de destaque. O layout nunca troca automaticamente por atividade de voz.
 
+Os controles principais da chamada são uma barra flutuante sobre a área central, portanto continuam acessíveis enquanto a pessoa navega pelo chat. Ela pode ser recolhida para baixo sem sair da call; uma aba persistente permite restaurá-la. O estado é apenas da interface e é restaurado ao entrar/sair da chamada.
+
 ## Decisões e referências pesquisadas
 
 - [LiveKit JS, Apache-2.0](https://github.com/livekit/client-sdk-js): SDK já instalado e documentação correspondente à versão 2.22.3; preservado.
