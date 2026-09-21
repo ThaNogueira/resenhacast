@@ -1,5 +1,9 @@
 # Estado verificado — 19/09/2026
 
+## Alteração local — 21/09/2026
+
+Emojis e anexos implementados, ainda não publicados. Schema 2, arquivos em uploads junto ao SQLite. Builds, integração de autorização/download/remoção e teste Edge com dois usuários (emoji, GIF e vídeo WebM) aprovados. Produção permanece no commit indicado abaixo. Backup de futuros deploys deve preservar banco e arquivos juntos.
+
 ## Produção atual — deploy 20/09/2026 04:07 UTC
 
 - Commit: `47ec310bc03255f365dbc3efb1dc6558a9b01e4b` (comunidades).

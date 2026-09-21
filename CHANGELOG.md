@@ -1,5 +1,13 @@
 # Histórico
 
+## Emojis e anexos — 2026-09-21 (local, não publicado)
+
+- Seletor de emojis Unicode por categoria, mantendo o visual nativo do sistema e inserção na posição do cursor.
+- Anexos com legenda, seleção/colar/arrastar, prévia, imagens/GIFs, player vídeo/áudio e download de demais arquivos. Um arquivo por mensagem, até 25 MiB.
+- Migration 2 preserva histórico e adiciona metadados; arquivos privados no volume ao lado do banco, com autorização, limites e exclusão vinculada à mensagem/canal.
+- Sem integração Tenor ou provedor substituto, conforme escolha do usuário. Backup/rollback atualizado para incluir arquivos e compatibilidade de schema.
+- Builds e smoke test aprovados (autorização dos anexos, Range, limite, SVG como download e limpeza). Dois contextos Edge aprovaram seletor de emoji, GIF recebido em tempo real, reprodução de WebM enviado e quatro resoluções. Sem novo deploy ou teste de chamada nesta alteração.
+
 ## Deploy de comunidades — 2026-09-20 04:07 UTC
 
 - Publicado `47ec310bc03255f365dbc3efb1dc6558a9b01e4b`, somente serviço resenhacast. LiveKit e Caddy do sistema não foram reiniciados.

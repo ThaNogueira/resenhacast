@@ -40,3 +40,9 @@ Servidor → cliente:
 Eventos de comunidade incluem serverId e são enviados apenas a membros. `voice` inclui identidade, canal/servidor, nome/avatar e flags mic/cam/screen/deafened/speaking. Presence vem de sockets ativos; estado de fala da infraestrutura RTC é anunciado pelo cliente. Heartbeat/expiração de sessão a cada 30 segundos.
 
 HTTP `/health` permanece público e retorna ok, contagem de canais de voz ocupados/peers e uptime; não comprova funcionamento audiovisual. O protocolo antigo create/join/browse de salas anônimas não aceita conexões nesta versão.
+
+## Anexos (migration 2)
+
+`POST /channels/:id/attachments?name=<nome>&caption=<legenda>` usa corpo binário `application/octet-stream`, Content-Length, cookie, mesma origem e `X-ResenhaCast: 1`. Limite 25 MiB, um arquivo; cria mensagem e retorna `{message}`/201, emitindo `message:new`. Legenda opcional, até 4.000 caracteres. Mensagens incluem attachment_id/name/mime/size; mensagens antigas continuam válidas.
+
+`GET /attachments/:id` valida membership e serve mídia com suporte a Range; `?download=1` força download. Sem sessão retorna 401; fora do servidor, 403. Apagar mensagem/canal também apaga anexo. Legenda de mensagem com anexo pode ser vazia. Tipos não reconhecidos nunca renderizam inline.

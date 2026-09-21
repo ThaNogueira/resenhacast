@@ -25,7 +25,13 @@ SQLite em WAL com foreign keys. Tabelas: users, sessions, servers, server_member
 
 Senhas usam scrypt assíncrono com salt aleatório (`N=32768,r=8,p=3`); tokens de sessão de 32 bytes são guardados como SHA256 no banco. Cookie HttpOnly, SameSite=Lax, Secure em produção, duração de 30 dias. Mutações HTTP exigem `X-ResenhaCast: 1` e origem permitida. WebSocket exige cookie válido e origem permitida; logout revoga sessão e fecha sockets. Cadastro/login têm limitação em memória. Atrás do proxy, o limite por conexão pode ser compartilhado entre usuários; não habilitar trust-proxy global sem revisar os hops.
 
-Todos os servidores são privados. Criação concede owner, convite aleatório de 18 bytes concede member. Convites duram sete dias e podem ser reutilizados nesse período. Cada consulta/mutação valida membership; gestão de servidor/canais/convites exige owner. Mensagens só podem ser editadas/apagadas pelo próprio autor. Realtime é distribuído apenas a membros do servidor. Sem confirmação de email, recuperação de senha, anexos, DMs ou permissões avançadas nesta versão.
+Todos os servidores são privados. Criação concede owner, convite aleatório de 18 bytes concede member. Convites duram sete dias e podem ser reutilizados nesse período. Cada consulta/mutação valida membership; gestão de servidor/canais/convites exige owner. Mensagens só podem ser editadas/apagadas pelo próprio autor. Realtime é distribuído apenas a membros do servidor. Sem confirmação de email, recuperação de senha, DMs ou permissões avançadas nesta versão.
+
+## Anexos e emojis (local, ainda não publicado)
+
+Migration 2 adiciona metadados de anexos; arquivos ficam em `uploads/` ao lado do SQLite, dentro do volume persistente. Um arquivo por mensagem, até 25 MiB; quota de 250 MiB por autor e 2 GiB total, 12 envios/minuto/usuário e quatro uploads simultâneos. Download exige sessão e membership; nunca servir uploads como diretório estático público. Tipos binários reconhecidos renderizam imagem/GIF/vídeo/áudio; demais tipos, incluindo SVG/HTML, são download com nosniff/sandbox. Não há antivírus ou transcodificação; codecs dependem do navegador. Exclusão de mensagem/canal remove os arquivos associados; falha abrupta pode deixar arquivo órfão, sem rotina automática de limpeza.
+
+`ChatExtras.tsx` implementa seletor de emojis Unicode com aparência nativa do sistema, prévia e mídia no chat. Seleção, colagem e arraste de arquivo são suportados. Sem busca externa de GIFs, por escolha do usuário: a API Tenor foi encerrada em 30/06/2026 ([comunicado](https://support.google.com/tenor/answer/10455265?hl=en)).
 
 ## Mídia
 

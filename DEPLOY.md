@@ -139,6 +139,8 @@ O healthcheck Docker pode ficar `starting` durante a inicialização. Aguarde `h
 
 ## 7. Rollback
 
+**Versões com anexos (schema 2):** backup SQLite online não inclui os arquivos em `data/uploads`. Para um snapshot conjunto consistente, antes da troca pare somente `resenhacast`, copie o diretório de dados completo (SQLite/WAL/SHM e uploads) para um novo backup privado e retome/substitua apenas esse serviço. Não copiar banco/anexos em momentos distintos enquanto usuários podem excluir arquivos. Restaurar sempre banco e uploads do mesmo snapshot, com o app parado. A release `47ec310` aceita apenas schema 1: não basta trocar sua imagem sobre um banco migrado para schema 2; preserve o estado novo e use o snapshot compatível, considerando perda de alterações posteriores.
+
 No mesmo shell, com as variáveis acima, ou em novo shell após recuperar **os valores exatos** de `deploy-record.txt` do backup escolhido:
 
 ```bash

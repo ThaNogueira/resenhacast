@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import { MAX_UPLOAD, mediaType, uploadPath, removeUploads } from './uploads.js';
 import type { IncomingMessage, Server } from 'node:http';
 import express, { type Express, type Request, type Response, type NextFunction } from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -73,10 +75,11 @@ function channel(userId: string, channelId: string, owner = false) {
   member(userId, row.server_id, owner);
   return row;
 }
-const messageSQL = 'SELECT m.*,u.username,u.display_name,u.avatar FROM messages m JOIN users u ON u.id=m.user_id';
+const messageSQL = 'SELECT m.*,u.username,u.display_name,u.avatar,a.id AS attachment_id,a.name AS attachment_name,a.mime AS attachment_mime,a.size AS attachment_size FROM messages m JOIN users u ON u.id=m.user_id LEFT JOIN attachments a ON a.message_id=m.id';
 
 export function createCommunity(app: Express) {
   const clients = new Set<Client>();
+  let uploadsInFlight = 0;
   const limits = new Map<string, { count: number; until: number }>();
   function limit(key: string, max: number, windowMs: number) {
     const now = Date.now();
@@ -246,7 +249,9 @@ export function createCommunity(app: Express) {
   }));
   api.delete('/channels/:id', route(async (req, res) => {
     const row = channel(me(res).user.id, String(req.params.id), true);
+    const files = all('SELECT a.id FROM attachments a JOIN messages m ON m.id=a.message_id WHERE m.channel_id=?', row.id);
     run('DELETE FROM channels WHERE id=?', row.id);
+    removeUploads(files.map(file => file.id));
     for (const c of clients) if (c.voice?.channelId === row.id) { await leaveVoice(c); send(c, { type: 'voice:ended', reason: 'Canal excluído.' }); }
     broadcast(row.server_id, { type: 'channel:delete', channelId: row.id }); res.json({ ok: true });
   }));
@@ -282,6 +287,57 @@ export function createCommunity(app: Express) {
     const hasMore = messages.length > 50;
     res.json({ messages: messages.slice(0,50).reverse(), hasMore });
   }));
+  api.get('/attachments/:id', route((req, res) => {
+    const file = one('SELECT a.*,m.channel_id FROM attachments a JOIN messages m ON m.id=a.message_id WHERE a.id=?', String(req.params.id));
+    if (!file) fail(404, 'Arquivo não encontrado.');
+    channel(me(res).user.id, file.channel_id);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.type(file.mime);
+    res.setHeader('Content-Disposition', `${file.mime==='application/octet-stream'||req.query.download==='1'?'attachment':'inline'}; filename*=UTF-8''${encodeURIComponent(file.name)}`);
+    // UUID-only path is resolved internally; allow a hidden parent directory in local development.
+    res.sendFile(uploadPath(file.id), { dotfiles: 'allow', cacheControl: false }, error => { if (error && !res.headersSent) res.status(404).end(); });
+  }));
+  api.post('/channels/:id/attachments', route(async (req, res) => {
+    const row = channel(me(res).user.id, String(req.params.id));
+    if (row.type !== 'text') fail(400, 'Escolha um canal de texto.');
+    if (req.get('Content-Type') !== 'application/octet-stream') fail(415, 'Envie o arquivo binário.');
+    limit(`upload:${me(res).user.id}`, 12, 60_000);
+    if (uploadsInFlight >= 4) fail(429, 'Há muitos envios. Tente novamente em instantes.');
+    const name = text(req.query.name, 1, 180, 'Nome do arquivo').replace(/[\\/\x00-\x1f\x7f]/g, '_');
+    const caption = req.query.caption === undefined ? '' : text(req.query.caption, 0, 4000, 'Legenda');
+    const size = Number(req.get('Content-Length'));
+    if (!Number.isSafeInteger(size) || size < 1 || size > MAX_UPLOAD) fail(413, 'O arquivo deve ter até 25 MB.');
+    uploadsInFlight++;
+    try {
+      const chunks: Buffer[] = []; let received = 0;
+      for await (const chunk of req) {
+        received += chunk.length;
+        if (received > MAX_UPLOAD) fail(413, 'O arquivo deve ter até 25 MB.');
+        chunks.push(Buffer.from(chunk));
+      }
+      if (received!==size) fail(400, 'Envio incompleto.');
+      if (!sessionOf(req)) fail(401, 'Entre novamente para enviar.');
+      channel(me(res).user.id, row.id);
+      const total = one('SELECT coalesce(sum(size),0) AS size FROM attachments')!.size;
+      const own = one('SELECT coalesce(sum(a.size),0) AS size FROM attachments a JOIN messages m ON m.id=a.message_id WHERE m.user_id=?', me(res).user.id)!.size;
+      if (total+size > 2*1024**3 || own+size > 250*1024**2) fail(413, 'Limite de armazenamento atingido. Apague anexos antigos.');
+      const bytes = Buffer.concat(chunks), fileId = id();
+      fs.writeFileSync(uploadPath(fileId), bytes, { flag: 'wx', mode: 0o600 });
+      let messageId: number;
+      try {
+        messageId = transaction(() => {
+          const result = run('INSERT INTO messages(channel_id,user_id,content,created_at) VALUES (?,?,?,?)',row.id,me(res).user.id,caption,Date.now());
+          const value = Number(result.lastInsertRowid);
+          run('INSERT INTO attachments VALUES (?,?,?,?,?)',fileId,value,name,mediaType(bytes),size);
+          return value;
+        });
+      } catch (error) { removeUploads([fileId]); throw error; }
+      const message = one(`${messageSQL} WHERE m.id=?`,messageId);
+      broadcast(row.server_id,{type:'message:new',message}); res.status(201).json({message});
+    } finally { uploadsInFlight--; }
+  }));
   api.post('/channels/:id/messages', route((req, res) => {
     const row = channel(me(res).user.id, String(req.params.id));
     if (row.type !== 'text') fail(400, 'Escolha um canal de texto.');
@@ -297,10 +353,13 @@ export function createCommunity(app: Express) {
     const row = channel(me(res).user.id, message.channel_id);
     if (message.user_id !== me(res).user.id) fail(403, 'Você só pode alterar suas mensagens.');
     if (method === 'patch') {
-      run('UPDATE messages SET content=?,edited_at=? WHERE id=?', text(req.body?.content, 1, 4000, 'Mensagem'), Date.now(), message.id);
+      const hasAttachment = !!one('SELECT id FROM attachments WHERE message_id=?',message.id);
+      run('UPDATE messages SET content=?,edited_at=? WHERE id=?', text(req.body?.content, hasAttachment ? 0 : 1, 4000, 'Mensagem'), Date.now(), message.id);
       broadcast(row.server_id, { type: 'message:update', message: one(`${messageSQL} WHERE m.id=?`, message.id) });
     } else {
+      const file = one('SELECT id FROM attachments WHERE message_id=?',message.id);
       run('DELETE FROM messages WHERE id=?', message.id);
+      if (file) removeUploads([file.id]);
       broadcast(row.server_id, { type: 'message:delete', channelId: message.channel_id, id: message.id });
     }
     res.json({ ok: true });

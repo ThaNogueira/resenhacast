@@ -102,7 +102,7 @@ try {
   assert.ok(second.messages.at(-1).id<first.messages[0].id);
   assert.ok(db.prepare('SELECT password_hash FROM users WHERE id=?').get(ownerUser.id).password_hash.startsWith('scrypt$'));
   assert.equal(db.prepare('SELECT count(*) AS n FROM sessions WHERE token_hash=?').get(owner.cookie.split('=')[1]).n,0);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version,1);db.close();
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version,2);db.close();
   const snapshot=path.join(directory,'snapshot.sqlite');
   execFileSync(process.execPath,['dist/backup.js',snapshot],{cwd:fileURLToPath(new URL('../server/',import.meta.url)),env:{...process.env,DATABASE_PATH:dbPath},windowsHide:true,stdio:'pipe'});
   const restored=new DatabaseSync(snapshot,{readOnly:true});
@@ -111,6 +111,34 @@ try {
   assert.equal(restored.prepare('SELECT count(*) AS n FROM users').get().n,3);
   restored.close();
   await owner.request(`/messages/${message.id}`,'DELETE');assert.equal((await b.next('message:delete')).id,message.id);
+  const gif=Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64');
+  async function upload(account,bytes,name,expected=201) {
+    const response=await fetch(`${base}/api/channels/${textChannel.id}/attachments?name=${encodeURIComponent(name)}&caption=GIF`,{method:'POST',headers:{Cookie:account.cookie,Origin:base,'X-ResenhaCast':'1','Content-Type':'application/octet-stream'},body:bytes});
+    const value=await response.json();assert.equal(response.status,expected,JSON.stringify(value));return value.message;
+  }
+  await upload(outsider,gif,'no.gif',403);
+  const media=await upload(owner,gif,'reaction.gif');
+  assert.equal(media.attachment_mime,'image/gif');
+  assert.equal((await b.next('message:new')).message.attachment_id,media.attachment_id);
+  const mediaURL=`${base}/api/attachments/${media.attachment_id}`;
+  assert.equal((await fetch(mediaURL)).status,401);
+  assert.equal((await fetch(mediaURL,{headers:{Cookie:outsider.cookie}})).status,403);
+  const accessible=await fetch(mediaURL,{headers:{Cookie:member.cookie}});
+  assert.equal(accessible.headers.get('content-type'),'image/gif');
+  assert.deepEqual(Buffer.from(await accessible.arrayBuffer()),gif);
+  const partial=await fetch(mediaURL,{headers:{Cookie:member.cookie,Range:'bytes=0-5'}});assert.equal(partial.status,206);
+  assert.equal((await partial.arrayBuffer()).byteLength,6);
+  const unsafe=await upload(owner,Buffer.from('<svg onload="alert(1)"></svg>'),'script.svg');
+  assert.equal(unsafe.attachment_mime,'application/octet-stream');
+  const download=await fetch(`${base}/api/attachments/${unsafe.attachment_id}`,{headers:{Cookie:owner.cookie}});
+  assert.match(download.headers.get('content-disposition'),/^attachment/);
+  await owner.request(`/messages/${media.id}`,'PATCH',{content:''});
+  await owner.request(`/messages/${media.id}`,'DELETE');
+  await owner.request(`/messages/${unsafe.id}`,'DELETE');
+  assert.equal((await fetch(mediaURL,{headers:{Cookie:member.cookie}})).status,404);
+  assert.equal(fs.readdirSync(path.join(directory,'uploads')).length,0);
+  const tooLarge=await fetch(`${base}/api/channels/${textChannel.id}/attachments?name=large.bin`,{method:'POST',headers:{Cookie:owner.cookie,Origin:base,'X-ResenhaCast':'1','Content-Type':'application/octet-stream'},body:Buffer.alloc(25*1024*1024+1)});
+  assert.equal(tooLarge.status,413);
   a.send(null);assert.match((await a.next('error')).message,/inválida/);
   a.send({type:'voice:join',channelId:voiceChannel.id});assert.match((await a.next('error')).message,/mídia não configurado/);
   const category=await owner.request(`/servers/${server.id}/categories`,'POST',{name:'JOGOS'},201);

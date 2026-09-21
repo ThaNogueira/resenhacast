@@ -50,6 +50,10 @@ const migrations = [
   CREATE TABLE invites (
     code TEXT PRIMARY KEY, server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
     created_by TEXT NOT NULL REFERENCES users(id), created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
+  );`,
+  `CREATE TABLE attachments (
+    id TEXT PRIMARY KEY, message_id INTEGER NOT NULL UNIQUE REFERENCES messages(id) ON DELETE CASCADE,
+    name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL
   );`
 ];
 const version = Number((db.prepare('PRAGMA user_version').get() as {user_version: number}).user_version);

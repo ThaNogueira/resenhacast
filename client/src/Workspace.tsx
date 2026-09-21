@@ -6,6 +6,7 @@ import { avatarFromFile } from './profile';
 import { Signaling } from './signaling';
 import { api, ApiError, type User, type Community, type Detail, type Channel, type Voice, type Message, type Event } from './community';
 import './workspace.css';
+import { Attachment, EmojiPicker, FilePreview } from './ChatExtras';
 
 type Call = { channelId: string; serverId: string; name: string };
 type Modal = { kind: 'server' | 'category' | 'channel' | 'rename-server' | 'rename-channel' | 'delete-channel' | 'delete-message' | 'join'; channel?: Channel; message?: Message } | null;
@@ -88,6 +89,11 @@ export default function Workspace() {
   const [hasMore, setHasMore] = useState(false);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [draft, setDraft] = useState('');
+  const [attachment, setAttachment] = useState<File | null>(null);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const composerInput = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const selection = useRef({start:0,end:0});
   const [sending, setSending] = useState(false);
   const [editing, setEditing] = useState<number | null>(null);
   const [editText, setEditText] = useState('');
@@ -274,7 +280,7 @@ export default function Workspace() {
   useEffect(() => {
     if (!selected || selected.type !== 'text') return;
     let cancelled = false;
-    setMessages([]); setHasMore(false); setHistoryBusy(true); setDraft(''); setEditing(null);
+    setMessages([]); setHasMore(false); setHistoryBusy(true); setDraft(''); setAttachment(null); setEmojiOpen(false); setEditing(null);
     api<{messages:Message[];hasMore:boolean}>(`/channels/${selected.id}/messages`).then(result => {
       if (cancelled) return;
       setMessages(previous => [...new Map([...result.messages,...previous.filter(m => m.channel_id === selected.id)].map(m => [m.id,m])).values()].sort((a,b)=>a.id-b.id));
@@ -310,11 +316,26 @@ export default function Workspace() {
       requestAnimationFrame(()=>{if(scroll.current) scroll.current.scrollTop += scroll.current.scrollHeight-beforeHeight;});
     } finally { if (current.current.selected?.id === target) setHistoryBusy(false); }
   }
+  function chooseFile(files: FileList | null) {
+    if (sending || !files?.length) return;
+    if (files.length>1) { notifyError(new Error('Envie um arquivo por mensagem.')); return; }
+    const file=files[0];
+    if (!file.size || file.size>25*1024*1024) { notifyError(new Error('Escolha um arquivo de até 25 MB.')); return; }
+    setAttachment(file); composerInput.current?.focus();
+  }
   async function sendMessage(event: FormEvent) {
-    event.preventDefault(); if (!draft.trim() || !selected || sending) return;
+    event.preventDefault(); if ((!draft.trim() && !attachment) || !selected || sending) return;
     setSending(true); const target = selected.id, content = draft;
     try {
-      const result = await api<{message:Message}>(`/channels/${target}/messages`,'POST',{content});
+      let result: {message:Message};
+      if (attachment) {
+        const query=new URLSearchParams({name:attachment.name,caption:content});
+        const response=await fetch(`/api/channels/${target}/attachments?${query}`,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/octet-stream','X-ResenhaCast':'1'},body:attachment});
+        const value=await response.json();
+        if(!response.ok)throw new ApiError(value.error||'Falha ao enviar arquivo.',response.status);
+        result=value;
+      } else result = await api<{message:Message}>(`/channels/${target}/messages`,'POST',{content});
+      if (current.current.selected?.id === target) setAttachment(null);
       if (current.current.selected?.id === target) { setDraft(''); setMessages(previous=>[...previous.filter(m=>m.id!==result.message.id),result.message].sort((a,b)=>a.id-b.id)); requestAnimationFrame(()=>scroll.current?.scrollTo({top:scroll.current.scrollHeight})); }
     } catch(e) { notifyError(e); } finally { setSending(false); }
   }
@@ -458,12 +479,21 @@ export default function Workspace() {
               <div className="rc-message-avatar">{!same||showDate?<Avatar avatar={avatar(message.avatar,message.display_name)} size={36}/>:<time>{time(message.created_at)}</time>}</div>
               <div className="rc-message-body">{(!same||showDate)&&<header><strong title={`@${message.username}`}>{message.display_name}</strong><time dateTime={new Date(message.created_at).toISOString()}>{time(message.created_at)}</time></header>}
                 {editing===message.id?<form onSubmit={e=>{e.preventDefault();safe(async()=>{await api(`/messages/${message.id}`,'PATCH',{content:editText});setMessages(previous=>previous.map(m=>m.id===message.id?{...m,content:editText,edited_at:Date.now()}:m));setEditing(null);});}}><input aria-label="Editar mensagem" value={editText} maxLength={4000} onChange={e=>setEditText(e.target.value)} autoFocus/><small>Enter para salvar · <button type="button" onClick={()=>setEditing(null)}>Cancelar</button></small></form>:<p>{message.content}{message.edited_at&&<small className="rc-edited"> (editada)</small>}</p>}
+                <Attachment message={message}/>
               </div>{message.user_id===user.id&&<div className="rc-message-actions"><button aria-label="Editar mensagem" onClick={()=>{setEditing(message.id);setEditText(message.content);}}>Editar</button><button aria-label="Apagar mensagem" onClick={()=>openModal({kind:'delete-message',message})}>Apagar</button></div>}
             </article></div>;})}
           {historyBusy&&!messages.length&&<p className="rc-muted">Carregando conversa…</p>}
         </div>
-        <form className="rc-composer" onSubmit={sendMessage}><span>#</span><textarea aria-label={`Conversar em ${selected.name}`} placeholder={`Conversar em #${selected.name}`} value={draft} maxLength={4000} rows={1} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void sendMessage(e);}}}/><button aria-label="Enviar mensagem" title="Enviar mensagem" disabled={!draft.trim()||sending}><IcSend size={20}/></button></form>
-        <div className="rc-composer-hint">Enter envia · Shift + Enter quebra a linha</div>
+        {attachment&&<div className="rc-pending-file"><FilePreview file={attachment}/><button type="button" aria-label="Remover anexo" disabled={sending} onClick={()=>setAttachment(null)}>✕</button></div>}
+        <form className="rc-composer" onSubmit={sendMessage} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();chooseFile(e.dataTransfer.files);}}>
+          <input hidden ref={fileInput} type="file" aria-label="Arquivo para enviar" onChange={e=>{chooseFile(e.target.files);e.target.value='';}}/>
+          <button type="button" aria-label="Anexar arquivo" title="Foto, GIF, vídeo ou arquivo (até 25 MB)" disabled={sending} onClick={()=>fileInput.current?.click()}>＋</button>
+          <textarea ref={composerInput} aria-label={`Conversar em ${selected.name}`} placeholder={`Conversar em #${selected.name}`} value={draft} disabled={sending} maxLength={4000} rows={1} onChange={e=>setDraft(e.target.value)} onSelect={e=>{selection.current={start:e.currentTarget.selectionStart,end:e.currentTarget.selectionEnd};}} onPaste={e=>{if(e.clipboardData.files.length){e.preventDefault();chooseFile(e.clipboardData.files);}}} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void sendMessage(e);}}}/>
+          <button type="button" aria-label="Escolher emoji" title="Emojis" disabled={sending} onClick={()=>{const input=composerInput.current;selection.current={start:input?.selectionStart??draft.length,end:input?.selectionEnd??draft.length};setEmojiOpen(true);}}>☺</button>
+          <button aria-label="Enviar mensagem" title="Enviar mensagem" disabled={(!draft.trim()&&!attachment)||sending}>{sending?'…':<IcSend size={20}/>}</button>
+        </form>
+        <div className="rc-composer-hint">Enter envia · Arraste ou cole um arquivo · Até 25 MB</div>
+        {emojiOpen&&<Dialog title="Emojis" onClose={()=>setEmojiOpen(false)}><EmojiPicker onPick={emoji=>{const {start,end}=selection.current;const value=draft.slice(0,start)+emoji+draft.slice(end);if(value.length>4000)return;setDraft(value);setEmojiOpen(false);requestAnimationFrame(()=>{composerInput.current?.focus();composerInput.current?.setSelectionRange(start+emoji.length,start+emoji.length);});}}/></Dialog>}
       </> : <div className="rc-welcome"><span className="rc-mark">R</span><span className="rc-eyebrow">RESENHACAST</span><h1>Junta a galera.<br/>Deixa a resenha rolar.</h1><p>Um espaço privado para conversar, jogar e compartilhar o que está na sua tela.</p><div><button className="rc-primary" onClick={()=>{openModal({kind:'server'});setFormIcon('');}}>Criar um servidor</button><button className="rc-secondary" onClick={()=>openModal({kind:'join'})}>Tenho um convite</button></div>{servers.length>0&&<small>Ou escolha um servidor na barra ao lado.</small>}</div>}
     </main>
 

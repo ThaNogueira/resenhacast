@@ -51,6 +51,8 @@ Na versão de comunidades, há SQLite próprio em `/opt/resenhacast/data/resenha
 
 ## Recuperação e manutenção
 
+Para versões com anexos, o backup online de SQLite cobre somente metadados. Os bytes ficam em `/opt/resenhacast/data/uploads`. Faça snapshot conjunto com somente o app parado, conforme `DEPLOY.md`. Nunca publique esse diretório no Caddy; downloads passam pela autorização da API. Quotas de upload não substituem monitoramento de espaço/backups.
+
 Em falha de release, usar a imagem anterior e o manifesto app-only do backup. Em perda de VPS, recuperar Git/bundle e configurações privadas, provisionar infraestrutura, carregar imagem testada, apontar DNS e validar mídia de fora da rede. O Git remoto atualmente reside na mesma VPS e não protege contra perda dessa máquina sem cópia externa.
 
 Não rodar prune global nem apagar releases/backups automaticamente. Uma política futura de retenção deve identificar versões em uso, última versão saudável e cópias externas verificadas antes de qualquer exclusão. Não reiniciar ou substituir o proxy compartilhado durante manutenção comum do app.
