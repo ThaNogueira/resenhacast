@@ -1,6 +1,12 @@
 # Histórico
 
-## Controles flutuantes da call — 2026-09-21 (local, não publicado)
+## Deploy dos controles flutuantes da call — 2026-09-21 13:22 UTC
+
+- Publicado `eca2e0c`, somente no container `resenhacast`. LiveKit e Caddy do sistema permaneceram ativos.
+- Backup recuperável da imagem anterior, configuração/código e snapshot consistente de `data` guardados em `/opt/resenhacast-backups/20260921-call-controls-eca2e0c`.
+- Imagem compilada com lockfiles e validada isoladamente; container healthy e health público OK após a troca. Sem teste com hardware, rede externa ou contas reais de produção.
+
+## Controles flutuantes da call — 2026-09-21
 
 - Os controles principais permanecem flutuando sobre a área central enquanto a pessoa está na call, inclusive ao navegar para o chat.
 - A ação de esconder recolhe a barra para baixo com animação e mantém uma aba acessível para exibi-la novamente. Sair da chamada restaura o estado aberto para a próxima entrada.

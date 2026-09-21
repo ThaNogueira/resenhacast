@@ -1,10 +1,12 @@
 # Estado verificado — 19/09/2026
 
-## Alteração local — 21/09/2026: controles flutuantes
+## Produção atual — 21/09/2026 13:22 UTC
 
-Ainda não publicada. Barra de mute, câmera, tela, áudio, reações e saída agora flutua sobre a área principal, inclusive no chat; pode deslizar para baixo e voltar por uma aba. Build do cliente aprovado. A validação completa de chamada continuará usando dois navegadores/sinais sintéticos; não houve teste em hardware real ou deploy desta alteração.
+Publicado `eca2e0c13b52150fb3d63c554d533920f728e2af` (controles flutuantes da call). Imagem `resenhacast:eca2e0c13b52150fb3d63c554d533920f728e2af`; release `/opt/resenhacast-releases/eca2e0c13b52150fb3d63c554d533920f728e2af-20260921-call-controls-eca2e0c`. Backup privado `/opt/resenhacast-backups/20260921-call-controls-eca2e0c` contém imagem anterior, código/configuração e `data-consistent.tar.gz`. Rollback image `resenhacast:rollback-20260921-call-controls-eca2e0c`; preservar dados posteriores e confirmar compatibilidade de schema antes de voltar a uma imagem antiga.
 
-## Produção atual — 21/09/2026 02:29 UTC
+O container ficou healthy e health público OK após a publicação. Não havia peers antes da troca; LiveKit preservou StartedAt de 21/08 e Caddy do sistema permaneceu ativo. Build do cliente e smoke do servidor passaram; o cenário automatizado de recolher/restaurar controles está no teste de navegador, mas o Playwright não estava disponível nesta sessão. Não houve teste com hardware, rede externa ou contas reais de produção. Os registros abaixo são históricos.
+
+## Produção anterior — 21/09/2026 02:29 UTC
 
 Publicado `1ba8679bd8dcc44d58999e95d374822c85119ef5` (isolamento de áudio de tela e layouts de chamada). Imagem `resenhacast:1ba8679bd8dcc44d58999e95d374822c85119ef5`; release `/opt/resenhacast-releases/1ba8679bd8dcc44d58999e95d374822c85119ef5-20260921-audio-layout-1ba8679`. Backup privado `/opt/resenhacast-backups/20260921-audio-layout-1ba8679` contém imagem anterior, código/configuração e `data-consistent.tar.gz`, copiado com somente o app parado. Rollback image `resenhacast:rollback-20260921-audio-layout-1ba8679`; ao voltar para uma imagem anterior, preservar os dados posteriores e confirmar compatibilidade de schema.
 
