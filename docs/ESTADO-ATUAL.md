@@ -1,10 +1,12 @@
 # Estado verificado — 19/09/2026
 
-## Alteração local — 10/12/2026: áudio somente da aba
+## Produção atual — 10/12/2026 21:10 BRT
 
-Ainda não publicada. O compartilhamento não oferece áudio do sistema ou de janelas e só publica `ScreenShareAudio` quando a origem identificada é uma aba (`displaySurface: browser`). Tela inteira, janela e origem desconhecida ficam sem áudio, impedindo o vazamento da saída do Discord ou de outros programas. Build e validação automatizada de constraints serão executados antes de qualquer deploy; teste humano em navegador continua necessário.
+Publicado `f714320030a5b31db261e08937e87df0fa6adb46` (áudio somente da aba). Imagem `resenhacast:f714320030a5b31db261e08937e87df0fa6adb46`; release `/opt/resenhacast-releases/f714320030a5b31db261e08937e87df0fa6adb46-20261210-tab-audio-f714320`. Backup privado `/opt/resenhacast-backups/20261210-tab-audio-f714320` contém imagem anterior, código/configuração e `data-consistent.tar.gz`. Rollback image `resenhacast:rollback-20261210-tab-audio-f714320`; preservar dados posteriores e confirmar compatibilidade de schema antes de voltar a uma imagem antiga.
 
-## Produção atual — 21/09/2026 13:22 UTC
+O compartilhamento não oferece áudio do sistema ou de janelas e só publica `ScreenShareAudio` quando a origem identificada é uma aba (`displaySurface: browser`). Tela inteira, janela e origem desconhecida ficam sem áudio, impedindo o vazamento da saída do Discord ou de outros programas. Antes da troca havia uma sala com seis peers, desconectados conforme autorização do usuário. A imagem compilou com lockfiles e respondeu ao healthcheck isolado; após a publicação, container healthy e health público OK. LiveKit e Caddy permaneceram ativos. Build do cliente, build do servidor e smoke passaram; o teste sintético de navegador foi atualizado, mas Playwright não estava disponível nesta sessão. Teste humano de navegador/hardware continua necessário. Os registros abaixo são históricos.
+
+## Produção anterior — 21/09/2026 13:22 UTC
 
 Publicado `eca2e0c13b52150fb3d63c554d533920f728e2af` (controles flutuantes da call). Imagem `resenhacast:eca2e0c13b52150fb3d63c554d533920f728e2af`; release `/opt/resenhacast-releases/eca2e0c13b52150fb3d63c554d533920f728e2af-20260921-call-controls-eca2e0c`. Backup privado `/opt/resenhacast-backups/20260921-call-controls-eca2e0c` contém imagem anterior, código/configuração e `data-consistent.tar.gz`. Rollback image `resenhacast:rollback-20260921-call-controls-eca2e0c`; preservar dados posteriores e confirmar compatibilidade de schema antes de voltar a uma imagem antiga.
 

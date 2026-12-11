@@ -1,6 +1,12 @@
 # Histórico
 
-## Áudio exclusivo de abas compartilhadas — 2026-12-10 (local, não publicado)
+## Deploy de áudio exclusivo de abas — 2026-12-10 21:10 BRT
+
+- Publicado `f714320`, somente no container `resenhacast`; seis peers foram desconectados conforme autorização do usuário. LiveKit e Caddy do sistema permaneceram ativos.
+- A imagem anterior, configuração/código e snapshot consistente de `data` foram preservados em `/opt/resenhacast-backups/20261210-tab-audio-f714320`.
+- A imagem compilou com lockfiles e passou pelo healthcheck isolado. Após a troca, Docker ficou healthy e health público respondeu OK. Não houve teste com hardware ou contas reais de produção.
+
+## Áudio exclusivo de abas compartilhadas — 2026-12-10
 
 - A captura deixa de oferecer áudio do sistema e de janelas ao seletor do navegador.
 - Como proteção adicional, uma faixa de áudio só é publicada se a fonte escolhida informar que é uma aba do navegador; qualquer áudio de tela inteira, janela ou superfície desconhecida é encerrado antes de chegar ao LiveKit.
