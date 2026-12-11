@@ -1,5 +1,12 @@
 # Histórico
 
+## Áudio exclusivo da janela compartilhada — 2026-12-10 (local, não publicado)
+
+- Janelas de jogos e aplicativos podem publicar sua própria faixa de áudio quando o navegador/Windows a disponibilizar; tela inteira continua sem áudio global.
+- O app aceita áudio apenas de superfícies `browser` ou `window`; monitor e origem desconhecida continuam bloqueados antes da publicação no LiveKit.
+- O teste sintético passa a simular uma janela com áudio isolado e confirma que o seletor pede `windowAudio: "window"` e mantém `systemAudio: "exclude"`.
+- Build do cliente, build do servidor e smoke test aprovados. O teste de dois navegadores não pôde ser iniciado nesta sessão porque o Playwright não está instalado no ambiente atual.
+
 ## Deploy do menu da call e qualidade — 2026-12-10 21:22 BRT
 
 - Publicado `865b70c`, somente no container `resenhacast`; sete peers foram desconectados conforme autorização do usuário. LiveKit e Caddy do sistema permaneceram ativos.

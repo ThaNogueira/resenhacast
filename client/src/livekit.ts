@@ -253,14 +253,14 @@ export class MediaRoom {
     const generation = this.generation;
     const q = QUALITIES[this.quality];
     // Capture directly because the LiveKit helper in the installed SDK does
-    // not forward suppressLocalAudioPlayback to the browser. System/window
-    // audio is deliberately excluded: only a browser-tab capture may publish
-    // audio, so Discord and other desktop apps can never leak into the call.
+    // not forward suppressLocalAudioPlayback to the browser. System audio is
+    // deliberately excluded. A selected browser tab or application window may
+    // publish its own track, never the global desktop mix.
     const capture = await navigator.mediaDevices.getDisplayMedia({
       video: { width: { ideal: q.width }, height: { ideal: q.height }, frameRate: { ideal: q.frameRate } },
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-      selfBrowserSurface: 'exclude', systemAudio: 'exclude', windowAudio: 'exclude', suppressLocalAudioPlayback: false,
-    } as DisplayMediaStreamOptions & { selfBrowserSurface: 'exclude'; systemAudio: 'exclude'; windowAudio: 'exclude'; suppressLocalAudioPlayback: boolean });
+      selfBrowserSurface: 'exclude', systemAudio: 'exclude', windowAudio: 'window', suppressLocalAudioPlayback: false,
+    } as DisplayMediaStreamOptions & { selfBrowserSurface: 'exclude'; systemAudio: 'exclude'; windowAudio: 'window'; suppressLocalAudioPlayback: boolean });
     if (generation !== this.generation) {
       capture.getTracks().forEach(track => track.stop());
       throw new Error('Compartilhamento cancelado.');
@@ -269,13 +269,13 @@ export class MediaRoom {
     if (!rawVideo) { capture.getTracks().forEach(track => track.stop()); throw new Error("Captura cancelada."); }
     rawVideo.contentHint = 'detail';
     // Browsers can ignore picker hints. Trust an audio track only when the
-    // selected surface identifies itself as a browser tab; discard it before
-    // publishing for a monitor, window, or unknown surface.
+    // selected surface identifies itself as a browser tab or one application
+    // window; discard it before publishing for a monitor or unknown surface.
     const surface =
       (rawVideo.getSettings() as (MediaTrackSettings & { displaySurface?: string }) | undefined)
         ?.displaySurface ?? "";
     const video = new LocalVideoTrack(rawVideo, undefined, false); video.source = Track.Source.ScreenShare;
-    const rawAudio = surface === 'browser' ? capture.getAudioTracks()[0] : undefined;
+    const rawAudio = surface === 'browser' || surface === 'window' ? capture.getAudioTracks()[0] : undefined;
     for (const track of capture.getAudioTracks()) if (track !== rawAudio) track.stop();
     const audio = rawAudio ? new LocalAudioTrack(rawAudio, undefined, false) : null;
     if (audio) audio.source = Track.Source.ScreenShareAudio;

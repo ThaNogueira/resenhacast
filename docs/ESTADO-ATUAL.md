@@ -1,5 +1,9 @@
 # Estado verificado — 19/09/2026
 
+## Alteração local — 10/12/2026: áudio da janela compartilhada
+
+Ainda não publicada. Jogo ou aplicativo escolhido em uma janela pode transmitir somente sua própria faixa quando o navegador/Windows a disponibilizar. O áudio global do PC continua bloqueado: somente `displaySurface` `browser` ou `window` pode publicar áudio; tela inteira/monitor e origem desconhecida não podem. Build do cliente, build do servidor e smoke test passaram. O teste sintético foi ampliado para a origem `window`, mas não iniciou nesta sessão porque o Playwright não está instalado. Suporte final depende de navegador, sistema e do jogo.
+
 ## Produção atual — 10/12/2026 21:22 BRT
 
 Publicado `865b70c0cab22fa3af23cc6a54a6d9f9f192f37f` (menu flutuante e qualidade de stream). Imagem `resenhacast:865b70c0cab22fa3af23cc6a54a6d9f9f192f37f`; release `/opt/resenhacast-releases/865b70c0cab22fa3af23cc6a54a6d9f9f192f37f-20261210-call-menu-865b70c`. Backup privado `/opt/resenhacast-backups/20261210-call-menu-865b70c` contém imagem anterior, código/configuração e `data-consistent.tar.gz`. Rollback image `resenhacast:rollback-20261210-call-menu-865b70c`; preservar dados posteriores e confirmar compatibilidade de schema antes de voltar a uma imagem antiga.
