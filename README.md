@@ -6,7 +6,7 @@ Recuperado da VPS em **19/09/2026**. A reestruturação em comunidades foi publi
 
 ## Leitura inicial
 
-Atualização de produção: **10/12/2026 21:22 BRT**, commit `865b70c`, move os layouts para o menu flutuante e adiciona 720p/1080p em 30/60 fps. Banco segue no schema 2; backups precisam incluir também `data/uploads`.
+Atualização de produção: **10/12/2026 21:31 BRT**, commit `6122f30`, permite áudio isolado da janela compartilhada sem liberar a mixagem global do PC. Banco segue no schema 2; backups precisam incluir também `data/uploads`.
 
 Antes de qualquer tarefa, leia [AGENTS.md](AGENTS.md), este README, [contexto técnico](docs/ARQUITETURA.md), [estado verificado](docs/ESTADO-ATUAL.md) e [histórico](CHANGELOG.md). Para executar comandos de desenvolvimento, consulte [DESENVOLVIMENTO.md](docs/DESENVOLVIMENTO.md). Para acessar produção, leia [DEPLOY.md](DEPLOY.md).
 

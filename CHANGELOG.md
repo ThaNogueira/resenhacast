@@ -1,6 +1,12 @@
 # Histórico
 
-## Áudio exclusivo da janela compartilhada — 2026-12-10 (local, não publicado)
+## Deploy de áudio exclusivo da janela — 2026-12-10 21:31 BRT
+
+- Publicado `6122f30`, somente no container `resenhacast`; havia seis peers antes da troca e seis voltaram a ser registrados após o serviço retornar. LiveKit e Caddy do sistema permaneceram ativos.
+- Backup recuperável de imagem, configuração/código e snapshot consistente de `data` em `/opt/resenhacast-backups/20261210-window-audio-6122f30`.
+- Imagem compilada com lockfiles e validada isoladamente; container healthy e health público OK após a troca. Não houve teste de hardware ou contas reais de produção.
+
+## Áudio exclusivo da janela compartilhada — 2026-12-10
 
 - Janelas de jogos e aplicativos podem publicar sua própria faixa de áudio quando o navegador/Windows a disponibilizar; tela inteira continua sem áudio global.
 - O app aceita áudio apenas de superfícies `browser` ou `window`; monitor e origem desconhecida continuam bloqueados antes da publicação no LiveKit.
