@@ -1,5 +1,9 @@
 # Estado verificado — 19/09/2026
 
+## Alteração local — 10/12/2026: áudio somente da aba
+
+Ainda não publicada. O compartilhamento não oferece áudio do sistema ou de janelas e só publica `ScreenShareAudio` quando a origem identificada é uma aba (`displaySurface: browser`). Tela inteira, janela e origem desconhecida ficam sem áudio, impedindo o vazamento da saída do Discord ou de outros programas. Build e validação automatizada de constraints serão executados antes de qualquer deploy; teste humano em navegador continua necessário.
+
 ## Produção atual — 21/09/2026 13:22 UTC
 
 Publicado `eca2e0c13b52150fb3d63c554d533920f728e2af` (controles flutuantes da call). Imagem `resenhacast:eca2e0c13b52150fb3d63c554d533920f728e2af`; release `/opt/resenhacast-releases/eca2e0c13b52150fb3d63c554d533920f728e2af-20260921-call-controls-eca2e0c`. Backup privado `/opt/resenhacast-backups/20260921-call-controls-eca2e0c` contém imagem anterior, código/configuração e `data-consistent.tar.gz`. Rollback image `resenhacast:rollback-20260921-call-controls-eca2e0c`; preservar dados posteriores e confirmar compatibilidade de schema antes de voltar a uma imagem antiga.

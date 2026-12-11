@@ -1,5 +1,11 @@
 # Histórico
 
+## Áudio exclusivo de abas compartilhadas — 2026-12-10 (local, não publicado)
+
+- A captura deixa de oferecer áudio do sistema e de janelas ao seletor do navegador.
+- Como proteção adicional, uma faixa de áudio só é publicada se a fonte escolhida informar que é uma aba do navegador; qualquer áudio de tela inteira, janela ou superfície desconhecida é encerrado antes de chegar ao LiveKit.
+- Ao compartilhar tela/janela, o app informa que elas seguem sem áudio e orienta a escolha de uma aba com “Compartilhar áudio da aba”. O teste de mídia sintética agora verifica as duas restrições do seletor.
+
 ## Deploy dos controles flutuantes da call — 2026-09-21 13:22 UTC
 
 - Publicado `eca2e0c`, somente no container `resenhacast`. LiveKit e Caddy do sistema permaneceram ativos.
