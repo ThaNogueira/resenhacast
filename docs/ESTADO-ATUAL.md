@@ -1,10 +1,12 @@
 # Estado verificado — 19/09/2026
 
-## Alteração local — 10/12/2026: menu da call e qualidade de stream
+## Produção atual — 10/12/2026 21:22 BRT
 
-Ainda não publicada. Os botões de layout deixam o topo da chamada e passam para o menu de três pontos da barra flutuante. O menu oferece 720p e 1080p, em 30 ou 60 fps, aplicados à próxima tela compartilhada. Build do cliente, build do servidor e smoke test passaram. O teste sintético de dois navegadores não iniciou porque o Playwright não está instalado neste ambiente; não houve teste de hardware humano desta alteração.
+Publicado `865b70c0cab22fa3af23cc6a54a6d9f9f192f37f` (menu flutuante e qualidade de stream). Imagem `resenhacast:865b70c0cab22fa3af23cc6a54a6d9f9f192f37f`; release `/opt/resenhacast-releases/865b70c0cab22fa3af23cc6a54a6d9f9f192f37f-20261210-call-menu-865b70c`. Backup privado `/opt/resenhacast-backups/20261210-call-menu-865b70c` contém imagem anterior, código/configuração e `data-consistent.tar.gz`. Rollback image `resenhacast:rollback-20261210-call-menu-865b70c`; preservar dados posteriores e confirmar compatibilidade de schema antes de voltar a uma imagem antiga.
 
-## Produção atual — 10/12/2026 21:10 BRT
+Os layouts saíram do topo e foram para o menu de três pontos da barra flutuante. O menu oferece 720p/30, 720p/60, 1080p/30 e 1080p/60 para a próxima tela compartilhada. Antes da troca havia uma sala com sete peers, desconectados conforme autorização do usuário. A imagem compilou com lockfiles e respondeu ao healthcheck isolado; após a publicação, container healthy e health público OK. LiveKit e Caddy permaneceram ativos. Build do cliente, build do servidor e smoke passaram; o teste sintético de navegador foi atualizado, mas Playwright não estava disponível nesta sessão. Teste humano de navegador/hardware continua necessário. Os registros abaixo são históricos.
+
+## Produção anterior — 10/12/2026 21:10 BRT
 
 Publicado `f714320030a5b31db261e08937e87df0fa6adb46` (áudio somente da aba). Imagem `resenhacast:f714320030a5b31db261e08937e87df0fa6adb46`; release `/opt/resenhacast-releases/f714320030a5b31db261e08937e87df0fa6adb46-20261210-tab-audio-f714320`. Backup privado `/opt/resenhacast-backups/20261210-tab-audio-f714320` contém imagem anterior, código/configuração e `data-consistent.tar.gz`. Rollback image `resenhacast:rollback-20261210-tab-audio-f714320`; preservar dados posteriores e confirmar compatibilidade de schema antes de voltar a uma imagem antiga.
 

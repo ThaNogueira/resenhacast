@@ -1,6 +1,12 @@
 # Histórico
 
-## Menu flutuante de call e qualidade — 2026-12-10 (local, não publicado)
+## Deploy do menu da call e qualidade — 2026-12-10 21:22 BRT
+
+- Publicado `865b70c`, somente no container `resenhacast`; sete peers foram desconectados conforme autorização do usuário. LiveKit e Caddy do sistema permaneceram ativos.
+- Backup recuperável de imagem, configuração/código e snapshot consistente de `data` em `/opt/resenhacast-backups/20261210-call-menu-865b70c`.
+- Imagem compilada com lockfiles e validada isoladamente; container healthy e health público OK após a troca. Não houve teste de hardware ou contas reais de produção.
+
+## Menu flutuante de call e qualidade — 2026-12-10
 
 - Os controles de layout foram removidos do topo da chamada e migrados para o menu de três pontos da barra flutuante.
 - O mesmo menu oferece 720p ou 1080p, em 30 ou 60 fps, para a próxima tela compartilhada. Preferências antigas de 480p/720p/1080p são migradas para a variante de 30 fps mais próxima.
