@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Avatar, MediaVideo, RemoteAudio, ThemeSelector, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs } from './components';
-import { IcMic, IcMicOff, IcCam, IcScreen, IcVolume, IcVolumeOff, IcSettings, IcLeave, IcUsers, IcChat, IcClose, IcExpand, IcSend, IcGrid, IcLink, IcFoco } from './icons';
+import { IcMic, IcMicOff, IcCam, IcScreen, IcVolume, IcVolumeOff, IcSettings, IcLeave, IcUsers, IcChat, IcClose, IcExpand, IcSend, IcGrid, IcLink, IcFoco, IcMore } from './icons';
 import { MediaRoom, QUALITIES, type AudioPreferences, type Quality } from './livekit';
 import { avatarFromFile } from './profile';
 import { Signaling } from './signaling';
@@ -106,6 +106,7 @@ export default function Workspace() {
   const [callLayout, setCallLayout] = useState<CallLayout>('mixed');
   const [focusedCamera, setFocusedCamera] = useState<string | null>(null);
   const [callControlsHidden, setCallControlsHidden] = useState(false);
+  const [callMenuOpen, setCallMenuOpen] = useState(false);
   const [connection, setConnection] = useState('disconnected');
   const [realtime, setRealtime] = useState(false);
   const [joining, setJoining] = useState(false);
@@ -178,7 +179,7 @@ export default function Workspace() {
     renderMedia(n => n + 1);
   }
   function endLocalCall() {
-    callGeneration.current++; current.current.call = null; local.stopAll(); setCall(null); setCallView(false); setWatching(null); setCallControlsHidden(false); setJoining(false); setConnection('disconnected'); setDeafened(false);
+    callGeneration.current++; current.current.call = null; local.stopAll(); setCall(null); setCallView(false); setWatching(null); setCallControlsHidden(false); setCallMenuOpen(false); setJoining(false); setConnection('disconnected'); setDeafened(false);
   }
   function disconnect() { socket.current?.send({ type: 'voice:leave' }); endLocalCall(); }
   function selectServer(target: string) {
@@ -195,7 +196,7 @@ export default function Workspace() {
     if (current.current.call?.channelId === channel.id) { setCallView(true); setWatching(watch || null); if (watch) setCallLayout('focus-screen'); return; }
     if (joining) return;
     current.current.call = null; local.stopAll(); callGeneration.current++; setCall(null); setJoining(true); setConnection('connecting');
-    setCallView(true); setWatching(watch || null); setCallControlsHidden(false); if (watch) setCallLayout('focus-screen'); setDeafened(false); deafenRestore.current = false;
+    setCallView(true); setWatching(watch || null); setCallControlsHidden(false); setCallMenuOpen(false); if (watch) setCallLayout('focus-screen'); setDeafened(false); deafenRestore.current = false;
     socket.current.send({ type: 'voice:join', channelId: channel.id });
   }
 
@@ -467,9 +468,6 @@ export default function Workspace() {
       {!realtime&&<div className="rc-connection-banner" role="status">Conectando à resenha…</div>}
       {showCall ? <div className="rc-call-content" ref={stage}>
         <div className="rc-call-heading"><div><span className="rc-eyebrow">CANAL DE VOZ</span><h1>{call.name}</h1><p>{callPeers.length} {callPeers.length===1?'pessoa na chamada':'pessoas na chamada'} · ordem alfabética fixa</p></div></div>
-        <div className="rc-layout-picker" role="group" aria-label="Layout da chamada">
-          {([['cameras','Câmeras'],['screens','Telas'],['mixed','Misto'],['focus-screen','Destacar tela'],['focus-camera','Destacar câmera'],['participants','Participantes']] as [CallLayout,string][]).map(([layout,label])=><button key={layout} className={callLayout===layout?'selected':''} onClick={()=>setCallLayout(layout)}>{layout.startsWith('focus')&&<IcFoco size={14}/>} {label}</button>)}
-        </div>
         {(callLayout==='focus-screen'&&focusScreen)&&<div className="rc-stream-stage rc-focus-stage">{local.getScreenStream(focusScreen.userId)?<MediaVideo stream={local.getScreenStream(focusScreen.userId)!} fit="contain" remoteTrack={local.getVideoTrack(focusScreen.userId,'screen')}/>:<div className="rc-stream-wait">Aguardando transmissão de {focusScreen.name}…</div>}<div className="rc-stream-label"><span className="rc-live">AO VIVO</span> Tela de {focusScreen.name}</div><div className="rc-stream-controls"><label>Volume<input aria-label="Volume da transmissão em destaque" type="range" min={0} max={100} value={personPrefs(focusScreen.userId).screenVol} onChange={e=>setAudioPrefs(previous=>({...previous,[focusScreen.userId]:{...personPrefs(focusScreen.userId),screenVol:Number(e.target.value)}}))}/></label><IconButton title="Tela cheia" onClick={()=>safe(async()=>{await stage.current?.querySelector('.rc-focus-stage')?.requestFullscreen();})}><IcExpand size={18}/></IconButton></div></div>}
         {(callLayout==='focus-camera'&&focusCamera)&&<div className="rc-stream-stage rc-focus-stage">{local.getCamStream(focusCamera.userId)?<MediaVideo stream={local.getCamStream(focusCamera.userId)!} mirror={focusCamera.userId===user.id} remoteTrack={local.getVideoTrack(focusCamera.userId,'camera')}/>:<div className="rc-stream-wait">Câmera de {focusCamera.name} indisponível.</div>}<div className="rc-stream-label">Câmera de {focusCamera.name}</div></div>}
         <div className={`rc-video-grid rc-layout-${callLayout} ${callLayout.startsWith('focus')?'with-stream':''}`}>
@@ -511,9 +509,10 @@ export default function Workspace() {
         {emojiOpen&&<Dialog title="Emojis" onClose={()=>setEmojiOpen(false)}><EmojiPicker onPick={emoji=>{const {start,end}=selection.current;const value=draft.slice(0,start)+emoji+draft.slice(end);if(value.length>4000)return;setDraft(value);setEmojiOpen(false);requestAnimationFrame(()=>{composerInput.current?.focus();composerInput.current?.setSelectionRange(start+emoji.length,start+emoji.length);});}}/></Dialog>}
       </> : <div className="rc-welcome"><span className="rc-mark">R</span><span className="rc-eyebrow">RESENHACAST</span><h1>Junta a galera.<br/>Deixa a resenha rolar.</h1><p>Um espaço privado para conversar, jogar e compartilhar o que está na sua tela.</p><div><button className="rc-primary" onClick={()=>{openModal({kind:'server'});setFormIcon('');}}>Criar um servidor</button><button className="rc-secondary" onClick={()=>openModal({kind:'join'})}>Tenho um convite</button></div>{servers.length>0&&<small>Ou escolha um servidor na barra ao lado.</small>}</div>}
       {call&&<div className={`rc-floating-call ${callControlsHidden?'is-hidden':''}`}>
-        <footer className="rc-call-controls" aria-label="Controles da chamada"><IconButton title={local.micOn?'Mutar microfone':'Ativar microfone'} disabled={deafened} active={!local.micOn} onClick={()=>safe(async()=>{await local.toggleMic();publishState();})}>{local.micOn?<IcMic/>:<IcMicOff/>}</IconButton><IconButton title="Câmera" active={local.camOn} onClick={()=>safe(async()=>{await local.toggleCam();publishState();})}><IcCam/></IconButton><IconButton title={local.screenOn?'Parar compartilhamento':'Compartilhar tela'} active={local.screenOn} onClick={()=>safe(async()=>{if(local.screenOn)local.stopScreen();else {const surface=await local.startScreen();if(surface!=='browser')setNotice('Telas e janelas são transmitidas sem áudio. Para compartilhar som, escolha uma aba e marque “Compartilhar áudio da aba”.');}publishState();})}><IcScreen/></IconButton><IconButton title="Ensurdecer" active={deafened} onClick={()=>safe(toggleDeafen)}><IcVolumeOff/></IconButton><IconButton title="Desconectar" danger onClick={disconnect}><IcLeave/></IconButton>
-          <div className="rc-reactions">{['👍','😂','🔥','❤️'].map(emoji=><button key={emoji} title={`Reagir ${emoji}`} onClick={()=>socket.current?.send({type:'reaction',emoji})}>{emoji}</button>)}</div><button type="button" className="rc-call-controls-hide" title="Esconder controles" aria-label="Esconder controles" onClick={()=>setCallControlsHidden(true)}>⌄</button>
+        <footer className="rc-call-controls" aria-label="Controles da chamada"><IconButton title={local.micOn?'Mutar microfone':'Ativar microfone'} disabled={deafened} active={!local.micOn} onClick={()=>safe(async()=>{await local.toggleMic();publishState();})}>{local.micOn?<IcMic/>:<IcMicOff/>}</IconButton><IconButton title="Câmera" active={local.camOn} onClick={()=>safe(async()=>{await local.toggleCam();publishState();})}><IcCam/></IconButton><IconButton title={local.screenOn?'Parar compartilhamento':'Compartilhar tela'} active={local.screenOn} onClick={()=>safe(async()=>{if(local.screenOn)local.stopScreen();else {const surface=await local.startScreen();if(surface!=='browser')setNotice('Telas e janelas são transmitidas sem áudio. Para compartilhar som, escolha uma aba e marque “Compartilhar áudio da aba”.');}publishState();})}><IcScreen/></IconButton><IconButton title="Ensurdecer" active={deafened} onClick={()=>safe(toggleDeafen)}><IcVolumeOff/></IconButton><IconButton title="Desconectar" danger onClick={disconnect}><IcLeave/></IconButton><IconButton title="Mais opções da chamada" active={callMenuOpen} onClick={()=>setCallMenuOpen(open=>!open)}><IcMore/></IconButton>
+          <div className="rc-reactions">{['👍','😂','🔥','❤️'].map(emoji=><button key={emoji} title={`Reagir ${emoji}`} onClick={()=>socket.current?.send({type:'reaction',emoji})}>{emoji}</button>)}</div><button type="button" className="rc-call-controls-hide" title="Esconder controles" aria-label="Esconder controles" onClick={()=>{setCallMenuOpen(false);setCallControlsHidden(true);}}>⌄</button>
         </footer>
+        {callMenuOpen&&<section className="rc-call-menu" role="dialog" aria-label="Opções da chamada"><strong>Visualização</strong><div className="rc-layout-picker" role="group" aria-label="Layout da chamada">{([['cameras','Câmeras'],['screens','Telas'],['mixed','Misto'],['focus-screen','Destacar tela'],['focus-camera','Destacar câmera'],['participants','Participantes']] as [CallLayout,string][]).map(([layout,label])=><button key={layout} className={callLayout===layout?'selected':''} onClick={()=>{setCallLayout(layout);setCallMenuOpen(false);}}>{layout.startsWith('focus')&&<IcFoco size={14}/>} {label}</button>)}</div><label>Qualidade da próxima transmissão<select aria-label="Qualidade da próxima transmissão" value={local.quality} onChange={e=>{local.setQuality(e.target.value as Quality);renderMedia(n=>n+1);}}>{Object.entries(QUALITIES).map(([key,value])=><option key={key} value={key}>{value.label}</option>)}</select></label><small>Escolha antes de compartilhar a tela.</small></section>}
         <button type="button" className="rc-call-controls-show" aria-label="Mostrar controles da chamada" onClick={()=>setCallControlsHidden(false)}>⌃ Mostrar controles</button>
       </div>}
     </main>
@@ -544,7 +543,6 @@ export default function Workspace() {
         <label>Volume de saída — {prefs.outputVolume}%<input type="range" min={0} max={100} value={prefs.outputVolume} onChange={e=>safe(()=>changePrefs({outputVolume:Number(e.target.value)}))}/></label>
         {([['noiseSuppression','Supressão de ruído'],['echoCancellation','Cancelamento de eco'],['autoGainControl','Ganho automático']] as const).map(([key,label])=><label className="rc-toggle" key={key}><span>{label}</span><input type="checkbox" checked={prefs[key]} disabled={!navigator.mediaDevices?.getSupportedConstraints()[key]} onChange={e=>safe(()=>changePrefs({[key]:e.target.checked}))}/></label>)}
         <small>Processamento local do navegador. A disponibilidade depende do dispositivo e navegador.</small>
-        <label>Qualidade da próxima transmissão<select value={local.quality} onChange={e=>{local.setQuality(e.target.value as Quality);renderMedia(n=>n+1);}}>{Object.entries(QUALITIES).map(([key,value])=><option key={key} value={key}>{value.label} · 30 fps</option>)}</select></label>
         {local.screenOn&&<label className="rc-toggle">Áudio da tela<input type="checkbox" checked={local.screenAudioOn} disabled={!local.screenHasAudio} onChange={e=>{local.setScreenAudio(e.target.checked);renderMedia(n=>n+1);}}/></label>}
         <button className="rc-secondary" onClick={()=>safe(startMicTest)}>{testingMic?'Parar teste':'Testar microfone'}</button><meter min={0} max={100} value={micLevel} aria-label="Nível do microfone"/>
       </div>}

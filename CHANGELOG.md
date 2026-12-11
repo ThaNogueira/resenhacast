@@ -1,5 +1,11 @@
 # Histórico
 
+## Menu flutuante de call e qualidade — 2026-12-10 (local, não publicado)
+
+- Os controles de layout foram removidos do topo da chamada e migrados para o menu de três pontos da barra flutuante.
+- O mesmo menu oferece 720p ou 1080p, em 30 ou 60 fps, para a próxima tela compartilhada. Preferências antigas de 480p/720p/1080p são migradas para a variante de 30 fps mais próxima.
+- Build do cliente, build do servidor e smoke test aprovados. O teste de mídia sintética seleciona 1080p/60 fps e verifica as constraints de captura, mas não pôde ser executado nesta sessão porque o Playwright não está instalado no ambiente atual.
+
 ## Deploy de áudio exclusivo de abas — 2026-12-10 21:10 BRT
 
 - Publicado `f714320`, somente no container `resenhacast`; seis peers foram desconectados conforme autorização do usuário. LiveKit e Caddy do sistema permaneceram ativos.

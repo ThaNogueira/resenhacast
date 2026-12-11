@@ -1,5 +1,9 @@
 # Estado verificado — 19/09/2026
 
+## Alteração local — 10/12/2026: menu da call e qualidade de stream
+
+Ainda não publicada. Os botões de layout deixam o topo da chamada e passam para o menu de três pontos da barra flutuante. O menu oferece 720p e 1080p, em 30 ou 60 fps, aplicados à próxima tela compartilhada. Build do cliente, build do servidor e smoke test passaram. O teste sintético de dois navegadores não iniciou porque o Playwright não está instalado neste ambiente; não houve teste de hardware humano desta alteração.
+
 ## Produção atual — 10/12/2026 21:10 BRT
 
 Publicado `f714320030a5b31db261e08937e87df0fa6adb46` (áudio somente da aba). Imagem `resenhacast:f714320030a5b31db261e08937e87df0fa6adb46`; release `/opt/resenhacast-releases/f714320030a5b31db261e08937e87df0fa6adb46-20261210-tab-audio-f714320`. Backup privado `/opt/resenhacast-backups/20261210-tab-audio-f714320` contém imagem anterior, código/configuração e `data-consistent.tar.gz`. Rollback image `resenhacast:rollback-20261210-tab-audio-f714320`; preservar dados posteriores e confirmar compatibilidade de schema antes de voltar a uma imagem antiga.

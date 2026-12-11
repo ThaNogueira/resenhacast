@@ -158,6 +158,14 @@ export const IcFoco = (p: IconProps) => (
   </I>
 );
 
+export const IcMore = (p: IconProps) => (
+  <I {...p}>
+    <circle cx="12" cy="5" r="1.2" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="19" r="1.2" fill="currentColor" stroke="none" />
+  </I>
+);
+
 export const IcCinema = (p: IconProps) => (
   <I {...p}>
     <rect x="3" y="3.5" width="18" height="11.5" rx="2" />

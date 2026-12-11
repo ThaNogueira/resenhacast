@@ -25,25 +25,28 @@ export interface DeviceInfo {
   label: string;
 }
 
-export type Quality = "480" | "720" | "1080";
+export type Quality = "720-30" | "720-60" | "1080-30" | "1080-60";
 
 export const QUALITIES: Record<
   Quality,
   { width: number; height: number; frameRate: number; maxBitrate: number; label: string }
 > = {
-  "480": { width: 854, height: 480, frameRate: 30, maxBitrate: 1_200_000, label: "480p" },
-  "720": { width: 1280, height: 720, frameRate: 30, maxBitrate: 2_800_000, label: "720p" },
-  "1080": { width: 1920, height: 1080, frameRate: 30, maxBitrate: 5_000_000, label: "1080p" },
+  "720-30": { width: 1280, height: 720, frameRate: 30, maxBitrate: 2_800_000, label: "720p · 30 fps" },
+  "720-60": { width: 1280, height: 720, frameRate: 60, maxBitrate: 4_500_000, label: "720p · 60 fps" },
+  "1080-30": { width: 1920, height: 1080, frameRate: 30, maxBitrate: 5_000_000, label: "1080p · 30 fps" },
+  "1080-60": { width: 1920, height: 1080, frameRate: 60, maxBitrate: 8_000_000, label: "1080p · 60 fps" },
 };
 
 export function loadQuality(): Quality {
   try {
     const q = localStorage.getItem("resenhacast:quality");
-    if (q === "480" || q === "720" || q === "1080") return q;
+    if (q === "720-30" || q === "720-60" || q === "1080-30" || q === "1080-60") return q;
+    if (q === "720" || q === "480") return "720-30";
+    if (q === "1080") return "1080-30";
   } catch {
     /* padrão */
   }
-  return "720";
+  return "720-30";
 }
 
 const log = (...a: unknown[]) => console.log("[resenhacast]", ...a);
@@ -243,7 +246,7 @@ export class MediaRoom {
   }
 
   // ---------------------------------------------------------------- tela
-  /** Compartilha com a qualidade escolhida (480/720/1080). */
+  /** Compartilha com a qualidade escolhida (720/1080, 30/60 fps). */
   async startScreen(): Promise<string> {
     if (!this.room) throw new Error("Entre na sala antes de compartilhar.");
     const room = this.room;

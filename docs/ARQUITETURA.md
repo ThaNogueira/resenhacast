@@ -51,6 +51,8 @@ Participantes são ordenados por nome, depois por ID como desempate, em toda ren
 
 Os controles principais da chamada são uma barra flutuante sobre a área central, portanto continuam acessíveis enquanto a pessoa navega pelo chat. Ela pode ser recolhida para baixo sem sair da call; uma aba persistente permite restaurá-la. O estado é apenas da interface e é restaurado ao entrar/sair da chamada. Publicado em 21/09/2026 no commit `eca2e0c`.
 
+Os layouts de chamada e a qualidade de próxima transmissão ficam no menu de três pontos dessa barra, sem controles no topo da tela. As opções são 720p/30, 720p/60, 1080p/30 e 1080p/60; a escolha é persistida localmente e passa a valer quando um novo compartilhamento é iniciado. A troca não interrompe uma transmissão já em andamento.
+
 ## Decisões e referências pesquisadas
 
 - [LiveKit JS, Apache-2.0](https://github.com/livekit/client-sdk-js): SDK já instalado e documentação correspondente à versão 2.22.3; preservado.
