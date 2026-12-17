@@ -1,5 +1,10 @@
 # Histórico
 
+## Correções pré-deploy — 2026-12-17
+
+- Corrigida a leitura dos atributos HTML de Reels. O MP4 aceita um redirecionamento HTTPS do conversor para a CDN do Instagram ou Facebook.
+- Recuperados de `5b00a62` os estilos dos players sociais, o enquadramento vertical do Facebook e a tag discreta de transmissão que faltavam após a integração do dock.
+
 ## Integração local do dock de voz, aparência, convites e Reels — 2026-12-17
 
 - Reintegrada a linha `vps/feat/tabs-dms-profiles`, preservando os commits `7b11dbf` e `8e29079` que haviam divergido da linha dos embeds: dock persistente de voz, modal de configurações, supressão RNNoise, estúdio de aparência e os respectivos menus voltaram como implementados originalmente, sem redesenho substituto.

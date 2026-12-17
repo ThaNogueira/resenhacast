@@ -21,7 +21,7 @@ Fonte: `server/src/community.ts`. API JSON em `/api`, autenticação por cookie 
 | `GET /embeds/fxtwitter/:id` | Autenticado; ID numérico de post X/Twitter (2–20 dígitos); retorna post/mídia normalizados pela API FxTwitter fixa |
 | `GET /embeds/fxtwitter/:id/media` | Autenticado; transmite somente vídeo HTTPS de `*.twimg.com` previamente obtido para o post, com suporte a `Range`/206 para o player |
 | `GET /embeds/instagram/:id` | Autenticado; shortcode de Reel (5–40 caracteres); retorna metadados normalizados somente da rota fixa `oginstagram.com/reel/:id/` |
-| `GET /embeds/instagram/:id/media` | Autenticado; transmite somente vídeo HTTPS `oginstagram.com/offload/:id/...` previamente validado, com suporte a `Range`/206 |
+| `GET /embeds/instagram/:id/media` | Autenticado. Parte de `https://oginstagram.com/offload/:id/1` validado e permite um redirecionamento HTTPS para subdomínio de `cdninstagram.com` ou `fbcdn.net`, com suporte a `Range`/206 |
 | `GET /servers`, `POST /servers` | Lista somente memberships/cria servidor privado; aceita name e icon opcional |
 | `GET /servers/:id` | Membro; retorna server, categories, channels, members (com campos de perfil estendidos), voices |
 | `PATCH /servers/:id` | Owner; renomear/ícone |

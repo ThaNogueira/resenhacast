@@ -151,8 +151,9 @@ function twitterMediaUrl(value: string) {
 function ogInstagramUrl(value: string, id: string, kind: 'media' | 'image' | 'avatar') {
   try {
     const url = new URL(value);
-    const prefix = kind === 'avatar' ? `/offload/${id}/avatar` : `/offload/${id}/`;
-    return url.protocol === 'https:' && url.hostname.toLowerCase() === 'oginstagram.com' && url.pathname.startsWith(prefix) ? url.href : '';
+    if (url.origin !== 'https://oginstagram.com' || url.username || url.password) return '';
+    const path = kind === 'avatar' ? `/offload/${id}/avatar` : `/offload/${id}/1`;
+    return url.pathname === path ? url.href : '';
   } catch { return ''; }
 }
 function embedText(value: unknown, max = 1_500) {
@@ -174,9 +175,10 @@ function htmlEntity(value: string) {
   });
 }
 function htmlAttribute(tag: string, name: string) {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = tag.match(new RegExp('\\\\b' + escaped + '\\\\s*=\\\\s*(?:"([^"]*)"|\\\'([^\\\']*)\\\'|([^\\\\s"\\\'=<>`]+))', 'i'));
-  return htmlEntity(match?.[1] ?? match?.[2] ?? match?.[3] ?? '');
+  for (const attr of tag.matchAll(/\s+([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+))/g)) {
+    if (attr[1].toLowerCase() === name) return htmlEntity(attr[2] ?? attr[3] ?? attr[4] ?? '');
+  }
+  return '';
 }
 function htmlMeta(html: string, name: string) {
   for (const tag of html.match(/<meta\b[^>]*>/gi) || []) {
@@ -241,7 +243,7 @@ async function instagramEmbed(id: string): Promise<LinkEmbed> {
   try {
     response = await fetch(`https://oginstagram.com/reel/${id}/`, {
       headers: { Accept: 'text/html', 'User-Agent': 'ResenhaCast/1.0 (+https://app.resenhacast.online)' },
-      signal: AbortSignal.timeout(10_000),
+      redirect: 'error', signal: AbortSignal.timeout(10_000),
     });
   } catch { fail(502, 'Prévia do Instagram indisponível no momento.'); }
   if (!response!.ok || !response!.headers.get('content-type')?.includes('text/html')) fail(404, 'Reel não encontrado ou indisponível.');
@@ -254,7 +256,7 @@ async function instagramEmbed(id: string): Promise<LinkEmbed> {
   const description = embedText(htmlMeta(html, 'og:description'));
   const stats = description.match(/❤️\s*([^\s]+)\s+💬\s*([^\s]+)/);
   const name = title.replace(/\s*\(@[^)]+\)\s*$/, '').trim();
-  if (!canonical || !videoUrl || !name || !handle || !canonical.startsWith(`https://www.instagram.com/reel/${id}`)) fail(502, 'Prévia do Instagram indisponível no momento.');
+  if (!videoUrl || !name || !handle || canonical.replace(/\/$/, '') !== `https://www.instagram.com/reel/${id}`) fail(502, 'Prévia do Instagram indisponível no momento.');
   return {
     provider: 'instagram', url: canonical,
     author: { name, handle, avatarUrl: ogInstagramUrl(htmlLink(html, 'apple-touch-icon'), id, 'avatar') },
@@ -506,7 +508,15 @@ export function createCommunity(app: Express) {
     const range = typeof req.headers.range === 'string' && /^bytes=\d*-\d*$/.test(req.headers.range) ? req.headers.range : '';
     let upstream: globalThis.Response;
     try {
-      upstream = await fetch(embed.media.url, { headers: range ? { Range: range } : undefined, signal: AbortSignal.timeout(20_000) });
+      const options = { headers: range ? { Range: range } : undefined, redirect: 'manual' as const, signal: AbortSignal.timeout(120_000) };
+      upstream = await fetch(embed.media.url, options);
+      if ([301, 302, 303, 307, 308].includes(upstream.status)) {
+        await upstream.body?.cancel();
+        const cdn = new URL(upstream.headers.get('location') || '');
+        if (cdn.protocol !== 'https:' || cdn.port || cdn.username || cdn.password ||
+            !/\.(cdninstagram\.com|fbcdn\.net)$/.test(cdn.hostname)) fail(502, 'Destino de vídeo inválido.');
+        upstream = await fetch(cdn, options);
+      }
     } catch { fail(502, 'Vídeo indisponível no momento.'); }
     if (![200, 206].includes(upstream.status) || !upstream.body || !upstream.headers.get('content-type')?.startsWith('video/')) fail(502, 'Vídeo indisponível no momento.');
     res.status(upstream.status);
