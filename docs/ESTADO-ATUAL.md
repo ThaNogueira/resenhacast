@@ -1,6 +1,12 @@
 # Estado verificado — 17/12/2026
 
-## Produção atual — 17/12/2026 03:21 BRT
+## Produção atual — 17/12/2026 03:29 BRT
+
+Publicado `12b32da5ba72820be2e2b81d23cf357a0e193931` (fallback de microfone salvo indisponível, warmup de `AudioContext` no clique de entrada, fallback sem `InputGain`, diagnóstico específico de falha de captura e centralização de `.rc-toast`). Imagem `resenhacast:12b32da5ba72820be2e2b81d23cf357a0e193931`; release `/opt/resenhacast-releases/12b32da5ba72820be2e2b81d23cf357a0e193931-20261217-micfix-12b32da`. Backup privado `/opt/resenhacast-backups/20261217-micfix-12b32da` contém imagem anterior, código/configuração e `data-consistent.tar.gz`. Rollback image `resenhacast:rollback-20261217-micfix-12b32da`; preservar dados posteriores e confirmar compatibilidade de schema (v3) antes de voltar a uma imagem antiga.
+
+Havia 1 peer conectado no momento da troca (reiniciado após relato do erro pelo usuário); `livekit` (`2026-10-23T20:49:52`) e `caddy` do sistema permaneceram ativos. A imagem compilou com lockfiles e respondeu ao healthcheck isolado; após a publicação, container `status=running health=healthy`, health público `{"ok":true}` e `https://app.resenhacast.online/` `HTTP/2 200` verificados. Build do cliente, build do servidor e `node scripts/smoke-test.mjs` passaram antes do deploy; validação com microfone físico real na máquina do usuário segue pendente. Os registros abaixo são históricos.
+
+## Produção anterior — 17/12/2026 03:21 BRT
 
 Publicado `99d513bdd396ffde2c9d1370e5785f4cebcb7165` (mascote animado e logo vetorizado minimalista **Rezenhex** na tela Início, barra lateral, autenticação e favicon, sobre o revamp estrutural `ecf60bb`). Imagem `resenhacast:99d513bdd396ffde2c9d1370e5785f4cebcb7165`; release `/opt/resenhacast-releases/99d513bdd396ffde2c9d1370e5785f4cebcb7165-20261217-rezenhex-99d513b`. Backup privado `/opt/resenhacast-backups/20261217-rezenhex-99d513b` contém imagem anterior, código/configuração e `data-consistent.tar.gz`. Rollback image `resenhacast:rollback-20261217-rezenhex-99d513b`; preservar dados posteriores e confirmar compatibilidade de schema (v3) antes de voltar a uma imagem antiga.
 

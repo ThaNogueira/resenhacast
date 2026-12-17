@@ -1,5 +1,11 @@
 # Histórico
 
+## Deploy da correção de microfone e toast — 2026-12-17 03:29 BRT
+
+- Publicado `12b32da` (`12b32da5ba72820be2e2b81d23cf357a0e193931`), somente no container `resenhacast`; havia 1 peer em chamada antes da troca conforme verificação pós-relato do usuário. LiveKit (`StartedAt=2026-10-23T20:49:52`) e Caddy do sistema permaneceram ativos.
+- Backup consistente (`data-consistent.tar.gz` com `resenhacast` parado), imagem anterior (`resenhacast:rollback-20261217-micfix-12b32da`) e configuração/código preservados em `/opt/resenhacast-backups/20261217-micfix-12b32da`.
+- Release imutável em `/opt/resenhacast-releases/12b32da5ba72820be2e2b81d23cf357a0e193931-20261217-micfix-12b32da`; container `status=running health=healthy`, `https://app.resenhacast.online/health` e `HTTP/2 200` verificados após a publicação.
+
 ## Correção de fallback de microfone e toast — 2026-12-17
 
 - [`client/src/livekit.ts`](client/src/livekit.ts): `toggleMic()` agora faz fallback automático para o microfone padrão do sistema se um `micDeviceId` salvo falhar com `OverconstrainedError` ou `NotFoundError`, aquece o `AudioContext` no gesto do usuário (`warmupAudio()` após `stopAll()`), e usa fallback sem `InputGain` caso o processador Web Audio falhe, evitando que a captura trave antes de publicar no LiveKit.
