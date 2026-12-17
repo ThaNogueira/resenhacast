@@ -1,6 +1,6 @@
 # Arquitetura — comunidades privadas
 
-Atualizada em 17/12/2026. A implementação evolui a v7 sem trocar React/Vite, Express, WebSocket ou LiveKit. Reestruturação inicial em comunidades publicada em 20/09/2026 (`47ec310`); produção atual no commit `c398eb2` (17/12/2026 03:59 BRT).
+Atualizada em 17/12/2026. A implementação evolui a v7 sem trocar React/Vite, Express, WebSocket ou LiveKit. Reestruturação inicial em comunidades publicada em 20/09/2026 (`47ec310`); produção atual no commit `3085852` (17/12/2026 04:25 BRT).
 
 ## Componentes ativos
 
@@ -23,7 +23,7 @@ Atualizada em 17/12/2026. A implementação evolui a v7 sem trocar React/Vite, E
 | `client/src/components.tsx` | Avatares, temas, bottom sheets móveis com gesto de arraste (`.sheet`), vídeo, áudio e volumes separados; vídeos remotos usam attach/detach do SDK e IntersectionObserver |
 | `client/src/workspace.css` | Layout responsivo (desktop 4 cartões; mobile/paisagem estilo Discord com drawers laterais colapsáveis, alvos táteis, `100dvh` e `safe-area-inset`) com suporte a temas, abas, amigos, DMs e cartões de perfil |
 | `server/src/index.ts` | Express/HTTP/HTTPS, estáticos e health; anexa módulo de comunidades |
-| `server/src/community.ts` | API, autenticação, autorização, mensagens de canal/DM, amizades/bloqueios, perfis, presença e signaling de voz |
+| `server/src/community.ts` | API, autenticação, autorização, mensagens de canal/DM, amizades/bloqueios, perfis, presença, signaling de voz e metadados/mídia de embeds conhecidos |
 | `server/src/database.ts` | SQLite, helpers parametrizados e migrations incrementais em transação |
 | `server/src/backup.ts` | Backup consistente online de SQLite, sem executar migrations |
 
@@ -43,7 +43,7 @@ Migrations 2 e 4 adicionam metadados de anexos em canais (`attachments`) e DMs (
 
 `ChatExtras.tsx` implementa seletor de emojis Unicode com aparência nativa do sistema, prévia e mídia no chat. Seleção, colagem e arraste de arquivo são suportados. Sem busca externa de GIFs, por escolha do usuário: a API Tenor foi encerrada em 30/06/2026 ([comunicado](https://support.google.com/tenor/answer/10455265?hl=en)).
 
-Mensagens também podem mostrar até três prévias de URL por conteúdo. `LinkEmbeds.tsx` ignora URLs dentro de código, valida somente `http`/`https` e não consulta Open Graph no backend (evita SSRF, telemetria e vazamento de conteúdo privado). URLs do YouTube reconhecidas usam o player `youtube-nocookie.com` em iframe com carregamento preguiçoso; os demais domínios recebem um cartão local para abrir o destino em nova aba.
+Mensagens podem mostrar até três prévias de URL por conteúdo. `LinkEmbeds.tsx` ignora URLs dentro de código e valida somente `http`/`https`. O backend nunca busca uma URL arbitrária: `/api/embeds` aceita somente IDs validados de YouTube e X/FxTwitter e consulta endpoints fixos com timeout, cache de 10 minutos e limite por usuário. YouTube usa player `youtube-nocookie.com` com título/autoria do oEmbed; X, Twitter, FxTwitter, FixupX e VxTwitter usam a API FxTwitter para exibir autor, texto, contagens e mídia. Vídeos de posts X/FxTwitter são reproduzidos pela rota same-origin autenticada `/api/embeds/fxtwitter/:id/media`, que só encaminha URL HTTPS de `*.twimg.com` já retornada pela API e preserva Range; isso evita bloqueio do CDN por Referer sem criar proxy aberto. Links diretos de imagem/vídeo/áudio e links Spotify também recebem player local/embutido; outros domínios mantêm um cartão seguro para abrir em nova aba.
 
 ## Mídia
 

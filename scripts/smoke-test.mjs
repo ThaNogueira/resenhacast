@@ -72,6 +72,9 @@ try {
   await anon.request('/auth/register','POST',{username:'other',email:'OWNER@example.test',password:'testing-pass-123'},409);
   await anon.request('/auth/login','POST',{login:'owner',password:'wrong'},401);
   await anon.request('/auth/login','POST',{login:'owner',password:'testing-pass-123'},403,{Origin:'https://evil.invalid'});
+  await anon.request('/embeds/fxtwitter/2133370222585225415','GET',undefined,401);
+  await owner.request('/embeds/fxtwitter/not-a-status','GET',undefined,400);
+  await owner.request('/embeds/unknown/2133370222585225415','GET',undefined,400);
   const a=await wsClient(owner),b=await wsClient(member);await a.next('ready');await b.next('ready');
   const server=(await owner.request('/servers','POST',{name:"Big Pelota's Club"},201)).server;
   assert.equal((await outsider.request('/servers')).servers.length,0);

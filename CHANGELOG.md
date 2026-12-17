@@ -15,6 +15,29 @@
 - **Amigos, DMs e perfis ([`client/src/FriendsView.tsx`](client/src/FriendsView.tsx), [`client/src/ProfileViews.tsx`](client/src/ProfileViews.tsx), [`client/src/profile.ts`](client/src/profile.ts), [`client/src/Workspace.tsx`](client/src/Workspace.tsx))**: hub de amigos (`Disponível`, `Todos`, `Pendente`, `Bloqueados`, `Adicionar amigo`), lista de mensagens diretas no Início com chat completo/painel lateral de perfil, **Mini Perfil** ao clicar em membros/autores (incluindo envio rápido de DM, badges/tags extensíveis, resumo mútuo e volume de chamada inline), **Perfil Completo** em modal de duas colunas com nota privada e abas de atividade/amigos mútuos/servidores mútuos, e **Editor de Perfil** (`Configurações → Perfil`) com pré-visualização ao vivo.
 - **Validação local**: `npm --prefix client run build`, `npm --prefix server run build`, `node scripts/smoke-test.mjs` (incluindo Migration 4, perfis, notas isoladas, amizades/bloqueios, DMs e anexos) e verificação visual em Chromium headless (`1366x768` e `390x844`) aprovados. Alteração ainda não publicada em produção nem testada com chamada LiveKit entre múltiplos dispositivos.
 
+## Deploy da reprodução FxTwitter — 2026-12-17 04:25 BRT
+
+- Publicado `3085852` (`3085852fef58eb8592fdef9d843014a9c5c39dfa`) somente no contêiner `resenhacast`; não havia salas ou peers conectados antes da reinicialização. LiveKit e Caddy do sistema permaneceram ativos.
+- Backup recuperável em `/opt/resenhacast-backups/20261217T072457Z-fxtwitter-media-3085852`, com imagem anterior, configuração/código e snapshot completo `data-consistent.tar.gz`; release imutável em `/opt/resenhacast-releases/3085852fef58eb8592fdef9d843014a9c5c39dfa-20261217T072457Z`.
+- Imagem testada isoladamente. Após a troca, app ficou `running healthy` e health local/público responderam `{"ok":true,"rooms":0,"peers":0}`. Build de cliente/servidor, smoke test e Range autenticado do vídeo FxTwitter passaram; falta somente a validação visual no navegador de produção.
+
+## Correção de reprodução de vídeos FxTwitter — 2026-12-17
+
+- O player não busca mais o MP4 do post diretamente do navegador: `GET /api/embeds/fxtwitter/:id/media` consulta somente a URL `*.twimg.com` já validada para aquele ID e encaminha `video/mp4` com Range/206. Isso evita a resposta `403` do CDN quando ele recebe o Referer da aplicação, sem habilitar proxy aberto.
+- Build de cliente e servidor, smoke test e teste local autenticado para o post `2133370222585225415` aprovados. O teste de mídia retornou `206 Partial Content`, `video/mp4`, `Accept-Ranges: bytes` e os primeiros 1.024 bytes do arquivo.
+
+## Deploy dos embeds ricos — 2026-12-17 04:17 BRT
+
+- Publicado `9450150` (`9450150a3c930f5679f6c095502e7997a3eaefb7`) somente no contêiner `resenhacast`; não havia salas ou peers conectados antes da reinicialização. LiveKit e Caddy do sistema permaneceram ativos.
+- Backup recuperável em `/opt/resenhacast-backups/20261217T071632Z-rich-embeds-9450150`, incluindo imagem anterior, configuração/código e snapshot completo `data-consistent.tar.gz`; release imutável em `/opt/resenhacast-releases/9450150a3c930f5679f6c095502e7997a3eaefb7-20261217T071632Z`.
+- Imagem validada isoladamente. Após a troca, app ficou `running healthy` e health local/público responderam `{"ok":true,"rooms":0,"peers":0}`. Build de cliente/servidor, smoke test e consulta autenticada local ao post FxTwitter informado passaram; teste visual real em produção continua pendente por ausência local de Playwright.
+
+## Embeds ricos de provedores conhecidos — 2026-12-17
+
+- `LinkEmbeds.tsx` reconhece posts de X/Twitter/FxTwitter/FixupX/VxTwitter, URLs YouTube, mídia direta e Spotify. Cards do YouTube recebem título/autoria; posts sociais mostram autor, texto, contagens e player de vídeo ou imagem quando a fonte fornece mídia.
+- `GET /api/embeds/:provider/:id` exige sessão, aceita somente IDs validados de `youtube` e `fxtwitter`, busca endpoints fixos com timeout/cache/limite por usuário e devolve payload reduzido. Não há proxy ou fetch de URLs arbitrárias.
+- Build de cliente e servidor, smoke test e chamada local autenticada ao post `2133370222585225415` aprovados; a resposta confirmou autor, texto, thumbnail e URL MP4.
+
 ## Deploy das prévias de links — 2026-12-17 03:59 BRT
 
 - Publicado `c398eb2` (`c398eb2758a80f97f39db92b67ebe6bb1eb3991e`) somente no contêiner `resenhacast`. Não havia salas ou peers conectados antes da reinicialização; LiveKit e Caddy do sistema permaneceram ativos.

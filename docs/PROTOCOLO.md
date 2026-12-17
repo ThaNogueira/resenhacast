@@ -17,6 +17,9 @@ Fonte: `server/src/community.ts`. API JSON em `/api`, autenticação por cookie 
 | `GET /dms`, `POST /dms`, `DELETE /dms/:id` | Lista DMs visíveis, abre/cria thread 1:1 com `{userId}` (requer amizade ou servidor em comum e ausência de bloqueio) ou oculta thread da barra lateral |
 | `GET /dms/:id/messages?before=<id>`, `POST /dms/:id/messages` | Participante; histórico paginado (50) e envio de DM com `reply_to_id` opcional e verificação de bloqueio |
 | `PATCH /dm/messages/:id`, `DELETE /dm/messages/:id`, `POST /dm/messages/:id/reactions` | Edição/exclusão pelo autor ou toggle de reação emoji em DM |
+| `GET /embeds/youtube/:id` | Autenticado; ID de vídeo YouTube com 11 caracteres; retorna título, autoria e thumbnail normalizados via endpoint oEmbed fixo |
+| `GET /embeds/fxtwitter/:id` | Autenticado; ID numérico de post X/Twitter (2–20 dígitos); retorna post/mídia normalizados pela API FxTwitter fixa |
+| `GET /embeds/fxtwitter/:id/media` | Autenticado; transmite somente vídeo HTTPS de `*.twimg.com` previamente obtido para o post, com suporte a `Range`/206 para o player |
 | `GET /servers`, `POST /servers` | Lista somente memberships/cria servidor privado; aceita name e icon opcional |
 | `GET /servers/:id` | Membro; retorna server, categories, channels, members (com campos de perfil estendidos), voices |
 | `PATCH /servers/:id` | Owner; renomear/ícone |
@@ -34,6 +37,8 @@ Fonte: `server/src/community.ts`. API JSON em `/api`, autenticação por cookie 
 | `POST /messages/:id/reactions` | Membro; toggle de reação emoji Unicode (1–16 chars) na mensagem |
 
 Cadastro: username único case-insensitive, 3–24 letras/números/underscore; email único e formato válido; senha 8–128 caracteres. Sem verificação de email. Senhas/cookies/tokens nunca devem ser registrados. Avatares e banners personalizados só aceitam imagens raster dataURL; texto de chat é renderizado como texto por React.
+
+Embeds são leitura autenticada e não aceitam URL arbitrária: somente o provedor/ID validado acima é resolvido, com timeout de 7 segundos, cache em memória de 10 minutos e máximo de 40 consultas novas por usuário/minuto. A resposta é reduzida a texto, autoria, contagens e URLs HTTPS de mídia. A única mídia encaminhada pelo app é vídeo de post FxTwitter, sempre de hostname `*.twimg.com` já validado e apenas para corrigir bloqueio de Referer; não há proxy genérico nem persistência de metadados.
 
 ## WebSocket `/ws`
 

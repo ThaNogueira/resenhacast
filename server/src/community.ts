@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { Readable } from 'node:stream';
 import { MAX_UPLOAD, mediaType, uploadPath, removeUploads } from './uploads.js';
 import type { IncomingMessage, Server } from 'node:http';
 import express, { type Express, type Request, type Response, type NextFunction } from 'express';
@@ -17,6 +18,9 @@ type Voice = { userId: string; channelId: string; serverId: string; name: string
 type RadioState = { channelId: string; serverId: string; stationName: string; streamUrl: string;
   favicon: string; startedBy: string; startedByName: string; updatedAt: number };
 type Client = { ws: WebSocket; session: Session; alive: boolean; voice?: Voice; queue: Promise<void>; times: number[] };
+type LinkEmbed =
+  | { provider: 'youtube'; title: string; author: string; thumbnailUrl: string }
+  | { provider: 'fxtwitter'; url: string; author: { name: string; handle: string; avatarUrl: string }; text: string; createdAt: string; stats: { replies: number; reposts: number; likes: number; views: number }; media?: { type: 'video' | 'image'; url: string; thumbnailUrl: string; width: number; height: number } };
 
 const COOKIE = 'resenhacast_session';
 const SESSION_AGE = 30 * 86400_000;
@@ -132,6 +136,69 @@ function relationshipBetween(viewerId: string, targetId: string) {
   return { status: 'none' as const, friends_since: null };
 }
 
+function externalHttps(value: unknown) {
+  if (typeof value !== 'string' || value.length > 4_000) return '';
+  try { return new URL(value).protocol === 'https:' ? value : ''; } catch { return ''; }
+}
+function twitterMediaUrl(value: string) {
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase();
+    return url.protocol === 'https:' && (host === 'video.twimg.com' || host === 'pbs.twimg.com' || host.endsWith('.twimg.com')) ? url.href : '';
+  } catch { return ''; }
+}
+function embedText(value: unknown, max = 1_500) {
+  return typeof value === 'string' ? value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').slice(0, max) : '';
+}
+function embedCount(value: unknown) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.min(Math.floor(value), 9_999_999_999) : 0;
+}
+async function jsonFrom(url: string) {
+  try {
+    const response = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(7_000) });
+    if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) fail(502, 'Prévia indisponível no momento.');
+    return await response.json() as Record<string, any>;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    fail(502, 'Prévia indisponível no momento.');
+  }
+}
+async function youtubeEmbed(id: string): Promise<LinkEmbed> {
+  const source = `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`;
+  const data = await jsonFrom(source);
+  const title = embedText(data.title, 300);
+  const author = embedText(data.author_name, 160);
+  const thumbnailUrl = externalHttps(data.thumbnail_url);
+  if (!title || !author || !thumbnailUrl) fail(502, 'Prévia indisponível no momento.');
+  return { provider: 'youtube', title, author, thumbnailUrl };
+}
+async function fxTwitterEmbed(id: string): Promise<LinkEmbed> {
+  const data = await jsonFrom(`https://api.fxtwitter.com/2/status/${id}`);
+  const status = data.status as Record<string, any> | undefined;
+  if (data.code !== 200 || !status || status.type !== 'status') fail(404, 'Post não encontrado ou indisponível.');
+  const author = status.author as Record<string, any> | undefined;
+  const media = status.media as Record<string, any> | undefined;
+  const video = Array.isArray(media?.videos) ? media.videos[0] as Record<string, any> | undefined : undefined;
+  const photo = Array.isArray(media?.photos) ? media.photos[0] as Record<string, any> | undefined : undefined;
+  const rawMedia = video || photo;
+  const mediaUrl = twitterMediaUrl(externalHttps(rawMedia?.url));
+  const thumbnailUrl = twitterMediaUrl(externalHttps(rawMedia?.thumbnail_url)) || mediaUrl;
+  const result: LinkEmbed = {
+    provider: 'fxtwitter',
+    url: externalHttps(status.url),
+    author: { name: embedText(author?.name, 160), handle: embedText(author?.screen_name, 80), avatarUrl: externalHttps(author?.avatar_url) },
+    text: embedText(status.text),
+    createdAt: embedText(status.created_at, 80),
+    stats: { replies: embedCount(status.replies), reposts: embedCount(status.reposts), likes: embedCount(status.likes), views: embedCount(status.views) },
+  };
+  if (!result.url || !result.author.name || !result.author.handle) fail(502, 'Prévia indisponível no momento.');
+  if (rawMedia && mediaUrl) result.media = {
+    type: video ? 'video' : 'image', url: mediaUrl, thumbnailUrl,
+    width: embedCount(rawMedia.width), height: embedCount(rawMedia.height),
+  };
+  return result;
+}
+
 const messageSQL = `
   SELECT m.*, u.username, u.display_name, u.avatar, u.profile_tag,
     a.id AS attachment_id, a.name AS attachment_name, a.mime AS attachment_mime, a.size AS attachment_size,
@@ -210,6 +277,7 @@ function hydrateDmMessage(idVal: number) {
 export function createCommunity(app: Express) {
   const clients = new Set<Client>();
   const channelRadios = new Map<string, RadioState>();
+  const embeds = new Map<string, { until: number; value: LinkEmbed }>();
   let uploadsInFlight = 0;
   const limits = new Map<string, { count: number; until: number }>();
   function limit(key: string, max: number, windowMs: number) {
@@ -330,6 +398,43 @@ export function createCommunity(app: Express) {
   });
   const me = (res: Response): Session => res.locals.session;
   api.get('/auth/me', route((_req, res) => res.json({ user: me(res).user })));
+  async function resolveEmbed(provider: 'youtube' | 'fxtwitter', id: string, userId: string) {
+    const key = `${provider}:${id}`;
+    const cached = embeds.get(key);
+    if (cached && cached.until > Date.now()) return cached.value;
+    limit(`embed:${userId}`, 40, 60_000);
+    const value = provider === 'youtube' ? await youtubeEmbed(id) : await fxTwitterEmbed(id);
+    embeds.set(key, { value, until: Date.now() + 10 * 60_000 });
+    if (embeds.size > 500) for (const [oldKey, entry] of embeds) if (entry.until <= Date.now()) embeds.delete(oldKey);
+    return value;
+  }
+  api.get('/embeds/fxtwitter/:id/media', route(async (req, res) => {
+    const id = String(req.params.id);
+    if (!/^\d{2,20}$/.test(id)) fail(400, 'Prévia inválida.');
+    const embed = await resolveEmbed('fxtwitter', id, me(res).user.id);
+    if (embed.provider !== 'fxtwitter' || embed.media?.type !== 'video' || !embed.media.url) fail(404, 'Vídeo indisponível.');
+    const range = typeof req.headers.range === 'string' && /^bytes=\d*-\d*$/.test(req.headers.range) ? req.headers.range : '';
+    let upstream: globalThis.Response;
+    try {
+      upstream = await fetch(embed.media.url, { headers: range ? { Range: range } : undefined, signal: AbortSignal.timeout(20_000) });
+    } catch { fail(502, 'Vídeo indisponível no momento.'); }
+    if (![200, 206].includes(upstream.status) || !upstream.body || !upstream.headers.get('content-type')?.startsWith('video/')) fail(502, 'Vídeo indisponível no momento.');
+    res.status(upstream.status);
+    for (const header of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+      const value = upstream.headers.get(header);
+      if (value) res.setHeader(header, value);
+    }
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    Readable.fromWeb(upstream.body as never).on('error', () => res.destroy()).pipe(res);
+  }));
+  api.get('/embeds/:provider/:id', route(async (req, res) => {
+    const provider = String(req.params.provider);
+    const id = String(req.params.id);
+    const valid = provider === 'youtube' ? /^[A-Za-z0-9_-]{11}$/.test(id) : provider === 'fxtwitter' ? /^\d{2,20}$/.test(id) : false;
+    if (!valid) fail(400, 'Prévia inválida.');
+    const value = await resolveEmbed(provider as 'youtube' | 'fxtwitter', id, me(res).user.id);
+    res.json({ embed: value });
+  }));
   api.post('/auth/logout', route(async (_req, res) => {
     const session = me(res);
     run('DELETE FROM sessions WHERE token_hash=?', session.hash);
