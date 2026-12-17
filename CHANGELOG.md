@@ -1,5 +1,11 @@
 # Histórico
 
+## Tema padrão escuro estilo Discord e layout encaixado contínuo — 2026-12-17
+
+- **Tema padrão grafite escuro estilo Discord ([`client/src/styles.css`](client/src/styles.css))**: tokens padrão (`:root`) escurecidos para tons de carvão inspirados no Discord (`--bg: #0b0c10`, `--bg-rail: rgba(15,16,22,0.96)`, `--bg-raise: rgba(20,22,29,0.96)`, `--bg-raise2: rgba(27,30,40,0.96)`) com menor contraste branco nas bordas e brilhos (`--glass-top`, `--border`, `--gloss`), mantendo o visual menos claro sem recorrer ao preto puro de alto contraste e preservando os temas `Toxic 2000`, `Luminous Violet`, `Claro` e `Alto Contraste`.
+- **Layout contínuo e blocos agrupados sem frestas ([`client/src/workspace.css`](client/src/workspace.css))**: grade do workspace encaixada borda a borda (`gap: 0`, `padding: 0`) alinhando a barra superior de abas (`36px`, botão de busca alinhado aos `64px` do rail de servidores) e cabeçalhos uniformes (`48px`) entre coluna de canais, área principal e painéis laterais (`.rc-members`, `.rc-call-chat-drawer`, `.rc-dm-profile-panel`) sem margens externas nem degraus espessos sob cartões; novos agrupamentos contínuos separados por linhas `var(--hairline)` em `.rc-self`, `.rc-header-tools`, `.rc-friend-actions`, `.rc-dm-welcome-actions`, `.rc-mini-banner-actions` e `.rc-full-actions`, mantendo dropdown de perfil sem recorte (`overflow: visible`); ajustes mobile de encaixe nas gavetas (`58px` rail + canais + drawers laterais), prevenção de colisão de `.rc-mini-banner-actions` com `.sheet-close` e `.rc-drawer-close-pill`, e faixa única deslizável nas ações de boas-vindas de DM em telas estreitas.
+- **Validação**: `npm --prefix client run build`, `npm --prefix server run build`, `node scripts/smoke-test.mjs` e suítes Playwright desktop/mobile/call (`320px`, `360px`, `390px`, `430px`, `768px`, `844×390` e `1366×768`) executados com êxito após o último ajuste e inspecionados nos screenshots correspondentes.
+
 ## Deploy da interface 3D em blocos retos, grupos contínuos e fonte Futura — 2026-12-17 11:32 BRT
 
 - Publicado `eafc526` (`eafc52601dd58d7fedf996b45ef86fc4a09f8158`) somente no contêiner `resenhacast` (`{"ok":true,"rooms":0,"peers":0}` antes e depois da troca); `livekit` (StartedAt `2026-10-23T20:49:52`) e o Caddy do sistema permaneceram ativos.
