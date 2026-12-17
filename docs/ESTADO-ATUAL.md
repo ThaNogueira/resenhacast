@@ -1,5 +1,11 @@
 # Estado verificado — 17/12/2026
 
+## Produção atual — 17/12/2026 03:59 BRT
+
+Publicado `c398eb2758a80f97f39db92b67ebe6bb1eb3991e` (prévias de links seguras no chat: player responsivo para URLs do YouTube e cartão local para os demais domínios). Imagem `resenhacast:c398eb2758a80f97f39db92b67ebe6bb1eb3991e`, image ID `sha256:eb950c9d1fac4af6e8c04c944d1f7e3c1ad38e3a7053d27df2f3ab181da40c75`; release `/opt/resenhacast-releases/c398eb2758a80f97f39db92b67ebe6bb1eb3991e-20261217T065923Z`. Backup privado completo `/opt/resenhacast-backups/20261217T065923Z-link-embeds-c398eb2` contém a imagem anterior, configuração/código e `data-consistent.tar.gz`. Rollback image `resenhacast:rollback-20261217T065923Z-link-embeds-c398eb2`; preservar dados posteriores e confirmar compatibilidade de schema (v3) antes de voltar a uma imagem antiga.
+
+Não havia salas nem peers conectados antes da troca. A imagem passou em inicialização isolada e, após a publicação, `resenhacast` ficou `running healthy`; `livekit` continuou `running`, o Caddy do sistema ficou `active`, e os healthchecks local/público responderam `{"ok":true,"rooms":0,"peers":0}`. Build de cliente, build de servidor e `node scripts/smoke-test.mjs` passaram antes do deploy. O script de navegador inclui o cenário de preview do YouTube, mas não foi executado nesta máquina porque o Playwright não está instalado; ainda cabe validar um vídeo real em um navegador de produção. Os registros abaixo são históricos.
+
 ## Produção atual — 17/12/2026 03:29 BRT
 
 Publicado `12b32da5ba72820be2e2b81d23cf357a0e193931` (fallback de microfone salvo indisponível, warmup de `AudioContext` no clique de entrada, fallback sem `InputGain`, diagnóstico específico de falha de captura e centralização de `.rc-toast`). Imagem `resenhacast:12b32da5ba72820be2e2b81d23cf357a0e193931`; release `/opt/resenhacast-releases/12b32da5ba72820be2e2b81d23cf357a0e193931-20261217-micfix-12b32da`. Backup privado `/opt/resenhacast-backups/20261217-micfix-12b32da` contém imagem anterior, código/configuração e `data-consistent.tar.gz`. Rollback image `resenhacast:rollback-20261217-micfix-12b32da`; preservar dados posteriores e confirmar compatibilidade de schema (v3) antes de voltar a uma imagem antiga.

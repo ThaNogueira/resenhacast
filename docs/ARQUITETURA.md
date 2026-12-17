@@ -1,6 +1,6 @@
 # Arquitetura — comunidades privadas
 
-Atualizada em 10/12/2026. A implementação evolui a v7 sem trocar React/Vite, Express, WebSocket ou LiveKit. Reestruturação inicial em comunidades publicada em 20/09/2026 (`47ec310`); produção atual no commit `6122f30` (10/12/2026 21:31 BRT).
+Atualizada em 17/12/2026. A implementação evolui a v7 sem trocar React/Vite, Express, WebSocket ou LiveKit. Reestruturação inicial em comunidades publicada em 20/09/2026 (`47ec310`); produção atual no commit `c398eb2` (17/12/2026 03:59 BRT).
 
 ## Componentes ativos
 

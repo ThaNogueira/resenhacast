@@ -1,10 +1,16 @@
 # Histórico
 
+## Deploy das prévias de links — 2026-12-17 03:59 BRT
+
+- Publicado `c398eb2` (`c398eb2758a80f97f39db92b67ebe6bb1eb3991e`) somente no contêiner `resenhacast`. Não havia salas ou peers conectados antes da reinicialização; LiveKit e Caddy do sistema permaneceram ativos.
+- Backup recuperável em `/opt/resenhacast-backups/20261217T065923Z-link-embeds-c398eb2`, incluindo imagem anterior, configuração/código e snapshot completo `data-consistent.tar.gz`; release imutável em `/opt/resenhacast-releases/c398eb2758a80f97f39db92b67ebe6bb1eb3991e-20261217T065923Z`.
+- Imagem testada isoladamente. Após a troca, app ficou `running healthy` e health local/público responderam `{"ok":true,"rooms":0,"peers":0}`. Build de cliente, build de servidor e smoke test já haviam passado; teste visual com Playwright ficou pendente por indisponibilidade dessa dependência local.
+
 ## Prévias seguras de links no chat — 2026-12-17
 
 - [`client/src/LinkEmbeds.tsx`](client/src/LinkEmbeds.tsx) identifica URLs `http`/`https` fora de blocos/códigos inline, limita a três prévias por mensagem e renderiza players do YouTube (`watch`, `youtu.be`, `shorts`, `embed` e `live`) por `youtube-nocookie.com` com carregamento preguiçoso.
 - Outros links recebem um cartão clicável com domínio e destino, sem busca de metadados Open Graph no cliente ou servidor; assim uma mensagem privada não gera requisições do backend para hosts arbitrários.
-- `ChatPanel` mostra a prévia abaixo do texto e `workspace.css` mantém o player responsivo e os cartões compatíveis com os temas. Alteração local: ainda não publicada em produção.
+- `ChatPanel` mostra a prévia abaixo do texto e `workspace.css` mantém o player responsivo e os cartões compatíveis com os temas.
 
 ## Deploy da correção de microfone e toast — 2026-12-17 03:29 BRT
 
