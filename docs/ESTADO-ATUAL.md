@@ -1,6 +1,12 @@
-# Estado verificado — 10/12/2026
+# Estado verificado — 17/12/2026
 
-## Produção atual — 10/12/2026 21:31 BRT
+## Produção atual — 17/12/2026 00:43 BRT
+
+Publicado `4ca70e7ed8f3fa1c1dd171ccaba46cd383c4d6b2` (redesign Smoked-Glass Slate, seletor de skins com `Toxic 2000`/`Luminous Violet`, hub Início, Studio Lounge, Radinho e popover Transmitir). Imagem `resenhacast:4ca70e7ed8f3fa1c1dd171ccaba46cd383c4d6b2`; release `/opt/resenhacast-releases/4ca70e7ed8f3fa1c1dd171ccaba46cd383c4d6b2-20261217-smoked-glass-4ca70e7`. Backup privado `/opt/resenhacast-backups/20261217-smoked-glass-4ca70e7` contém imagem anterior, código/configuração e `data-consistent.tar.gz`. Rollback image `resenhacast:rollback-20261217-smoked-glass-4ca70e7`; preservar dados posteriores e confirmar compatibilidade de schema antes de voltar a uma imagem antiga.
+
+Não havia peers conectados no momento da troca; `livekit` e `caddy` do sistema permaneceram ativos. A imagem compilou com lockfiles e respondeu ao healthcheck isolado; após a publicação, container `healthy`, health público `{"ok":true}` e `https://app.resenhacast.online/` `HTTP/2 200` verificados. Build do cliente, build do servidor, `node scripts/smoke-test.mjs` e inspeção visual em navegador local passaram antes do deploy; teste multi-usuário com hardware/WAN real em produção não foi executado. Os registros abaixo são históricos.
+
+## Produção anterior — 10/12/2026 21:31 BRT
 
 Publicado `6122f302c68fe5c35cd5dd3a767cea999795a4db` (áudio isolado da janela compartilhada). Imagem `resenhacast:6122f302c68fe5c35cd5dd3a767cea999795a4db`; release `/opt/resenhacast-releases/6122f302c68fe5c35cd5dd3a767cea999795a4db-20261210-window-audio-6122f30`. Backup privado `/opt/resenhacast-backups/20261210-window-audio-6122f30` contém imagem anterior, código/configuração e `data-consistent.tar.gz`. Rollback image `resenhacast:rollback-20261210-window-audio-6122f30`; preservar dados posteriores e confirmar compatibilidade de schema antes de voltar a uma imagem antiga.
 

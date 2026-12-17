@@ -1,5 +1,11 @@
 # Histórico
 
+## Deploy do redesign Smoked-Glass Slate, skins e Radinho — 2026-12-17 00:43 BRT
+
+- Publicado `4ca70e7` (`4ca70e7ed8f3fa1c1dd171ccaba46cd383c4d6b2`), somente no container `resenhacast`; não havia peers conectados no momento da troca. LiveKit e Caddy do sistema permaneceram ativos.
+- Backup consistente (`data-consistent.tar.gz` com `resenhacast` parado), imagem anterior (`resenhacast:rollback-20261217-smoked-glass-4ca70e7`) e configuração/código preservados em `/opt/resenhacast-backups/20261217-smoked-glass-4ca70e7`.
+- Release imutável em `/opt/resenhacast-releases/4ca70e7ed8f3fa1c1dd171ccaba46cd383c4d6b2-20261217-smoked-glass-4ca70e7`; imagem compilada com lockfiles e validada isoladamente; container `healthy` e `https://app.resenhacast.online/health` + `HTTP/2 200` verificados após a publicação. Não houve teste com hardware/contas reais de produção nesta etapa.
+
 ## Redesign Y2K Smoked-Glass Slate, skins e paridade Salinha — 2026-12-17
 
 - Interface redesenhada com **cards flutuantes em vidro fumê 3D**, bordas especulares, botões táteis luminosos e transições suaves. Tema padrão em **Slate Charcoal + Ice-Blue Chrome** (`dark`), mantendo **Toxic 2000** (preto & verde neon), **Luminous Violet**, **Claro** e **Alto contraste** selecionáveis pelo menu rápido no cabeçalho ou em Configurações → Aparência.
