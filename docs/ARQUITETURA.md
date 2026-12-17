@@ -1,6 +1,6 @@
 # Arquitetura — comunidades privadas
 
-Atualizada em 17/12/2026. A implementação evolui a v7 sem trocar React/Vite, Express, WebSocket ou LiveKit. Reestruturação inicial em comunidades publicada em 20/09/2026 (`47ec310`); produção atual no commit `a781efa` (17/12/2026 11:54 BRT) com tema padrão grafite escuro estilo Discord, layout contínuo encaixado sem frestas, grupos com divisórias hairline e tipografia Futura (`Jost`).
+Atualizada em 17/12/2026. A implementação evolui a v7 sem trocar React/Vite, Express, WebSocket ou LiveKit. Reestruturação inicial em comunidades publicada em 20/09/2026 (`47ec310`); produção atual no commit `7b11dbf` (17/12/2026 12:32 BRT) com dock de voz persistente, supressão gratuita `RNNoise` WASM, modal completo de Configurações estilo Discord, tema grafite escuro contínuo encaixado e tipografia Futura (`Jost`).
 
 ## Componentes ativos
 

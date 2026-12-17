@@ -1,5 +1,12 @@
 # Histórico
 
+## Deploy do dock de voz persistente, RNNoise WASM e Configurações — 2026-12-17 12:32 BRT
+
+- Publicado `7b11dbf` (`7b11dbf641468c0abb81d3d2a7838deb339829cd`) somente no contêiner `resenhacast` (`{"ok":true,"rooms":1,"peers":1}` antes e depois da troca, mediante autorização do usuário); `livekit` (`StartedAt=2026-10-23T20:49:52.163707511Z`) e o Caddy do sistema permaneceram ativos.
+- Imagem `resenhacast:7b11dbf641468c0abb81d3d2a7838deb339829cd` (`sha256:b93d2383b6524277778cfa753b85997a817e03aa52d0d4869ba390c8ae98b42a`) compilada com lockfiles; release imutável em `/opt/resenhacast-releases/7b11dbf641468c0abb81d3d2a7838deb339829cd-20261217T153120Z`.
+- Backup recuperável em `/opt/resenhacast-backups/20261217T153120Z-voicedock-7b11dbf` com imagem anterior (`resenhacast:rollback-20261217T153120Z-7b11dbf`), `app-image.tar.gz`, `config-and-original-source.tar.gz`, backup SQLite online (`resenhacast.sqlite`) e snapshot completo `data-consistent.tar.gz` feito com somente `resenhacast` parado.
+- Imagem validada isoladamente antes da troca (inclusive presença de `rnnoise*.wasm` e `workletProcessor*.js`); após publicação, contêiner ficou `running healthy` com volume `/opt/resenhacast/data:/app/data`, SQLite manteve `PRAGMA user_version = 4`, health local/público responderam `{"ok":true,"rooms":1,"peers":1}`, `https://app.resenhacast.online/` serviu `HTTP/2 200` com `assets/index-Cx2AkF-x.js`, `assets/index-UJZBHm7e.css` e `Jost`, os assets `.wasm` (`application/wasm`) e `workletProcessor-CaIOMZQC.js` responderam `HTTP/2 200`, e rotas privadas sem sessão (`/api/friends`, `/api/dms`, `/api/servers`) responderam `401`. Validação ao vivo com microfone e fones físicos contra o SFU em produção permanece pendente.
+
 ## Dock de voz persistente, supressão RNNoise gratuita e Configurações estilo Discord — 2026-12-17
 
 - **Dock de voz sempre visível na barra lateral esquerda ([`client/src/Workspace.tsx`](client/src/Workspace.tsx), [`client/src/workspace.css`](client/src/workspace.css))**: o cartão `Voz conectada` permanece montado durante toda a chamada (inclusive com o palco de call aberto), exibindo tempo conectado, canal/servidor, botão de **Supressão de ruído** com popover rápido, botão de desconectar com ícone de telefone ([`IcPhoneOff`](client/src/icons.tsx)) e barra agrupada de ações rápidas (`Câmera`, `Compartilhar tela`, `Radinho` e menu de reações/palco).
