@@ -1,5 +1,11 @@
 # Histórico
 
+## Deploy de menções, tag de servidor e efeitos sonoros na chamada — 2026-12-17 18:12 BRT
+
+- Publicado `ab9dac09228535286fca3357a1302b2b39a56af2` (inclui `dc89cc7`, menções) somente no contêiner `resenhacast`, imagem `resenhacast:ab9dac09…` (`sha256:c8b964ad8864e6819cb00675adb4a80066afeb860020e3c63d3d295e70d90ada`). Backup completo (imagem anterior, SQLite consistente, `data-consistent.tar.gz`, configuração) em `/opt/resenhacast-backups/20261217T211142Z-tags-soundpad-ab9dac0`.
+- Verificado: `running healthy`, SQLite `user_version=7`, `/health` local e público OK, raiz `200`, `/api/auth/me` sem sessão `401`, LiveKit e Caddy ativos.
+- Atenção: o script não esperou salas vazias; havia 1 sala/2 peers que foram desconectados na troca. Reverter para a imagem v6 exige restaurar `data-consistent.tar.gz`. Teste de áudio/menções com dois dispositivos reais permanece pendente.
+
 ## Tag de servidor escolhível, painel de efeitos sonoros na chamada e barra de chamada enxuta — 2026-12-17
 
 - **Migration 7** (`ALTER TABLE users ADD COLUMN server_tag_id`; schema agora v7). Novo `PUT /auth/me/server-tag {server_id|null}` (exige ser membro de um servidor com tag); `server_tag {server_id,server_name,text,icon,color}` passa a vir em `/auth/me`, membros, mensagens e `member:update`/`user:update`. Seletor em Configurações → Perfil ([`ProfileViews.tsx`](client/src/ProfileViews.tsx)) e selo `ServerTagBadge` ao lado do nome em mensagens e lista de membros.
