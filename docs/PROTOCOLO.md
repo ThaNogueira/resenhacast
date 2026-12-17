@@ -20,6 +20,8 @@ Fonte: `server/src/community.ts`. API JSON em `/api`, autenticação por cookie 
 | `GET /embeds/youtube/:id` | Autenticado; ID de vídeo YouTube com 11 caracteres; retorna título, autoria e thumbnail normalizados via endpoint oEmbed fixo |
 | `GET /embeds/fxtwitter/:id` | Autenticado; ID numérico de post X/Twitter (2–20 dígitos); retorna post/mídia normalizados pela API FxTwitter fixa |
 | `GET /embeds/fxtwitter/:id/media` | Autenticado; transmite somente vídeo HTTPS de `*.twimg.com` previamente obtido para o post, com suporte a `Range`/206 para o player |
+| `GET /embeds/instagram/:id` | Autenticado; shortcode de Reel (5–40 caracteres); retorna metadados normalizados somente da rota fixa `oginstagram.com/reel/:id/` |
+| `GET /embeds/instagram/:id/media` | Autenticado; transmite somente vídeo HTTPS `oginstagram.com/offload/:id/...` previamente validado, com suporte a `Range`/206 |
 | `GET /servers`, `POST /servers` | Lista somente memberships/cria servidor privado; aceita name e icon opcional |
 | `GET /servers/:id` | Membro; retorna server, categories, channels, members (com campos de perfil estendidos), voices |
 | `PATCH /servers/:id` | Owner; renomear/ícone |
@@ -30,7 +32,7 @@ Fonte: `server/src/community.ts`. API JSON em `/api`, autenticação por cookie 
 | `GET /servers/:id/invites`, `POST /servers/:id/invites` | Owner; lista ou cria convite (`code`, `expires_at` 7 dias) |
 | `DELETE /invites/:code` | Owner; revoga convite |
 | `DELETE /servers/:id/members/:userId` | Owner remove membro (exceto o próprio owner) ou próprio membro sai do servidor |
-| `GET /invites/:code`, `POST /invites/:code/accept` | Autenticado; prévia do nome/ícone e aceite explícito |
+| `GET /invites/:code`, `POST /invites/:code/accept` | Autenticado; prévia do nome/ícone, total de membros e flag de membership do leitor; aceite explícito |
 | `GET /channels/:id/messages?before=<id>` | Membro; últimas 50 com `reply_to` e `reactions` agregadas, cursor exclusivo, `hasMore` |
 | `POST /channels/:id/messages` | Membro; content de 1–4.000 caracteres e `reply_to_id` opcional no mesmo canal |
 | `PATCH /messages/:id`, `DELETE /messages/:id` | Autor, ainda membro; edição/exclusão |
@@ -38,7 +40,7 @@ Fonte: `server/src/community.ts`. API JSON em `/api`, autenticação por cookie 
 
 Cadastro: username único case-insensitive, 3–24 letras/números/underscore; email único e formato válido; senha 8–128 caracteres. Sem verificação de email. Senhas/cookies/tokens nunca devem ser registrados. Avatares e banners personalizados só aceitam imagens raster dataURL; texto de chat é renderizado como texto por React.
 
-Embeds são leitura autenticada e não aceitam URL arbitrária: somente o provedor/ID validado acima é resolvido, com timeout de 7 segundos, cache em memória de 10 minutos e máximo de 40 consultas novas por usuário/minuto. A resposta é reduzida a texto, autoria, contagens e URLs HTTPS de mídia. A única mídia encaminhada pelo app é vídeo de post FxTwitter, sempre de hostname `*.twimg.com` já validado e apenas para corrigir bloqueio de Referer; não há proxy genérico nem persistência de metadados.
+Embeds são leitura autenticada e não aceitam URL arbitrária: somente o provedor/ID validado acima é resolvido, com timeout de 7 segundos (10 segundos para o HTML de Reel), cache em memória de 10 minutos e máximo de 40 consultas novas por usuário/minuto. A resposta é reduzida a texto, autoria, contagens e URLs HTTPS de mídia. A mídia encaminhada pelo app é vídeo FxTwitter de `*.twimg.com` ou vídeo de Reel retornado por `oginstagram.com/offload/:shortcode/...`, sempre já validado para o ID solicitado e apenas para compatibilidade do player/Referer; não há proxy genérico nem persistência de metadados.
 
 ## WebSocket `/ws`
 

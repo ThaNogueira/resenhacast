@@ -73,7 +73,9 @@ try {
   await anon.request('/auth/login','POST',{login:'owner',password:'wrong'},401);
   await anon.request('/auth/login','POST',{login:'owner',password:'testing-pass-123'},403,{Origin:'https://evil.invalid'});
   await anon.request('/embeds/fxtwitter/2133370222585225415','GET',undefined,401);
+  await anon.request('/embeds/instagram/DfgLisPsNtD','GET',undefined,401);
   await owner.request('/embeds/fxtwitter/not-a-status','GET',undefined,400);
+  await owner.request('/embeds/instagram/not-a-reel!','GET',undefined,400);
   await owner.request('/embeds/unknown/2133370222585225415','GET',undefined,400);
   const a=await wsClient(owner),b=await wsClient(member);await a.next('ready');await b.next('ready');
   const server=(await owner.request('/servers','POST',{name:"Big Pelota's Club"},201)).server;
@@ -81,7 +83,10 @@ try {
   await outsider.request(`/servers/${server.id}`,'GET',undefined,403);
   const invite=await owner.request(`/servers/${server.id}/invites`,'POST',{},201);
   await anon.request(`/invites/${invite.code}`,'GET',undefined,401);
-  assert.equal((await member.request(`/invites/${invite.code}`)).invite.name,server.name);
+  const invitePreview = (await member.request(`/invites/${invite.code}`)).invite;
+  assert.equal(invitePreview.name,server.name);
+  assert.equal(invitePreview.member_count,1);
+  assert.equal(invitePreview.is_member,false);
   await member.request(`/invites/${invite.code}/accept`,'POST',{});
   await a.next('member:join');
   const detail=await owner.request(`/servers/${server.id}`);

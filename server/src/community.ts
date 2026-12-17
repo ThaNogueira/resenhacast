@@ -20,7 +20,8 @@ type RadioState = { channelId: string; serverId: string; stationName: string; st
 type Client = { ws: WebSocket; session: Session; alive: boolean; voice?: Voice; queue: Promise<void>; times: number[] };
 type LinkEmbed =
   | { provider: 'youtube'; title: string; author: string; thumbnailUrl: string }
-  | { provider: 'fxtwitter'; url: string; author: { name: string; handle: string; avatarUrl: string }; text: string; createdAt: string; stats: { replies: number; reposts: number; likes: number; views: number }; media?: { type: 'video' | 'image'; url: string; thumbnailUrl: string; width: number; height: number } };
+  | { provider: 'fxtwitter'; url: string; author: { name: string; handle: string; avatarUrl: string }; text: string; createdAt: string; stats: { replies: number; reposts: number; likes: number; views: number }; media?: { type: 'video' | 'image'; url: string; thumbnailUrl: string; width: number; height: number } }
+  | { provider: 'instagram'; url: string; author: { name: string; handle: string; avatarUrl: string }; text: string; createdAt: string; stats: { comments: number; likes: number }; media: { url: string; thumbnailUrl: string; width: number; height: number } };
 
 const COOKIE = 'resenhacast_session';
 const SESSION_AGE = 30 * 86400_000;
@@ -147,11 +148,48 @@ function twitterMediaUrl(value: string) {
     return url.protocol === 'https:' && (host === 'video.twimg.com' || host === 'pbs.twimg.com' || host.endsWith('.twimg.com')) ? url.href : '';
   } catch { return ''; }
 }
+function ogInstagramUrl(value: string, id: string, kind: 'media' | 'image' | 'avatar') {
+  try {
+    const url = new URL(value);
+    const prefix = kind === 'avatar' ? `/offload/${id}/avatar` : `/offload/${id}/`;
+    return url.protocol === 'https:' && url.hostname.toLowerCase() === 'oginstagram.com' && url.pathname.startsWith(prefix) ? url.href : '';
+  } catch { return ''; }
+}
 function embedText(value: unknown, max = 1_500) {
   return typeof value === 'string' ? value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').slice(0, max) : '';
 }
 function embedCount(value: unknown) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.min(Math.floor(value), 9_999_999_999) : 0;
+}
+function countText(value: string) {
+  const digits = value.replace(/[^\d]/g, '');
+  return digits ? embedCount(Number(digits)) : 0;
+}
+function htmlEntity(value: string) {
+  return value.replace(/&(?:#x([0-9a-f]+)|#(\d+)|amp|quot|apos|lt|gt);/gi, (_match, hex, decimal) => {
+    if (hex) return String.fromCodePoint(Number.parseInt(hex, 16));
+    if (decimal) return String.fromCodePoint(Number.parseInt(decimal, 10));
+    const named: Record<string, string> = { '&amp;': '&', '&quot;': '"', '&apos;': "'", '&lt;': '<', '&gt;': '>' };
+    return named[_match.toLowerCase()] || _match;
+  });
+}
+function htmlAttribute(tag: string, name: string) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = tag.match(new RegExp('\\\\b' + escaped + '\\\\s*=\\\\s*(?:"([^"]*)"|\\\'([^\\\']*)\\\'|([^\\\\s"\\\'=<>`]+))', 'i'));
+  return htmlEntity(match?.[1] ?? match?.[2] ?? match?.[3] ?? '');
+}
+function htmlMeta(html: string, name: string) {
+  for (const tag of html.match(/<meta\b[^>]*>/gi) || []) {
+    const key = htmlAttribute(tag, 'property') || htmlAttribute(tag, 'name');
+    if (key.toLowerCase() === name.toLowerCase()) return htmlAttribute(tag, 'content');
+  }
+  return '';
+}
+function htmlLink(html: string, rel: string) {
+  for (const tag of html.match(/<link\b[^>]*>/gi) || []) {
+    if (htmlAttribute(tag, 'rel').toLowerCase() === rel.toLowerCase()) return htmlAttribute(tag, 'href');
+  }
+  return '';
 }
 async function jsonFrom(url: string) {
   try {
@@ -197,6 +235,39 @@ async function fxTwitterEmbed(id: string): Promise<LinkEmbed> {
     width: embedCount(rawMedia.width), height: embedCount(rawMedia.height),
   };
   return result;
+}
+async function instagramEmbed(id: string): Promise<LinkEmbed> {
+  let response: globalThis.Response;
+  try {
+    response = await fetch(`https://oginstagram.com/reel/${id}/`, {
+      headers: { Accept: 'text/html', 'User-Agent': 'ResenhaCast/1.0 (+https://app.resenhacast.online)' },
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch { fail(502, 'Prévia do Instagram indisponível no momento.'); }
+  if (!response!.ok || !response!.headers.get('content-type')?.includes('text/html')) fail(404, 'Reel não encontrado ou indisponível.');
+  const html = await response!.text();
+  if (html.length > 2_000_000) fail(502, 'Prévia do Instagram indisponível no momento.');
+  const canonical = externalHttps(htmlMeta(html, 'og:url'));
+  const videoUrl = ogInstagramUrl(htmlMeta(html, 'og:video'), id, 'media');
+  const title = embedText(htmlMeta(html, 'og:title'), 160);
+  const handle = embedText(htmlMeta(html, 'twitter:creator').replace(/^@/, ''), 80);
+  const description = embedText(htmlMeta(html, 'og:description'));
+  const stats = description.match(/❤️\s*([^\s]+)\s+💬\s*([^\s]+)/);
+  const name = title.replace(/\s*\(@[^)]+\)\s*$/, '').trim();
+  if (!canonical || !videoUrl || !name || !handle || !canonical.startsWith(`https://www.instagram.com/reel/${id}`)) fail(502, 'Prévia do Instagram indisponível no momento.');
+  return {
+    provider: 'instagram', url: canonical,
+    author: { name, handle, avatarUrl: ogInstagramUrl(htmlLink(html, 'apple-touch-icon'), id, 'avatar') },
+    text: description.replace(/^❤️\s*[^\s]+\s+💬\s*[^\n]+\n*/, '').trim(),
+    createdAt: embedText(htmlMeta(html, 'article:published_time'), 80),
+    stats: { likes: countText(stats?.[1] || ''), comments: countText(stats?.[2] || '') },
+    media: {
+      url: videoUrl,
+      thumbnailUrl: ogInstagramUrl(htmlMeta(html, 'og:image'), id, 'image'),
+      width: embedCount(Number(htmlMeta(html, 'og:video:width'))),
+      height: embedCount(Number(htmlMeta(html, 'og:video:height'))),
+    },
+  };
 }
 
 const messageSQL = `
@@ -398,12 +469,12 @@ export function createCommunity(app: Express) {
   });
   const me = (res: Response): Session => res.locals.session;
   api.get('/auth/me', route((_req, res) => res.json({ user: me(res).user })));
-  async function resolveEmbed(provider: 'youtube' | 'fxtwitter', id: string, userId: string) {
+  async function resolveEmbed(provider: 'youtube' | 'fxtwitter' | 'instagram', id: string, userId: string) {
     const key = `${provider}:${id}`;
     const cached = embeds.get(key);
     if (cached && cached.until > Date.now()) return cached.value;
     limit(`embed:${userId}`, 40, 60_000);
-    const value = provider === 'youtube' ? await youtubeEmbed(id) : await fxTwitterEmbed(id);
+    const value = provider === 'youtube' ? await youtubeEmbed(id) : provider === 'fxtwitter' ? await fxTwitterEmbed(id) : await instagramEmbed(id);
     embeds.set(key, { value, until: Date.now() + 10 * 60_000 });
     if (embeds.size > 500) for (const [oldKey, entry] of embeds) if (entry.until <= Date.now()) embeds.delete(oldKey);
     return value;
@@ -427,12 +498,31 @@ export function createCommunity(app: Express) {
     res.setHeader('Cache-Control', 'private, max-age=300');
     Readable.fromWeb(upstream.body as never).on('error', () => res.destroy()).pipe(res);
   }));
+  api.get('/embeds/instagram/:id/media', route(async (req, res) => {
+    const id = String(req.params.id);
+    if (!/^[A-Za-z0-9_-]{5,40}$/.test(id)) fail(400, 'Prévia inválida.');
+    const embed = await resolveEmbed('instagram', id, me(res).user.id);
+    if (embed.provider !== 'instagram' || !embed.media.url || !ogInstagramUrl(embed.media.url, id, 'media')) fail(404, 'Vídeo indisponível.');
+    const range = typeof req.headers.range === 'string' && /^bytes=\d*-\d*$/.test(req.headers.range) ? req.headers.range : '';
+    let upstream: globalThis.Response;
+    try {
+      upstream = await fetch(embed.media.url, { headers: range ? { Range: range } : undefined, signal: AbortSignal.timeout(20_000) });
+    } catch { fail(502, 'Vídeo indisponível no momento.'); }
+    if (![200, 206].includes(upstream.status) || !upstream.body || !upstream.headers.get('content-type')?.startsWith('video/')) fail(502, 'Vídeo indisponível no momento.');
+    res.status(upstream.status);
+    for (const header of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+      const value = upstream.headers.get(header);
+      if (value) res.setHeader(header, value);
+    }
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    Readable.fromWeb(upstream.body as never).on('error', () => res.destroy()).pipe(res);
+  }));
   api.get('/embeds/:provider/:id', route(async (req, res) => {
     const provider = String(req.params.provider);
     const id = String(req.params.id);
-    const valid = provider === 'youtube' ? /^[A-Za-z0-9_-]{11}$/.test(id) : provider === 'fxtwitter' ? /^\d{2,20}$/.test(id) : false;
+    const valid = provider === 'youtube' ? /^[A-Za-z0-9_-]{11}$/.test(id) : provider === 'fxtwitter' ? /^\d{2,20}$/.test(id) : provider === 'instagram' ? /^[A-Za-z0-9_-]{5,40}$/.test(id) : false;
     if (!valid) fail(400, 'Prévia inválida.');
-    const value = await resolveEmbed(provider as 'youtube' | 'fxtwitter', id, me(res).user.id);
+    const value = await resolveEmbed(provider as 'youtube' | 'fxtwitter' | 'instagram', id, me(res).user.id);
     res.json({ embed: value });
   }));
   api.post('/auth/logout', route(async (_req, res) => {
@@ -612,7 +702,11 @@ export function createCommunity(app: Express) {
   }
   api.get('/invites/:code', route((req, res) => {
     const row = invite(String(req.params.code));
-    res.json({ invite: { code: row.code, server_id: row.server_id, name: row.name, icon: row.icon, expires_at: row.expires_at } });
+    const memberCount = Number(one<{ count: number }>('SELECT COUNT(*) AS count FROM server_members WHERE server_id=?', row.server_id)?.count || 0);
+    res.json({ invite: {
+      code: row.code, server_id: row.server_id, name: row.name, icon: row.icon, expires_at: row.expires_at,
+      member_count: memberCount, is_member: !!membership(me(res).user.id, row.server_id),
+    } });
   }));
   api.post('/invites/:code/accept', route((req, res) => {
     const row = invite(String(req.params.code));

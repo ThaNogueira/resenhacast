@@ -1,9 +1,16 @@
 # Histórico
 
+## Integração local do dock de voz, aparência, convites e Reels — 2026-12-17
+
+- Reintegrada a linha `vps/feat/tabs-dms-profiles`, preservando os commits `7b11dbf` e `8e29079` que haviam divergido da linha dos embeds: dock persistente de voz, modal de configurações, supressão RNNoise, estúdio de aparência e os respectivos menus voltaram como implementados originalmente, sem redesenho substituto.
+- Links próprios `https://app.resenhacast.online/invite/<código>` agora recebem um cartão nativo no chat com ícone, nome, quantidade real de membros e botão de aceite. O aceite usa a API autenticada já existente e atualiza/abre o servidor no workspace.
+- Reels do Instagram passam a usar exclusivamente a rota fixa `https://oginstagram.com/reel/<shortcode>/` para normalizar metadados. O ResenhaCast valida o shortcode e as URLs `oginstagram.com/offload/<shortcode>/...`, exibe perfil, arroba, legenda, likes, comentários e player próprio; o MP4 só é transmitido pela rota autenticada/Ranged do mesmo Reel. Falha do serviço retorna ao iframe oficial do Instagram. Não há fetch/proxy de URL arbitrária.
+- Build do servidor e `node scripts/smoke-test.mjs` passaram. O build do cliente permanece pendente nesta máquina porque as dependências locais de `client` não estão instaladas (`tsc` indisponível); validar no Docker de release e em navegador antes de publicar.
+
 ## Ajuste local de enquadramento para reels do Facebook — 2026-12-17
 
 - Links `facebook.com/reel/...` recebem variante vertical 9:16 no player oficial, sem a caixa 16:9 que cortava a transmissão. Vídeos Facebook comuns permanecem em 16:9.
-- O embed oficial do Instagram não é convertido em downloader: o oEmbed público fornece HTML do post, não MP4. Um player nativo apenas com o vídeo exige integração Meta autorizada para a conta publicadora; não será implementado por scraping, bypass de login ou proxy de mídia de links arbitrários.
+- Posts e links que não sejam Reels continuam usando o embed oficial do Instagram. Reels possuem o caminho controlado descrito acima; a integração não aceita URL arbitrária nem armazena mídia.
 
 ## Ajuste local do ensurdecer e Radinho — 2026-12-17
 

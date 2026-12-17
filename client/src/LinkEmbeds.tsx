@@ -1,11 +1,15 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { api } from './community';
 
 const URL_PATTERN = /https?:\/\/[^\s<>"']+/gi;
 const MAX_EMBEDS_PER_MESSAGE = 3;
 
 type RemoteEmbed =
   | { provider: 'youtube'; title: string; author: string; thumbnailUrl: string }
-  | { provider: 'fxtwitter'; url: string; author: { name: string; handle: string; avatarUrl: string }; text: string; createdAt: string; stats: { replies: number; reposts: number; likes: number; views: number }; media?: { type: 'video' | 'image'; url: string; thumbnailUrl: string; width: number; height: number } };
+  | { provider: 'fxtwitter'; url: string; author: { name: string; handle: string; avatarUrl: string }; text: string; createdAt: string; stats: { replies: number; reposts: number; likes: number; views: number }; media?: { type: 'video' | 'image'; url: string; thumbnailUrl: string; width: number; height: number } }
+  | { provider: 'instagram'; url: string; author: { name: string; handle: string; avatarUrl: string }; text: string; createdAt: string; stats: { comments: number; likes: number }; media: { url: string; thumbnailUrl: string; width: number; height: number } };
+
+type InvitePreview = { code: string; server_id: string; name: string; icon: string; expires_at: number; member_count: number; is_member: boolean };
 
 function trimLinkPunctuation(value: string) {
   let url = value.replace(/[.,!?;:]+$/, '');
@@ -91,8 +95,13 @@ function socialPlayerTarget(url: URL): SocialPlayerTarget | null {
     const isVideo = (parts.includes('videos') && /^\d{5,30}$/.test(parts.at(-1) || '')) || /^\d{5,30}$/.test(videoId || '');
     if (isReel || isVideo) return { provider: 'facebook', variant: isReel ? 'reel' : undefined, label: 'Facebook', src: `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(url.href)}&show_text=false&width=560` };
   }
-  if (host === 'instagram.com' && ['p', 'reel', 'tv'].includes(parts[0]) && /^[A-Za-z0-9_-]{5,40}$/.test(parts[1] || '')) {
-    return { provider: 'instagram', label: 'Instagram', src: `https://www.instagram.com/${parts[0]}/${parts[1]}/embed/captioned/` };
+  if (host === 'instagram.com') {
+    const kindAt = parts.findIndex(part => ['p', 'reel', 'tv'].includes(part));
+    const kind = kindAt >= 0 ? parts[kindAt] : '';
+    const id = kindAt >= 0 ? parts[kindAt + 1] : '';
+    if (['p', 'reel', 'tv'].includes(kind) && /^[A-Za-z0-9_-]{5,40}$/.test(id || '')) {
+      return { provider: 'instagram', label: 'Instagram', src: `https://www.instagram.com/${kind}/${id}/embed/captioned/` };
+    }
   }
   if ((host === 'tiktok.com' || host === 'm.tiktok.com') && parts[0]?.startsWith('@') && parts[1] === 'video' && /^\d{15,25}$/.test(parts[2] || '')) {
     return { provider: 'tiktok', label: 'TikTok', src: `https://www.tiktok.com/player/v1/${parts[2]}?controls=1&description=1&music_info=1` };
@@ -100,7 +109,23 @@ function socialPlayerTarget(url: URL): SocialPlayerTarget | null {
   return null;
 }
 
-function useRemoteEmbed(provider: 'youtube' | 'fxtwitter', id: string) {
+function instagramReelId(url: URL) {
+  if (url.hostname.toLowerCase().replace(/^www\./, '') !== 'instagram.com') return null;
+  const parts = url.pathname.split('/').filter(Boolean);
+  const reelAt = parts.findIndex(part => part === 'reel');
+  const id = reelAt >= 0 ? parts[reelAt + 1] : null;
+  return id && /^[A-Za-z0-9_-]{5,40}$/.test(id) ? id : null;
+}
+
+function resenhaInviteCode(url: URL) {
+  const trustedHosts = new Set(['app.resenhacast.online', window.location.hostname.toLowerCase()]);
+  if (!trustedHosts.has(url.hostname.toLowerCase())) return null;
+  const parts = url.pathname.split('/').filter(Boolean);
+  const code = parts[0] === 'invite' ? parts[1] : null;
+  return code && /^[A-Za-z0-9_-]{12,64}$/.test(code) ? code : null;
+}
+
+function useRemoteEmbed(provider: 'youtube' | 'fxtwitter' | 'instagram', id: string) {
   const [state, setState] = useState<{ value?: RemoteEmbed; failed: boolean }>({ failed: false });
   useEffect(() => {
     const controller = new AbortController();
@@ -111,6 +136,19 @@ function useRemoteEmbed(provider: 'youtube' | 'fxtwitter', id: string) {
       .catch(() => { if (!controller.signal.aborted) setState({ failed: true }); });
     return () => controller.abort();
   }, [provider, id]);
+  return state;
+}
+
+function useInviteEmbed(code: string) {
+  const [state, setState] = useState<{ value?: InvitePreview; failed: boolean }>({ failed: false });
+  useEffect(() => {
+    let cancelled = false;
+    setState({ failed: false });
+    api<{ invite: InvitePreview }>(`/invites/${encodeURIComponent(code)}`)
+      .then(result => { if (!cancelled) setState({ value: result.invite, failed: false }); })
+      .catch(() => { if (!cancelled) setState({ failed: true }); });
+    return () => { cancelled = true; };
+  }, [code]);
   return state;
 }
 
@@ -141,6 +179,44 @@ function FxTwitterEmbed({ id, fallbackHref }: { id: string; fallbackHref: string
   return <article className="rc-link-embed rc-social-embed"><ExternalLink className="rc-social-author" href={embed.url}>{embed.author.avatarUrl ? <img src={embed.author.avatarUrl} alt="" referrerPolicy="no-referrer" /> : <span className="rc-social-avatar" aria-hidden="true">𝕏</span>}<span><strong>{embed.author.name}</strong><small>@{embed.author.handle}</small></span></ExternalLink>{embed.text && <p className="rc-social-text">{embed.text}</p>}<div className="rc-social-stats" aria-label="Estatísticas do post"><span>💬 {compact(embed.stats.replies)}</span><span>🔁 {compact(embed.stats.reposts)}</span><span>♥ {compact(embed.stats.likes)}</span><span>◉ {compact(embed.stats.views)}</span></div>{embed.media?.type === 'video' && <video className="rc-social-media" controls playsInline preload="metadata" poster={embed.media.thumbnailUrl || undefined}><source src={`/api/embeds/fxtwitter/${id}/media`} type="video/mp4" /></video>}{embed.media?.type === 'image' && <ExternalLink className="rc-social-image" href={embed.url}><img src={embed.media.url} alt="Imagem anexada ao post" referrerPolicy="no-referrer" /></ExternalLink>}<footer><span aria-hidden="true">𝕏</span> FxTwitter {timestamp && <>· <time>{timestamp}</time></>}</footer></article>;
 }
 
+function InstagramEmbed({ id, fallbackHref }: { id: string; fallbackHref: string }) {
+  const { value, failed } = useRemoteEmbed('instagram', id);
+  const embed = value?.provider === 'instagram' ? value : null;
+  if (failed) return <SocialPlayerEmbed target={{ provider: 'instagram', label: 'Instagram', src: `https://www.instagram.com/reel/${id}/embed/captioned/` }} href={fallbackHref} />;
+  if (!embed) return <div className="rc-link-embed rc-social-skeleton" aria-label="Carregando prévia do Reel">Carregando prévia do Reel…</div>;
+  const timestamp = embed.createdAt ? new Date(embed.createdAt).toLocaleString('pt-BR', { dateStyle: 'medium', timeStyle: 'short' }) : '';
+  const profileHref = `https://www.instagram.com/${encodeURIComponent(embed.author.handle)}/`;
+  return <article className="rc-link-embed rc-social-embed rc-instagram-native-embed">
+    <ExternalLink className="rc-social-author" href={profileHref}>{embed.author.avatarUrl ? <img src={embed.author.avatarUrl} alt="" referrerPolicy="no-referrer" /> : <span className="rc-social-avatar" aria-hidden="true">◎</span>}<span><strong>{embed.author.name}</strong><small>@{embed.author.handle}</small></span></ExternalLink>
+    {embed.text && <p className="rc-social-text">{embed.text}</p>}
+    <div className="rc-social-stats" aria-label="Estatísticas do Reel"><span>♥ {compact(embed.stats.likes)}</span><span>💬 {compact(embed.stats.comments)}</span></div>
+    <video className="rc-social-media rc-instagram-native-media" controls playsInline preload="metadata" poster={embed.media.thumbnailUrl || undefined}><source src={`/api/embeds/instagram/${id}/media`} type="video/mp4" /></video>
+    <footer><span aria-hidden="true">◎</span> Instagram {timestamp && <>· <time>{timestamp}</time></>}</footer>
+  </article>;
+}
+
+function InviteEmbed({ code, fallbackHref }: { code: string; fallbackHref: string }) {
+  const { value: invite, failed } = useInviteEmbed(code);
+  const [accepting, setAccepting] = useState(false);
+  const [joined, setJoined] = useState(false);
+  if (failed) return <GenericLinkEmbed url={new URL(fallbackHref)} />;
+  if (!invite) return <div className="rc-link-embed rc-social-skeleton" aria-label="Carregando convite">Carregando convite…</div>;
+  const alreadyJoined = joined || invite.is_member;
+  async function accept() {
+    if (accepting || alreadyJoined) return;
+    setAccepting(true);
+    try {
+      const result = await api<{ serverId: string }>(`/invites/${encodeURIComponent(code)}/accept`, 'POST', {});
+      setJoined(true);
+      window.dispatchEvent(new CustomEvent('resenhacast:invite-accepted', { detail: { serverId: result.serverId } }));
+    } finally { setAccepting(false); }
+  }
+  return <article className="rc-link-embed rc-invite-embed">
+    <div className="rc-invite-identity"><span className="rc-invite-icon" aria-hidden="true">{invite.icon ? <img src={invite.icon} alt="" /> : invite.name.slice(0, 2).toUpperCase()}</span><span><small>CONVITE PARA SERVIDOR</small><strong>{invite.name}</strong><em>{invite.member_count === 1 ? '1 pessoa no servidor' : `${compact(invite.member_count)} pessoas no servidor`}</em></span></div>
+    <div className="rc-invite-actions"><span>Servidor privado · ResenhaCast</span><button type="button" className="rc-primary" disabled={accepting || alreadyJoined} onClick={() => { void accept(); }}>{alreadyJoined ? 'Você já entrou' : accepting ? 'Entrando…' : 'Aceitar convite'}</button></div>
+  </article>;
+}
+
 function DirectMediaEmbed({ url, type }: { url: URL; type: 'image' | 'video' | 'audio' }) {
   return <figure className={`rc-link-embed rc-direct-media rc-direct-${type}`}>{type === 'image' && <ExternalLink href={url.href}><img src={url.href} alt="Imagem compartilhada no chat" referrerPolicy="no-referrer" /></ExternalLink>}{type === 'video' && <video controls playsInline preload="metadata"><source src={url.href} /></video>}{type === 'audio' && <audio controls preload="metadata"><source src={url.href} /></audio>}<figcaption>{url.hostname}</figcaption></figure>;
 }
@@ -161,9 +237,11 @@ export function LinkEmbeds({ text }: { text: string }) {
   const links = linksInMessage(text);
   if (!links.length) return null;
   return <div className="rc-link-embeds" aria-label="Prévias de links">{links.map(url => {
-    const videoId = youTubeVideoId(url), statusId = fxTwitterStatusId(url), media = directMediaType(url), spotify = spotifyTarget(url), socialPlayer = socialPlayerTarget(url);
+    const videoId = youTubeVideoId(url), statusId = fxTwitterStatusId(url), reelId = instagramReelId(url), inviteCode = resenhaInviteCode(url), media = directMediaType(url), spotify = spotifyTarget(url), socialPlayer = socialPlayerTarget(url);
     if (videoId) return <YouTubeEmbed key={url.href} id={videoId} href={url.href} />;
     if (statusId) return <FxTwitterEmbed key={url.href} id={statusId} fallbackHref={url.href} />;
+    if (reelId) return <InstagramEmbed key={url.href} id={reelId} fallbackHref={url.href} />;
+    if (inviteCode) return <InviteEmbed key={url.href} code={inviteCode} fallbackHref={url.href} />;
     if (media) return <DirectMediaEmbed key={url.href} url={url} type={media} />;
     if (spotify) return <SpotifyEmbed key={url.href} {...spotify} />;
     if (socialPlayer) return <SocialPlayerEmbed key={url.href} target={socialPlayer} href={url.href} />;
