@@ -1,6 +1,6 @@
 # Arquitetura — comunidades privadas
 
-Atualizada em 17/12/2026. A implementação evolui a v7 sem trocar React/Vite, Express, WebSocket ou LiveKit. Reestruturação inicial em comunidades publicada em 20/09/2026 (`47ec310`); produção atual no commit `3085852` (17/12/2026 04:25 BRT).
+Atualizada em 17/12/2026. A implementação evolui a v7 sem trocar React/Vite, Express, WebSocket ou LiveKit. Reestruturação inicial em comunidades publicada em 20/09/2026 (`47ec310`); produção atual no commit `9e2a1f9` (17/12/2026 10:33 BRT).
 
 ## Componentes ativos
 
@@ -61,7 +61,7 @@ Em 10/12/2026, a versão publicada passou a excluir `systemAudio` e `windowAudio
 
 Em 10/12/2026, `systemAudio` continuou excluído e `windowAudio: "window"` passou a permitir que uma janela escolhida (por exemplo, jogo ou aplicativo) forneça somente sua própria faixa quando o navegador e o sistema suportarem isso. O app aceita áudio somente de `browser` ou `window`; monitor/tela inteira e origem desconhecida seguem sem áudio. Não é possível prometer áudio por janela em todo navegador/jogo, pois a faixa é fornecida pelo próprio navegador; se ela não vier, o app avisa e nunca troca para a mixagem global do PC. Publicado no commit `6122f30`.
 
-Em navegadores móveis (evolução local em `feat/tabs-dms-profiles`), `MediaRoom.screenShareSupport()` verifica contexto seguro e disponibilidade de `navigator.mediaDevices.getDisplayMedia` (sinalizando em `TransmitMenu` quando ausente, como no Safari/iOS ou WebViews). Quando suportado (ex.: Android Chrome), `startScreen()` aplica fallback progressivo em erros de restrição/hint — removendo hints experimentais de desktop (`windowAudio`, `suppressLocalAudioPlayback`, `selfBrowserSurface`) e caindo para `{ video: true, audio: false }` caso o navegador móvel rejeite áudio na captura de tela, sem nunca repetir prompt após cancelamento/negação (`AbortError`/`NotAllowedError`) e mantendo `systemAudio` excluído.
+Em navegadores móveis (publicado em `9e2a1f9`), `MediaRoom.screenShareSupport()` verifica contexto seguro e disponibilidade de `navigator.mediaDevices.getDisplayMedia` (sinalizando em `TransmitMenu` quando ausente, como no Safari/iOS ou WebViews). Quando suportado (ex.: Android Chrome), `startScreen()` aplica fallback progressivo em erros de restrição/hint — removendo hints experimentais de desktop (`windowAudio`, `suppressLocalAudioPlayback`, `selfBrowserSurface`) e caindo para `{ video: true, audio: false }` caso o navegador móvel rejeite áudio na captura de tela, sem nunca repetir prompt após cancelamento/negação (`AbortError`/`NotAllowedError`) e mantendo `systemAudio` excluído.
 
 Participantes são ordenados por nome, depois por ID como desempate, em toda renderização. O evento de fala muda apenas a borda/anel visual. Layouts manuais: câmeras, telas, misto, destaque de tela, destaque de câmera e participantes. Múltiplas telas aparecem uma por card em tela/misto e como miniaturas nos modos de destaque. O layout nunca troca automaticamente por atividade de voz.
 
