@@ -862,6 +862,11 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 .rc-social-author strong { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rc-social-author small { color: var(--text-dim); font-size: 10px; }
 .rc-social-text { margin: 9px 0 7px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.45; }
+.rc-social-caption { margin: 9px 0 7px; }
+.rc-social-caption .rc-social-text { margin: 0; }
+.rc-social-text-clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.rc-social-more { margin-top: 4px; padding: 0; border: 0; background: none; color: var(--accent-neon); font-size: 11px; font-weight: 600; cursor: pointer; }
+.rc-social-more:hover { text-decoration: underline; }
 .rc-social-stats { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 9px; color: var(--text-dim); font-family: var(--font-mono); font-size: 10px; }
 .rc-social-media, .rc-social-image { display: block; width: 100%; max-height: min(62vw, 460px); border-radius: 3px; background: #08090c; object-fit: contain; }
 .rc-instagram-native-media { aspect-ratio: 9 / 16; max-height: min(72vh, 680px); object-fit: contain; }

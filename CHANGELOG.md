@@ -1,5 +1,11 @@
 # Histórico
 
+## Legenda compacta no Instagram e embed universal de convite — 2026-12-17
+
+- [`client/src/LinkEmbeds.tsx`](client/src/LinkEmbeds.tsx) e [`client/src/workspace.css`](client/src/workspace.css): legenda dos Reels do Instagram agora exibe no máximo 2 linhas por padrão (`.rc-social-text-clamped`) com botão **Ver mais / Ver menos** quando o texto ultrapassa duas linhas.
+- [`server/src/inviteOg.ts`](server/src/inviteOg.ts), [`server/src/community.ts`](server/src/community.ts) e [`server/src/index.ts`](server/src/index.ts): rotas públicas `GET /invite/:code` e `GET /invite/:code/image` injetam meta tags Open Graph, Twitter Card (`summary`) e `theme-color` (`#4b9eff`) com nome do servidor, contagem de membros e ícone (ou PNG gerado do ResenhaCast) para prévia universal em Discord, WhatsApp, Telegram e outros chats.
+- [`scripts/smoke-test.mjs`](scripts/smoke-test.mjs): adicionada verificação de meta tags Open Graph em `/invite/:code` e resposta PNG em `/invite/:code/image`.
+
 ## Deploy de menus, convites e Reels — 2026-12-17 14:38 BRT
 
 - Publicado `237d3a4` com os menus de `7b11dbf` e `8e29079`, ajustes da chamada e cards de convite e Reel. Backup em `/opt/resenhacast-backups/20261217T173622Z-embeds-237d3a4`. Detalhes em [Estado atual](docs/ESTADO-ATUAL.md).

@@ -20,6 +20,7 @@ import express from "express";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import { AccessToken } from "livekit-server-sdk";
 import { createCommunity } from "./community.js";
+import { decodeServerIcon, defaultInviteIconPng, injectInviteMeta } from "./inviteOg.js";
 
 // v7: mídia via SFU (LiveKit na VPS). O signaling continua aqui; este servidor
 // só emite tokens de acesso por sala. Sem essas variáveis, salas/chat seguem
@@ -221,6 +222,45 @@ app.get("/config", (req, res) => {
 
 const publicDir = path.join(__dirname, "..", "public");
 app.use(express.static(publicDir));
+
+function requestOrigin(req: express.Request): string {
+  if (process.env.APP_ORIGIN) return process.env.APP_ORIGIN.replace(/\/+$/, "");
+  const proto = (req.get("x-forwarded-proto") || req.protocol || "http").split(",")[0].trim();
+  const host = (req.get("x-forwarded-host") || req.get("host") || `localhost:${PORT}`).split(",")[0].trim();
+  return `${proto}://${host}`;
+}
+
+app.get("/invite/:code/image", (req, res) => {
+  const preview = community.invitePreview(String(req.params.code || ""));
+  const decoded = preview?.icon ? decodeServerIcon(preview.icon) : null;
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "public, max-age=300");
+  if (decoded) {
+    res.type(decoded.mime).send(decoded.buffer);
+    return;
+  }
+  res.type("image/png").send(defaultInviteIconPng());
+});
+
+app.get("/invite/:code", (req, res) => {
+  const code = String(req.params.code || "");
+  const preview = community.invitePreview(code);
+  const indexPath = path.join(publicDir, "index.html");
+  let html = "";
+  try {
+    html = fs.readFileSync(indexPath, "utf8");
+  } catch {
+    html = "";
+  }
+  const rendered = injectInviteMeta(html, {
+    origin: requestOrigin(req),
+    code,
+    preview,
+  });
+  res.setHeader("Cache-Control", "no-store");
+  res.type("text/html; charset=utf-8").send(rendered);
+});
+
 app.get("*", (_req, res) => res.sendFile(path.join(publicDir, "index.html")));
 
 const certFile = process.env.SSL_CERT_FILE;

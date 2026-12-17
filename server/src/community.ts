@@ -1206,6 +1206,19 @@ export function createCommunity(app: Express) {
 
   return {
     authenticated: (req: IncomingMessage) => !!sessionOf(req),
+    invitePreview(code: string) {
+      if (!/^[A-Za-z0-9_-]{4,64}$/.test(code)) return null;
+      const row = one<{ name: string; icon: string; server_id: string }>(
+        'SELECT s.name, s.icon, i.server_id FROM invites i JOIN servers s ON s.id=i.server_id WHERE i.code=? AND i.expires_at>?',
+        code,
+        Date.now(),
+      );
+      if (!row) return null;
+      const memberCount = Number(
+        one<{ count: number }>('SELECT COUNT(*) AS count FROM server_members WHERE server_id=?', row.server_id)?.count || 0,
+      );
+      return { name: row.name, icon: row.icon || '', memberCount };
+    },
     stats: () => ({ rooms: new Set([...clients].flatMap(c => c.voice ? [c.voice.channelId] : [])).size, peers: [...clients].filter(c => c.voice).length }),
     attach(server: Server) {
       const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024,

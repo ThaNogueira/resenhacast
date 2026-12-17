@@ -179,6 +179,46 @@ function FxTwitterEmbed({ id, fallbackHref }: { id: string; fallbackHref: string
   return <article className="rc-link-embed rc-social-embed"><ExternalLink className="rc-social-author" href={embed.url}>{embed.author.avatarUrl ? <img src={embed.author.avatarUrl} alt="" referrerPolicy="no-referrer" /> : <span className="rc-social-avatar" aria-hidden="true">𝕏</span>}<span><strong>{embed.author.name}</strong><small>@{embed.author.handle}</small></span></ExternalLink>{embed.text && <p className="rc-social-text">{embed.text}</p>}<div className="rc-social-stats" aria-label="Estatísticas do post"><span>💬 {compact(embed.stats.replies)}</span><span>🔁 {compact(embed.stats.reposts)}</span><span>♥ {compact(embed.stats.likes)}</span><span>◉ {compact(embed.stats.views)}</span></div>{embed.media?.type === 'video' && <video className="rc-social-media" controls playsInline preload="metadata" poster={embed.media.thumbnailUrl || undefined}><source src={`/api/embeds/fxtwitter/${id}/media`} type="video/mp4" /></video>}{embed.media?.type === 'image' && <ExternalLink className="rc-social-image" href={embed.url}><img src={embed.media.url} alt="Imagem anexada ao post" referrerPolicy="no-referrer" /></ExternalLink>}<footer><span aria-hidden="true">𝕏</span> FxTwitter {timestamp && <>· <time>{timestamp}</time></>}</footer></article>;
 }
 
+function ExpandableCaption({ text }: { text: string }) {
+  const clean = text.trim();
+  const [expanded, setExpanded] = useState(false);
+  const [canExpand, setCanExpand] = useState(false);
+  const [textEl, setTextEl] = useState<HTMLParagraphElement | null>(null);
+
+  useEffect(() => {
+    setExpanded(false);
+  }, [clean]);
+
+  useEffect(() => {
+    if (!textEl || expanded) return;
+    const measure = () => {
+      setCanExpand(textEl.scrollHeight > textEl.clientHeight + 1);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(textEl);
+    return () => observer.disconnect();
+  }, [textEl, clean, expanded]);
+
+  if (!clean) return null;
+  return (
+    <div className="rc-social-caption">
+      <p ref={setTextEl} className={`rc-social-text${expanded ? '' : ' rc-social-text-clamped'}`}>{clean}</p>
+      {(canExpand || expanded) && (
+        <button
+          type="button"
+          className="rc-social-more"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(prev => !prev)}
+        >
+          {expanded ? 'Ver menos' : 'Ver mais'}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function InstagramEmbed({ id, fallbackHref }: { id: string; fallbackHref: string }) {
   const { value, failed } = useRemoteEmbed('instagram', id);
   const embed = value?.provider === 'instagram' ? value : null;
@@ -188,7 +228,7 @@ function InstagramEmbed({ id, fallbackHref }: { id: string; fallbackHref: string
   const profileHref = `https://www.instagram.com/${encodeURIComponent(embed.author.handle)}/`;
   return <article className="rc-link-embed rc-social-embed rc-instagram-native-embed">
     <ExternalLink className="rc-social-author" href={profileHref}>{embed.author.avatarUrl ? <img src={embed.author.avatarUrl} alt="" referrerPolicy="no-referrer" /> : <span className="rc-social-avatar" aria-hidden="true">◎</span>}<span><strong>{embed.author.name}</strong><small>@{embed.author.handle}</small></span></ExternalLink>
-    {embed.text && <p className="rc-social-text">{embed.text}</p>}
+    {embed.text && <ExpandableCaption text={embed.text} />}
     <div className="rc-social-stats" aria-label="Estatísticas do Reel"><span>♥ {compact(embed.stats.likes)}</span><span>💬 {compact(embed.stats.comments)}</span></div>
     <video className="rc-social-media rc-instagram-native-media" controls playsInline preload="metadata" poster={embed.media.thumbnailUrl || undefined}><source src={`/api/embeds/instagram/${id}/media`} type="video/mp4" /></video>
     <footer><span aria-hidden="true">◎</span> Instagram {timestamp && <>· <time>{timestamp}</time></>}</footer>
