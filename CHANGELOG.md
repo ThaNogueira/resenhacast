@@ -1,10 +1,16 @@
 # Histórico
 
+## Deploy dos embeds ricos — 2026-12-17 04:17 BRT
+
+- Publicado `9450150` (`9450150a3c930f5679f6c095502e7997a3eaefb7`) somente no contêiner `resenhacast`; não havia salas ou peers conectados antes da reinicialização. LiveKit e Caddy do sistema permaneceram ativos.
+- Backup recuperável em `/opt/resenhacast-backups/20261217T071632Z-rich-embeds-9450150`, incluindo imagem anterior, configuração/código e snapshot completo `data-consistent.tar.gz`; release imutável em `/opt/resenhacast-releases/9450150a3c930f5679f6c095502e7997a3eaefb7-20261217T071632Z`.
+- Imagem validada isoladamente. Após a troca, app ficou `running healthy` e health local/público responderam `{"ok":true,"rooms":0,"peers":0}`. Build de cliente/servidor, smoke test e consulta autenticada local ao post FxTwitter informado passaram; teste visual real em produção continua pendente por ausência local de Playwright.
+
 ## Embeds ricos de provedores conhecidos — 2026-12-17
 
 - `LinkEmbeds.tsx` reconhece posts de X/Twitter/FxTwitter/FixupX/VxTwitter, URLs YouTube, mídia direta e Spotify. Cards do YouTube recebem título/autoria; posts sociais mostram autor, texto, contagens e player de vídeo ou imagem quando a fonte fornece mídia.
 - `GET /api/embeds/:provider/:id` exige sessão, aceita somente IDs validados de `youtube` e `fxtwitter`, busca endpoints fixos com timeout/cache/limite por usuário e devolve payload reduzido. Não há proxy ou fetch de URLs arbitrárias.
-- Build de cliente e servidor, smoke test e chamada local autenticada ao post `2133370222585225415` aprovados; a resposta confirmou autor, texto, thumbnail e URL MP4. Alteração local, ainda não publicada em produção.
+- Build de cliente e servidor, smoke test e chamada local autenticada ao post `2133370222585225415` aprovados; a resposta confirmou autor, texto, thumbnail e URL MP4.
 
 ## Deploy das prévias de links — 2026-12-17 03:59 BRT
 
