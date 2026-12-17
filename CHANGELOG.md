@@ -1,5 +1,12 @@
 # Histórico
 
+## Deploy do tema padrão escuro estilo Discord e layout encaixado contínuo — 2026-12-17 11:54 BRT
+
+- Publicado `a781efa` (`a781efafb453d884e78c287501f74a8c44b084d3`) somente no contêiner `resenhacast` (`{"ok":true,"rooms":0,"peers":0}` antes e depois da troca); `livekit` (`StartedAt=2026-10-23T20:49:52.163707511Z`) e o Caddy do sistema permaneceram ativos.
+- Imagem `resenhacast:a781efafb453d884e78c287501f74a8c44b084d3` (`sha256:59ceb712517463095bf774b0385fdb0d26c62e6882d232358d4e414b3d71e30e`) compilada com lockfiles; release imutável em `/opt/resenhacast-releases/a781efafb453d884e78c287501f74a8c44b084d3-20261217T145358Z`.
+- Backup recuperável em `/opt/resenhacast-backups/20261217T145358Z-uidark-a781efa` com imagem anterior (`resenhacast:rollback-20261217T145358Z-uidark-a781efa`), `app-image.tar.gz`, `config-and-original-source.tar.gz`, backup SQLite online (`resenhacast.sqlite`) e snapshot completo `data-consistent.tar.gz` feito com somente `resenhacast` parado.
+- Imagem validada isoladamente antes da troca; após publicação, contêiner ficou `running healthy` com volume `/opt/resenhacast/data:/app/data`, SQLite manteve `PRAGMA user_version = 4`, health local/público responderam `{"ok":true,"rooms":0,"peers":0}`, `https://app.resenhacast.online/` serviu `HTTP/2 200` com `assets/index-r_kQJAq5.js`, `assets/index-C2C13byt.css` e fonte `Jost:wght@400;500;600;700`, e rotas privadas sem sessão (`/api/friends`, `/api/dms`, `/api/servers`) responderam `401`. Validação ao vivo em múltiplos dispositivos físicos contra o SFU permanece pendente.
+
 ## Tema padrão escuro estilo Discord e layout encaixado contínuo — 2026-12-17
 
 - **Tema padrão grafite escuro estilo Discord ([`client/src/styles.css`](client/src/styles.css))**: tokens padrão (`:root`) escurecidos para tons de carvão inspirados no Discord (`--bg: #0b0c10`, `--bg-rail: rgba(15,16,22,0.96)`, `--bg-raise: rgba(20,22,29,0.96)`, `--bg-raise2: rgba(27,30,40,0.96)`) com menor contraste branco nas bordas e brilhos (`--glass-top`, `--border`, `--gloss`), mantendo o visual menos claro sem recorrer ao preto puro de alto contraste e preservando os temas `Toxic 2000`, `Luminous Violet`, `Claro` e `Alto Contraste`.
