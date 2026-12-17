@@ -1,5 +1,11 @@
 # Histórico
 
+## Sons customizados de interface e chamada — 2026-12-17
+
+- Adicionado `client/src/sounds.ts`, sintetizador próprio via Web Audio API com timbres suaves de marimba/cristal (sem arquivos externos e sem ruídos estridentes) para: entrada/saída na chamada, entrada/saída de outros participantes, mutar/desmutar microfone, ensurdecer/reativar áudio, câmera ligada/desligada, início/fim de compartilhamento de tela, mensagem recebida, reação em chamada e sintonia do Radinho.
+- Configurações → Voz e vídeo agora inclui o toggle **Sons da interface**, slider **Volume dos sons** e botão **Testar sons da call** (preferências persistidas em `resenhacast:voice-prefs`), respeitando `deafened` e cooldown para evitar repetições incômodas.
+- Build do cliente (`tsc && vite build`), build do servidor (`tsc`) e `node scripts/smoke-test.mjs` aprovados.
+
 ## Deploy do redesign Smoked-Glass Slate, skins e Radinho — 2026-12-17 00:43 BRT
 
 - Publicado `4ca70e7` (`4ca70e7ed8f3fa1c1dd171ccaba46cd383c4d6b2`), somente no container `resenhacast`; não havia peers conectados no momento da troca. LiveKit e Caddy do sistema permaneceram ativos.

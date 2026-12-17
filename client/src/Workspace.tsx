@@ -14,13 +14,14 @@ import { Attachment, EmojiPicker, FilePreview } from './ChatExtras';
 import { CyberLounge } from './CyberLounge';
 import { TransmitMenu } from './TransmitMenu';
 import { RadinhoModal } from './RadinhoModal';
+import { playSound, setSoundPreferences } from './sounds';
 
 type Call = { channelId: string; serverId: string; name: string; startedAt: number };
 type CallLayout = 'cameras' | 'screens' | 'mixed' | 'focus-screen' | 'focus-camera' | 'participants';
 type CallTile = { kind: 'camera' | 'screen'; voice: Voice };
 type Modal = { kind: 'server' | 'category' | 'channel' | 'rename-server' | 'rename-channel' | 'delete-channel' | 'delete-message' | 'join'; channel?: Channel; message?: Message } | null;
-type Preferences = AudioPreferences & { outputVolume: number; outputDevice: string; micDevice: string; camDevice: string };
-const defaults: Preferences = { noiseSuppression: true, echoCancellation: true, autoGainControl: true, inputVolume: 100, outputVolume: 100, outputDevice: '', micDevice: '', camDevice: '' };
+type Preferences = AudioPreferences & { outputVolume: number; outputDevice: string; micDevice: string; camDevice: string; soundsEnabled: boolean; soundVolume: number };
+const defaults: Preferences = { noiseSuppression: true, echoCancellation: true, autoGainControl: true, inputVolume: 100, outputVolume: 100, outputDevice: '', micDevice: '', camDevice: '', soundsEnabled: true, soundVolume: 65 };
 function storedPrefs(): Preferences { try { return { ...defaults, ...JSON.parse(localStorage.getItem('resenhacast:voice-prefs') || '{}') }; } catch { return defaults; } }
 const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map(s => s[0]).join('').toUpperCase();
 const time = (ts: number) => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -226,7 +227,9 @@ export default function Workspace() {
     setDockReactionsOpen(false); setJoining(false); setConnection('disconnected');
     setDeafened(false); setRoomRadio(null); setShowSelfScreenPreview(false);
   }
-  function disconnect() { socket.current?.send({ type: 'voice:leave' }); endLocalCall(); }
+  function disconnect() { if (current.current.call) playSound('leave'); socket.current?.send({ type: 'voice:leave' }); endLocalCall(); }
+  async function toggleMicWithSound() { await local.toggleMic(); playSound(local.micOn ? 'unmute' : 'mute'); publishState(); }
+  async function toggleCamWithSound() { await local.toggleCam(); playSound(local.camOn ? 'camOn' : 'camOff'); publishState(); }
   function selectServer(target: string) {
     setServerId(target); setDetail(target ? serverDetails[target] || null : null);
     setSelected(null); setMessages([]); setCallView(false); setSidebarOpen(false);
@@ -267,6 +270,7 @@ export default function Workspace() {
     if (local.screenOn && !opts) {
       local.stopScreen();
       setShowSelfScreenPreview(false);
+      playSound('screenStop');
       publishState();
       return;
     }
@@ -274,6 +278,7 @@ export default function Workspace() {
     const surface = await local.startScreen(opts);
     setShowSelfScreenPreview(false);
     setMirrorHintDismissed(false);
+    playSound('screenStart');
     if (opts?.withAudio !== false) {
       if (surface !== 'browser' && surface !== 'window') {
         setNotice('Tela inteira é transmitida sem áudio. Para compartilhar som, escolha uma aba ou janela e habilite seu áudio.');
@@ -288,6 +293,9 @@ export default function Workspace() {
     if (event.type === 'ready') { setRealtime(true); scheduleRefresh(current.current.serverId); }
     else if (event.type === 'message:new' || event.type === 'message:update') {
       const message = event.message as Message;
+      if (event.type === 'message:new' && message.user_id !== current.current.user?.id && !current.current.deafened) {
+        playSound('message');
+      }
       if (message.channel_id === current.current.selected?.id) {
         const nearBottom = !scroll.current || scroll.current.scrollHeight - scroll.current.scrollTop - scroll.current.clientHeight < 100;
         setMessages(previous => [...previous.filter(m => m.id !== message.id), message].sort((a, b) => a.id - b.id));
@@ -303,8 +311,18 @@ export default function Workspace() {
       });
     }
     else if (['server:update', 'member:join', 'member:update', 'channel:create', 'channel:update', 'channel:delete'].includes(event.type)) scheduleRefresh(event.serverId);
-    else if (event.type === 'voice:join' || event.type === 'voice:update') setVoices(previous => [...previous.filter(v => v.userId !== event.voice.userId), event.voice]);
-    else if (event.type === 'voice:leave') setVoices(previous => previous.filter(v => !(v.userId === event.userId && v.channelId === event.channelId)));
+    else if (event.type === 'voice:join' || event.type === 'voice:update') {
+      if (event.type === 'voice:join' && event.voice.channelId === current.current.call?.channelId && event.voice.userId !== current.current.user?.id && !current.current.deafened) {
+        playSound('peerJoin');
+      }
+      setVoices(previous => [...previous.filter(v => v.userId !== event.voice.userId), event.voice]);
+    }
+    else if (event.type === 'voice:leave') {
+      if (event.channelId === current.current.call?.channelId && event.userId !== current.current.user?.id && !current.current.deafened) {
+        playSound('peerLeave');
+      }
+      setVoices(previous => previous.filter(v => !(v.userId === event.userId && v.channelId === event.channelId)));
+    }
     else if (event.type === 'voice:snapshot') setVoices(previous => [...previous.filter(v => !event.voices.some((next: Voice) => next.userId === v.userId)), ...event.voices]);
     else if (event.type === 'radio:update') {
       if (event.channelId === current.current.call?.channelId) setRoomRadio(event.radio || null);
@@ -313,6 +331,7 @@ export default function Workspace() {
       const generation = ++callGeneration.current;
       const nextCall = { channelId: event.channelId, serverId: event.serverId, name: event.channelName, startedAt: Date.now() };
       setCall(nextCall); current.current.call = nextCall;
+      playSound('join');
       void (async () => {
         await local.setAudioPreferences(current.current.prefs);
         local.micDeviceId = current.current.prefs.micDevice || null;
@@ -323,12 +342,13 @@ export default function Workspace() {
         if (generation !== callGeneration.current) { local.stopAll(); return; }
         publishState(); setJoining(false);
       })().catch(e => { if (generation === callGeneration.current) { disconnect(); notifyError(e); } });
-    } else if (event.type === 'voice:ended') { endLocalCall(); if (event.reason) setNotice(event.reason); }
+    } else if (event.type === 'voice:ended') { if (current.current.call) playSound('leave'); endLocalCall(); if (event.reason) setNotice(event.reason); }
     else if (event.type === 'error') { setJoining(false); if (!current.current.call) setCallView(false); setError(event.message); }
-    else if (event.type === 'reaction' && event.channelId === current.current.call?.channelId) { setReaction(event.emoji); }
+    else if (event.type === 'reaction' && event.channelId === current.current.call?.channelId) { if (event.userId !== current.current.user?.id && !current.current.deafened) playSound('reaction'); setReaction(event.emoji); }
   };
 
   useEffect(() => { applyTheme(theme); }, [theme]);
+  useEffect(() => { setSoundPreferences(prefs.soundsEnabled, prefs.soundVolume); }, [prefs.soundsEnabled, prefs.soundVolume]);
   useEffect(() => {
     if (!call) { setCallElapsed('0:00'); return; }
     const tick = () => setCallElapsed(formatDuration(Date.now() - call.startedAt));
@@ -395,7 +415,7 @@ export default function Workspace() {
   useEffect(() => {
     local.onchange = () => renderMedia(n => n + 1);
     local.onconnection = state => { setConnection(state); if (state === 'disconnected' && current.current.call) { socket.current?.send({ type: 'voice:leave' }); endLocalCall(); } };
-    local.onScreenEnded = publishState;
+    local.onScreenEnded = () => { playSound('screenStop'); publishState(); };
     local.onspeakers = ids => {
       const me = current.current.user?.id;
       setVoices(previous => previous.map(v => v.channelId === current.current.call?.channelId ? { ...v, speaking: ids.has(v.userId) } : v));
@@ -496,7 +516,7 @@ export default function Workspace() {
     const next = !deafened;
     if (next) { deafenRestore.current = local.micOn; if (local.micOn) await local.toggleMic(); }
     else if (deafenRestore.current && !local.micOn) await local.toggleMic();
-    setDeafened(next); current.current.deafened = next; publishState();
+    setDeafened(next); current.current.deafened = next; playSound(next ? 'deafen' : 'undeafen'); publishState();
   }
   function stopMicTest() {
     micTestGeneration.current++;
@@ -680,7 +700,7 @@ export default function Workspace() {
             onChangeFocus={(f: ScreenFocus) => { local.setScreenFocus(f); renderMedia(n => n + 1); }}
             onChangeScreenAudio={(on: boolean) => { setScreenAudioDesired(on); if (local.screenOn) { local.setScreenAudio(on); renderMedia(n => n + 1); } }}
             onStart={(opts) => safe(() => startScreenShare(opts))}
-            onStop={() => { local.stopScreen(); setShowSelfScreenPreview(false); publishState(); }}
+            onStop={() => { local.stopScreen(); setShowSelfScreenPreview(false); playSound('screenStop'); publishState(); }}
             onClose={() => setTransmitOpen(false)}
           />
         )}
@@ -714,7 +734,7 @@ export default function Workspace() {
           <IconButton title="Desconectar" onClick={disconnect} danger><IcLeave size={17} /></IconButton>
         </div>}
         {call && <div className="rc-dock-media">
-          <IconButton title={local.camOn ? 'Desligar câmera' : 'Ligar câmera'} active={local.camOn} onClick={() => safe(async () => { await local.toggleCam(); publishState(); })}><IcCam size={17} /></IconButton>
+          <IconButton title={local.camOn ? 'Desligar câmera' : 'Ligar câmera'} active={local.camOn} onClick={() => safe(toggleCamWithSound)}><IcCam size={17} /></IconButton>
           <IconButton title="Opções de transmissão" active={local.screenOn || transmitOpen} onClick={() => { setTransmitOpen(o => !o); setDockReactionsOpen(false); }}><IcScreen size={17} /></IconButton>
           <IconButton title="Abrir Radinho" active={radioPlaying} onClick={() => setRadinhoOpen(true)}><IcRadio size={17} /></IconButton>
           <IconButton title="Reagir na chamada" active={dockReactionsOpen} onClick={() => { setDockReactionsOpen(o => !o); setTransmitOpen(false); }}><IcReaction size={17} /></IconButton>
@@ -725,7 +745,7 @@ export default function Workspace() {
             <Avatar avatar={avatar(user.avatar, user.display_name)} size={32} />
             <span><strong>{user.display_name}</strong><small>{call ? 'Em voz' : 'Online'}</small></span>
           </button>
-          <IconButton title={local.micOn ? 'Mutar microfone' : 'Ativar microfone'} active={!!call && !local.micOn} disabled={!call || deafened} onClick={() => safe(async () => { await local.toggleMic(); publishState(); })}>{local.micOn ? <IcMic /> : <IcMicOff />}</IconButton>
+          <IconButton title={local.micOn ? 'Mutar microfone' : 'Ativar microfone'} active={!!call && !local.micOn} disabled={!call || deafened} onClick={() => safe(toggleMicWithSound)}>{local.micOn ? <IcMic /> : <IcMicOff />}</IconButton>
           <IconButton title={deafened ? 'Reativar áudio' : 'Ensurdecer'} active={deafened} disabled={!call} onClick={() => safe(toggleDeafen)}>{deafened ? <IcVolumeOff /> : <IcVolume />}</IconButton>
           <IconButton title="Configurações" onClick={() => setSettings(true)}><IcSettings /></IconButton>
         </div>
@@ -971,8 +991,8 @@ export default function Workspace() {
       {/* Stage HUD Controls (preserved for call layouts, screen share & hide/show controls) */}
       {call && <div className={`rc-floating-call ${callControlsHidden ? 'is-hidden' : ''}`}>
         <footer className="rc-call-controls" aria-label="Controles da chamada">
-          <IconButton title={local.micOn ? 'Mutar microfone' : 'Ativar microfone'} disabled={deafened} active={!local.micOn} onClick={() => safe(async () => { await local.toggleMic(); publishState(); })}>{local.micOn ? <IcMic /> : <IcMicOff />}</IconButton>
-          <IconButton title="Câmera" active={local.camOn} onClick={() => safe(async () => { await local.toggleCam(); publishState(); })}><IcCam /></IconButton>
+          <IconButton title={local.micOn ? 'Mutar microfone' : 'Ativar microfone'} disabled={deafened} active={!local.micOn} onClick={() => safe(toggleMicWithSound)}>{local.micOn ? <IcMic /> : <IcMicOff />}</IconButton>
+          <IconButton title="Câmera" active={local.camOn} onClick={() => safe(toggleCamWithSound)}><IcCam /></IconButton>
           <IconButton title={local.screenOn ? 'Parar compartilhamento' : 'Compartilhar tela'} active={local.screenOn} onClick={() => safe(() => startScreenShare())}><IcScreen /></IconButton>
           <IconButton title="Ensurdecer" active={deafened} onClick={() => safe(toggleDeafen)}><IcVolumeOff /></IconButton>
           <IconButton title="Desconectar" danger onClick={disconnect}><IcLeave /></IconButton>
@@ -1061,8 +1081,9 @@ export default function Workspace() {
       roomRadio={roomRadio}
       volume={radioVolume}
       onVolume={setRadioVolume}
-      onPlayLocal={(s) => { setLocalRadio(s); }}
+      onPlayLocal={(s) => { playSound('radio'); setLocalRadio(s); }}
       onPlayRoom={(s) => {
+        playSound('radio');
         setLocalRadio(null);
         socket.current?.send({ type: 'radio:set', stationName: s.name, streamUrl: s.url, favicon: s.favicon });
       }}
@@ -1095,6 +1116,9 @@ export default function Workspace() {
         <small>Processamento local do navegador. A disponibilidade depende do dispositivo e navegador.</small>
         {local.screenOn && <label className="rc-toggle">Áudio da tela<input type="checkbox" checked={local.screenAudioOn} disabled={!local.screenHasAudio} onChange={e => { local.setScreenAudio(e.target.checked); renderMedia(n => n + 1); }} /></label>}
         <button className="rc-secondary" onClick={() => safe(startMicTest)}>{testingMic ? 'Parar teste' : 'Testar microfone'}</button><meter min={0} max={100} value={micLevel} aria-label="Nível do microfone" />
+        <label className="rc-toggle"><span>Sons da interface</span><input type="checkbox" checked={prefs.soundsEnabled} onChange={e => safe(() => changePrefs({ soundsEnabled: e.target.checked }))} /></label>
+        <label>Volume dos sons — {prefs.soundVolume}%<input type="range" min={0} max={100} value={prefs.soundVolume} disabled={!prefs.soundsEnabled} onChange={e => safe(() => changePrefs({ soundVolume: Number(e.target.value) }))} /></label>
+        <button type="button" className="rc-secondary" disabled={!prefs.soundsEnabled} onClick={() => playSound('join')}>Testar sons da call</button>
       </div>}
     </Dialog>}
   </div>;

@@ -10,6 +10,7 @@ Atualizada em 10/12/2026. A implementação evolui a v7 sem trocar React/Vite, E
 | `client/src/CyberLounge.tsx` | Lounge cibernético Y2K interativo para chamadas sem câmera/tela ativa e atalho para o Radinho |
 | `client/src/TransmitMenu.tsx` | Popover de transmissão (Só o som, 720p, 1080p, Personalizado 480p–Nativa/30–60 fps, Foco e Som da tela) |
 | `client/src/RadinhoModal.tsx` | Player de rádio online (HTTPS via Radio Browser / estações curadas / arquivo local) com modo individual ou sincronizado na sala |
+| `client/src/sounds.ts` | Sintetizador Web Audio próprio para feedback sonoro suave (entrada/saída, mute/deafen, câmera, transmissão, chat, reações e Radinho) |
 | `client/src/community.ts` | Tipos e cliente HTTP com credenciais same-origin |
 | `client/src/signaling.ts` | Transporte WebSocket existente, agora genérico para eventos de comunidades |
 | `client/src/livekit.ts` | Transporte SFU preservado, captura, dispositivos, processamento nativo, ganho local e limpeza |
