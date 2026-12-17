@@ -108,15 +108,18 @@ export function RemoteAudio({
   volume,
   muted,
   onBlocked,
+  onPlaying,
   outputDevice = '',
 }: {
   stream: MediaStream;
   volume: number; // 0–100 final
   muted: boolean;
   onBlocked: () => void;
+  onPlaying?: () => void;
   outputDevice?: string;
 }) {
   const elRef = useRef<HTMLAudioElement | null>(null);
+  const lastSinkRef = useRef('');
   const ref = useCallback(
     (el: HTMLAudioElement | null) => {
       elRef.current = el;
@@ -124,10 +127,17 @@ export function RemoteAudio({
         el.volume = Math.max(0, Math.min(1, volume / 100));
         el.muted = muted;
         el.srcObject = stream;
-        el.play().catch(() => onBlocked());
+        void el.play()
+          .then(() => {
+            if (!muted) onPlaying?.();
+          })
+          .catch((err: unknown) => {
+            const name = (err as { name?: string } | null)?.name;
+            if (name === 'NotAllowedError') onBlocked();
+          });
       }
     },
-    [stream, onBlocked]
+    [stream, onBlocked, onPlaying]
   );
   useEffect(() => {
     const el = elRef.current;
@@ -138,9 +148,19 @@ export function RemoteAudio({
   }, [volume, muted]);
   useEffect(() => {
     const el = elRef.current as (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }) | null;
-    if (el?.setSinkId) void el.setSinkId(outputDevice).catch(onBlocked);
-  }, [outputDevice, onBlocked]);
-  return <audio ref={ref} autoPlay />;
+    if (!el?.setSinkId) return;
+    if (!outputDevice && !lastSinkRef.current) return;
+    el.setSinkId(outputDevice)
+      .then(() => {
+        lastSinkRef.current = outputDevice;
+      })
+      .catch(() => {
+        if (outputDevice) {
+          el.setSinkId?.('').then(() => { lastSinkRef.current = ''; }).catch(() => {});
+        }
+      });
+  }, [outputDevice]);
+  return <audio ref={ref} autoPlay playsInline onPlaying={() => { if (!muted) onPlaying?.(); }} />;
 }
 
 // ---------------------------------------------------------------- VolumeDuo

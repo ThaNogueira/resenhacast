@@ -11,7 +11,6 @@ import {
   Room,
   RoomEvent,
   Track,
-  type AudioProcessorOptions,
   type RemoteVideoTrack,
   createLocalAudioTrack,
   createLocalVideoTrack,
@@ -19,6 +18,19 @@ import {
   LocalVideoTrack,
   type RemoteParticipant,
 } from "livekit-client";
+import {
+  browserNoiseConstraint,
+  createAudioContext48k,
+  DEFAULT_AUDIO_PREFERENCES,
+  effectiveNoiseEngine,
+  InputAudioProcessor,
+  type AudioPreferences,
+  type InputProfile,
+  type NoiseEngine,
+} from "./audioProcessing";
+
+export type { AudioPreferences, InputProfile, NoiseEngine };
+export { DEFAULT_AUDIO_PREFERENCES };
 
 export interface DeviceInfo {
   deviceId: string;
@@ -79,38 +91,6 @@ export function loadScreenFocus(): ScreenFocus {
 
 const log = (...a: unknown[]) => console.log("[resenhacast]", ...a);
 
-export interface AudioPreferences {
-  noiseSuppression: boolean;
-  echoCancellation: boolean;
-  autoGainControl: boolean;
-  inputVolume: number;
-}
-
-// Lightweight gain only. Noise/echo processing stays in the browser's WebRTC stack.
-class InputGain {
-  name = 'resenhacast-input-gain';
-  processedTrack?: MediaStreamTrack;
-  private source?: MediaStreamAudioSourceNode;
-  private gain?: GainNode;
-  private destination?: MediaStreamAudioDestinationNode;
-  constructor(private volume: number) {}
-  setVolume(value: number) { this.volume = value; if (this.gain) this.gain.gain.value = value / 100; }
-  async init(options: AudioProcessorOptions) {
-    this.source = options.audioContext.createMediaStreamSource(new MediaStream([options.track]));
-    this.gain = options.audioContext.createGain();
-    this.destination = options.audioContext.createMediaStreamDestination();
-    this.gain.gain.value = this.volume / 100;
-    this.source.connect(this.gain).connect(this.destination);
-    this.processedTrack = this.destination.stream.getAudioTracks()[0];
-    await options.audioContext.resume();
-  }
-  async restart(options: AudioProcessorOptions) { await this.destroy(); await this.init(options); }
-  async destroy() {
-    this.source?.disconnect(); this.gain?.disconnect(); this.processedTrack?.stop();
-    this.source = undefined; this.gain = undefined; this.destination = undefined; this.processedTrack = undefined;
-  }
-}
-
 export class MediaRoom {
   private room: Room | null = null;
   private myId = "";
@@ -121,9 +101,9 @@ export class MediaRoom {
   private streamCache = new Map<string, MediaStream>();
   private qualityMap = new Map<string, ConnectionQuality>();
   private generation = 0;
-  private gainProcessor: InputGain | null = null;
+  private inputProcessor: InputAudioProcessor | null = null;
   private audioContext: AudioContext | null = null;
-  audioPreferences: AudioPreferences = { noiseSuppression: true, echoCancellation: true, autoGainControl: true, inputVolume: 100 };
+  audioPreferences: AudioPreferences = { ...DEFAULT_AUDIO_PREFERENCES };
   onconnection: (state: string) => void = () => {};
 
   // superfície compatível com o antigo LocalMedia
@@ -197,6 +177,7 @@ export class MediaRoom {
 
     await room.connect(url, token);
     if (generation !== this.generation) { await room.disconnect(); throw new Error('Conexão cancelada.'); }
+    void room.startAudio().catch(() => {});
     log("mídia conectada ao SFU");
 
     // publica o que o usuário já tinha ligado no lobby
@@ -215,13 +196,26 @@ export class MediaRoom {
     this.onchange();
   }
 
+  get isRnnoiseActive(): boolean {
+    return !!this.inputProcessor?.rnnoiseActive;
+  }
+
+  get rnnoiseFallbackReason(): string {
+    return this.inputProcessor?.fallbackReason || "";
+  }
+
   warmupAudio() {
     try {
-      this.audioContext ??= new AudioContext();
+      this.audioContext ??= createAudioContext48k();
       if (this.audioContext.state === "suspended") void this.audioContext.resume();
     } catch {
       /* ok */
     }
+  }
+
+  async unlockAudio() {
+    this.warmupAudio();
+    await this.room?.startAudio().catch(() => {});
   }
 
   // ---------------------------------------------------------------- mic
@@ -230,7 +224,7 @@ export class MediaRoom {
     if (!this.micTrackLK) {
       const baseAudio = {
         echoCancellation: this.audioPreferences.echoCancellation,
-        noiseSuppression: this.audioPreferences.noiseSuppression,
+        noiseSuppression: browserNoiseConstraint(this.audioPreferences),
         autoGainControl: this.audioPreferences.autoGainControl,
       };
       let t: LocalAudioTrack;
@@ -252,14 +246,22 @@ export class MediaRoom {
       if (generation !== this.generation) { t.stop(); return false; }
       this.micTrackLK = t;
       try {
-        this.audioContext ??= new AudioContext();
+        this.audioContext ??= createAudioContext48k();
         if (this.audioContext.state === "suspended") await this.audioContext.resume();
         t.setAudioContext(this.audioContext);
-        this.gainProcessor = new InputGain(this.audioPreferences.inputVolume);
-        await t.setProcessor(this.gainProcessor);
+        this.inputProcessor = new InputAudioProcessor(this.audioPreferences);
+        await t.setProcessor(this.inputProcessor);
+        if (effectiveNoiseEngine(this.audioPreferences) === "rnnoise" && !this.inputProcessor.rnnoiseActive) {
+          log("RNNoise fallback para supressão do navegador:", this.inputProcessor.fallbackReason);
+          await t.applyConstraints({
+            echoCancellation: this.audioPreferences.echoCancellation,
+            noiseSuppression: true,
+            autoGainControl: this.audioPreferences.autoGainControl,
+          }).catch(() => {});
+        }
       } catch (err) {
-        log("InputGain fallback (usando áudio direto do microfone):", err);
-        this.gainProcessor = null;
+        log("InputAudioProcessor fallback (usando áudio direto do microfone):", err);
+        this.inputProcessor = null;
       }
       if (generation !== this.generation) { t.stop(); return false; }
       this.mediaStream.addTrack(t.mediaStreamTrack);
@@ -503,15 +505,30 @@ export class MediaRoom {
 
   async setMicDevice(deviceId: string) {
     this.micDeviceId = deviceId;
-    if (this.micTrackLK) await this.micTrackLK.restartTrack({ ...this.audioPreferences, deviceId: deviceId ? { exact: deviceId } : undefined });
+    if (this.micTrackLK) {
+      await this.micTrackLK.restartTrack({
+        echoCancellation: this.audioPreferences.echoCancellation,
+        noiseSuppression: browserNoiseConstraint(this.audioPreferences),
+        autoGainControl: this.audioPreferences.autoGainControl,
+        deviceId: deviceId ? { exact: deviceId } : undefined,
+      });
+    }
   }
 
   async setAudioPreferences(prefs: AudioPreferences) {
     const old = this.audioPreferences;
     this.audioPreferences = prefs;
-    this.gainProcessor?.setVolume(prefs.inputVolume);
-    if (this.micTrackLK && (old.noiseSuppression !== prefs.noiseSuppression || old.echoCancellation !== prefs.echoCancellation || old.autoGainControl !== prefs.autoGainControl)) {
-      await this.micTrackLK.applyConstraints({ noiseSuppression: prefs.noiseSuppression, echoCancellation: prefs.echoCancellation, autoGainControl: prefs.autoGainControl });
+    await this.inputProcessor?.updatePreferences(prefs);
+    const wantsRnnoise = effectiveNoiseEngine(prefs) === "rnnoise";
+    const fallbackBrowserNs = wantsRnnoise && this.inputProcessor && !this.inputProcessor.rnnoiseActive;
+    const oldBrowserNs = browserNoiseConstraint(old);
+    const nextBrowserNs = browserNoiseConstraint(prefs) || !!fallbackBrowserNs;
+    if (this.micTrackLK && (oldBrowserNs !== nextBrowserNs || old.echoCancellation !== prefs.echoCancellation || old.autoGainControl !== prefs.autoGainControl)) {
+      await this.micTrackLK.applyConstraints({
+        noiseSuppression: nextBrowserNs,
+        echoCancellation: prefs.echoCancellation,
+        autoGainControl: prefs.autoGainControl,
+      });
     }
   }
 
@@ -603,7 +620,7 @@ export class MediaRoom {
       this.micOn = false;
     }
     this.closeAll();
-    this.gainProcessor = null;
+    this.inputProcessor = null;
     if (this.audioContext) { void this.audioContext.close(); this.audioContext = null; }
   }
 }

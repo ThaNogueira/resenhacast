@@ -1,6 +1,6 @@
 import { Avatar } from './components';
 import type { RadioState, Voice } from './community';
-import { IcMicOff, IcRadio, IcVolumeOff } from './icons';
+import { IcHeadphonesOff, IcMicOff, IcRadio } from './icons';
 
 /** Floating 3D smoked-glass Y2K Lounge & Holographic CD Radinho Deck. */
 export function CyberLounge({
@@ -48,7 +48,7 @@ export function CyberLounge({
                     <Avatar avatar={avatarOf(v.avatar, v.name)} size={58} speaking={v.speaking} />
                     {(v.deafened || !v.mic) && (
                       <span className="rc-seat-badge" aria-label={v.deafened ? 'Ensurdecido' : 'Mutado'}>
-                        {v.deafened ? <IcVolumeOff size={11} /> : <IcMicOff size={11} />}
+                        {v.deafened ? <IcHeadphonesOff size={11} /> : <IcMicOff size={11} />}
                       </span>
                     )}
                   </div>

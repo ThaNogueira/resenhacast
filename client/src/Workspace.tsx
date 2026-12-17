@@ -1,13 +1,23 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Avatar, RemoteAudio, ThemeSelector, THEME_OPTIONS, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs, type Theme } from './components';
+import { applyAppearance, DEFAULT_APPEARANCE, loadAppearance, type AppearancePrefs } from './appearance';
+import { Avatar, RemoteAudio, THEME_OPTIONS, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs, type Theme } from './components';
 import {
-  IcBan, IcCam, IcChat, IcChevronDown, IcClose, IcLeave, IcLink,
-  IcMic, IcMicOff, IcPlus, IcRadio, IcSearch, IcSettings, IcSparkles, IcStop,
-  IcUser, IcUserCheck, IcUserPlus, IcUsers, IcVolume, IcVolumeOff,
+  IcBan, IcCam, IcCamOff, IcChat, IcChevronDown, IcClose, IcHeadphones, IcHeadphonesOff,
+  IcLink, IcMic, IcMicOff, IcNoiseWave, IcPhoneOff, IcPlus, IcRadio,
+  IcScreen, IcScreenOff, IcSearch, IcSettings, IcSignal, IcSparkles, IcStop,
+  IcUser, IcUserCheck, IcUserPlus, IcUsers, IcVolume,
 } from './icons';
 import { RezenhexLogo, RezenhexMascot } from './Rezenhex';
-import { MediaRoom, type AudioPreferences, type Quality } from './livekit';
+import {
+  DEFAULT_AUDIO_PREFERENCES,
+  effectiveNoiseEngine,
+  startProcessedMicTest,
+  type MicTestSession,
+  type NoiseEngine,
+} from './audioProcessing';
+import { MediaRoom, type Quality } from './livekit';
 import { avatarFromFile } from './profile';
+import { SettingsModal, LedMeter, type SettingsSection, type VoicePrefs } from './SettingsModal';
 import { Signaling } from './signaling';
 import {
   api, ApiError, type User, type Community, type Detail, type Category, type Channel,
@@ -21,25 +31,39 @@ import { CallStage, type CallLayout } from './CallStage';
 import { ChatPanel } from './ChatPanel';
 import { ConversationTabs, targetKey, type ConversationTab, type TabTarget } from './ConversationTabs';
 import { FriendsView } from './FriendsView';
-import { DmProfileSidebar, FullProfileModal, MiniProfilePopover, ProfileEditor } from './ProfileViews';
+import { DmProfileSidebar, FullProfileModal, MiniProfilePopover } from './ProfileViews';
 import { playSound, setSoundPreferences } from './sounds';
 
 type Call = { channelId: string; serverId: string; name: string; startedAt: number };
-type VoiceContextTarget = { voice: Voice; x: number; y: number };
 type Modal = {
   kind: 'server' | 'category' | 'rename-category' | 'delete-category' | 'channel' | 'rename-server' | 'rename-channel' | 'delete-channel' | 'delete-message' | 'join';
   category?: Category;
   channel?: Channel;
   message?: Message;
 } | null;
-type Preferences = AudioPreferences & { outputVolume: number; outputDevice: string; micDevice: string; camDevice: string; soundsEnabled: boolean; soundVolume: number };
-const defaults: Preferences = { noiseSuppression: true, echoCancellation: true, autoGainControl: true, inputVolume: 100, outputVolume: 100, outputDevice: '', micDevice: '', camDevice: '', soundsEnabled: true, soundVolume: 65 };
-function storedPrefs(): Preferences { try { return { ...defaults, ...JSON.parse(localStorage.getItem('resenhacast:voice-prefs') || '{}') }; } catch { return defaults; } }
+const defaults: VoicePrefs = {
+  ...DEFAULT_AUDIO_PREFERENCES,
+  outputVolume: 100,
+  outputDevice: '',
+  micDevice: '',
+  camDevice: '',
+  soundsEnabled: true,
+  soundVolume: 65,
+};
+function storedPrefs(): VoicePrefs {
+  try {
+    const raw = JSON.parse(localStorage.getItem('resenhacast:voice-prefs') || '{}') as Partial<VoicePrefs>;
+    const merged: VoicePrefs = { ...defaults, ...raw };
+    if (!raw.noiseEngine) {
+      merged.noiseEngine = merged.noiseSuppression === false ? 'off' : 'rnnoise';
+    }
+    return merged;
+  } catch {
+    return defaults;
+  }
+}
 const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map(s => s[0]).join('').toUpperCase();
 const avatar = (value: string, name: string) => value || initials(name);
-const compareVoiceParticipants = (a: Voice, b: Voice) => Number(b.screen) - Number(a.screen)
-  || a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' })
-  || a.userId.localeCompare(b.userId);
 const formatDuration = (ms: number) => {
   const sec = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
@@ -67,57 +91,6 @@ function IconButton({ title, children, onClick, active = false, disabled = false
 }) {
   return <button type="button" title={title} aria-label={title} aria-pressed={active} disabled={disabled}
     className={`rc-icon ${active ? 'active' : ''} ${danger ? 'danger' : ''} ${className}`} onClick={onClick}>{children}</button>;
-}
-
-function VoiceContextMenu({
-  target, isSelf, prefs, hasScreenAudio, onChangeAudio, onProfile, onMention, onMessage, onWatch,
-  onToggleMic, onToggleDeafen, onDisconnect, onClose,
-}: {
-  target: VoiceContextTarget;
-  isSelf: boolean;
-  prefs: PeerAudioPrefs;
-  hasScreenAudio: boolean;
-  onChangeAudio: (patch: Partial<PeerAudioPrefs>) => void;
-  onProfile: () => void;
-  onMention: () => void;
-  onMessage: () => void;
-  onWatch: () => void;
-  onToggleMic: () => void;
-  onToggleDeafen: () => void;
-  onDisconnect: () => void;
-  onClose: () => void;
-}) {
-  const menu = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const dismiss = (event: PointerEvent) => { if (!menu.current?.contains(event.target as Node)) onClose(); };
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
-    document.addEventListener('pointerdown', dismiss);
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', onKey); };
-  }, [onClose]);
-  const left = Math.min(target.x, Math.max(8, window.innerWidth - 300));
-  const top = Math.min(target.y, Math.max(8, window.innerHeight - (isSelf ? 270 : hasScreenAudio ? 368 : 324)));
-  const closeThen = (action: () => void) => { action(); onClose(); };
-  return <div ref={menu} className="rc-voice-context" role="menu" aria-label={`Opções para ${target.voice.name}`} style={{ left, top }} onContextMenu={event => event.preventDefault()}>
-    {isSelf ? <>
-      <button type="button" role="menuitem" onClick={() => closeThen(onProfile)}>Meu perfil</button>
-      <button type="button" role="menuitem" onClick={() => closeThen(onToggleMic)}>{target.voice.mic ? 'Mutar microfone' : 'Ativar microfone'}</button>
-      <button type="button" role="menuitem" onClick={() => closeThen(onToggleDeafen)}>{target.voice.deafened ? 'Reativar áudio' : 'Ensurdecer'}</button>
-      <div className="rc-context-separator" />
-      <button type="button" role="menuitem" className="danger" onClick={() => closeThen(onDisconnect)}>Sair da chamada</button>
-    </> : <>
-      <button type="button" role="menuitem" onClick={() => closeThen(onProfile)}>Perfil</button>
-      <button type="button" role="menuitem" onClick={() => closeThen(onMention)}>Mencionar</button>
-      <button type="button" role="menuitem" onClick={() => closeThen(onMessage)}>Mensagem</button>
-      {target.voice.screen && <button type="button" role="menuitem" onClick={() => closeThen(onWatch)}>Assistir transmissão</button>}
-      <div className="rc-context-separator" />
-      <label className="rc-context-volume">Volume de {target.voice.name}
-        <span><input aria-label={`Volume de ${target.voice.name}`} type="range" min={0} max={200} value={prefs.voiceVol} onChange={event => onChangeAudio({ voiceVol: Number(event.target.value) })} /><output>{prefs.voiceVol}%</output></span>
-      </label>
-      <label className="rc-context-check"><span>Silenciar voz</span><input aria-label={`Silenciar voz de ${target.voice.name}`} type="checkbox" checked={prefs.voiceMuted} onChange={event => onChangeAudio({ voiceMuted: event.target.checked })} /></label>
-      {hasScreenAudio && <label className="rc-context-check"><span>Silenciar transmissão</span><input aria-label={`Silenciar transmissão de ${target.voice.name}`} type="checkbox" checked={prefs.screenMuted} onChange={event => onChangeAudio({ screenMuted: event.target.checked })} /></label>}
-    </>}
-  </div>;
 }
 
 function Dialog({ title, onClose, children, className = '' }: { title: string; onClose: () => void; children: ReactNode; className?: string }) {
@@ -249,13 +222,17 @@ export default function Workspace() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
   const [settings, setSettings] = useState(false);
-  const [settingsTab, setSettingsTab] = useState('profile');
+  const [settingsTab, setSettingsTab] = useState<SettingsSection>('profile');
   const [theme, setTheme] = useState(loadTheme);
+  const [appearance, setAppearance] = useState<AppearancePrefs>(loadAppearance);
   const [skinMenuOpen, setSkinMenuOpen] = useState(false);
+  const [noiseOpen, setNoiseOpen] = useState(false);
+  const [micMenuOpen, setMicMenuOpen] = useState(false);
+  const [audioMenuOpen, setAudioMenuOpen] = useState(false);
+  const [dockReactionsOpen, setDockReactionsOpen] = useState(false);
   const [prefs, setPrefs] = useState(storedPrefs);
   const [audioPrefs, setAudioPrefs] = useState<Record<string, PeerAudioPrefs>>({});
   const [volumeUser, setVolumeUser] = useState<string | null>(null);
-  const [voiceContextTarget, setVoiceContextTarget] = useState<VoiceContextTarget | null>(null);
   const [miniProfile, setMiniProfile] = useState<{
     userId: string;
     x: number;
@@ -284,23 +261,48 @@ export default function Workspace() {
   const [reaction, setReaction] = useState('');
   const [testingMic, setTestingMic] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
+  const [micDb, setMicDb] = useState(-90);
+  const [micMonitor, setMicMonitor] = useState(false);
+  const [micTestRnnoise, setMicTestRnnoise] = useState(false);
   const [, renderMedia] = useState(0);
   const media = useRef<MediaRoom>();
   if (!media.current) media.current = new MediaRoom();
   const local = media.current;
   const socket = useRef<Signaling<Event> | null>(null);
+  const userDockRef = useRef<HTMLDivElement>(null);
   const pendingChannelRef = useRef<{ serverId: string; channelId: string } | null>(null);
   const current = useRef({ user, serverId, selected, activeDmId, call, callView, prefs, deafened, activeTabId });
   current.current = { user, serverId, selected, activeDmId, call, callView, prefs, deafened, activeTabId };
   const eventHandler = useRef<(event: Event) => void>(() => {});
   const speakingSent = useRef(false);
-  const micTest = useRef<{ stream: MediaStream; context: AudioContext; frame: number }>();
+  const micTest = useRef<MicTestSession | null>(null);
   const micTestGeneration = useRef(0);
   const deafenRestore = useRef(false);
   const callGeneration = useRef(0);
   const notifyError = useCallback((e: unknown) => { setError(e instanceof Error ? e.message : String(e)); }, []);
   const blocked = useCallback(() => setAudioBlocked(true), []);
+  const unblocked = useCallback(() => setAudioBlocked(false), []);
+  const unlockRemoteAudio = useCallback(async () => {
+    await local.unlockAudio();
+    const els = [...document.querySelectorAll<HTMLAudioElement>('.rc-audio-only audio')].filter(el => !!el.srcObject);
+    let stillBlocked = false;
+    await Promise.all(
+      els.map(el =>
+        el.play().catch((err: unknown) => {
+          if ((err as { name?: string } | null)?.name === 'NotAllowedError') stillBlocked = true;
+        }),
+      ),
+    );
+    if (!stillBlocked) setAudioBlocked(false);
+  }, [local]);
   const safe = (fn: () => Promise<unknown>) => { void fn().catch(notifyError); };
+  const closeDockPopovers = useCallback((keep?: 'transmit' | 'noise' | 'mic' | 'audio' | 'reactions') => {
+    if (keep !== 'transmit') setTransmitOpen(false);
+    if (keep !== 'noise') setNoiseOpen(false);
+    if (keep !== 'mic') setMicMenuOpen(false);
+    if (keep !== 'audio') setAudioMenuOpen(false);
+    if (keep !== 'reactions') setDockReactionsOpen(false);
+  }, []);
 
   const loadServers = useCallback(async () => {
     const result = await api<{ servers: Community[] }>('/servers');
@@ -358,8 +360,8 @@ export default function Workspace() {
   function endLocalCall() {
     callGeneration.current++; current.current.call = null; local.stopAll();
     setCall(null); setCallView(false); setWatching(null); setFocusedCamera(null);
-    setTransmitOpen(false); setJoining(false); setConnection('disconnected');
-    setDeafened(false); setRoomRadio(null);
+    closeDockPopovers(); setJoining(false); setConnection('disconnected');
+    setDeafened(false); setRoomRadio(null); setAudioBlocked(false);
   }
   function disconnect() { if (current.current.call) playSound('leave'); socket.current?.send({ type: 'voice:leave' }); endLocalCall(); }
   async function toggleMicWithSound() { await local.toggleMic(); playSound(local.micOn ? 'unmute' : 'mute'); publishState(); }
@@ -573,7 +575,7 @@ export default function Workspace() {
     setCall(null); setJoining(true); setConnection('connecting'); setCallView(true);
     setWatching(watch || null); setFocusedCamera(null); setTransmitOpen(false);
     if (watch) setCallLayout('focus-screen');
-    setDeafened(false); deafenRestore.current = false;
+    setDeafened(false); deafenRestore.current = false; setAudioBlocked(false);
     socket.current.send({ type: 'voice:join', channelId: channel.id });
   }
 
@@ -820,8 +822,26 @@ export default function Workspace() {
     else if (event.type === 'reaction' && event.channelId === current.current.call?.channelId) { if (event.userId !== current.current.user?.id && !current.current.deafened) playSound('reaction'); setReaction(event.emoji); }
   };
 
-  useEffect(() => { applyTheme(theme); }, [theme]);
+  useEffect(() => {
+    applyTheme(theme);
+    applyAppearance(appearance, theme);
+  }, [theme, appearance]);
   useEffect(() => { setSoundPreferences(prefs.soundsEnabled, prefs.soundVolume); }, [prefs.soundsEnabled, prefs.soundVolume]);
+  useEffect(() => {
+    if (!audioBlocked) return;
+    const remoteCount = call ? voices.filter(v => v.channelId === call.channelId && v.userId !== user?.id).length : 0;
+    if (!call || remoteCount === 0) {
+      setAudioBlocked(false);
+      return;
+    }
+    const retryUnlock = () => { void unlockRemoteAudio(); };
+    window.addEventListener('pointerdown', retryUnlock, { passive: true, capture: true });
+    window.addEventListener('keydown', retryUnlock, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener('pointerdown', retryUnlock, true);
+      window.removeEventListener('keydown', retryUnlock, true);
+    };
+  }, [audioBlocked, call, voices, user?.id, unlockRemoteAudio]);
   useEffect(() => {
     if (!user?.id) return;
     try { localStorage.setItem(`resenhacast:tabs:${user.id}`, JSON.stringify(tabs)); } catch {}
@@ -863,21 +883,8 @@ export default function Workspace() {
     el.volume = Math.max(0, Math.min(1, radioVolume / 100));
     el.muted = deafened;
     if (!activeRadioUrl) { el.pause(); el.removeAttribute('src'); el.load(); return; }
-    if (deafened) { el.pause(); return; }
-    if (el.src !== activeRadioUrl || el.paused) { el.src = activeRadioUrl; void el.play().catch(() => setAudioBlocked(true)); }
+    if (el.src !== activeRadioUrl) { el.src = activeRadioUrl; void el.play().catch(() => setAudioBlocked(true)); }
   }, [activeRadioUrl, radioVolume, deafened]);
-
-  useEffect(() => {
-    if (!audioBlocked) return;
-    const retry = () => {
-      const tracks = [...document.querySelectorAll('audio')].filter(track => track !== radioAudioRef.current || (!deafened && !!activeRadioUrl));
-      if (!tracks.length) { setAudioBlocked(false); return; }
-      void Promise.all(tracks.map(track => track.play())).then(() => setAudioBlocked(false)).catch(() => {});
-    };
-    document.addEventListener('pointerdown', retry);
-    document.addEventListener('keydown', retry);
-    return () => { document.removeEventListener('pointerdown', retry); document.removeEventListener('keydown', retry); };
-  }, [activeRadioUrl, audioBlocked, deafened]);
 
   useEffect(() => {
     let cancelled = false;
@@ -989,12 +996,40 @@ export default function Workspace() {
 
   useEffect(() => { if (reaction) { const timer = setTimeout(() => setReaction(''), 1800); return () => clearTimeout(timer); } }, [reaction]);
   useEffect(() => { if (notice) { const timer = setTimeout(() => setNotice(''), 6000); return () => clearTimeout(timer); } }, [notice]);
+  const refreshDevices = useCallback(() => {
+    return navigator.mediaDevices?.enumerateDevices()
+      .then(list => setDevices({
+        mics: list.filter(d => d.kind === 'audioinput'),
+        cams: list.filter(d => d.kind === 'videoinput'),
+        outputs: list.filter(d => d.kind === 'audiooutput'),
+      }))
+      .catch(notifyError);
+  }, [notifyError]);
+
   useEffect(() => {
-    if (!settings) return;
-    const enumerate = () => navigator.mediaDevices?.enumerateDevices().then(list => setDevices({ mics: list.filter(d => d.kind === 'audioinput'), cams: list.filter(d => d.kind === 'videoinput'), outputs: list.filter(d => d.kind === 'audiooutput') })).catch(notifyError);
-    enumerate(); navigator.mediaDevices?.addEventListener('devicechange', enumerate);
-    return () => { navigator.mediaDevices?.removeEventListener('devicechange', enumerate); stopMicTest(); };
-  }, [settings, notifyError]);
+    if (!settings && !micMenuOpen && !audioMenuOpen) return;
+    void refreshDevices();
+    navigator.mediaDevices?.addEventListener('devicechange', refreshDevices);
+    return () => { navigator.mediaDevices?.removeEventListener('devicechange', refreshDevices); };
+  }, [settings, micMenuOpen, audioMenuOpen, refreshDevices]);
+
+  useEffect(() => {
+    if (!transmitOpen && !noiseOpen && !micMenuOpen && !audioMenuOpen && !dockReactionsOpen) return;
+    const onPointer = (e: PointerEvent) => {
+      if (userDockRef.current && !userDockRef.current.contains(e.target as Node)) closeDockPopovers();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeDockPopovers();
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [transmitOpen, noiseOpen, micMenuOpen, audioMenuOpen, dockReactionsOpen, closeDockPopovers]);
+
+  useEffect(() => { if (!noiseOpen && !settings) stopMicTest(); }, [noiseOpen, settings]);
   useEffect(() => () => { stopMicTest(); }, []);
 
   async function older() {
@@ -1077,11 +1112,30 @@ export default function Workspace() {
     try { const result = await api<{ serverId: string }>(`/invites/${inviteCode}/accept`, 'POST', {}); await loadServers(); selectServer(result.serverId); setInvitation(null); setInviteCode(''); history.replaceState(null, '', '/'); }
     finally { setFormBusy(false); }
   }
-  async function changePrefs(patch: Partial<Preferences>) {
-    const next = { ...prefs, ...patch }; setPrefs(next); localStorage.setItem('resenhacast:voice-prefs', JSON.stringify(next));
+  async function changePrefs(patch: Partial<VoicePrefs>) {
+    const next = { ...prefs, ...patch };
+    setPrefs(next);
+    localStorage.setItem('resenhacast:voice-prefs', JSON.stringify(next));
     await local.setAudioPreferences(next);
     if (patch.micDevice !== undefined) await local.setMicDevice(patch.micDevice);
     if (patch.camDevice !== undefined) await local.setCamDevice(patch.camDevice);
+    if (micTest.current) {
+      if (patch.micDevice !== undefined) {
+        stopMicTest();
+        void startProcessedMicTestRef.current?.(next);
+      } else {
+        await micTest.current.setPreferences(next);
+      }
+    }
+  }
+  async function resetVoicePrefs() {
+    setPrefs(defaults);
+    localStorage.setItem('resenhacast:voice-prefs', JSON.stringify(defaults));
+    await local.setAudioPreferences(defaults);
+    if (local.micDeviceId) await local.setMicDevice('');
+    if (local.camDeviceId) await local.setCamDevice('');
+    if (micTest.current) await micTest.current.setPreferences(defaults);
+    setNotice('Preferências de voz restauradas aos padrões.');
   }
   async function toggleDeafen() {
     const next = !deafened;
@@ -1089,20 +1143,43 @@ export default function Workspace() {
     else if (deafenRestore.current && !local.micOn) await local.toggleMic();
     setDeafened(next); current.current.deafened = next; playSound(next ? 'deafen' : 'undeafen'); publishState();
   }
-  function stopMicTest() {
+  const stopMicTest = useCallback(() => {
     micTestGeneration.current++;
-    const test = micTest.current;
-    if (test) { cancelAnimationFrame(test.frame); test.stream.getTracks().forEach(t => t.stop()); void test.context.close(); micTest.current = undefined; }
-    setTestingMic(false); setMicLevel(0);
-  }
-  async function startMicTest() {
-    if (testingMic) { stopMicTest(); return; }
+    micTest.current?.stop();
+    micTest.current = null;
+    setTestingMic(false);
+    setMicLevel(0);
+    setMicDb(-90);
+    setMicTestRnnoise(false);
+  }, []);
+  const startProcessedMicTestRef = useRef<((overridePrefs?: VoicePrefs) => Promise<void>) | null>(null);
+  async function startMicTest(overridePrefs?: VoicePrefs) {
+    if (testingMic && !overridePrefs) { stopMicTest(); return; }
+    stopMicTest();
     const generation = ++micTestGeneration.current;
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: prefs.micDevice ? { exact: prefs.micDevice } : undefined, noiseSuppression: prefs.noiseSuppression, echoCancellation: prefs.echoCancellation, autoGainControl: prefs.autoGainControl } });
-    if (generation !== micTestGeneration.current) { stream.getTracks().forEach(track => track.stop()); return; }
-    const context = new AudioContext(); const source = context.createMediaStreamSource(stream); const analyser = context.createAnalyser(); analyser.fftSize = 256; source.connect(analyser);
-    const samples = new Uint8Array(analyser.frequencyBinCount); const test = { stream, context, frame: 0 }; micTest.current = test; setTestingMic(true);
-    function frame() { analyser.getByteTimeDomainData(samples); let sum = 0; for (const value of samples) sum += ((value - 128) / 128) ** 2; setMicLevel(Math.min(100, Math.sqrt(sum / samples.length) * 400 * prefs.inputVolume / 100)); test.frame = requestAnimationFrame(frame); } frame();
+    const activePrefs = overridePrefs || prefs;
+    const session = await startProcessedMicTest(
+      activePrefs,
+      activePrefs.micDevice,
+      micMonitor,
+      ({ level, db, rnnoiseActive }) => {
+        if (generation !== micTestGeneration.current) return;
+        setMicLevel(level);
+        setMicDb(db);
+        setMicTestRnnoise(rnnoiseActive);
+      },
+    );
+    if (generation !== micTestGeneration.current) {
+      session.stop();
+      return;
+    }
+    micTest.current = session;
+    setTestingMic(true);
+  }
+  startProcessedMicTestRef.current = startMicTest;
+  function toggleMicMonitor(enabled: boolean) {
+    setMicMonitor(enabled);
+    micTest.current?.setMonitor(enabled);
   }
   async function logout() {
     await api('/auth/logout', 'POST', {});
@@ -1116,7 +1193,7 @@ export default function Workspace() {
 
   const owner = detail?.server.owner_id === user.id;
   const ownedServers = servers.filter(s => s.owner_id === user.id);
-  const callPeers = voices.filter(v => v.channelId === call?.channelId).sort(compareVoiceParticipants);
+  const callPeers = voices.filter(v => v.channelId === call?.channelId).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }) || a.userId.localeCompare(b.userId));
   const personPrefs = (id: string) => audioPrefs[id] || DEFAULT_PREFS;
   const showCall = callView && !!call;
   const selectedVoice = volumeUser ? callPeers.find(v => v.userId === volumeUser) : undefined;
@@ -1350,7 +1427,7 @@ export default function Workspace() {
                   )}
                 </div>
                 {!collapsed && channels.map(channel => {
-                  const channelVoices = channel.type === 'voice' ? voices.filter(v => v.channelId === channel.id).sort(compareVoiceParticipants) : [];
+                  const channelVoices = channel.type === 'voice' ? voices.filter(v => v.channelId === channel.id) : [];
                   const unread = unreadChannels[channel.id] || 0;
                   return <div key={channel.id}>
                     <div className={`rc-channel-row ${selected?.id === channel.id && !showCall ? 'selected' : ''} ${call?.channelId === channel.id ? 'connected' : ''} ${unread ? 'unread' : ''}`}>
@@ -1381,11 +1458,11 @@ export default function Workspace() {
                       </button>
                       {owner && <button className="rc-channel-edit" title={`Editar ${channel.name}`} aria-label={`Editar ${channel.name}`} onClick={() => openModal({ kind: 'rename-channel', channel })}>···</button>}
                     </div>
-                    {channel.type === 'voice' && channelVoices.map(v => <div className="rc-voice-person" key={v.userId} onContextMenu={event => { event.preventDefault(); setVoiceContextTarget({ voice: v, x: event.clientX, y: event.clientY }); }}>
+                    {channel.type === 'voice' && channelVoices.map(v => <div className="rc-voice-person" key={v.userId}>
                       <button onClick={() => { if (v.userId !== user.id && call?.channelId === v.channelId) setVolumeUser(v.userId); else safe(() => joinVoice(channel)); }} title={v.name}>
                         <Avatar avatar={avatar(v.avatar, v.name)} size={24} speaking={v.speaking} />
                         <span>{v.name}{v.userId === user.id ? ' (você)' : ''}</span>
-                        {v.deafened ? <IcVolumeOff size={12} /> : !v.mic ? <IcMicOff size={12} /> : null}{v.cam && <IcCam size={12} />}
+                        {v.deafened ? <IcHeadphonesOff size={12} /> : !v.mic ? <IcMicOff size={12} /> : null}{v.cam && <IcCam size={12} />}
                       </button>
                       {v.screen && <button className="rc-live" title={`Assistir transmissão de ${v.name}`} onClick={() => safe(() => joinVoice(channel, v.userId))}>AO VIVO</button>}
                     </div>)}
@@ -1473,7 +1550,155 @@ export default function Workspace() {
         </div>
 
         {/* Bottom-left Dock */}
-        <div className="rc-user-dock">
+        <div className="rc-user-dock" ref={userDockRef}>
+          {transmitOpen && call && (
+            <TransmitMenu
+              quality={local.quality}
+              focus={local.screenFocus}
+              screenOn={local.screenOn}
+              screenAudio={screenAudioDesired}
+              onChangeQuality={(q: Quality) => { local.setQuality(q); renderMedia(n => n + 1); }}
+              onChangeFocus={(f) => { local.setScreenFocus(f); renderMedia(n => n + 1); }}
+              onChangeScreenAudio={(on: boolean) => { setScreenAudioDesired(on); if (local.screenOn) { local.setScreenAudio(on); renderMedia(n => n + 1); } }}
+              onStart={(opts) => safe(() => startScreenShare(opts))}
+              onStop={() => { local.stopScreen(); playSound('screenStop'); publishState(); }}
+              onClose={() => setTransmitOpen(false)}
+            />
+          )}
+
+          {noiseOpen && (
+            <section className="rc-noise-pop" role="dialog" aria-label="Supressão de ruído">
+              <header className="rc-noise-head">
+                <strong>Supressão de ruído</strong>
+                <label className="rc-noise-switch" title="Alternar supressão de ruído">
+                  <input
+                    type="checkbox"
+                    aria-label="Alternar supressão de ruído"
+                    checked={effectiveNoiseEngine(prefs) !== 'off'}
+                    onChange={e => safe(() => changePrefs({
+                      inputProfile: 'custom',
+                      noiseSuppression: e.target.checked,
+                      noiseEngine: e.target.checked ? (prefs.noiseEngine === 'off' ? 'rnnoise' : prefs.noiseEngine) : 'off',
+                    }))}
+                  />
+                </label>
+              </header>
+              <p>
+                Ative a supressão de ruído gratuita via <strong>RNNoise</strong>! Tente fazer barulho, como bater palmas, enquanto fala. Seus amigos ouvirão apenas a sua voz limpa.
+              </p>
+              <div className="rc-pill-row three">
+                {([
+                  ['rnnoise', 'RNNoise'],
+                  ['browser', 'Navegador'],
+                  ['off', 'Desligada'],
+                ] as [NoiseEngine, string][]).map(([key, label]) => (
+                  <button
+                    type="button"
+                    key={key}
+                    className={effectiveNoiseEngine(prefs) === key ? 'active' : ''}
+                    onClick={() => safe(() => changePrefs({
+                      inputProfile: 'custom',
+                      noiseSuppression: key !== 'off',
+                      noiseEngine: key,
+                    }))}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="rc-noise-test">
+                <div className="rc-noise-test-label">Teste do microfone</div>
+                <div className="rc-noise-test-row">
+                  <button type="button" className={testingMic ? 'rc-danger-btn' : 'rc-secondary'} onClick={() => safe(() => startMicTest())}>
+                    {testingMic ? 'Parar' : 'Testar'}
+                  </button>
+                  <LedMeter level={testingMic ? micLevel : 0} db={micDb} bars={20} compact />
+                </div>
+                <label className="rc-inline-check">
+                  <input type="checkbox" checked={micMonitor} onChange={e => toggleMicMonitor(e.target.checked)} />
+                  <span>Ouvir retorno (use fones)</span>
+                </label>
+              </div>
+              <footer className="rc-noise-foot">
+                <span>Gratuito · <strong>{effectiveNoiseEngine(prefs) === 'rnnoise' ? 'RNNoise WASM' : effectiveNoiseEngine(prefs) === 'browser' ? 'WebRTC nativo' : 'Sem filtro'}</strong></span>
+                <button type="button" className="rc-link-inline" onClick={() => { closeDockPopovers(); setSidebarOpen(false); setSettingsTab('voice'); setSettings(true); }}>
+                  Mais ajustes
+                </button>
+              </footer>
+            </section>
+          )}
+
+          {micMenuOpen && (
+            <section className="rc-dock-quick-pop" role="dialog" aria-label="Opções do microfone">
+              <header><strong>Microfone</strong></header>
+              <div className="rc-quick-device-list">
+                <button type="button" className={!prefs.micDevice ? 'selected' : ''} onClick={() => safe(() => changePrefs({ micDevice: '' }))}>
+                  Padrão do sistema
+                </button>
+                {devices.mics.map((d, i) => (
+                  <button type="button" key={d.deviceId || i} className={prefs.micDevice === d.deviceId ? 'selected' : ''} onClick={() => safe(() => changePrefs({ micDevice: d.deviceId }))}>
+                    {d.label || `Microfone ${i + 1}`}
+                  </button>
+                ))}
+              </div>
+              <label className="rc-slider-field">
+                <span>Volume do microfone — {prefs.inputVolume}%</span>
+                <input type="range" min={0} max={150} value={prefs.inputVolume} onChange={e => safe(() => changePrefs({ inputVolume: Number(e.target.value) }))} />
+              </label>
+              <footer>
+                <button type="button" className="rc-secondary" onClick={() => { closeDockPopovers(); setSidebarOpen(false); setSettingsTab('voice'); setSettings(true); }}>
+                  Abrir Voz e vídeo
+                </button>
+              </footer>
+            </section>
+          )}
+
+          {audioMenuOpen && (
+            <section className="rc-dock-quick-pop" role="dialog" aria-label="Opções de áudio">
+              <header><strong>Saída de áudio</strong></header>
+              {'setSinkId' in HTMLMediaElement.prototype ? (
+                <div className="rc-quick-device-list">
+                  <button type="button" className={!prefs.outputDevice ? 'selected' : ''} onClick={() => safe(() => changePrefs({ outputDevice: '' }))}>
+                    Padrão do sistema
+                  </button>
+                  {devices.outputs.map((d, i) => (
+                    <button type="button" key={d.deviceId || i} className={prefs.outputDevice === d.deviceId ? 'selected' : ''} onClick={() => safe(() => changePrefs({ outputDevice: d.deviceId }))}>
+                      {d.label || `Saída ${i + 1}`}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <small className="rc-voice-hint">Saída gerenciada pelo sistema operacional neste navegador.</small>
+              )}
+              <label className="rc-slider-field">
+                <span>Volume de saída — {prefs.outputVolume}%</span>
+                <input type="range" min={0} max={100} value={prefs.outputVolume} onChange={e => safe(() => changePrefs({ outputVolume: Number(e.target.value) }))} />
+              </label>
+              <footer>
+                <button type="button" className="rc-secondary" onClick={() => { closeDockPopovers(); setSidebarOpen(false); setSettingsTab('voice'); setSettings(true); }}>
+                  Abrir Voz e vídeo
+                </button>
+              </footer>
+            </section>
+          )}
+
+          {dockReactionsOpen && call && (
+            <div className="rc-dock-reactions" role="dialog" aria-label="Reações rápidas e palco">
+              {!showCall && (
+                <button type="button" className="rc-dock-stage-btn" onClick={() => { setCallView(true); setDockReactionsOpen(false); }}>
+                  Ver palco da call
+                </button>
+              )}
+              <div className="rc-dock-emoji-row">
+                {['👍', '😂', '🔥', '❤️', '👏', '🎉', '💀'].map(emoji => (
+                  <button key={emoji} type="button" onClick={() => { socket.current?.send({ type: 'reaction', emoji }); setDockReactionsOpen(false); }}>
+                    {emoji}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {radioPlaying && (
             <div className="rc-dock-radio-bar">
               <button type="button" className="rc-dock-radio-info" onClick={() => setRadinhoOpen(true)}>
@@ -1486,42 +1711,134 @@ export default function Workspace() {
               }}><IcStop size={12} /></button>
             </div>
           )}
-          {(call || joining) && !showCall && (
-            <>
-              {transmitOpen && call && (
-                <TransmitMenu
-                  quality={local.quality}
-                  focus={local.screenFocus}
-                  screenOn={local.screenOn}
-                  screenAudio={screenAudioDesired}
-                  onChangeQuality={(q: Quality) => { local.setQuality(q); renderMedia(n => n + 1); }}
-                  onChangeFocus={(f) => { local.setScreenFocus(f); renderMedia(n => n + 1); }}
-                  onChangeScreenAudio={(on: boolean) => { setScreenAudioDesired(on); if (local.screenOn) { local.setScreenAudio(on); renderMedia(n => n + 1); } }}
-                  onStart={(opts) => safe(() => startScreenShare(opts))}
-                  onStop={() => { local.stopScreen(); playSound('screenStop'); publishState(); }}
-                  onClose={() => setTransmitOpen(false)}
-                />
-              )}
+
+          {(call || joining) && (
+            <div className="rc-voice-card">
               <div className="rc-call-dock">
-                <div>
-                  <button className="rc-call-status" onClick={() => setCallView(true)}>
-                    {connection === 'connected' ? '● Voz conectada' : connection === 'reconnecting' ? 'Reconectando…' : 'Conectando…'}
+                <div className="rc-call-dock-info">
+                  <button type="button" className="rc-call-status" aria-label="● Voz conectada" onClick={() => setCallView(true)}>
+                    <IcSignal size={14} />
+                    <span>{connection === 'connected' ? 'Voz conectada' : connection === 'reconnecting' ? 'Reconectando…' : 'Conectando…'}</span>
+                    <span className="rc-call-timer">{callElapsed}</span>
                   </button>
-                  <span className="rc-call-timer">{callElapsed}</span>
-                  <small>{call?.name || 'Canal de voz'}{callServerName ? ` · ${callServerName}` : ''}</small>
+                  <small>{callServerName ? `${callServerName} / ` : ''}{call?.name || 'Canal de voz'}</small>
                 </div>
-                <IconButton title="Desconectar" onClick={disconnect} danger><IcLeave size={17} /></IconButton>
+                <div className="rc-call-dock-tools">
+                  <IconButton
+                    title="Supressão de ruído"
+                    active={noiseOpen || effectiveNoiseEngine(prefs) !== 'off'}
+                    className="rc-noise-btn"
+                    onClick={() => { closeDockPopovers('noise'); setNoiseOpen(o => !o); }}
+                  >
+                    <IcNoiseWave size={17} />
+                  </IconButton>
+                  <IconButton title="Desconectar" onClick={disconnect} danger>
+                    <IcPhoneOff size={17} />
+                  </IconButton>
+                </div>
               </div>
-            </>
+              <div className="rc-dock-media" role="group" aria-label="Ações rápidas da chamada">
+                <button
+                  type="button"
+                  className={`rc-icon ${local.camOn ? 'active' : ''}`}
+                  title={local.camOn ? 'Desligar câmera (painel)' : 'Compartilhar câmera'}
+                  aria-label={local.camOn ? 'Desligar câmera (painel)' : 'Compartilhar câmera'}
+                  aria-pressed={local.camOn}
+                  disabled={!call}
+                  onClick={() => safe(toggleCamWithSound)}
+                >
+                  {local.camOn ? <IcCam size={18} /> : <IcCamOff size={18} />}
+                </button>
+                <button
+                  type="button"
+                  className={`rc-icon ${local.screenOn || transmitOpen ? 'active' : ''}`}
+                  title={local.screenOn ? 'Gerenciar transmissão' : 'Compartilhar tela (opções)'}
+                  aria-label={local.screenOn ? 'Gerenciar transmissão' : 'Compartilhar tela (opções)'}
+                  aria-pressed={local.screenOn}
+                  disabled={!call}
+                  onClick={() => { closeDockPopovers('transmit'); setTransmitOpen(o => !o); }}
+                >
+                  {local.screenOn ? <IcScreen size={18} /> : <IcScreenOff size={18} />}
+                </button>
+                <button
+                  type="button"
+                  className={`rc-icon ${radioPlaying ? 'active' : ''}`}
+                  title="Radinho"
+                  aria-label="Radinho"
+                  aria-pressed={radioPlaying}
+                  onClick={() => { closeDockPopovers(); setRadinhoOpen(true); }}
+                >
+                  <IcRadio size={18} />
+                </button>
+                <button
+                  type="button"
+                  className={`rc-icon ${dockReactionsOpen ? 'active' : ''}`}
+                  title="Reações e palco"
+                  aria-label="Reações e palco"
+                  aria-pressed={dockReactionsOpen}
+                  disabled={!call}
+                  onClick={() => { closeDockPopovers('reactions'); setDockReactionsOpen(o => !o); }}
+                >
+                  <IcSparkles size={18} />
+                </button>
+              </div>
+            </div>
           )}
+
           <div className="rc-self">
-            <button className="rc-self-profile" onClick={e => openInspect(user.id, { x: e.clientX, y: e.clientY })}>
-              <Avatar avatar={avatar(user.avatar, user.display_name)} size={32} />
-              <span><strong>{user.display_name}</strong><small>{call ? `Em voz · ${callElapsed}` : (user.custom_status || 'Online')}</small></span>
+            <button type="button" className="rc-self-profile" onClick={e => openInspect(user.id, { x: e.clientX, y: e.clientY })}>
+              <Avatar avatar={avatar(user.avatar, user.display_name)} size={34} />
+              <span><strong>{user.display_name}</strong><small>{call ? 'Em voz' : (user.custom_status || 'Online')}</small></span>
             </button>
-            <IconButton title={local.micOn ? 'Mutar microfone' : 'Ativar microfone'} active={!!call && !local.micOn} disabled={!call || deafened} onClick={() => safe(toggleMicWithSound)}>{local.micOn ? <IcMic size={16} /> : <IcMicOff size={16} />}</IconButton>
-            <IconButton title={deafened ? 'Reativar áudio' : 'Ensurdecer'} active={deafened} disabled={!call} onClick={() => safe(toggleDeafen)}>{deafened ? <IcVolumeOff size={16} /> : <IcVolume size={16} />}</IconButton>
-            <IconButton title="Configurações" onClick={() => { setSidebarOpen(false); setSettings(true); }}><IcSettings size={16} /></IconButton>
+            <div className="rc-self-controls">
+              <div className={`rc-split-btn ${!!call && !local.micOn ? 'is-alert' : ''}`}>
+                <IconButton
+                  title={local.micOn ? 'Mutar microfone' : 'Ativar microfone'}
+                  active={!!call && !local.micOn}
+                  disabled={!call || deafened}
+                  onClick={() => safe(toggleMicWithSound)}
+                >
+                  {local.micOn ? <IcMic size={19} /> : <IcMicOff size={19} />}
+                </IconButton>
+                <button
+                  type="button"
+                  className="rc-split-chevron"
+                  title="Opções do microfone"
+                  aria-label="Opções do microfone"
+                  aria-expanded={micMenuOpen}
+                  onClick={() => { closeDockPopovers('mic'); setMicMenuOpen(o => !o); }}
+                >
+                  <IcChevronDown size={11} />
+                </button>
+              </div>
+              <div className={`rc-split-btn ${deafened ? 'is-alert' : ''}`}>
+                <IconButton
+                  title={deafened ? 'Ativar áudio dos fones' : 'Ensurdecer'}
+                  active={deafened}
+                  disabled={!call}
+                  onClick={() => safe(toggleDeafen)}
+                >
+                  {deafened ? <IcHeadphonesOff size={19} /> : <IcHeadphones size={19} />}
+                </IconButton>
+                <button
+                  type="button"
+                  className="rc-split-chevron"
+                  title="Opções de áudio"
+                  aria-label="Opções de áudio"
+                  aria-expanded={audioMenuOpen}
+                  onClick={() => { closeDockPopovers('audio'); setAudioMenuOpen(o => !o); }}
+                >
+                  <IcChevronDown size={11} />
+                </button>
+              </div>
+              <IconButton
+                title="Configurações"
+                className="rc-self-gear"
+                onClick={() => { closeDockPopovers(); setSidebarOpen(false); setSettings(true); }}
+              >
+                <IcSettings size={19} />
+              </IconButton>
+            </div>
           </div>
         </div>
       </aside>
@@ -1662,7 +1979,7 @@ export default function Workspace() {
                 {local.micOn ? <IcMic size={16} /> : <IcMicOff size={16} />}
               </IconButton>
               <button type="button" className="rc-call-switch" onClick={() => setCallView(true)}>Ver call</button>
-              <IconButton title="Desconectar" danger onClick={disconnect}><IcLeave size={16} /></IconButton>
+              <IconButton title="Desconectar" danger onClick={disconnect}><IcPhoneOff size={17} /></IconButton>
             </div>
           </div>
         )}
@@ -1689,7 +2006,6 @@ export default function Workspace() {
             onSetFocusedCamera={setFocusedCamera}
             onSetPeerAudio={(id, patch) => setAudioPrefs(prev => ({ ...prev, [id]: { ...personPrefs(id), ...patch } }))}
             onOpenVolumeModal={(id) => setVolumeUser(id)}
-            onOpenParticipantMenu={(voice, point) => setVoiceContextTarget({ voice, ...point })}
             onToggleMic={() => safe(toggleMicWithSound)}
             onToggleCam={() => safe(toggleCamWithSound)}
             onToggleDeafen={() => safe(toggleDeafen)}
@@ -1849,9 +2165,10 @@ export default function Workspace() {
       )}
     </div>
 
-    {callPeers.filter(v => v.userId !== user.id).map(v => <div key={v.userId} className="rc-audio-only">{local.getMicStream(v.userId) && <RemoteAudio stream={local.getMicStream(v.userId)!} volume={prefs.outputVolume * personPrefs(v.userId).voiceVol / 100} muted={deafened || personPrefs(v.userId).voiceMuted} onBlocked={blocked} outputDevice={prefs.outputDevice} />} {local.getScreenAudioStream(v.userId) && <RemoteAudio stream={local.getScreenAudioStream(v.userId)!} volume={prefs.outputVolume * personPrefs(v.userId).screenVol / 100} muted={personPrefs(v.userId).screenMuted} onBlocked={blocked} outputDevice={prefs.outputDevice} />}</div>)}
+    {callPeers.filter(v => v.userId !== user.id).map(v => <div key={v.userId} className="rc-audio-only">{local.getMicStream(v.userId) && <RemoteAudio stream={local.getMicStream(v.userId)!} volume={prefs.outputVolume * personPrefs(v.userId).voiceVol / 100} muted={deafened || personPrefs(v.userId).voiceMuted} onBlocked={blocked} onPlaying={unblocked} outputDevice={prefs.outputDevice} />} {local.getScreenAudioStream(v.userId) && <RemoteAudio stream={local.getScreenAudioStream(v.userId)!} volume={prefs.outputVolume * personPrefs(v.userId).screenVol / 100} muted={deafened || personPrefs(v.userId).screenMuted} onBlocked={blocked} onPlaying={unblocked} outputDevice={prefs.outputDevice} />}</div>)}
     <audio ref={radioAudioRef} hidden />
 
+    {!!call && audioBlocked && <button className="rc-unlock" onClick={() => safe(unlockRemoteAudio)}>Clique para ativar o áudio</button>}
     {(error || notice) && <div className={`rc-toast ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}><span>{error || notice}</span><button aria-label="Fechar aviso" onClick={() => { setError(''); setNotice(''); }}>×</button></div>}
 
     {attachment && <Dialog title={attachment.type.startsWith('image/') ? 'Mandar essa imagem?' : 'Mandar esse arquivo?'} onClose={() => { if (!sending) setAttachment(null); }} className="rc-attach-dialog">
@@ -1980,53 +2297,50 @@ export default function Workspace() {
     {invitation && <Dialog title="Você recebeu um convite" onClose={() => { setInvitation(null); setInviteCode(''); history.replaceState(null, '', '/'); }}><div className="rc-invitation"><Avatar avatar={avatar(invitation.icon, invitation.name)} size={64} /><p>Você foi convidado para</p><h2>{invitation.name}</h2><small>Servidor privado · ResenhaCast</small></div><button className="rc-primary" disabled={formBusy} onClick={() => safe(acceptInvite)}>Entrar no servidor</button></Dialog>}
     {selectedVoice && <Dialog title={selectedVoice.name} onClose={() => setVolumeUser(null)}><p>Estes volumes mudam apenas o que você ouve.</p><VolumeDuo prefs={personPrefs(selectedVoice.userId)} hasScreenAudio={!!local.getScreenAudioStream(selectedVoice.userId)} onChange={patch => setAudioPrefs(previous => ({ ...previous, [selectedVoice.userId]: { ...personPrefs(selectedVoice.userId), ...patch } }))} /></Dialog>}
 
-    {voiceContextTarget && <VoiceContextMenu
-      target={voiceContextTarget}
-      isSelf={voiceContextTarget.voice.userId === user.id}
-      prefs={personPrefs(voiceContextTarget.voice.userId)}
-      hasScreenAudio={!!local.getScreenAudioStream(voiceContextTarget.voice.userId)}
-      onChangeAudio={patch => setAudioPrefs(previous => ({ ...previous, [voiceContextTarget.voice.userId]: { ...personPrefs(voiceContextTarget.voice.userId), ...patch } }))}
-      onProfile={() => {
-        if (voiceContextTarget.voice.userId === user.id) { setSettingsTab('profile'); setSettings(true); return; }
-        openInspect(voiceContextTarget.voice.userId, { x: voiceContextTarget.x, y: voiceContextTarget.y });
-      }}
-      onMention={() => { setCallChatOpen(true); setDraft(previous => `${previous}${previous && !/\s$/.test(previous) ? ' ' : ''}@${voiceContextTarget.voice.name} `); }}
-      onMessage={() => safe(() => openDmWithUser(voiceContextTarget.voice.userId))}
-      onWatch={() => { const channel = detail?.channels.find(item => item.id === voiceContextTarget.voice.channelId); if (channel) safe(() => joinVoice(channel, voiceContextTarget.voice.userId)); }}
-      onToggleMic={() => safe(toggleMicWithSound)}
-      onToggleDeafen={() => safe(toggleDeafen)}
-      onDisconnect={disconnect}
-      onClose={() => setVoiceContextTarget(null)}
-    />}
-
-    {settings && <Dialog title="Configurações" className={settingsTab === 'profile' ? 'rc-dialog-wide' : ''} onClose={() => setSettings(false)}><div className="rc-settings-tabs">{[['profile', 'Perfil'], ['voice', 'Voz e vídeo'], ['appearance', 'Aparência']].map(([key, label]) => <button className={settingsTab === key ? 'selected' : ''} key={key} onClick={() => { setSettingsTab(key); stopMicTest(); }}>{label}</button>)}</div>
-      {settingsTab === 'profile' && (
-        <ProfileEditor
-          user={user}
-          avatarOf={avatar}
-          onSave={async patch => {
-            const result = await api<{ user: User }>('/auth/me', 'PATCH', patch);
-            setUser(result.user);
-            setNotice('Perfil atualizado.');
-          }}
-          onLogout={logout}
-          onError={notifyError}
-        />
-      )}
-      {settingsTab === 'appearance' && <><h3>Tema</h3><p>A mesma resenha, do seu jeito.</p><ThemeSelector theme={theme} onChange={setTheme} /></>}
-      {settingsTab === 'voice' && <div className="rc-voice-settings">
-        {[['micDevice', 'Microfone', devices.mics], ['outputDevice', 'Saída de áudio', devices.outputs], ['camDevice', 'Câmera', devices.cams]].map(([key, label, list]) => <label key={key as string}>{label as string}<select value={prefs[key as 'micDevice']} disabled={key === 'outputDevice' && !('setSinkId' in HTMLMediaElement.prototype)} onChange={e => safe(() => changePrefs({ [key as string]: e.target.value }))}><option value="">Padrão do sistema</option>{(list as MediaDeviceInfo[]).map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{d.label || `${label} ${i + 1}`}</option>)}</select></label>)}
-        {!('setSinkId' in HTMLMediaElement.prototype) && <small>Este navegador usa a saída padrão do sistema.</small>}
-        <label>Volume de entrada — {prefs.inputVolume}%<input type="range" min={0} max={150} value={prefs.inputVolume} onChange={e => safe(() => changePrefs({ inputVolume: Number(e.target.value) }))} /></label>
-        <label>Volume de saída — {prefs.outputVolume}%<input type="range" min={0} max={100} value={prefs.outputVolume} onChange={e => safe(() => changePrefs({ outputVolume: Number(e.target.value) }))} /></label>
-        {([['noiseSuppression', 'Supressão de ruído'], ['echoCancellation', 'Cancelamento de eco'], ['autoGainControl', 'Ganho automático']] as const).map(([key, label]) => <label className="rc-toggle" key={key}><span>{label}</span><input type="checkbox" checked={prefs[key]} disabled={!navigator.mediaDevices?.getSupportedConstraints()[key]} onChange={e => safe(() => changePrefs({ [key]: e.target.checked }))} /></label>)}
-        <small>Processamento local do navegador. A disponibilidade depende do dispositivo e navegador.</small>
-        {local.screenOn && <label className="rc-toggle">Áudio da tela<input type="checkbox" checked={local.screenAudioOn} disabled={!local.screenHasAudio} onChange={e => { local.setScreenAudio(e.target.checked); renderMedia(n => n + 1); }} /></label>}
-        <button className="rc-secondary" onClick={() => safe(startMicTest)}>{testingMic ? 'Parar teste' : 'Testar microfone'}</button><meter min={0} max={100} value={micLevel} aria-label="Nível do microfone" />
-        <label className="rc-toggle"><span>Sons da interface</span><input type="checkbox" checked={prefs.soundsEnabled} onChange={e => safe(() => changePrefs({ soundsEnabled: e.target.checked }))} /></label>
-        <label>Volume dos sons — {prefs.soundVolume}%<input type="range" min={0} max={100} value={prefs.soundVolume} disabled={!prefs.soundsEnabled} onChange={e => safe(() => changePrefs({ soundVolume: Number(e.target.value) }))} /></label>
-        <button type="button" className="rc-secondary" disabled={!prefs.soundsEnabled} onClick={() => playSound('join')}>Testar sons da call</button>
-      </div>}
-    </Dialog>}
+    {settings && (
+      <SettingsModal
+        user={user}
+        avatarOf={avatar}
+        initialTab={settingsTab}
+        theme={theme}
+        onChangeTheme={setTheme}
+        appearance={appearance}
+        onChangeAppearance={patch => setAppearance(prev => ({ ...prev, ...patch }))}
+        onResetAppearance={() => {
+          setTheme('dark');
+          setAppearance(DEFAULT_APPEARANCE);
+          setNotice('Aparência restaurada para o padrão.');
+        }}
+        prefs={prefs}
+        onChangePrefs={changePrefs}
+        onResetVoicePrefs={resetVoicePrefs}
+        devices={devices}
+        local={local}
+        screenAudioDesired={screenAudioDesired}
+        onChangeScreenAudio={(on) => {
+          setScreenAudioDesired(on);
+          if (local.screenOn) {
+            local.setScreenAudio(on);
+            renderMedia(n => n + 1);
+          }
+        }}
+        micTestActive={testingMic}
+        micLevel={micLevel}
+        micDb={micDb}
+        micMonitor={micMonitor}
+        micTestRnnoise={micTestRnnoise}
+        onToggleMicTest={() => safe(() => startMicTest())}
+        onToggleMicMonitor={toggleMicMonitor}
+        onStopMicTest={stopMicTest}
+        onSaveProfile={async patch => {
+          const result = await api<{ user: User }>('/auth/me', 'PATCH', patch);
+          setUser(result.user);
+          setNotice('Perfil atualizado.');
+        }}
+        onLogout={logout}
+        onError={notifyError}
+        onClose={() => setSettings(false)}
+      />
+    )}
   </div>;
 }
