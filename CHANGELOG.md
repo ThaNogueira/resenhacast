@@ -1,5 +1,10 @@
 # Histórico
 
+## Configuração de ambiente para assistentes e containers — 2026-12-17
+
+- Adicionado [`.agents/environment.json`](.agents/environment.json) com o comando idempotente de `install` (`npm --prefix server ci && npm --prefix client ci && npm --prefix client run build && npm --prefix server run build`) e definição de terminais de desenvolvimento (`server` e `client`).
+- Verificado com duas execuções seguidas do `install`, builds de cliente e servidor, `node scripts/smoke-test.mjs` e inicialização local dos servidores dev (`:3000` e `:5173`). Alteração apenas de configuração de desenvolvimento; não publicada em produção.
+
 ## Deploy das prévias de links — 2026-12-17 03:59 BRT
 
 - Publicado `c398eb2` (`c398eb2758a80f97f39db92b67ebe6bb1eb3991e`) somente no contêiner `resenhacast`. Não havia salas ou peers conectados antes da reinicialização; LiveKit e Caddy do sistema permaneceram ativos.
