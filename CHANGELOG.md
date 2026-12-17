@@ -1,5 +1,12 @@
 # Histórico
 
+## Deploy da borda de avatar adaptável e scroll inteligente — 2026-12-17 16:26 BRT
+
+- Publicado `18b4a4d` (`18b4a4d1e49e5eb1169d07a9b61362623207b7bf`) somente no contêiner `resenhacast`; `rooms=0, peers=0` no momento da troca. LiveKit (`StartedAt=2026-10-23T20:49:52.163707511Z`) e Caddy do sistema permaneceram ativos.
+- Imagem `resenhacast:18b4a4d1e49e5eb1169d07a9b61362623207b7bf` (`sha256:9b0c04809a680501ef3ec247dd84dac2bf3486aedb8eeacc02e39aae56d88f4f`), release imutável em `/opt/resenhacast-releases/18b4a4d1e49e5eb1169d07a9b61362623207b7bf-20261217T192557Z`.
+- Backup consistente (`resenhacast.sqlite`, `data-consistent.tar.gz`, `app-image.tar.gz` com tag `resenhacast:rollback-20261217T192557Z-avatar-scroll-18b4a4d` e configurações) em `/opt/resenhacast-backups/20261217T192557Z-avatar-scroll-18b4a4d`.
+- Healthcheck isolado, contêiner `running healthy`, `https://app.resenhacast.online/health` (`{"ok":true}`) e `HTTP/2 200` verificados após a publicação.
+
 ## Borda do avatar adaptável e scroll inteligente do chat — 2026-12-17
 
 - [`client/src/workspace.css`](client/src/workspace.css): `.rc-mini-avatar-ring` (`border-radius: calc(var(--ui-avatar-radius, 50%) + 4px)`) e `.rc-avatar-btn` (`border-radius: var(--ui-avatar-radius, 50%)`) agora acompanham o formato de avatar escolhido (circular, arredondado ou quadrado) sem deixar aro circular em volta de avatares quadrados.

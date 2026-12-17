@@ -1,6 +1,12 @@
 # Estado verificado — 17/12/2026
 
-## Produção atual — 17/12/2026 16:16 BRT
+## Produção atual — 17/12/2026 16:26 BRT
+
+Publicado `18b4a4d1e49e5eb1169d07a9b61362623207b7bf` (borda externa `.rc-mini-avatar-ring` adaptável a `--ui-avatar-radius`, abertura de chats sempre na última mensagem sem auto-carregar histórico antigo, memória apenas para scroll profundo `> 320px` e botão **Novas mensagens ↓** discreto e animado). Imagem `resenhacast:18b4a4d1e49e5eb1169d07a9b61362623207b7bf` (`sha256:9b0c04809a680501ef3ec247dd84dac2bf3486aedb8eeacc02e39aae56d88f4f`); release `/opt/resenhacast-releases/18b4a4d1e49e5eb1169d07a9b61362623207b7bf-20261217T192557Z`. Backup privado `/opt/resenhacast-backups/20261217T192557Z-avatar-scroll-18b4a4d` contém imagem anterior (`resenhacast:rollback-20261217T192557Z-avatar-scroll-18b4a4d`), código/configuração, backup online SQLite e `data-consistent.tar.gz`.
+
+Não havia salas nem peers conectados (`rooms=0, peers=0`) no momento da troca; `livekit` (`2026-10-23T20:49:52`) e `caddy` do sistema permaneceram ativos. Container `status=running health=healthy`, health local/público `{"ok":true}` e `https://app.resenhacast.online/` `HTTP/2 200` verificados. Build do cliente passou antes do deploy.
+
+## Produção anterior — 17/12/2026 16:16 BRT
 
 Publicado `1b8578b4355bf7effff708e4d9618c4f7f645336` (botões Aceitar verde / Recusar vermelho em amizades, `aspect-ratio` dinâmico para vídeos/Reels do Facebook via `/api/embeds/facebook/:id` e notificações de DM estilo Discord no rail lateral, abas superiores, lista de DMs e som próprio). Imagem `resenhacast:1b8578b4355bf7effff708e4d9618c4f7f645336` (`sha256:84aa690f8a14e2ecabd20beeb4de0cf6023417f05e2995e679896592de877473`); release `/opt/resenhacast-releases/1b8578b4355bf7effff708e4d9618c4f7f645336-20261217T191525Z`. Backup privado `/opt/resenhacast-backups/20261217T191525Z-dm-fb-friends-1b8578b` contém imagem anterior (`resenhacast:rollback-20261217T191525Z-dm-fb-friends-1b8578b`), código/configuração, backup online SQLite e `data-consistent.tar.gz`.
 
