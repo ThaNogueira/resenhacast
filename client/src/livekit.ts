@@ -177,6 +177,7 @@ export class MediaRoom {
 
     await room.connect(url, token);
     if (generation !== this.generation) { await room.disconnect(); throw new Error('Conexão cancelada.'); }
+    void room.startAudio().catch(() => {});
     log("mídia conectada ao SFU");
 
     // publica o que o usuário já tinha ligado no lobby
@@ -210,6 +211,11 @@ export class MediaRoom {
     } catch {
       /* ok */
     }
+  }
+
+  async unlockAudio() {
+    this.warmupAudio();
+    await this.room?.startAudio().catch(() => {});
   }
 
   // ---------------------------------------------------------------- mic

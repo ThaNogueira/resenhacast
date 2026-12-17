@@ -281,6 +281,20 @@ export default function Workspace() {
   const callGeneration = useRef(0);
   const notifyError = useCallback((e: unknown) => { setError(e instanceof Error ? e.message : String(e)); }, []);
   const blocked = useCallback(() => setAudioBlocked(true), []);
+  const unblocked = useCallback(() => setAudioBlocked(false), []);
+  const unlockRemoteAudio = useCallback(async () => {
+    await local.unlockAudio();
+    const els = [...document.querySelectorAll<HTMLAudioElement>('.rc-audio-only audio')].filter(el => !!el.srcObject);
+    let stillBlocked = false;
+    await Promise.all(
+      els.map(el =>
+        el.play().catch((err: unknown) => {
+          if ((err as { name?: string } | null)?.name === 'NotAllowedError') stillBlocked = true;
+        }),
+      ),
+    );
+    if (!stillBlocked) setAudioBlocked(false);
+  }, [local]);
   const safe = (fn: () => Promise<unknown>) => { void fn().catch(notifyError); };
   const closeDockPopovers = useCallback((keep?: 'transmit' | 'noise' | 'mic' | 'audio' | 'reactions') => {
     if (keep !== 'transmit') setTransmitOpen(false);
@@ -347,7 +361,7 @@ export default function Workspace() {
     callGeneration.current++; current.current.call = null; local.stopAll();
     setCall(null); setCallView(false); setWatching(null); setFocusedCamera(null);
     closeDockPopovers(); setJoining(false); setConnection('disconnected');
-    setDeafened(false); setRoomRadio(null);
+    setDeafened(false); setRoomRadio(null); setAudioBlocked(false);
   }
   function disconnect() { if (current.current.call) playSound('leave'); socket.current?.send({ type: 'voice:leave' }); endLocalCall(); }
   async function toggleMicWithSound() { await local.toggleMic(); playSound(local.micOn ? 'unmute' : 'mute'); publishState(); }
@@ -561,7 +575,7 @@ export default function Workspace() {
     setCall(null); setJoining(true); setConnection('connecting'); setCallView(true);
     setWatching(watch || null); setFocusedCamera(null); setTransmitOpen(false);
     if (watch) setCallLayout('focus-screen');
-    setDeafened(false); deafenRestore.current = false;
+    setDeafened(false); deafenRestore.current = false; setAudioBlocked(false);
     socket.current.send({ type: 'voice:join', channelId: channel.id });
   }
 
@@ -813,6 +827,21 @@ export default function Workspace() {
     applyAppearance(appearance, theme);
   }, [theme, appearance]);
   useEffect(() => { setSoundPreferences(prefs.soundsEnabled, prefs.soundVolume); }, [prefs.soundsEnabled, prefs.soundVolume]);
+  useEffect(() => {
+    if (!audioBlocked) return;
+    const remoteCount = call ? voices.filter(v => v.channelId === call.channelId && v.userId !== user?.id).length : 0;
+    if (!call || remoteCount === 0) {
+      setAudioBlocked(false);
+      return;
+    }
+    const retryUnlock = () => { void unlockRemoteAudio(); };
+    window.addEventListener('pointerdown', retryUnlock, { passive: true, capture: true });
+    window.addEventListener('keydown', retryUnlock, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener('pointerdown', retryUnlock, true);
+      window.removeEventListener('keydown', retryUnlock, true);
+    };
+  }, [audioBlocked, call, voices, user?.id, unlockRemoteAudio]);
   useEffect(() => {
     if (!user?.id) return;
     try { localStorage.setItem(`resenhacast:tabs:${user.id}`, JSON.stringify(tabs)); } catch {}
@@ -2136,10 +2165,10 @@ export default function Workspace() {
       )}
     </div>
 
-    {callPeers.filter(v => v.userId !== user.id).map(v => <div key={v.userId} className="rc-audio-only">{local.getMicStream(v.userId) && <RemoteAudio stream={local.getMicStream(v.userId)!} volume={prefs.outputVolume * personPrefs(v.userId).voiceVol / 100} muted={deafened || personPrefs(v.userId).voiceMuted} onBlocked={blocked} outputDevice={prefs.outputDevice} />} {local.getScreenAudioStream(v.userId) && <RemoteAudio stream={local.getScreenAudioStream(v.userId)!} volume={prefs.outputVolume * personPrefs(v.userId).screenVol / 100} muted={deafened || personPrefs(v.userId).screenMuted} onBlocked={blocked} outputDevice={prefs.outputDevice} />}</div>)}
+    {callPeers.filter(v => v.userId !== user.id).map(v => <div key={v.userId} className="rc-audio-only">{local.getMicStream(v.userId) && <RemoteAudio stream={local.getMicStream(v.userId)!} volume={prefs.outputVolume * personPrefs(v.userId).voiceVol / 100} muted={deafened || personPrefs(v.userId).voiceMuted} onBlocked={blocked} onPlaying={unblocked} outputDevice={prefs.outputDevice} />} {local.getScreenAudioStream(v.userId) && <RemoteAudio stream={local.getScreenAudioStream(v.userId)!} volume={prefs.outputVolume * personPrefs(v.userId).screenVol / 100} muted={deafened || personPrefs(v.userId).screenMuted} onBlocked={blocked} onPlaying={unblocked} outputDevice={prefs.outputDevice} />}</div>)}
     <audio ref={radioAudioRef} hidden />
 
-    {audioBlocked && <button className="rc-unlock" onClick={() => { safe(async () => { await Promise.all([...document.querySelectorAll('audio')].map(el => el.play())); setAudioBlocked(false); }); }}>Clique para ativar o áudio</button>}
+    {!!call && audioBlocked && <button className="rc-unlock" onClick={() => safe(unlockRemoteAudio)}>Clique para ativar o áudio</button>}
     {(error || notice) && <div className={`rc-toast ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}><span>{error || notice}</span><button aria-label="Fechar aviso" onClick={() => { setError(''); setNotice(''); }}>×</button></div>}
 
     {attachment && <Dialog title={attachment.type.startsWith('image/') ? 'Mandar essa imagem?' : 'Mandar esse arquivo?'} onClose={() => { if (!sending) setAttachment(null); }} className="rc-attach-dialog">
