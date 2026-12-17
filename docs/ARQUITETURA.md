@@ -21,9 +21,10 @@ Atualizada em 17/12/2026. A implementação evolui a v7 sem trocar React/Vite, E
 | `client/src/signaling.ts` | Transporte WebSocket existente, agora genérico para eventos de comunidades, amizades e DMs |
 | `client/src/livekit.ts` | Transporte SFU preservado, captura, dispositivos, ponte com `InputAudioProcessor` (`RNNoise` / `NoiseGate`), ganho local, fallback progressivo de `getDisplayMedia` em celular e limpeza |
 | `client/src/audioProcessing.ts` | Pipeline local de áudio em `AudioWorklet` 48 kHz com `@sapphi-red/web-noise-suppressor` (`RNNoise` WASM), `NoiseGate` manual/automático, fallback nativo e teste local com retorno opcional |
-| `client/src/SettingsModal.tsx` | Modal de configurações no estilo Discord (`Conta`, `Perfil`, `Voz e vídeo`, `Aparência`, `Notificações e Sons`), teste com medidor LED, perfis de entrada e diagnósticos |
+| `client/src/SettingsModal.tsx` | Modal de configurações (`Conta`, `Perfil`, `Voz e vídeo`, `Aparência`, `Notificações e Sons`), teste com medidor LED, galeria de prévias de tema e estúdio de customização da interface |
+| `client/src/appearance.ts` | Estúdio de aparência com paletas de prévia em mockup, cor de destaque, cantos arredondados, formato de avatares, sombras, relevo 3D, densidade, painéis flutuantes/encaixados, estilo de mensagens, vidro/opacidade, tipografia e restauração ao padrão |
 | `client/src/components.tsx` | Avatares, temas, bottom sheets móveis com gesto de arraste (`.sheet`), vídeo, áudio e volumes separados; vídeos remotos usam attach/detach do SDK e IntersectionObserver |
-| `client/src/workspace.css` | Layout responsivo (desktop encaixado e contínuo; mobile/paisagem estilo Discord com drawers laterais colapsáveis, alvos táteis, `100dvh` e `safe-area-inset`), dock de voz persistente, modal de configurações, fonte Futura/Jost e suporte a 5 temas |
+| `client/src/workspace.css` | Layout responsivo (desktop encaixado contínuo ou painéis flutuantes; mobile/paisagem com drawers laterais colapsáveis, alvos táteis, `100dvh` e `safe-area-inset`), dock de voz persistente, modal de configurações, estúdio de customização CSS e suporte a 5 temas |
 | `server/src/index.ts` | Express/HTTP/HTTPS, estáticos e health; anexa módulo de comunidades |
 | `server/src/community.ts` | API, autenticação, autorização, mensagens de canal/DM, amizades/bloqueios, perfis, presença, signaling de voz e metadados/mídia de embeds conhecidos |
 | `server/src/database.ts` | SQLite, helpers parametrizados e migrations incrementais em transação |

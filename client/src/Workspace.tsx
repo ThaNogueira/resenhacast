@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { applyAppearance, DEFAULT_APPEARANCE, loadAppearance, type AppearancePrefs } from './appearance';
 import { Avatar, RemoteAudio, THEME_OPTIONS, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs, type Theme } from './components';
 import {
   IcBan, IcCam, IcCamOff, IcChat, IcChevronDown, IcClose, IcHeadphones, IcHeadphonesOff,
@@ -223,6 +224,7 @@ export default function Workspace() {
   const [settings, setSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsSection>('profile');
   const [theme, setTheme] = useState(loadTheme);
+  const [appearance, setAppearance] = useState<AppearancePrefs>(loadAppearance);
   const [skinMenuOpen, setSkinMenuOpen] = useState(false);
   const [noiseOpen, setNoiseOpen] = useState(false);
   const [micMenuOpen, setMicMenuOpen] = useState(false);
@@ -806,7 +808,10 @@ export default function Workspace() {
     else if (event.type === 'reaction' && event.channelId === current.current.call?.channelId) { if (event.userId !== current.current.user?.id && !current.current.deafened) playSound('reaction'); setReaction(event.emoji); }
   };
 
-  useEffect(() => { applyTheme(theme); }, [theme]);
+  useEffect(() => {
+    applyTheme(theme);
+    applyAppearance(appearance, theme);
+  }, [theme, appearance]);
   useEffect(() => { setSoundPreferences(prefs.soundsEnabled, prefs.soundVolume); }, [prefs.soundsEnabled, prefs.soundVolume]);
   useEffect(() => {
     if (!user?.id) return;
@@ -2270,6 +2275,13 @@ export default function Workspace() {
         initialTab={settingsTab}
         theme={theme}
         onChangeTheme={setTheme}
+        appearance={appearance}
+        onChangeAppearance={patch => setAppearance(prev => ({ ...prev, ...patch }))}
+        onResetAppearance={() => {
+          setTheme('dark');
+          setAppearance(DEFAULT_APPEARANCE);
+          setNotice('Aparência restaurada para o padrão.');
+        }}
         prefs={prefs}
         onChangePrefs={changePrefs}
         onResetVoicePrefs={resetVoicePrefs}
