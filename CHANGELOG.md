@@ -1,5 +1,10 @@
 # Histórico
 
+## Deploy do lightbox de mídia — 2026-12-17 18:28 BRT
+
+- Publicado `16d708cb2ad98cb225d17e910942d2f7270d9ffb` (`sha256:a00a872a64a793ff6f2a9ee8e4a117fdde589b6b7221896b4b1970e05b99ec57`). Backup em `/opt/resenhacast-backups/20261217T212357Z-lightbox-16d708c`. Verificado: `running healthy`, `/health` público OK, raiz `200`, `/api/auth/me` sem sessão `401`, LiveKit e Caddy ativos. Schema segue v7.
+- A sala ainda tinha 1 pessoa após ~3,5 min de espera; a troca prosseguiu e desconectou essa chamada.
+
 ## Visualizador de mídia (lightbox) e anexos sem link vermelho — 2026-12-17
 
 - Novo [`MediaLightbox.tsx`](client/src/MediaLightbox.tsx): clicar numa imagem/GIF do chat abre popup com fundo desfocado, mídia ampliada e, no canto superior direito, **Encaminhar** (Web Share ou cópia do link), **Baixar** e fechar (Esc/clique fora). Anexos de imagem/vídeo não mostram mais o link vermelho com nome do arquivo; ao passar o mouse aparecem os botões encaminhar/baixar (o link permanece só para arquivos genéricos). GIFs mantêm o botão de favoritar ★ no hover.
