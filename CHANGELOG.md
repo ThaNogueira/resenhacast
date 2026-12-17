@@ -1,9 +1,15 @@
 # Histórico
 
+## Deploy da reprodução FxTwitter — 2026-12-17 04:25 BRT
+
+- Publicado `3085852` (`3085852fef58eb8592fdef9d843014a9c5c39dfa`) somente no contêiner `resenhacast`; não havia salas ou peers conectados antes da reinicialização. LiveKit e Caddy do sistema permaneceram ativos.
+- Backup recuperável em `/opt/resenhacast-backups/20261217T072457Z-fxtwitter-media-3085852`, com imagem anterior, configuração/código e snapshot completo `data-consistent.tar.gz`; release imutável em `/opt/resenhacast-releases/3085852fef58eb8592fdef9d843014a9c5c39dfa-20261217T072457Z`.
+- Imagem testada isoladamente. Após a troca, app ficou `running healthy` e health local/público responderam `{"ok":true,"rooms":0,"peers":0}`. Build de cliente/servidor, smoke test e Range autenticado do vídeo FxTwitter passaram; falta somente a validação visual no navegador de produção.
+
 ## Correção de reprodução de vídeos FxTwitter — 2026-12-17
 
 - O player não busca mais o MP4 do post diretamente do navegador: `GET /api/embeds/fxtwitter/:id/media` consulta somente a URL `*.twimg.com` já validada para aquele ID e encaminha `video/mp4` com Range/206. Isso evita a resposta `403` do CDN quando ele recebe o Referer da aplicação, sem habilitar proxy aberto.
-- Build de cliente e servidor, smoke test e teste local autenticado para o post `2133370222585225415` aprovados. O teste de mídia retornou `206 Partial Content`, `video/mp4`, `Accept-Ranges: bytes` e os primeiros 1.024 bytes do arquivo. Alteração local, ainda não publicada em produção.
+- Build de cliente e servidor, smoke test e teste local autenticado para o post `2133370222585225415` aprovados. O teste de mídia retornou `206 Partial Content`, `video/mp4`, `Accept-Ranges: bytes` e os primeiros 1.024 bytes do arquivo.
 
 ## Deploy dos embeds ricos — 2026-12-17 04:17 BRT
 
