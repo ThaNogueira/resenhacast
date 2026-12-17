@@ -863,8 +863,21 @@ export default function Workspace() {
     el.volume = Math.max(0, Math.min(1, radioVolume / 100));
     el.muted = deafened;
     if (!activeRadioUrl) { el.pause(); el.removeAttribute('src'); el.load(); return; }
-    if (el.src !== activeRadioUrl) { el.src = activeRadioUrl; void el.play().catch(() => setAudioBlocked(true)); }
+    if (deafened) { el.pause(); return; }
+    if (el.src !== activeRadioUrl || el.paused) { el.src = activeRadioUrl; void el.play().catch(() => setAudioBlocked(true)); }
   }, [activeRadioUrl, radioVolume, deafened]);
+
+  useEffect(() => {
+    if (!audioBlocked) return;
+    const retry = () => {
+      const tracks = [...document.querySelectorAll('audio')].filter(track => track !== radioAudioRef.current || (!deafened && !!activeRadioUrl));
+      if (!tracks.length) { setAudioBlocked(false); return; }
+      void Promise.all(tracks.map(track => track.play())).then(() => setAudioBlocked(false)).catch(() => {});
+    };
+    document.addEventListener('pointerdown', retry);
+    document.addEventListener('keydown', retry);
+    return () => { document.removeEventListener('pointerdown', retry); document.removeEventListener('keydown', retry); };
+  }, [activeRadioUrl, audioBlocked, deafened]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1839,7 +1852,6 @@ export default function Workspace() {
     {callPeers.filter(v => v.userId !== user.id).map(v => <div key={v.userId} className="rc-audio-only">{local.getMicStream(v.userId) && <RemoteAudio stream={local.getMicStream(v.userId)!} volume={prefs.outputVolume * personPrefs(v.userId).voiceVol / 100} muted={deafened || personPrefs(v.userId).voiceMuted} onBlocked={blocked} outputDevice={prefs.outputDevice} />} {local.getScreenAudioStream(v.userId) && <RemoteAudio stream={local.getScreenAudioStream(v.userId)!} volume={prefs.outputVolume * personPrefs(v.userId).screenVol / 100} muted={personPrefs(v.userId).screenMuted} onBlocked={blocked} outputDevice={prefs.outputDevice} />}</div>)}
     <audio ref={radioAudioRef} hidden />
 
-    {audioBlocked && <button className="rc-unlock" onClick={() => { safe(async () => { await Promise.all([...document.querySelectorAll('audio')].map(el => el.play())); setAudioBlocked(false); }); }}>Clique para ativar o áudio</button>}
     {(error || notice) && <div className={`rc-toast ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}><span>{error || notice}</span><button aria-label="Fechar aviso" onClick={() => { setError(''); setNotice(''); }}>×</button></div>}
 
     {attachment && <Dialog title={attachment.type.startsWith('image/') ? 'Mandar essa imagem?' : 'Mandar esse arquivo?'} onClose={() => { if (!sending) setAttachment(null); }} className="rc-attach-dialog">

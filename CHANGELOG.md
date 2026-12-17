@@ -1,5 +1,10 @@
 # Histórico
 
+## Ajuste local do ensurdecer e Radinho — 2026-12-17
+
+- Ensurdecer agora pausa o player local do Radinho, além de silenciá-lo. Ao reativar o áudio, a estação ainda selecionada pode retomar. A faixa de áudio de compartilhamento de tela permanece fora desse controle e só respeita seu mute individual.
+- O fallback de autoplay não mostra mais o botão flutuante `Clique para ativar o áudio`: a próxima interação comum (clique/toque ou tecla) tenta retomar os players silenciosamente, sem iniciar o Radinho enquanto a pessoa estiver ensurdecida.
+
 ## Deploy dos ajustes de call e players sociais — 2026-12-17 13:42 BRT
 
 - Publicado `8afbdcf` (`8afbdcf5f4d0fc52c00916f912834dee291cc2c2`) apenas no contêiner `resenhacast`; não havia salas nem peers conectados antes da troca. A imagem `sha256:aec969e88188c850b2e702a6b73a40d9e38de295c870681c1d83169b4d31f5eb` foi construída com os lockfiles e passou em inicialização isolada.
