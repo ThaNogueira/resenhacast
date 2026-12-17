@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Avatar } from './components';
 import type { Channel, Message } from './community';
 import { Attachment } from './ChatExtras';
@@ -54,6 +54,9 @@ function formatInline(input: string): ReactNode[] {
 }
 
 const QUICK_REACTS = ['👍', '😂', '🔥', '❤️', '💀'];
+
+const DEEP_SCROLL_THRESHOLD = 320;
+const savedChatScroll = new Map<string, number>();
 
 export function ChatPanel({
   channel,
@@ -113,6 +116,7 @@ export function ChatPanel({
   selectionRef: React.MutableRefObject<{ start: number; end: number }>;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState('');
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -121,7 +125,11 @@ export function ChatPanel({
   const [reactPickerMsg, setReactPickerMsg] = useState<number | null>(null);
   const [selectedMsgId, setSelectedMsgId] = useState<number | null>(null);
   const [scrolledUp, setScrolledUp] = useState(false);
-  const prevLenRef = useRef(0);
+  const initialSettledRef = useRef(false);
+  const pinnedToBottomRef = useRef(true);
+  const firstMsgIdRef = useRef<number | null>(null);
+  const lastMsgIdRef = useRef<number | null>(null);
+  const scrollSnapshotRef = useRef({ height: 0, top: 0 });
 
   useEffect(() => {
     setSearch('');
@@ -129,25 +137,77 @@ export function ChatPanel({
     setReplyTo(null);
     setReactPickerMsg(null);
     setSelectedMsgId(null);
-    setScrolledUp(false);
-    prevLenRef.current = 0;
+    initialSettledRef.current = false;
+    firstMsgIdRef.current = null;
+    lastMsgIdRef.current = null;
+    scrollSnapshotRef.current = { height: 0, top: 0 };
+    const savedDist = channel?.id ? (savedChatScroll.get(channel.id) ?? 0) : 0;
+    const isDeep = savedDist > DEEP_SCROLL_THRESHOLD;
+    pinnedToBottomRef.current = !isDeep;
+    setScrolledUp(isDeep);
   }, [channel?.id]);
 
-  // Auto-scroll when new message arrives and user is near bottom
+  // Keep pinned to bottom when images/embeds expand height after initial open
   useEffect(() => {
     const el = scrollRef.current;
+    const inner = innerRef.current;
+    if (!el || !inner || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (pinnedToBottomRef.current) {
+        el.scrollTop = el.scrollHeight;
+      }
+      scrollSnapshotRef.current = { height: el.scrollHeight, top: el.scrollTop };
+    });
+    observer.observe(inner);
+    return () => observer.disconnect();
+  }, [channel?.id]);
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
     if (!el) return;
-    if (messages.length > prevLenRef.current) {
-      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
-      if (nearBottom || prevLenRef.current === 0) {
-        requestAnimationFrame(() => el.scrollTo({ top: el.scrollHeight, behavior: prevLenRef.current === 0 ? 'auto' : 'smooth' }));
+    const firstId = messages[0]?.id ?? null;
+    const lastId = messages[messages.length - 1]?.id ?? null;
+
+    if (!initialSettledRef.current) {
+      if (messages.length > 0) {
+        const savedDist = channel?.id ? (savedChatScroll.get(channel.id) ?? 0) : 0;
+        if (savedDist > DEEP_SCROLL_THRESHOLD) {
+          el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight - savedDist);
+          pinnedToBottomRef.current = false;
+          setScrolledUp(true);
+        } else {
+          el.scrollTop = el.scrollHeight;
+          pinnedToBottomRef.current = true;
+          setScrolledUp(false);
+        }
+        requestAnimationFrame(() => {
+          initialSettledRef.current = true;
+          scrollSnapshotRef.current = { height: el.scrollHeight, top: el.scrollTop };
+        });
+      }
+    } else if (firstId !== null && firstMsgIdRef.current !== null && firstId < firstMsgIdRef.current) {
+      // Older history prepended: preserve current viewport position
+      const delta = el.scrollHeight - scrollSnapshotRef.current.height;
+      if (delta > 0) {
+        el.scrollTop = scrollSnapshotRef.current.top + delta;
+      }
+    } else if (lastId !== null && lastMsgIdRef.current !== null && lastId > lastMsgIdRef.current) {
+      const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+      const isMine = messages[messages.length - 1]?.user_id === userId;
+      if (distFromBottom < 180 || pinnedToBottomRef.current || isMine) {
+        pinnedToBottomRef.current = true;
+        if (channel?.id) savedChatScroll.delete(channel.id);
+        requestAnimationFrame(() => el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }));
         setScrolledUp(false);
       } else {
         setScrolledUp(true);
       }
     }
-    prevLenRef.current = messages.length;
-  }, [messages.length]);
+
+    firstMsgIdRef.current = firstId;
+    lastMsgIdRef.current = lastId;
+    scrollSnapshotRef.current = { height: el.scrollHeight, top: el.scrollTop };
+  }, [messages, channel?.id, userId]);
 
   if (!channel || channel.type !== 'text') {
     return <p className="rc-muted">Selecione um canal de texto para conversar.</p>;
@@ -193,10 +253,20 @@ export function ChatPanel({
         onScroll={() => {
           const el = scrollRef.current;
           if (!el) return;
-          if (el.scrollTop < 30 && hasMore && !historyBusy) onOlder();
-          setScrolledUp(el.scrollHeight - el.scrollTop - el.clientHeight > 160);
+          scrollSnapshotRef.current = { height: el.scrollHeight, top: el.scrollTop };
+          const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+          pinnedToBottomRef.current = distFromBottom <= 80;
+          if (channel?.id) {
+            if (distFromBottom > DEEP_SCROLL_THRESHOLD) savedChatScroll.set(channel.id, distFromBottom);
+            else savedChatScroll.delete(channel.id);
+          }
+          setScrolledUp(distFromBottom > 180);
+          if (initialSettledRef.current && el.scrollTop < 48 && el.scrollHeight > el.clientHeight + 40 && hasMore && !historyBusy) {
+            onOlder();
+          }
         }}
       >
+        <div className="rc-messages-inner" ref={innerRef}>
         {hasMore ? (
           <button className="rc-history" disabled={historyBusy} onClick={onOlder}>
             {historyBusy ? 'Carregando…' : 'Carregar mensagens anteriores'}
@@ -321,15 +391,22 @@ export function ChatPanel({
           );
         })}
         {historyBusy && !messages.length && <p className="rc-muted">Carregando conversa…</p>}
+        </div>
       </div>
 
       {scrolledUp && (
         <button
           type="button"
           className="rc-jump-bottom"
-          onClick={() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' }); setScrolledUp(false); }}
+          onClick={() => {
+            pinnedToBottomRef.current = true;
+            if (channel?.id) savedChatScroll.delete(channel.id);
+            scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+            setScrolledUp(false);
+          }}
         >
-          Novas mensagens ↓
+          <span>Novas mensagens</span>
+          <span className="rc-jump-arrow" aria-hidden="true">↓</span>
         </button>
       )}
 

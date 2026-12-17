@@ -1,5 +1,10 @@
 # Histórico
 
+## Borda do avatar adaptável e scroll inteligente do chat — 2026-12-17
+
+- [`client/src/workspace.css`](client/src/workspace.css): `.rc-mini-avatar-ring` (`border-radius: calc(var(--ui-avatar-radius, 50%) + 4px)`) e `.rc-avatar-btn` (`border-radius: var(--ui-avatar-radius, 50%)`) agora acompanham o formato de avatar escolhido (circular, arredondado ou quadrado) sem deixar aro circular em volta de avatares quadrados.
+- [`client/src/ChatPanel.tsx`](client/src/ChatPanel.tsx) e [`client/src/workspace.css`](client/src/workspace.css): chats de texto e DMs agora sempre abrem diretamente na última mensagem sem disparar carregamento automático do histórico antigo, mantêm o final fixado enquanto imagens/embeds carregam (`ResizeObserver`), preservam a posição ao carregar mensagens mais antigas, lembram a posição apenas quando o usuário rolou bastante para cima (`> 320px`) e exibem um botão **Novas mensagens ↓** mais discreto e animado em pílula translúcida. Alteração local: ainda não publicada em produção.
+
 ## Deploy de botões de amizade, Facebook dinâmico e notificações de DM — 2026-12-17 16:16 BRT
 
 - Publicado `1b8578b` (`1b8578b4355bf7effff708e4d9618c4f7f645336`) somente no contêiner `resenhacast`; `rooms=0, peers=0` no momento da troca. LiveKit (`StartedAt=2026-10-23T20:49:52.163707511Z`) e Caddy do sistema permaneceram ativos.

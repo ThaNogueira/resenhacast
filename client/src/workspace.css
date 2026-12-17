@@ -830,7 +830,7 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 .flash-highlight .rc-message { animation: rcMsgFlash 1.4s ease; }
 @keyframes rcMsgFlash { 0%, 30% { background: var(--accent-soft); } 100% { background: transparent; } }
 .rc-message-avatar { width: 36px; flex-shrink: 0; padding-top: 1px; }
-.rc-avatar-btn { background: none; border: 0; padding: 0; border-radius: 50%; display: block; transition: filter .14s ease; }
+.rc-avatar-btn { background: none; border: 0; padding: 0; border-radius: var(--ui-avatar-radius, 50%); display: block; transition: filter .14s ease; }
 .rc-avatar-btn:hover { filter: brightness(1.12); }
 .rc-message-avatar time { font-size: 9px; color: var(--text-dim); visibility: hidden; font-family: var(--font-mono); }
 .rc-message:hover .rc-message-avatar time { visibility: visible; }
@@ -942,10 +942,28 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 .rc-mini-rx-pop button:hover { background: var(--accent-soft); border-color: var(--hairline); }
 .rc-jump-bottom {
   position: sticky; bottom: 10px; align-self: center; margin: 4px auto 0; z-index: 6;
-  padding: 6px 14px; border-radius: 3px; border: 1px solid var(--accent-neon);
-  background: var(--bg-raise2); backdrop-filter: blur(12px); color: var(--text);
-  font-size: 11px; font-weight: 700; box-shadow: inset 0 1px 0 var(--gloss), 0 3px 0 var(--depth-face), 0 6px 20px rgba(0,0,0,.45), 0 0 14px var(--accent-soft);
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 12px; border-radius: 999px;
+  border: 1px solid rgba(var(--accent-rgb), .38);
+  background: linear-gradient(155deg, var(--glass-top), var(--glass-bot)), rgba(18, 20, 28, .86);
+  backdrop-filter: blur(12px); color: var(--text);
+  font-size: 11px; font-weight: 600; letter-spacing: .01em;
+  box-shadow: inset 0 1px 0 var(--gloss), 0 4px 16px rgba(0,0,0,.38);
+  animation: rcJumpIn .2s cubic-bezier(.22, 1, .36, 1);
+  transition: transform .16s ease, border-color .16s ease, background .16s ease, box-shadow .16s ease;
 }
+.rc-jump-bottom:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-neon);
+  box-shadow: inset 0 1px 0 var(--gloss), 0 6px 20px rgba(0,0,0,.45), 0 0 12px var(--accent-soft);
+}
+.rc-jump-bottom:active { transform: translateY(0) scale(.97); }
+.rc-jump-arrow {
+  display: inline-block; color: var(--accent-neon); font-weight: 700;
+  animation: rcJumpBounce 1.5s ease-in-out infinite;
+}
+@keyframes rcJumpIn { from { opacity: 0; transform: translateY(8px) scale(.94); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes rcJumpBounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(2px); } }
 .rc-typing-bar { display: flex; align-items: center; gap: 7px; padding: 4px 20px 6px; font-size: 11px; color: var(--text-dim); flex-shrink: 0; }
 .rc-typing-dots { display: inline-flex; gap: 3px; align-items: center; }
 .rc-typing-dots i { width: 5px; height: 5px; border-radius: 1px; background: var(--accent-neon); animation: rcTypingDot 1.1s ease-in-out infinite; }
@@ -1928,7 +1946,7 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 .rc-mini-avatar-row { padding: 0 14px; margin-top: -34px; position: relative; z-index: 2; }
 .rc-mini-avatar-row.full { padding: 0 20px; margin-top: -44px; }
 .rc-mini-avatar-ring {
-  position: relative; display: inline-flex; padding: 4px; border-radius: 50%;
+  position: relative; display: inline-flex; padding: 4px; border-radius: calc(var(--ui-avatar-radius, 50%) + 4px);
   background: var(--bg-raise); border: 2px solid var(--rc-p-border, var(--border-strong));
 }
 .rc-presence-lg {
