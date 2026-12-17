@@ -559,9 +559,32 @@ export function createCommunity(app: Express) {
     if (typeof password !== 'string' || password.length > 128) fail(400, 'Senha inválida.');
     const user = one('SELECT * FROM users WHERE username=? OR email=?', login, login);
     const valid = await verifyPassword(password, user?.password_hash || `scrypt$${'0'.repeat(32)}$${'0'.repeat(128)}`);
-    if (!user || !valid) fail(401, 'Login ou senha incorretos.');
+    // A reset can complete while scrypt is running.
+    if (!user || !valid || !one('SELECT 1 FROM users WHERE id=? AND password_hash=?', user.id, user.password_hash)) fail(401, 'Login ou senha incorretos.');
     newSession(req, res, user.id);
     res.json({ user: { ...publicUser(user as User), email: user.email } });
+  }));
+
+  api.post('/auth/reset-password', route(async (req, res) => {
+    limit(`reset:${req.socket.remoteAddress}`, 30, 60_000);
+    const { token, password } = req.body ?? {};
+    const invalid = 'Link inválido, expirado ou já utilizado. Solicite um novo link.';
+    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) fail(400, invalid);
+    if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
+      fail(400, 'Senha precisa ter de 8 a 128 caracteres.');
+    }
+    const hash = digest(token);
+    if (!one('SELECT 1 FROM password_resets WHERE token_hash=? AND expires_at>?', hash, Date.now())) fail(400, invalid);
+    const newHash = await hashPassword(password);
+    const uid = transaction(() => {
+      const row = one<{user_id: string}>('DELETE FROM password_resets WHERE token_hash=? AND expires_at>? RETURNING user_id', hash, Date.now());
+      if (!row) fail(400, invalid);
+      run('UPDATE users SET password_hash=? WHERE id=?', newHash, row.user_id);
+      run('DELETE FROM sessions WHERE user_id=?', row.user_id);
+      return row.user_id;
+    });
+    for (const client of clients) if (client.session.user.id === uid) client.ws.close(4001, 'Password changed');
+    res.json({ ok: true });
   }));
 
   function safeNextPath(raw: unknown): string {
@@ -1832,6 +1855,7 @@ export function createCommunity(app: Express) {
       });
       const timer = setInterval(() => {
         run('DELETE FROM sessions WHERE expires_at<?', Date.now());
+        run('DELETE FROM password_resets WHERE expires_at<=?', Date.now());
         for (const [key, value] of limits) if (value.until < Date.now()) limits.delete(key);
         for (const client of clients) {
           if (!client.alive || !one('SELECT user_id FROM sessions WHERE token_hash=?', client.session.hash)) { client.ws.terminate(); continue; }

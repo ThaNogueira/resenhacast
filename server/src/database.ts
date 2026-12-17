@@ -235,7 +235,12 @@ const migrations = [
     size INTEGER NOT NULL,
     created_at INTEGER NOT NULL
   );`,
-  `ALTER TABLE users ADD COLUMN server_tag_id TEXT;`
+  `ALTER TABLE users ADD COLUMN server_tag_id TEXT;`,
+  `CREATE TABLE password_resets (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at INTEGER NOT NULL
+  );`
 ];
 const version = Number((db.prepare('PRAGMA user_version').get() as {user_version: number}).user_version);
 if (version > migrations.length) throw new Error('Database newer than this application. Restore a compatible release.');

@@ -29,7 +29,7 @@ async function start() {
     stdio:['ignore','ignore','pipe']
   });
   let error=''; child.stderr.on('data',data=>{error+=data;});
-  for(let attempt=0;attempt<100;attempt++) {
+  for(let attempt=0;attempt<600;attempt++) {
     if(child.exitCode!==null) throw Error(error);
     try { if((await fetch(`${base}/health`)).ok) return; } catch {}
     await delay(50);
@@ -143,7 +143,7 @@ try {
   assert.ok(second.messages.at(-1).id<first.messages[0].id);
   assert.ok(db.prepare('SELECT password_hash FROM users WHERE id=?').get(ownerUser.id).password_hash.startsWith('scrypt$'));
   assert.equal(db.prepare('SELECT count(*) AS n FROM sessions WHERE token_hash=?').get(owner.cookie.split('=')[1]).n,0);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version,7);db.close();
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version,8);db.close();
   const snapshot=path.join(directory,'snapshot.sqlite');
   execFileSync(process.execPath,['dist/backup.js',snapshot],{cwd:fileURLToPath(new URL('../server/',import.meta.url)),env:{...process.env,DATABASE_PATH:dbPath},windowsHide:true,stdio:'pipe'});
   const restored=new DatabaseSync(snapshot,{readOnly:true});
@@ -339,7 +339,40 @@ try {
   const closed=once(reconnected.ws,'close');await member.request('/auth/logout','POST',{});await closed;
   await member.request('/auth/me','GET',undefined,401);
   assert.equal(memberUser.username,'friend');
-  console.log('PASS: auth, unique identities, CSRF, private membership, invites, owner/role permissions, realtime edits/deletes, pagination, password/session hashing, malformed WS, unavailable SFU, migrations v7, profiles/notes/animated-gif, friends/blocks, DMs/attachments, expressions (emojis/stickers/sounds), GIF library/favorites, bans, audit logs, online backup integrity, persistence/restart and logout.');
+  const issue=()=>new URL(execFileSync(process.execPath,['dist/issueReset.js','owner'],{
+    cwd:fileURLToPath(new URL('../server/',import.meta.url)),windowsHide:true,
+    env:{...process.env,DATABASE_PATH:dbPath,APP_ORIGIN:base,NODE_ENV:'test'},encoding:'utf8',stdio:'pipe'
+  })).hash.slice(1);
+  const otherSession=client();
+  await otherSession.request('/auth/login','POST',{login:'owner',password:'testing-pass-123'});
+  const live=await wsClient(owner);
+  const expired=issue();
+  const resetDb=new DatabaseSync(dbPath);
+  resetDb.exec('UPDATE password_resets SET expires_at=0');
+  resetDb.close();
+  const endpoint='/auth/reset-password';
+  const password='new-test-password';
+  await anon.request(endpoint,'POST',{token:expired,password},400);
+  const replaced=issue(), token=issue();
+  assert.ok(/^[A-Za-z0-9_-]{43}$/.test(token));
+  await anon.request(endpoint,'POST',{token:replaced,password},400);
+  await anon.request(endpoint,'POST',{token,password},403,{Origin:'https://evil.invalid'});
+  await anon.request(endpoint,'POST',{token,password:'short'},400);
+  await owner.request('/auth/me');
+  const disconnected=once(live.ws,'close');
+  const attempts=await Promise.all([1,2].map(()=>fetch(base+'/api'+endpoint,{
+    method:'POST', headers:{'Content-Type':'application/json','X-ResenhaCast':'1',Origin:base},
+    body:JSON.stringify({token,password})
+  })));
+  assert.deepEqual(attempts.map(r=>r.status).sort(),[200,400]);
+  assert.equal((await disconnected)[0],4001);
+  await anon.request(endpoint,'POST',{token,password},400);
+  await owner.request('/auth/me','GET',undefined,401);
+  await otherSession.request('/auth/me','GET',undefined,401);
+  await anon.request('/auth/login','POST',{login:'owner',password:'testing-pass-123'},401);
+  await anon.request('/auth/login','POST',{login:'owner',password});
+  console.log('PASS: schema v8, reset expiration, replacement, atomic use, session revocation and login.');
+  console.log('PASS: auth, unique identities, CSRF, private membership, invites, owner/role permissions, realtime edits/deletes, pagination, password/session hashing, malformed WS, unavailable SFU, migrations v8, profiles/notes/animated-gif, friends/blocks, DMs/attachments, expressions (emojis/stickers/sounds), GIF library/favorites, bans, audit logs, online backup integrity, persistence/restart and logout.');
 } finally {
   await stop();
   // Only the unique directory created by this test is removed.

@@ -6,6 +6,7 @@ Fonte: `server/src/community.ts`. API JSON em `/api`, autenticação por cookie 
 | --- | --- |
 | `POST /auth/register` | Público: username, email, password; cria conta e sessão |
 | `POST /auth/login` | Público: login (username/email), password |
+| `POST /auth/reset-password` | Recebe `token` e `password` (8–128 caracteres). Uso único, sem login automático. Retorna 400 para link expirado, inválido ou usado. |
 | `GET /auth/me`, `POST /auth/logout` | Usuário autenticado; lê conta/revoga sessão |
 | `PATCH /auth/me` | `display_name`, avatar/banner dataURL JPG/PNG/WebP ou preset de banner (payload JSON até 350 KB), `bio` (300), `custom_status` (60), `pronouns`, `profile_color` e `profile_tag` |
 | `GET /users/:id/profile` | Autenticado (exige vínculo prévio: próprio usuário, amigo ou servidor em comum); perfil completo, relação/datas, amigos e servidores mútuos e nota privada do leitor |

@@ -1,5 +1,9 @@
 # Histórico
 
+## Recuperação de senha — 2026-12-17
+
+- Emissão administrativa de link único para senha local, formulário em `/redefinir-senha`, validade de 30 minutos e encerramento das sessões ao salvar. Migration 8 e testes de uso concorrente, expiração e revogação.
+
 ## Deploy do lightbox de mídia — 2026-12-17 18:28 BRT
 
 - Publicado `16d708cb2ad98cb225d17e910942d2f7270d9ffb` (`sha256:a00a872a64a793ff6f2a9ee8e4a117fdde589b6b7221896b4b1970e05b99ec57`). Backup em `/opt/resenhacast-backups/20261217T212357Z-lightbox-16d708c`. Verificado: `running healthy`, `/health` público OK, raiz `200`, `/api/auth/me` sem sessão `401`, LiveKit e Caddy ativos. Schema segue v7.

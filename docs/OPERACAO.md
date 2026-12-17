@@ -2,6 +2,12 @@
 
 Leia `DEPLOY.md` antes de acessar a VPS. Os exemplos a seguir rodam no shell SSH; use sudo para Docker/configuração. São verificações sem alteração da aplicação.
 
+## Recuperação de senha local
+
+Confirme a identidade do titular e o canal privado de entrega. No contêiner da aplicação, execute `node dist/issueReset.js USUARIO` somente com a saída padrão redirecionada ao canal privado, sem imprimir ou registrar a URL. Use o nome de usuário exato. O link vence em 30 minutos e substitui qualquer anterior. Só a confirmação da nova senha encerra as sessões. Contas exclusivamente Google usam a recuperação do provedor.
+
+O schema v8 acrescenta apenas `password_resets`. A imagem v7 recusa esse banco. Para voltar à v7, pare a aplicação, faça backup do estado atualizado e reverta somente a migration 8 em transação após confirmar a versão. Isso invalida links pendentes. Confira a integridade antes de religar.
+
 ## Diagnóstico por camada
 
 ```bash
