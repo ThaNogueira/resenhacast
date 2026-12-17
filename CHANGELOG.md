@@ -1,5 +1,9 @@
 # Histórico
 
+## Correção de sintaxe CSS em `workspace.css` — 2026-12-17
+
+- [`client/src/workspace.css`](client/src/workspace.css): removidas/restauradas 6 linhas com sintaxe corrompida (`.rc-social-embed`, `.rc-settings-nav-group > button`, `.rc-full-identity`, `w0;`, `.rc-mk-cta` e `.rc-composer` compacto) que quebravam o minificador CSS do Vite e afetavam o layout/bordas. Build do cliente aprovado sem nenhum aviso CSS. Alteração local: ainda não publicada em produção.
+
 ## Deploy da borda de avatar adaptável e scroll inteligente — 2026-12-17 16:26 BRT
 
 - Publicado `18b4a4d` (`18b4a4d1e49e5eb1169d07a9b61362623207b7bf`) somente no contêiner `resenhacast`; `rooms=0, peers=0` no momento da troca. LiveKit (`StartedAt=2026-10-23T20:49:52.163707511Z`) e Caddy do sistema permaneceram ativos.
