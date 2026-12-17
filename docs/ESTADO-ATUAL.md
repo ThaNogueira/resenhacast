@@ -1,6 +1,12 @@
 # Estado verificado — 17/12/2026
 
-## Produção atual — 17/12/2026 15:28 BRT
+## Produção atual — 17/12/2026 15:43 BRT
+
+Publicado `8d71636b57f72e83920a02075868c4efddbeeddf` (Login com Google via OAuth 2.0 + PKCE e Migration 5 com `google_sub` no SQLite). Imagem `resenhacast:8d71636b57f72e83920a02075868c4efddbeeddf` (`sha256:081d70d954dc54e865390a8ae5b04ccba3e789f84a93c98a9ad0a8a7cb02fe20`); release `/opt/resenhacast-releases/8d71636b57f72e83920a02075868c4efddbeeddf-20261217T184242Z`. Backup privado `/opt/resenhacast-backups/20261217T184242Z-google-oauth-8d71636` contém imagem anterior (`resenhacast:rollback-20261217T184242Z-google-oauth-8d71636`), código/configuração, backup online SQLite e `data-consistent.tar.gz`.
+
+Não havia salas nem peers conectados (`rooms=0, peers=0`) no momento da troca; `livekit` (`2026-10-23T20:49:52`) e `caddy` do sistema permaneceram ativos. Container `status=running health=healthy`, health local/público `{"ok":true}`, `GET /api/auth/providers` (`{"google":true}`) e `GET /api/auth/google` (`HTTP/2 302` para `accounts.google.com`) verificados.
+
+## Produção anterior — 17/12/2026 15:28 BRT
 
 Publicado `5219c970c841fad8acaa196285759601f9fbdc5c` (legenda dos Reels limitada a 2 linhas com botão **Ver mais / Ver menos** e meta tags Open Graph/Twitter Card + `/invite/:code/image` para embed universal de convites). Imagem `resenhacast:5219c970c841fad8acaa196285759601f9fbdc5c` (`sha256:5eaf1f767c8a9aadb7cf208224d3d61dd491ef08ea92b50592f99e1876b8425f`); release `/opt/resenhacast-releases/5219c970c841fad8acaa196285759601f9fbdc5c-20261217T182702Z`. Backup privado `/opt/resenhacast-backups/20261217T182702Z-og-igclamp-5219c97` contém imagem anterior (`resenhacast:rollback-20261217T182702Z-og-igclamp-5219c97`), código/configuração, backup online SQLite e `data-consistent.tar.gz`.
 

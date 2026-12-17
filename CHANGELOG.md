@@ -1,5 +1,12 @@
 # Histórico
 
+## Deploy do Login com Google — 2026-12-17 15:43 BRT
+
+- Publicado `8d71636` (`8d71636b57f72e83920a02075868c4efddbeeddf`) somente no contêiner `resenhacast`; `rooms=0, peers=0` no momento da troca. LiveKit (`StartedAt=2026-10-23T20:49:52.163707511Z`) e Caddy do sistema permaneceram ativos.
+- Imagem `resenhacast:8d71636b57f72e83920a02075868c4efddbeeddf` (`sha256:081d70d954dc54e865390a8ae5b04ccba3e789f84a93c98a9ad0a8a7cb02fe20`), release imutável em `/opt/resenhacast-releases/8d71636b57f72e83920a02075868c4efddbeeddf-20261217T184242Z`.
+- Backup consistente (`resenhacast.sqlite`, `data-consistent.tar.gz`, `app-image.tar.gz` com tag `resenhacast:rollback-20261217T184242Z-google-oauth-8d71636` e configurações) em `/opt/resenhacast-backups/20261217T184242Z-google-oauth-8d71636`.
+- Healthcheck isolado, contêiner `running healthy`, `https://app.resenhacast.online/health` (`{"ok":true}`), `/api/auth/providers` (`{"google":true}`) e redirecionamento `302` de `/api/auth/google` para `accounts.google.com` verificados.
+
 ## Login com Google (OAuth 2.0 + PKCE) — 2026-12-17
 
 - [`server/src/database.ts`](server/src/database.ts): **Migration 5** (`PRAGMA user_version = 5`) adiciona a coluna `google_sub` e índice único parcial `users_google_sub` na tabela `users`.
