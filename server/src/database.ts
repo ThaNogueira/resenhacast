@@ -122,7 +122,9 @@ const migrations = [
     created_at INTEGER NOT NULL,
     PRIMARY KEY(message_id, user_id, emoji)
   );
-  CREATE INDEX dm_reactions_msg ON dm_reactions(message_id);`
+  CREATE INDEX dm_reactions_msg ON dm_reactions(message_id);`,
+  `ALTER TABLE users ADD COLUMN google_sub TEXT;
+  CREATE UNIQUE INDEX users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL;`
 ];
 const version = Number((db.prepare('PRAGMA user_version').get() as {user_version: number}).user_version);
 if (version > migrations.length) throw new Error('Database newer than this application. Restore a compatible release.');

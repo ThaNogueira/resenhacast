@@ -1,5 +1,12 @@
 # Histórico
 
+## Login com Google (OAuth 2.0 + PKCE) — 2026-12-17
+
+- [`server/src/database.ts`](server/src/database.ts): **Migration 5** (`PRAGMA user_version = 5`) adiciona a coluna `google_sub` e índice único parcial `users_google_sub` na tabela `users`.
+- [`server/src/community.ts`](server/src/community.ts): adicionadas as rotas públicas `GET /api/auth/providers`, `GET /api/auth/google` (fluxo Authorization Code + PKCE `S256` + `state` em cookie `HttpOnly`) e `GET /api/auth/google/callback` (validação de `email_verified`, vinculação por `google_sub`/email ou criação automática de conta com `password_hash='oauth:google'` e sessão `HttpOnly` padrão).
+- [`client/src/Workspace.tsx`](client/src/Workspace.tsx) e [`client/src/workspace.css`](client/src/workspace.css): botão **Continuar com Google** exibido na tela de login quando `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` estão configurados, preservando redirecionamento de `/invite/:code` e exibindo erros via `?auth_error=`.
+- [`.env.example`](.env.example) e [`scripts/smoke-test.mjs`](scripts/smoke-test.mjs): documentadas as variáveis `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` e adicionada verificação de `/api/auth/providers` e `/api/auth/google`. Alteração local: ainda não publicada em produção.
+
 ## Deploy da legenda compacta e embed universal de convite — 2026-12-17 15:28 BRT
 
 - Publicado `5219c97` (`5219c970c841fad8acaa196285759601f9fbdc5c`) somente no contêiner `resenhacast`; `rooms=0, peers=0` no momento da troca. LiveKit (`StartedAt=2026-10-23T20:49:52.163707511Z`) e Caddy do sistema permaneceram ativos.

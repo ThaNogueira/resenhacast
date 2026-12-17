@@ -24,7 +24,10 @@ type LinkEmbed =
   | { provider: 'instagram'; url: string; author: { name: string; handle: string; avatarUrl: string }; text: string; createdAt: string; stats: { comments: number; likes: number }; media: { url: string; thumbnailUrl: string; width: number; height: number } };
 
 const COOKIE = 'resenhacast_session';
+const OAUTH_COOKIE = 'resenhacast_oauth';
 const SESSION_AGE = 30 * 86400_000;
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID?.trim() || '';
+const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET?.trim() || '';
 const LK_URL = process.env.LIVEKIT_URL || '';
 const LK_KEY = process.env.LIVEKIT_API_KEY || '';
 const LK_SECRET = process.env.LIVEKIT_API_SECRET || '';
@@ -461,6 +464,165 @@ export function createCommunity(app: Express) {
     if (!user || !valid) fail(401, 'Login ou senha incorretos.');
     newSession(req, res, user.id);
     res.json({ user: { ...publicUser(user as User), email: user.email } });
+  }));
+
+  function safeNextPath(raw: unknown): string {
+    if (typeof raw !== 'string') return '/';
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/api/')) return '/';
+    return trimmed.slice(0, 200);
+  }
+  function googleRedirectUri(req: Request): string {
+    if (process.env.GOOGLE_REDIRECT_URI) return process.env.GOOGLE_REDIRECT_URI.trim();
+    const base = process.env.APP_ORIGIN
+      ? process.env.APP_ORIGIN.replace(/\/+$/, '')
+      : `${(req.get('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim()}://${(req.get('x-forwarded-host') || req.get('host') || 'localhost:3000').split(',')[0].trim()}`;
+    return `${base}/api/auth/google/callback`;
+  }
+  function oauthCookieOf(req: IncomingMessage): { state: string; verifier: string; next: string } | null {
+    const raw = req.headers.cookie?.split(';').map(v => v.trim()).find(v => v.startsWith(`${OAUTH_COOKIE}=`))?.slice(OAUTH_COOKIE.length + 1);
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as Record<string, unknown>;
+      if (typeof parsed.state === 'string' && typeof parsed.verifier === 'string') {
+        return { state: parsed.state, verifier: parsed.verifier, next: safeNextPath(parsed.next) };
+      }
+    } catch { /* ignore malformed oauth cookie */ }
+    return null;
+  }
+  function uniqueUsernameForGoogle(email: string, name: string): string {
+    const baseRaw = (email.split('@')[0] || name || 'resenha')
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 18);
+    const base = baseRaw.length >= 3 ? baseRaw : `${baseRaw}user`.slice(0, 18);
+    if (!one('SELECT 1 FROM users WHERE username=?', base)) return base;
+    for (let i = 0; i < 20; i++) {
+      const candidate = `${base.slice(0, 18)}_${crypto.randomInt(1000, 9999)}`;
+      if (!one('SELECT 1 FROM users WHERE username=?', candidate)) return candidate;
+    }
+    return `user_${crypto.randomBytes(4).toString('hex')}`;
+  }
+  function authErrorRedirect(res: Response, nextPath: string, message: string) {
+    const sep = nextPath.includes('?') ? '&' : '?';
+    res.redirect(`${nextPath}${sep}auth_error=${encodeURIComponent(message)}`);
+  }
+
+  api.get('/auth/providers', route((_req, res) => {
+    res.json({ google: Boolean(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET) });
+  }));
+
+  api.get('/auth/google', route((req, res) => {
+    limit(`auth:${req.socket.remoteAddress}`, 30, 15 * 60_000);
+    const nextPath = safeNextPath(req.query.next);
+    if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) {
+      authErrorRedirect(res, nextPath, 'Login com Google não configurado neste servidor.');
+      return;
+    }
+    const state = crypto.randomBytes(24).toString('hex');
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+    const payload = Buffer.from(JSON.stringify({ state, verifier, next: nextPath })).toString('base64url');
+    res.cookie(OAUTH_COOKIE, payload, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      maxAge: 10 * 60_000,
+      path: '/api/auth/google',
+    });
+    const params = new URLSearchParams({
+      client_id: GOOGLE_CLIENT_ID,
+      redirect_uri: googleRedirectUri(req),
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      prompt: 'select_account',
+    });
+    res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+  }));
+
+  api.get('/auth/google/callback', route(async (req, res) => {
+    limit(`auth:${req.socket.remoteAddress}`, 30, 15 * 60_000);
+    const saved = oauthCookieOf(req);
+    res.clearCookie(OAUTH_COOKIE, { path: '/api/auth/google' });
+    const nextPath = saved?.next || '/';
+    if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) {
+      authErrorRedirect(res, nextPath, 'Login com Google não configurado neste servidor.');
+      return;
+    }
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+    const stateMatch = Boolean(
+      saved && state.length === saved.state.length &&
+      crypto.timingSafeEqual(Buffer.from(state), Buffer.from(saved.state)),
+    );
+    if (req.query.error || !code || !stateMatch || !saved) {
+      authErrorRedirect(res, nextPath, 'Não foi possível concluir o login com Google.');
+      return;
+    }
+    let profile: { sub?: unknown; email?: unknown; email_verified?: unknown; name?: unknown } | null = null;
+    try {
+      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: GOOGLE_CLIENT_ID,
+          client_secret: GOOGLE_CLIENT_SECRET,
+          redirect_uri: googleRedirectUri(req),
+          grant_type: 'authorization_code',
+          code_verifier: saved.verifier,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!tokenRes.ok) throw new Error('token');
+      const tokenJson = await tokenRes.json() as { access_token?: unknown };
+      if (typeof tokenJson.access_token !== 'string' || !tokenJson.access_token) throw new Error('access_token');
+      const userRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+        headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!userRes.ok) throw new Error('userinfo');
+      profile = await userRes.json() as { sub?: unknown; email?: unknown; email_verified?: unknown; name?: unknown };
+    } catch {
+      authErrorRedirect(res, nextPath, 'Falha ao validar sua conta Google. Tente novamente.');
+      return;
+    }
+
+    const sub = typeof profile?.sub === 'string' ? profile.sub.trim() : '';
+    const email = typeof profile?.email === 'string' ? profile.email.trim().toLowerCase() : '';
+    const verified = profile?.email_verified === true;
+    const rawName = typeof profile?.name === 'string' ? profile.name.trim() : '';
+    if (!sub || sub.length > 128 || !email || !verified || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      authErrorRedirect(res, nextPath, 'Sua conta Google precisa ter um email verificado.');
+      return;
+    }
+
+    let user = one<User & { google_sub?: string }>('SELECT * FROM users WHERE google_sub=?', sub);
+    if (!user) {
+      user = one<User & { google_sub?: string }>('SELECT * FROM users WHERE email=?', email);
+      if (user) {
+        run('UPDATE users SET google_sub=? WHERE id=?', sub, user.id);
+      }
+    }
+    if (!user) {
+      const userId = id();
+      const username = uniqueUsernameForGoogle(email, rawName);
+      const displayName = rawName.replace(/[\r\n\x00-\x1f\x7f]/g, ' ').trim().slice(0, 32) || username;
+      const now = Date.now();
+      run(
+        'INSERT INTO users(id,username,email,display_name,password_hash,avatar,created_at,google_sub) VALUES (?,?,?,?,?,?,?,?)',
+        userId, username, email, displayName, 'oauth:google', '', now, sub,
+      );
+      user = one<User & { google_sub?: string }>('SELECT * FROM users WHERE id=?', userId)!;
+    }
+    newSession(req, res, user.id);
+    res.redirect(nextPath);
   }));
 
   api.use((req, res, next) => {

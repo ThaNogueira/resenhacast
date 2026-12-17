@@ -64,6 +64,11 @@ try {
   const owner=client(),member=client(),outsider=client(),anon=client();
   await anon.request('/servers','GET',undefined,401);
   assert.equal((await fetch(`${base}/config`)).status,401);
+  const providers=await anon.request('/auth/providers');
+  assert.equal(providers.google,false);
+  const googleStart=await fetch(`${base}/api/auth/google`,{redirect:'manual'});
+  assert.equal(googleStart.status,302);
+  assert.ok((googleStart.headers.get('location')||'').includes('auth_error='));
   await anon.request('/auth/register','POST',{username:'bad',email:'bad',password:'short'},400);
   const ownerUser=(await owner.request('/auth/register','POST',{username:'owner',email:'owner@example.test',password:'testing-pass-123'},201)).user;
   const memberUser=(await member.request('/auth/register','POST',{username:'friend',email:'friend@example.test',password:'testing-pass-123'},201)).user;
@@ -138,7 +143,7 @@ try {
   assert.ok(second.messages.at(-1).id<first.messages[0].id);
   assert.ok(db.prepare('SELECT password_hash FROM users WHERE id=?').get(ownerUser.id).password_hash.startsWith('scrypt$'));
   assert.equal(db.prepare('SELECT count(*) AS n FROM sessions WHERE token_hash=?').get(owner.cookie.split('=')[1]).n,0);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version,4);db.close();
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version,5);db.close();
   const snapshot=path.join(directory,'snapshot.sqlite');
   execFileSync(process.execPath,['dist/backup.js',snapshot],{cwd:fileURLToPath(new URL('../server/',import.meta.url)),env:{...process.env,DATABASE_PATH:dbPath},windowsHide:true,stdio:'pipe'});
   const restored=new DatabaseSync(snapshot,{readOnly:true});

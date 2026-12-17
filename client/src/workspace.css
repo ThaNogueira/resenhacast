@@ -1497,6 +1497,15 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 .rc-auth-switch button { border: 0; background: none; color: var(--accent-neon); padding: 0 0 0 4px; font-weight: 600; }
 .rc-auth-form > small { display: block; text-align: center; font-size: 10px; color: var(--text-dim); }
 .rc-auth-form .rc-error { color: var(--danger); margin: 8px 0; font-size: 12px; }
+.rc-auth-divider { display: flex; align-items: center; gap: 10px; margin: 14px 0 12px; color: var(--text-dim); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+.rc-auth-divider::before, .rc-auth-divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.rc-google-btn {
+  display: flex; align-items: center; justify-content: center; gap: 9px; width: 100%; min-height: 38px;
+  padding: 8px 14px; border-radius: 3px; border: 1px solid var(--border-strong);
+  background: rgba(255,255,255,.04); color: var(--text); text-decoration: none; font-size: 13px; font-weight: 600;
+  transition: border-color .15s ease, background .15s ease, transform .12s ease;
+}
+.rc-google-btn:hover { border-color: var(--accent-neon); background: var(--accent-soft); transform: translateY(-1px); }
 
 .rc-emoji-grid { display: grid; grid-template-columns: repeat(8, minmax(0,1fr)); gap: 4px; max-height: 300px; overflow: auto; }
 .rc-emoji-grid button { font-family: 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif; font-size: 25px; background: transparent; border: 0; padding: 7px; border-radius: 2px; cursor: pointer; }
