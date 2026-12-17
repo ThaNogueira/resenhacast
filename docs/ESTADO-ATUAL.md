@@ -1,6 +1,12 @@
 # Estado verificado — 17/12/2026
 
-## Produção atual — 17/12/2026 13:42 BRT
+## Produção atual — 17/12/2026 14:38 BRT
+
+Publicado `237d3a43d562e425ce1caf2bd3684a6d41d40490` na imagem `sha256:b00c0ba30e638ee5fb94e18fafd6c4536f5978c602f5a4ec72af490af1903ff5`. Release `/opt/resenhacast-releases/237d3a43d562e425ce1caf2bd3684a6d41d40490-20261217T173622Z`. Backup privado `/opt/resenhacast-backups/20261217T173622Z-embeds-237d3a4` com imagem anterior, configuração, cópia online do SQLite e snapshot conjunto de banco e uploads com o app parado. Rollback para `8afbdcf` com a imagem `resenhacast:rollback-20261217T173622Z-embeds-237d3a4`.
+
+Zero salas e peers antes da troca. Após um reset transitório no primeiro curl, health local e público OK, Docker healthy, volume persistente confirmado, SQLite v4 com quick_check OK, HTML/JS/CSS/RNNoise HTTP 200 e rotas de convite e Reel sem sessão HTTP 401. LiveKit manteve o início de 23/10 e Caddy permaneceu ativo. Smoke completo e dois ranges de MP4 do Reel testados em contêiner isolado. Sem reprodução visual ou chamada entre dois dispositivos físicos.
+
+## Produção anterior — 17/12/2026 13:42 BRT
 
 Publicado `8afbdcf5f4d0fc52c00916f912834dee291cc2c2` (menu contextual de participante/self no estilo dark/glass existente, ordem determinística de participantes com transmissões primeiro, tag `AO VIVO` minimalista, ensurdecer sem silenciar a transmissão e players oficiais para Facebook/Instagram/TikTok). Imagem `resenhacast:8afbdcf5f4d0fc52c00916f912834dee291cc2c2`, image ID `sha256:aec969e88188c850b2e702a6b73a40d9e38de295c870681c1d83169b4d31f5eb`; release `/opt/resenhacast-releases/8afbdcf5f4d0fc52c00916f912834dee291cc2c2-20261217T163856Z`. Backup privado completo `/opt/resenhacast-backups/20261217T163856Z-call-social-8afbdcf5f4d0fc52c00916f912834dee291cc2c2` contém imagem anterior, configuração/código, backup SQLite online (`resenhacast.sqlite`) e `data-consistent.tar.gz` (snapshot feito com somente `resenhacast` parado). Rollback image `resenhacast:rollback-20261217T163856Z-call-social-8afbdcf5f4d0fc52c00916f912834dee291cc2c2`; preservar dados posteriores e confirmar schema antes de voltar.
 

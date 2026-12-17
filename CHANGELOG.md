@@ -1,5 +1,10 @@
 # Histórico
 
+## Deploy de menus, convites e Reels — 2026-12-17 14:38 BRT
+
+- Publicado `237d3a4` com os menus de `7b11dbf` e `8e29079`, ajustes da chamada e cards de convite e Reel. Backup em `/opt/resenhacast-backups/20261217T173622Z-embeds-237d3a4`. Detalhes em [Estado atual](docs/ESTADO-ATUAL.md).
+- Builds locais aprovados. O smoke local excedeu o tempo de inicialização e a suíte completa passou na imagem isolada da release. A rota autenticada retornou metadados e dois trechos MP4 distintos com HTTP 206 para `DfgLisPsNtD`. Aplicação saudável após a troca.
+
 ## Correções pré-deploy — 2026-12-17
 
 - Corrigida a leitura dos atributos HTML de Reels. O MP4 aceita um redirecionamento HTTPS do conversor para a CDN do Instagram ou Facebook.

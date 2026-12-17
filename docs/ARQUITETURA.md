@@ -1,6 +1,6 @@
 # Arquitetura — comunidades privadas
 
-Atualizada em 17/12/2026. A implementação evolui a v7 sem trocar React/Vite, Express, WebSocket ou LiveKit. Reestruturação inicial em comunidades publicada em 20/09/2026 (`47ec310`); produção atual no commit `e1db2db` (17/12/2026 12:56 BRT) com estúdio de **Aparência** e prévias em mockup, correção do desbloqueio de áudio remoto, dock de voz persistente, supressão gratuita `RNNoise` WASM, modal completo de Configurações, tema grafite escuro e tipografia Futura (`Jost`).
+Atualizada em 17/12/2026. A implementação evolui a v7 sem trocar React/Vite, Express, WebSocket ou LiveKit. Reestruturação inicial em comunidades publicada em 20/09/2026 (`47ec310`); produção atual no commit `237d3a4` (17/12/2026 14:38 BRT) com prévias de convites e Reels, estúdio de **Aparência** e prévias em mockup, correção do desbloqueio de áudio remoto, dock de voz persistente, supressão gratuita `RNNoise` WASM, modal completo de Configurações, tema grafite escuro e tipografia Futura (`Jost`).
 
 ## Componentes ativos
 

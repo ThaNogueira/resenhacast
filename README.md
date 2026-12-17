@@ -6,7 +6,7 @@ Recuperado da VPS em **19/09/2026**. A reestruturação em comunidades foi publi
 
 ## Leitura inicial
 
-Atualização de produção: **17/12/2026 12:56 BRT**, commit `e1db2db`, inclui estúdio **Aparência** com prévias em mockup dos 5 temas, prévia ao vivo, customizações completas da interface (bordas, avatares, sombras, relevo 3D, vidro, densidade, layout encaixado/flutuante, estilo de mensagens, fonte e restauração ao padrão) e correção do botão de desbloqueio de áudio remoto (sobre dock de voz persistente com `RNNoise` WASM, tema grafite escuro, abas, DMs, perfis, UX mobile e embeds). Banco em schema **v4**; backups precisam incluir também `data/uploads`.
+Produção em **17/12/2026 14:38 BRT**, commit `237d3a4` na branch `feat/private-communities`. Inclui o estúdio de Aparência, dock de voz persistente com RNNoise WASM, menus de participantes e prévias nativas de convites e Reels. Banco em schema **v4**. Backups precisam incluir também `data/uploads`.
 
 Antes de qualquer tarefa, leia [AGENTS.md](AGENTS.md), este README, [contexto técnico](docs/ARQUITETURA.md), [estado verificado](docs/ESTADO-ATUAL.md) e [histórico](CHANGELOG.md). Para executar comandos de desenvolvimento, consulte [DESENVOLVIMENTO.md](docs/DESENVOLVIMENTO.md). Para acessar produção, leia [DEPLOY.md](DEPLOY.md).
 
