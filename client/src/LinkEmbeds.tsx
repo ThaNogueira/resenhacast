@@ -80,7 +80,7 @@ function spotifyTarget(url: URL) {
   return ['track', 'album', 'playlist', 'episode', 'show'].includes(type) && /^[A-Za-z0-9]{10,40}$/.test(id) ? { type, id } : null;
 }
 
-type SocialPlayerTarget = { provider: 'facebook' | 'instagram' | 'tiktok'; src: string; label: string };
+type SocialPlayerTarget = { provider: 'facebook' | 'instagram' | 'tiktok'; variant?: 'reel'; src: string; label: string };
 
 function socialPlayerTarget(url: URL): SocialPlayerTarget | null {
   const host = url.hostname.toLowerCase().replace(/^www\./, '');
@@ -89,7 +89,7 @@ function socialPlayerTarget(url: URL): SocialPlayerTarget | null {
     const isReel = parts[0] === 'reel' && /^\d{5,30}$/.test(parts[1] || '');
     const videoId = url.searchParams.get('v');
     const isVideo = (parts.includes('videos') && /^\d{5,30}$/.test(parts.at(-1) || '')) || /^\d{5,30}$/.test(videoId || '');
-    if (isReel || isVideo) return { provider: 'facebook', label: 'Facebook', src: `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(url.href)}&show_text=false&width=560` };
+    if (isReel || isVideo) return { provider: 'facebook', variant: isReel ? 'reel' : undefined, label: 'Facebook', src: `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(url.href)}&show_text=false&width=560` };
   }
   if (host === 'instagram.com' && ['p', 'reel', 'tv'].includes(parts[0]) && /^[A-Za-z0-9_-]{5,40}$/.test(parts[1] || '')) {
     return { provider: 'instagram', label: 'Instagram', src: `https://www.instagram.com/${parts[0]}/${parts[1]}/embed/captioned/` };
@@ -150,7 +150,7 @@ function SpotifyEmbed({ type, id }: { type: string; id: string }) {
 }
 
 function SocialPlayerEmbed({ target, href }: { target: SocialPlayerTarget; href: string }) {
-  return <figure className={`rc-link-embed rc-social-player-embed rc-${target.provider}-embed`}>
+  return <figure className={`rc-link-embed rc-social-player-embed rc-${target.provider}-embed ${target.variant ? `rc-${target.provider}-${target.variant}` : ''}`}>
     <div className="rc-embed-heading"><span>{target.label}</span><ExternalLink href={href}>Abrir original</ExternalLink></div>
     <iframe title={`Vídeo do ${target.label}`} src={target.src} loading="lazy" referrerPolicy="strict-origin-when-cross-origin" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture; web-share" allowFullScreen />
   </figure>;

@@ -755,6 +755,8 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 .rc-social-player-embed .rc-embed-heading { padding-bottom: 8px; }
 .rc-social-player-embed iframe { display: block; width: 100%; border: 0; background: #08090c; }
 .rc-facebook-embed iframe { aspect-ratio: 16 / 9; min-height: 260px; }
+.rc-facebook-reel { max-width: 400px; }
+.rc-facebook-reel iframe { aspect-ratio: 9 / 16; min-height: 520px; }
 .rc-instagram-embed iframe { height: min(700px, 100vw); min-height: 520px; }
 .rc-tiktok-embed { max-width: 380px; }
 .rc-tiktok-embed iframe { height: 590px; }

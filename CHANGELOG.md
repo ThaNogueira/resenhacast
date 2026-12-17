@@ -1,5 +1,10 @@
 # Histórico
 
+## Ajuste local de enquadramento para reels do Facebook — 2026-12-17
+
+- Links `facebook.com/reel/...` recebem variante vertical 9:16 no player oficial, sem a caixa 16:9 que cortava a transmissão. Vídeos Facebook comuns permanecem em 16:9.
+- O embed oficial do Instagram não é convertido em downloader: o oEmbed público fornece HTML do post, não MP4. Um player nativo apenas com o vídeo exige integração Meta autorizada para a conta publicadora; não será implementado por scraping, bypass de login ou proxy de mídia de links arbitrários.
+
 ## Ajuste local do ensurdecer e Radinho — 2026-12-17
 
 - Ensurdecer agora pausa o player local do Radinho, além de silenciá-lo. Ao reativar o áudio, a estação ainda selecionada pode retomar. A faixa de áudio de compartilhamento de tela permanece fora desse controle e só respeita seu mute individual.
