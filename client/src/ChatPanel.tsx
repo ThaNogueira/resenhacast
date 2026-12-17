@@ -119,6 +119,7 @@ export function ChatPanel({
   const [editText, setEditText] = useState('');
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [reactPickerMsg, setReactPickerMsg] = useState<number | null>(null);
+  const [selectedMsgId, setSelectedMsgId] = useState<number | null>(null);
   const [scrolledUp, setScrolledUp] = useState(false);
   const prevLenRef = useRef(0);
 
@@ -127,6 +128,7 @@ export function ChatPanel({
     setEditingId(null);
     setReplyTo(null);
     setReactPickerMsg(null);
+    setSelectedMsgId(null);
     setScrolledUp(false);
     prevLenRef.current = 0;
   }, [channel?.id]);
@@ -214,10 +216,19 @@ export function ChatPanel({
           const same = !message.reply_to && previous?.user_id === message.user_id && message.created_at - previous.created_at < 300000;
           const msgDate = new Date(message.created_at).toLocaleDateString('pt-BR');
           const showDate = !previous || new Date(previous.created_at).toLocaleDateString('pt-BR') !== msgDate;
+          const isSelected = selectedMsgId === message.id;
           return (
             <div key={message.id} data-msg-id={message.id}>
               {showDate && <div className="rc-date"><span>{msgDate}</span></div>}
-              <article className={`rc-message ${same && !showDate ? 'grouped' : ''}`}>
+              <article
+                className={`rc-message ${same && !showDate ? 'grouped' : ''} ${isSelected ? 'is-selected' : ''}`}
+                onClick={e => {
+                  const t = e.target as HTMLElement;
+                  if (t.closest('button, a, input, textarea, video, audio, img, form')) return;
+                  setSelectedMsgId(prev => prev === message.id ? null : message.id);
+                  if (reactPickerMsg && reactPickerMsg !== message.id) setReactPickerMsg(null);
+                }}
+              >
                 {message.reply_to && (
                   <button type="button" className="rc-reply-quote" onClick={() => jumpToMessage(message.reply_to!.id)}>
                     <IcReply size={12} />

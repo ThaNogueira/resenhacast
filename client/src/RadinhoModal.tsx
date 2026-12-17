@@ -183,7 +183,7 @@ export function RadinhoModal({
             Outros países
           </button>
           <button type="button" className="rc-local-file-btn" onClick={() => localFileRef.current?.click()}>
-            <IcFolder size={13} /> Do meu computador
+            <IcFolder size={13} /> Arquivo local
           </button>
           <input
             hidden

@@ -315,9 +315,40 @@ export class MediaRoom {
   }
 
   // ---------------------------------------------------------------- tela
+  /** Verifica suporte do navegador/contexto para captura de tela (útil em iOS/Android/WebView). */
+  static screenShareSupport(): { supported: boolean; isMobileDevice: boolean; reason?: string } {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+      return { supported: false, isMobileDevice: false, reason: 'Ambiente sem navegador.' };
+    }
+    const isMobileDevice =
+      /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '')
+      || (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+    if (!window.isSecureContext) {
+      return {
+        supported: false,
+        isMobileDevice,
+        reason: 'Compartilhar tela exige conexão segura (HTTPS) ou localhost.',
+      };
+    }
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
+      return {
+        supported: false,
+        isMobileDevice,
+        reason: isMobileDevice
+          ? 'Este navegador no celular (ex.: Safari/iOS ou WebView) não suporta compartilhar tela. No Android, use o Chrome ou Edge atualizado.'
+          : 'Seu navegador não suporta compartilhamento de tela (getDisplayMedia).',
+      };
+    }
+    return { supported: true, isMobileDevice };
+  }
+
   /** Compartilha com a qualidade escolhida (480/720/1080/1440/nativa, 30/60 fps) ou só o som. */
   async startScreen(options?: { withAudio?: boolean; audioOnly?: boolean }): Promise<string> {
     if (!this.room) throw new Error("Entre na sala antes de compartilhar.");
+    const support = MediaRoom.screenShareSupport();
+    if (!support.supported) {
+      throw new Error(support.reason || 'Compartilhamento de tela indisponível neste navegador.');
+    }
     const room = this.room;
     const generation = this.generation;
     const q = QUALITIES[this.quality];
@@ -326,15 +357,72 @@ export class MediaRoom {
     const videoConstraints: MediaTrackConstraints = q.width > 0
       ? { width: { ideal: q.width }, height: { ideal: q.height }, frameRate: { ideal: q.frameRate } }
       : { frameRate: { ideal: q.frameRate } };
+
     // Capture directly because the LiveKit helper in the installed SDK does
     // not forward suppressLocalAudioPlayback to the browser. System audio is
     // deliberately excluded. A selected browser tab or application window may
     // publish its own track, never the global desktop mix.
-    const capture = await navigator.mediaDevices.getDisplayMedia({
+    const audioConstraints = withAudio
+      ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+      : false;
+    const primaryOpts = {
       video: videoConstraints,
-      audio: withAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
-      selfBrowserSurface: 'exclude', systemAudio: 'exclude', windowAudio: 'window', suppressLocalAudioPlayback: false,
-    } as DisplayMediaStreamOptions & { selfBrowserSurface: 'exclude'; systemAudio: 'exclude'; windowAudio: 'window'; suppressLocalAudioPlayback: boolean });
+      audio: audioConstraints,
+      selfBrowserSurface: 'exclude',
+      systemAudio: 'exclude',
+      windowAudio: 'window',
+      suppressLocalAudioPlayback: false,
+    } as DisplayMediaStreamOptions & {
+      selfBrowserSurface: 'exclude';
+      systemAudio: 'exclude';
+      windowAudio: 'window';
+      suppressLocalAudioPlayback: boolean;
+    };
+
+    let capture: MediaStream;
+    try {
+      capture = await navigator.mediaDevices.getDisplayMedia(primaryOpts);
+    } catch (firstErr) {
+      const errName = (firstErr as { name?: string })?.name || '';
+      if (errName === 'NotAllowedError') {
+        throw new Error('Permissão de compartilhamento de tela negada.');
+      }
+      if (errName === 'AbortError') {
+        throw new Error('Compartilhamento de tela cancelado.');
+      }
+      // Mobile browsers (e.g. Android Chrome) often reject desktop-only displaySurface hints
+      // or audio constraints on screen capture, or 60fps/1080p ideal constraints.
+      const isConstraintOrHintErr =
+        errName === 'TypeError'
+        || errName === 'OverconstrainedError'
+        || errName === 'NotSupportedError'
+        || errName === 'InvalidAccessError';
+      if (!isConstraintOrHintErr) throw firstErr;
+
+      try {
+        capture = await navigator.mediaDevices.getDisplayMedia({
+          video: support.isMobileDevice ? true : videoConstraints,
+          audio: withAudio ? audioConstraints : false,
+        });
+      } catch (secondErr) {
+        const secondName = (secondErr as { name?: string })?.name || '';
+        if (secondName === 'NotAllowedError') {
+          throw new Error('Permissão de compartilhamento de tela negada.');
+        }
+        if (secondName === 'AbortError') {
+          throw new Error('Compartilhamento de tela cancelado.');
+        }
+        if (audioOnly) {
+          throw new Error('Este navegador no celular não permite capturar somente o áudio da tela.');
+        }
+        if (withAudio && (secondName === 'TypeError' || secondName === 'NotSupportedError' || secondName === 'OverconstrainedError' || secondName === 'InvalidAccessError')) {
+          capture = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+        } else {
+          throw secondErr;
+        }
+      }
+    }
+
     if (generation !== this.generation) {
       capture.getTracks().forEach(track => track.stop());
       throw new Error('Compartilhamento cancelado.');

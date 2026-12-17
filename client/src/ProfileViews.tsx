@@ -255,6 +255,7 @@ export function DmProfileSidebar({
   onOpenFullProfile,
   onFriendAction,
   onBlockToggle,
+  onClose,
 }: {
   userId: string;
   peerSeed: User & { online: boolean };
@@ -262,6 +263,7 @@ export function DmProfileSidebar({
   onOpenFullProfile: (userId: string, initialTab?: 'activity' | 'friends' | 'servers') => void;
   onFriendAction: (action: 'add' | 'accept' | 'remove', userId: string) => Promise<void>;
   onBlockToggle: (userId: string, currentlyBlocked: boolean) => Promise<void>;
+  onClose?: () => void;
 }) {
   const [profile, setProfile] = useState<UserProfileData | null>(null);
   const [noteText, setNoteText] = useState('');
@@ -295,6 +297,11 @@ export function DmProfileSidebar({
     <aside className="rc-dm-profile-panel" style={styleVars} aria-label={`Perfil de ${u.display_name}`}>
       <div className="rc-dm-p-scroll">
         <div className="rc-mini-banner tall" style={{ background: bannerBackground(u.banner, u.profile_color) }}>
+          {onClose && (
+            <button type="button" className="rc-mini-pill-btn rc-drawer-close-pill" title="Fechar perfil" aria-label="Fechar painel de perfil" onClick={onClose}>
+              <IcClose size={13} />
+            </button>
+          )}
           <div className="rc-mini-banner-actions">
             <FriendshipButton
               status={rel}

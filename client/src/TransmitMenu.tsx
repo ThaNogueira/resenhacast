@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { IcBroadcast, IcEye, IcGamepad, IcMusic, IcScreen, IcSettings, IcSparkles, IcVolume } from './icons';
-import type { Quality, ScreenFocus } from './livekit';
+import { MediaRoom, type Quality, type ScreenFocus } from './livekit';
 
 type Preset = 'audio' | '720' | '1080' | 'custom';
 type ResKey = '480' | '720' | '1080' | '1440' | 'native';
@@ -34,6 +34,7 @@ export function TransmitMenu({
   onStop: () => void;
   onClose: () => void;
 }) {
+  const support = MediaRoom.screenShareSupport();
   const parsed = parseQuality(quality);
   const initialPreset: Preset =
     quality === '720-30' ? '720' : quality === '1080-30' ? '1080' : 'custom';
@@ -63,6 +64,15 @@ export function TransmitMenu({
         <strong>Transmitir</strong>
         <button type="button" onClick={onClose} aria-label="Fechar menu de transmissão">×</button>
       </header>
+
+      {!support.supported && (
+        <p className="rc-transmit-warn rc-transmit-unsupported">{support.reason}</p>
+      )}
+      {support.supported && support.isMobileDevice && (
+        <p className="rc-transmit-mobile-note">
+          No celular, alguns navegadores transmitem somente o vídeo sem áudio da tela.
+        </p>
+      )}
 
       <div className="rc-transmit-presets">
         <button
@@ -189,6 +199,7 @@ export function TransmitMenu({
             <button
               type="button"
               className="rc-primary"
+              disabled={!support.supported}
               onClick={() => { onStart({ withAudio: preset === 'audio' || screenAudio, audioOnly: preset === 'audio' }); onClose(); }}
             >
               Trocar janela
@@ -198,6 +209,7 @@ export function TransmitMenu({
           <button
             type="button"
             className="rc-primary"
+            disabled={!support.supported}
             onClick={() => { onStart({ withAudio: preset === 'audio' || screenAudio, audioOnly: preset === 'audio' }); onClose(); }}
           >
             Começar a transmitir

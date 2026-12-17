@@ -22,9 +22,9 @@ import {
   IcSun,
 } from "./icons";
 
-/** Breakpoint único do app: telas de toque pequenas. */
+/** Breakpoint único do app: telas de toque/celulares em retrato ou paisagem. */
 export function isMobile(): boolean {
-  return typeof window !== "undefined" && window.matchMedia("(max-width: 700px)").matches;
+  return typeof window !== "undefined" && window.matchMedia("(max-width: 768px), (max-height: 500px) and (pointer: coarse)").matches;
 }
 
 // ---------------------------------------------------------------- Avatar

@@ -179,9 +179,17 @@ export function CallStage({
   const personPrefs = (id: string) => audioPrefs[id] || DEFAULT_PREFS;
   const gridColsClass = !isFocus && layoutTiles.length === 1 ? 'single-tile' : !isFocus && layoutTiles.length === 2 ? 'two-tiles' : '';
 
+  const closePopovers = () => {
+    if (transmitOpen || moreOpen || reactOpen) {
+      setTransmitOpen(false);
+      setMoreOpen(false);
+      setReactOpen(false);
+    }
+  };
+
   return (
     <div ref={shellRef} className={`rc-call-shell ${isFullscreen ? 'is-fullscreen' : ''} ${theaterMode && isFocus ? 'theater' : ''}`}>
-      <div className="rc-call-content">
+      <div className="rc-call-content" onClickCapture={closePopovers}>
         {!anyVisualMedia ? (
           <CyberLounge
             peers={callPeers}
@@ -205,7 +213,7 @@ export function CallStage({
                     <div className="rc-self-screen-guard">
                       <span className="rc-guard-icon"><IcScreen size={26} /></span>
                       <strong>Sua tela está no ar</strong>
-                      <p>A prévia fica desligada pra não pesar no seu PC. Quem assiste vê normal.</p>
+                      <p>A prévia fica desligada pra não pesar no seu aparelho. Quem assiste vê normal.</p>
                       <button type="button" className="rc-secondary" onClick={() => setShowSelfPreview(true)}>
                         Ver prévia
                       </button>
@@ -447,10 +455,12 @@ export function CallStage({
           <StageIcon title="Mais opções da chamada" active={moreOpen} onClick={() => { setMoreOpen(o => !o); setTransmitOpen(false); setReactOpen(false); }}>
             <IcMore size={18} />
           </StageIcon>
-          <StageIcon title="Desconectar" danger onClick={onDisconnect}>
-            <IcLeave size={18} />
-          </StageIcon>
-          <button type="button" className="rc-call-controls-hide" title="Esconder controles" aria-label="Esconder controles" onClick={() => { setMoreOpen(false); setTransmitOpen(false); setReactOpen(false); setControlsHidden(true); }}>
+          <span className="rc-call-leave">
+            <StageIcon title="Desconectar" danger onClick={onDisconnect}>
+              <IcLeave size={18} />
+            </StageIcon>
+          </span>
+          <button type="button" className="rc-call-controls-hide" title="Esconder controles" aria-label="Esconder controles" onClick={() => { closePopovers(); setControlsHidden(true); }}>
             ⌄
           </button>
         </footer>

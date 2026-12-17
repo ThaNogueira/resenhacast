@@ -6,22 +6,22 @@ Atualizada em 17/12/2026. A implementação evolui a v7 sem trocar React/Vite, E
 
 | Arquivo | Responsabilidade |
 | --- | --- |
-| `client/src/main.tsx` → `Workspace.tsx` | Autenticação, hub Início, servidores/canais, abas de conversas, DMs, amigos, contadores de não lidos, perfis de usuário, estado granular via WS, convites e configurações |
+| `client/src/main.tsx` → `Workspace.tsx` | Autenticação, hub Início, servidores/canais, abas de conversas, DMs, amigos, contadores de não lidos, perfis, drawers colapsáveis (`<= 900px`), barra persistente de chamada mobile, estado granular via WS, convites e configurações |
 | `client/src/ConversationTabs.tsx` | Barra superior de abas com primeira aba fixa para a conversa atual, abas extras fecháveis, seletor rápido (`+`) e contadores de não lidas |
 | `client/src/FriendsView.tsx` | Central de amigos no Início (`Disponível`, `Todos`, `Pendente`, `Bloqueados` e `Adicionar amigo` por `@username`) |
-| `client/src/ProfileViews.tsx` + `profile.ts` | Mini Perfil popover, barra lateral de perfil em DMs, Modal de Perfil Completo (mútuos e nota privada), Editor de Perfil com prévia ao vivo, banners e badges |
-| `client/src/CallStage.tsx` | Palco de chamada responsivo com grade adaptativa, destaque (Focus), Modo Teatro, Picture-in-Picture (PiP), tela cheia nativa com fallback in-app e dock único de controles |
-| `client/src/ChatPanel.tsx` + `LinkEmbeds.tsx` | Chat modular reutilizado no canal principal, no drawer da chamada e nas DMs, com Markdown-lite, respostas (`reply_to`), reações, indicador de digitação, busca e prévias de links |
+| `client/src/ProfileViews.tsx` + `profile.ts` | Mini Perfil popover (em desktop) / bottom sheet (em celular), drawer lateral de perfil em DMs, Modal de Perfil Completo (mútuos e nota privada), Editor de Perfil com prévia ao vivo, banners e badges |
+| `client/src/CallStage.tsx` | Palco de chamada responsivo com grade adaptativa, destaque (Focus), Modo Teatro, Picture-in-Picture (PiP), tela cheia nativa com fallback in-app, fechamento de popovers por toque no palco e dock único de controles |
+| `client/src/ChatPanel.tsx` + `LinkEmbeds.tsx` | Chat modular reutilizado no canal principal, no drawer da chamada e nas DMs, com Markdown-lite, respostas (`reply_to`), reações, seleção por toque em celular, indicador de digitação, busca e prévias de links |
 | `client/src/CyberLounge.tsx` | Lounge cibernético Y2K interativo para chamadas sem câmera/tela ativa e atalho para o Radinho |
 | `client/src/Rezenhex.tsx` | Logo vetorizado (`RezenhexLogo`) e mascote animado interativo (`RezenhexMascot`) na tela Início |
-| `client/src/TransmitMenu.tsx` | Popover de transmissão (Só o som, 720p, 1080p, Personalizado 480p–Nativa/30–60 fps, Foco e Som da tela) |
+| `client/src/TransmitMenu.tsx` | Popover de transmissão (Só o som, 720p, 1080p, Personalizado 480p–Nativa/30–60 fps, Foco e Som da tela) com diagnóstico de suporte/avisos em celular via `MediaRoom.screenShareSupport()` |
 | `client/src/RadinhoModal.tsx` | Player de rádio online (HTTPS via Radio Browser / estações curadas / arquivo local) com modo individual ou sincronizado na sala |
 | `client/src/sounds.ts` | Sintetizador Web Audio próprio para feedback sonoro suave (entrada/saída, mute/deafen, câmera, transmissão, chat, reações e Radinho) |
 | `client/src/community.ts` | Tipos e cliente HTTP com credenciais same-origin |
 | `client/src/signaling.ts` | Transporte WebSocket existente, agora genérico para eventos de comunidades, amizades e DMs |
-| `client/src/livekit.ts` | Transporte SFU preservado, captura, dispositivos, processamento nativo, ganho local e limpeza |
-| `client/src/components.tsx` | Avatares, temas, vídeo, áudio, volumes separados; vídeos remotos usam attach/detach do SDK e IntersectionObserver |
-| `client/src/workspace.css` | Layout compacto responsivo com suporte a barra de abas, amigos, DMs e cartões de perfil, reutilizando tokens de tema existentes |
+| `client/src/livekit.ts` | Transporte SFU preservado, captura, dispositivos, processamento nativo, ganho local, fallback progressivo de `getDisplayMedia` em celular e limpeza |
+| `client/src/components.tsx` | Avatares, temas, bottom sheets móveis com gesto de arraste (`.sheet`), vídeo, áudio e volumes separados; vídeos remotos usam attach/detach do SDK e IntersectionObserver |
+| `client/src/workspace.css` | Layout responsivo (desktop 4 cartões; mobile/paisagem estilo Discord com drawers laterais colapsáveis, alvos táteis, `100dvh` e `safe-area-inset`) com suporte a temas, abas, amigos, DMs e cartões de perfil |
 | `server/src/index.ts` | Express/HTTP/HTTPS, estáticos e health; anexa módulo de comunidades |
 | `server/src/community.ts` | API, autenticação, autorização, mensagens de canal/DM, amizades/bloqueios, perfis, presença e signaling de voz |
 | `server/src/database.ts` | SQLite, helpers parametrizados e migrations incrementais em transação |
@@ -60,6 +60,8 @@ NS/EC/AGC e `InputGain` ficam exclusivamente na trilha `Microphone`. A captura d
 Em 10/12/2026, a versão publicada passou a excluir `systemAudio` e `windowAudio` no seletor do navegador. Além da preferência do navegador, o app só publica a faixa recebida se `displaySurface` for `browser`; portanto tela inteira, janela ou uma origem não identificada são sempre enviadas sem áudio. Para compartilhar som, a pessoa deve escolher uma aba e habilitar a opção do navegador para compartilhar o áudio daquela aba. Essa regra não tenta capturar/mixar a saída do computador.
 
 Em 10/12/2026, `systemAudio` continuou excluído e `windowAudio: "window"` passou a permitir que uma janela escolhida (por exemplo, jogo ou aplicativo) forneça somente sua própria faixa quando o navegador e o sistema suportarem isso. O app aceita áudio somente de `browser` ou `window`; monitor/tela inteira e origem desconhecida seguem sem áudio. Não é possível prometer áudio por janela em todo navegador/jogo, pois a faixa é fornecida pelo próprio navegador; se ela não vier, o app avisa e nunca troca para a mixagem global do PC. Publicado no commit `6122f30`.
+
+Em navegadores móveis (evolução local em `feat/tabs-dms-profiles`), `MediaRoom.screenShareSupport()` verifica contexto seguro e disponibilidade de `navigator.mediaDevices.getDisplayMedia` (sinalizando em `TransmitMenu` quando ausente, como no Safari/iOS ou WebViews). Quando suportado (ex.: Android Chrome), `startScreen()` aplica fallback progressivo em erros de restrição/hint — removendo hints experimentais de desktop (`windowAudio`, `suppressLocalAudioPlayback`, `selfBrowserSurface`) e caindo para `{ video: true, audio: false }` caso o navegador móvel rejeite áudio na captura de tela, sem nunca repetir prompt após cancelamento/negação (`AbortError`/`NotAllowedError`) e mantendo `systemAudio` excluído.
 
 Participantes são ordenados por nome, depois por ID como desempate, em toda renderização. O evento de fala muda apenas a borda/anel visual. Layouts manuais: câmeras, telas, misto, destaque de tela, destaque de câmera e participantes. Múltiplas telas aparecem uma por card em tela/misto e como miniaturas nos modos de destaque. O layout nunca troca automaticamente por atividade de voz.
 

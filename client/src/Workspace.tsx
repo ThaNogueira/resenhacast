@@ -42,6 +42,7 @@ const formatDuration = (ms: number) => {
 };
 const EMPTY_FRIENDS: FriendsState = { friends: [], incoming: [], outgoing: [], blocked: [] };
 const DEFAULT_TABS: ConversationTab[] = [{ id: 'pinned', pinned: true, target: { kind: 'home' } }];
+const isCompactViewport = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches;
 
 function loadStoredTabs(userId: string): ConversationTab[] {
   try {
@@ -132,7 +133,7 @@ export default function Workspace() {
   const [friendsState, setFriendsState] = useState<FriendsState>(EMPTY_FRIENDS);
   const [dmThreads, setDmThreads] = useState<DmThread[]>([]);
   const [activeDmId, setActiveDmId] = useState('');
-  const [dmProfileOpen, setDmProfileOpen] = useState(true);
+  const [dmProfileOpen, setDmProfileOpen] = useState(() => !isCompactViewport());
   const [unreadDms, setUnreadDms] = useState<Record<string, number>>({});
   const [dmTypingMap, setDmTypingMap] = useState<Record<string, Record<string, { name: string; until: number }>>>({});
   const [tabs, setTabs] = useState<ConversationTab[]>(DEFAULT_TABS);
@@ -172,8 +173,26 @@ export default function Workspace() {
   const [realtime, setRealtime] = useState(false);
   const [joining, setJoining] = useState(false);
   const [deafened, setDeafened] = useState(false);
-  const [membersOpen, setMembersOpen] = useState(true);
+  const [membersOpen, setMembersOpen] = useState(() => !isCompactViewport());
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 900px)');
+    const onChange = (e: MediaQueryListEvent) => {
+      setSidebarOpen(false);
+      if (e.matches) {
+        setMembersOpen(false);
+        setDmProfileOpen(false);
+        setCallChatOpen(false);
+      } else {
+        setMembersOpen(true);
+        setDmProfileOpen(true);
+      }
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   const [settings, setSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState('profile');
   const [theme, setTheme] = useState(loadTheme);
@@ -290,14 +309,14 @@ export default function Workspace() {
   async function toggleMicWithSound() { await local.toggleMic(); playSound(local.micOn ? 'unmute' : 'mute'); publishState(); }
   async function toggleCamWithSound() { await local.toggleCam(); playSound(local.camOn ? 'camOn' : 'camOff'); publishState(); }
 
-  function selectServer(target: string, opts?: { channelId?: string; homeMode?: 'hub' | 'friends'; skipTabSync?: boolean }) {
+  function selectServer(target: string, opts?: { channelId?: string; homeMode?: 'hub' | 'friends'; skipTabSync?: boolean; keepDrawer?: boolean }) {
     setServerId(target);
     const cached = target ? serverDetails[target] || null : null;
     setDetail(cached);
     setActiveDmId('');
     current.current.activeDmId = '';
     setCallView(false);
-    setSidebarOpen(false);
+    if (!opts?.keepDrawer) setSidebarOpen(false);
     setChatSearchOpen(false);
     current.current.serverId = target;
     localStorage.setItem('resenhacast:selected-server', target);
@@ -353,6 +372,10 @@ export default function Workspace() {
     setWatching(null);
     setSidebarOpen(false);
     setChatSearchOpen(false);
+    if (isCompactViewport()) {
+      setDmProfileOpen(false);
+      setCallChatOpen(false);
+    }
     syncActiveTab({
       kind: 'channel',
       serverId: channel.server_id,
@@ -375,6 +398,11 @@ export default function Workspace() {
     setCallView(false);
     setSidebarOpen(false);
     setChatSearchOpen(false);
+    if (isCompactViewport()) {
+      setMembersOpen(false);
+      setDmProfileOpen(false);
+      setCallChatOpen(false);
+    }
     if (!skipTabSync) {
       syncActiveTab({
         kind: 'dm',
@@ -466,6 +494,7 @@ export default function Workspace() {
   }
 
   function openModal(value: NonNullable<Modal>) {
+    setSidebarOpen(false);
     setFormName(
       value.kind === 'rename-server' ? detail?.server.name || ''
       : value.kind === 'rename-category' ? value.category?.name || ''
@@ -476,6 +505,7 @@ export default function Workspace() {
 
   async function joinVoice(channel: Channel, watch?: string) {
     if (!socket.current?.open) { setError('A conexão está sendo restabelecida. Tente novamente.'); return; }
+    setSidebarOpen(false);
     if (current.current.call?.channelId === channel.id) {
       setCallView(true); setWatching(watch || null);
       if (watch) setCallLayout('focus-screen');
@@ -1182,16 +1212,36 @@ export default function Workspace() {
       initials={initials}
     />
 
-    <div className={`rc-workspace ${rightPanelVisible ? '' : 'without-members'} ${sidebarOpen ? 'sidebar-open' : ''}`}>
+    <div className={`rc-workspace ${rightPanelVisible ? '' : 'without-members'} ${sidebarOpen ? 'sidebar-open' : ''} ${rightPanelVisible ? 'right-drawer-open' : ''}`}>
+      {sidebarOpen && (
+        <div
+          className="rc-drawer-backdrop rc-left-backdrop"
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+      {rightPanelVisible && (
+        <div
+          className="rc-drawer-backdrop rc-right-backdrop"
+          onClick={() => {
+            setCallChatOpen(false);
+            if (isCompactViewport()) {
+              setMembersOpen(false);
+              setDmProfileOpen(false);
+            }
+          }}
+          aria-hidden="true"
+        />
+      )}
       <nav className="rc-servers" aria-label="Servidores">
-        <button className={`rc-server-icon rc-home ${!serverId ? 'chosen' : ''}`} title="ResenhaCast — início" aria-label="Início" data-tip="Início" onClick={() => selectServer('')}>
+        <button className={`rc-server-icon rc-home ${!serverId ? 'chosen' : ''}`} title="ResenhaCast — início" aria-label="Início" data-tip="Início" onClick={() => selectServer('', { keepDrawer: isCompactViewport() && sidebarOpen })}>
           <RezenhexLogo size={25} />
           {pendingFriendsCount > 0 && <span className="rc-rail-badge">{pendingFriendsCount > 9 ? '9+' : pendingFriendsCount}</span>}
         </button>
         <div className="rc-rail-rule" />
         {servers.map(server => {
           const hasVoice = voices.some(v => v.serverId === server.id);
-          return <button key={server.id} className={`rc-server-icon ${server.id === serverId ? 'chosen' : ''} ${hasVoice ? 'in-voice' : ''}`} title={server.name} aria-label={server.name} data-tip={server.name} onClick={() => selectServer(server.id)}>
+          return <button key={server.id} className={`rc-server-icon ${server.id === serverId ? 'chosen' : ''} ${hasVoice ? 'in-voice' : ''}`} title={server.name} aria-label={server.name} data-tip={server.name} onClick={() => selectServer(server.id, { keepDrawer: isCompactViewport() && sidebarOpen })}>
             {server.icon ? <img src={server.icon} alt="" /> : initials(server.name)}
             {hasVoice && <span className="rc-rail-voice-dot" aria-hidden="true"><IcVolume size={10} /></span>}
           </button>;
@@ -1199,7 +1249,7 @@ export default function Workspace() {
         <button className="rc-server-icon rc-add" title="Criar servidor" aria-label="Criar servidor" data-tip="Criar servidor" onClick={() => { openModal({ kind: 'server' }); setFormIcon(''); }}>+</button>
         <button className="rc-server-icon rc-add-link" title="Entrar com convite" aria-label="Entrar com convite" data-tip="Entrar com convite" onClick={() => openModal({ kind: 'join' })}><IcLink size={18} /></button>
         <div className="rc-rail-spacer" />
-        <button className={`rc-server-icon rc-rail-util ${radioPlaying ? 'radio-live' : ''}`} title="Radinho" aria-label="Abrir Radinho" data-tip="Radinho" onClick={() => setRadinhoOpen(true)}>
+        <button className={`rc-server-icon rc-rail-util ${radioPlaying ? 'radio-live' : ''}`} title="Radinho" aria-label="Abrir Radinho" data-tip="Radinho" onClick={() => { setSidebarOpen(false); setRadinhoOpen(true); }}>
           <IcRadio size={18} />
         </button>
       </nav>
@@ -1207,7 +1257,10 @@ export default function Workspace() {
       <aside className="rc-channels" aria-label="Canais">
         <header className="rc-sidebar-header">
           <strong>{detail?.server.name || 'Início'}</strong>
-          {owner && <IconButton title="Editar servidor" onClick={() => openModal({ kind: 'rename-server' })}><IcSettings size={16} /></IconButton>}
+          <div className="rc-sidebar-header-actions">
+            {owner && <IconButton title="Editar servidor" onClick={() => openModal({ kind: 'rename-server' })}><IcSettings size={16} /></IconButton>}
+            <IconButton className="rc-drawer-close" title="Fechar menu" onClick={() => setSidebarOpen(false)}><IcClose size={16} /></IconButton>
+          </div>
         </header>
         <div className="rc-channel-scroll">
           {detail ? <>
@@ -1272,7 +1325,7 @@ export default function Workspace() {
               </section>;
             })}
           </> : <div className="rc-side-home">
-            <button type="button" className="rc-side-jump-btn" onClick={() => setTabSwitcherOpen(true)}>
+            <button type="button" className="rc-side-jump-btn" onClick={() => { setSidebarOpen(false); setTabSwitcherOpen(true); }}>
               <IcSearch size={13} /> Encontre ou comece uma conversa
             </button>
 
@@ -1287,7 +1340,7 @@ export default function Workspace() {
 
             <div className="rc-side-dm-head">
               <span>MENSAGENS DIRETAS</span>
-              <button type="button" title="Nova conversa / aba" aria-label="Nova conversa" onClick={() => setTabSwitcherOpen(true)}>
+              <button type="button" title="Nova conversa / aba" aria-label="Nova conversa" onClick={() => { setSidebarOpen(false); setTabSwitcherOpen(true); }}>
                 <IcPlus size={13} />
               </button>
             </div>
@@ -1399,14 +1452,31 @@ export default function Workspace() {
             </button>
             <IconButton title={local.micOn ? 'Mutar microfone' : 'Ativar microfone'} active={!!call && !local.micOn} disabled={!call || deafened} onClick={() => safe(toggleMicWithSound)}>{local.micOn ? <IcMic size={16} /> : <IcMicOff size={16} />}</IconButton>
             <IconButton title={deafened ? 'Reativar áudio' : 'Ensurdecer'} active={deafened} disabled={!call} onClick={() => safe(toggleDeafen)}>{deafened ? <IcVolumeOff size={16} /> : <IcVolume size={16} />}</IconButton>
-            <IconButton title="Configurações" onClick={() => setSettings(true)}><IcSettings size={16} /></IconButton>
+            <IconButton title="Configurações" onClick={() => { setSidebarOpen(false); setSettings(true); }}><IcSettings size={16} /></IconButton>
           </div>
         </div>
       </aside>
 
       <main className="rc-main">
         <header className="rc-main-header">
-          <button className="rc-mobile-menu" aria-label="Mostrar canais" onClick={() => setSidebarOpen(!sidebarOpen)}>☰</button>
+          <button
+            type="button"
+            className="rc-mobile-menu"
+            aria-label={sidebarOpen ? 'Fechar canais e servidores' : 'Mostrar canais e servidores'}
+            aria-expanded={sidebarOpen}
+            onClick={() => {
+              const next = !sidebarOpen;
+              if (next && isCompactViewport()) {
+                setMembersOpen(false);
+                setDmProfileOpen(false);
+                setCallChatOpen(false);
+              }
+              setSidebarOpen(next);
+            }}
+          >
+            ☰
+            {pendingFriendsCount > 0 && <i className="rc-mobile-menu-dot" aria-hidden="true" />}
+          </button>
           {showCall ? (
             <div className="rc-stage-pill">
               <IcVolume size={16} />
@@ -1440,13 +1510,19 @@ export default function Workspace() {
           )}
           <div className="rc-header-tools">
             {call && !showCall && (
-              <button className="rc-call-switch" onClick={() => setCallView(true)}>
-                <IcVolume size={15} /> Voltar pra sala
+              <button type="button" className="rc-call-switch" onClick={() => setCallView(true)}>
+                <IcVolume size={15} /> <span className="rc-hide-xs">Voltar pra </span><span>sala</span>
               </button>
             )}
             {showCall && (
-              <button className="rc-call-switch" title="Chat da chamada" aria-label="Chat da chamada" onClick={() => setCallChatOpen(o => !o)}>
-                <IcChat size={15} /> {callChatOpen ? 'Fechar chat' : 'Chat'}
+              <button
+                type="button"
+                className="rc-call-switch"
+                title="Chat da chamada"
+                aria-label="Chat da chamada"
+                onClick={() => { setSidebarOpen(false); setCallChatOpen(o => !o); }}
+              >
+                <IcChat size={15} /> <span>{callChatOpen ? 'Fechar chat' : 'Chat'}</span>
               </button>
             )}
             {!showCall && (selected?.type === 'text' || activeDmThread) && (
@@ -1481,22 +1557,46 @@ export default function Workspace() {
                 title={dmProfileOpen ? 'Ocultar perfil' : 'Mostrar perfil'}
                 active={dmProfileOpen}
                 onClick={() => {
-                  if (window.matchMedia('(max-width: 800px)').matches) {
-                    setFullProfile({ userId: activeDmThread.peer.id, tab: 'activity' });
-                  } else {
-                    setDmProfileOpen(v => !v);
-                  }
+                  setSidebarOpen(false);
+                  setDmProfileOpen(v => !v);
                 }}
               >
                 <IcUser size={18} />
               </IconButton>
             ) : (
-              <IconButton title="Mostrar membros" active={membersOpen && !(showCall && callChatOpen)} onClick={() => { if (showCall && callChatOpen) setCallChatOpen(false); setMembersOpen(m => !m); }}>
+              <IconButton
+                title="Mostrar membros"
+                active={membersOpen && !(showCall && callChatOpen)}
+                onClick={() => {
+                  setSidebarOpen(false);
+                  if (showCall && callChatOpen) setCallChatOpen(false);
+                  setMembersOpen(m => !m);
+                }}
+              >
                 <IcUsers size={19} />
               </IconButton>
             )}
           </div>
         </header>
+
+        {call && !showCall && (
+          <div className="rc-mobile-call-strip" role="region" aria-label="Chamada de voz ativa">
+            <button type="button" className="rc-mobile-call-info" onClick={() => setCallView(true)}>
+              <span className="rc-pod-dot" />
+              <span>
+                <strong>{call.name}</strong>
+                <small>{connection === 'connected' ? `Em chamada · ${callElapsed}` : 'Conectando…'}</small>
+              </span>
+            </button>
+            <div className="rc-mobile-call-actions">
+              <IconButton title={local.micOn ? 'Mutar microfone' : 'Ativar microfone'} active={!local.micOn} disabled={deafened} onClick={() => safe(toggleMicWithSound)}>
+                {local.micOn ? <IcMic size={16} /> : <IcMicOff size={16} />}
+              </IconButton>
+              <button type="button" className="rc-call-switch" onClick={() => setCallView(true)}>Ver call</button>
+              <IconButton title="Desconectar" danger onClick={disconnect}><IcLeave size={16} /></IconButton>
+            </div>
+          </div>
+        )}
 
         {!realtime && <div className="rc-connection-banner" role="status">Conectando à resenha…</div>}
 
@@ -1639,13 +1739,20 @@ export default function Workspace() {
           userId={activeDmThread.peer.id}
           peerSeed={activeDmThread.peer}
           avatarOf={avatar}
-          onOpenFullProfile={(uid, tab) => setFullProfile({ userId: uid, tab: tab || 'activity' })}
+          onOpenFullProfile={(uid, tab) => {
+            if (isCompactViewport()) { setMembersOpen(false); setDmProfileOpen(false); setCallChatOpen(false); setSidebarOpen(false); }
+            setFullProfile({ userId: uid, tab: tab || 'activity' });
+          }}
           onFriendAction={handleFriendAction}
           onBlockToggle={handleBlockToggle}
+          onClose={() => setDmProfileOpen(false)}
         />
       ) : membersOpen && !activeDmThread && (
         <aside className="rc-members" aria-label="Membros">
-          <header>MEMBROS — {detail?.members.length || 0}</header>
+          <header>
+            <span>MEMBROS — {detail?.members.length || 0}</span>
+            <IconButton className="rc-drawer-close" title="Fechar membros" onClick={() => setMembersOpen(false)}><IcClose size={15} /></IconButton>
+          </header>
           {[true, false].map(online => {
             const list = detail?.members.filter(m => m.online === online) || [];
             if (!list.length) return null;
@@ -1724,8 +1831,15 @@ export default function Workspace() {
         hasScreenAudio={!!local.getScreenAudioStream(miniProfile.userId)}
         avatarOf={avatar}
         onChangePeerAudio={patch => setAudioPrefs(prev => ({ ...prev, [miniProfile.userId]: { ...personPrefs(miniProfile.userId), ...patch } }))}
-        onOpenFullProfile={(uid, tab) => setFullProfile({ userId: uid, tab: tab || 'activity', serverRole: miniProfile.serverRole })}
-        onOpenEditProfile={() => { setSettingsTab('profile'); setSettings(true); }}
+        onOpenFullProfile={(uid, tab) => {
+          if (isCompactViewport()) { setMembersOpen(false); setDmProfileOpen(false); setCallChatOpen(false); setSidebarOpen(false); }
+          setFullProfile({ userId: uid, tab: tab || 'activity', serverRole: miniProfile.serverRole });
+        }}
+        onOpenEditProfile={() => {
+          if (isCompactViewport()) { setMembersOpen(false); setDmProfileOpen(false); setCallChatOpen(false); setSidebarOpen(false); }
+          setSettingsTab('profile');
+          setSettings(true);
+        }}
         onQuickMessage={async (uid, text) => {
           const thread = await openDmWithUser(uid);
           const msgRes = await api<{ message: Message }>(`/dms/${thread.id}/messages`, 'POST', { content: text });
@@ -1753,7 +1867,11 @@ export default function Workspace() {
         onChangePeerAudio={patch => setAudioPrefs(prev => ({ ...prev, [fullProfile.userId]: { ...personPrefs(fullProfile.userId), ...patch } }))}
         onOpenDm={(uid) => safe(() => openDmWithUser(uid))}
         onSelectServer={(sid) => selectServer(sid)}
-        onOpenEditProfile={() => { setSettingsTab('profile'); setSettings(true); }}
+        onOpenEditProfile={() => {
+          if (isCompactViewport()) { setMembersOpen(false); setDmProfileOpen(false); setCallChatOpen(false); setSidebarOpen(false); }
+          setSettingsTab('profile');
+          setSettings(true);
+        }}
         onFriendAction={handleFriendAction}
         onBlockToggle={handleBlockToggle}
         onInviteToServer={async (srv, targetUid, targetName) => {
