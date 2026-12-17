@@ -8,7 +8,7 @@ Atualizada em 10/12/2026. A implementação evolui a v7 sem trocar React/Vite, E
 | --- | --- |
 | `client/src/main.tsx` → `Workspace.tsx` | Autenticação, hub Início, servidores/canais, contadores de não lidos, cartão de perfil de membro, estado granular via WS, convites e configurações |
 | `client/src/CallStage.tsx` | Palco de chamada responsivo com grade adaptativa, destaque (Focus), Modo Teatro, Picture-in-Picture (PiP), tela cheia nativa com fallback in-app e dock único de controles |
-| `client/src/ChatPanel.tsx` | Chat modular reutilizado no canal principal e no drawer da chamada, com Markdown-lite, respostas (`reply_to`), reações em mensagem, indicador de digitação e busca |
+| `client/src/ChatPanel.tsx` + `LinkEmbeds.tsx` | Chat modular reutilizado no canal principal e no drawer da chamada, com Markdown-lite, respostas (`reply_to`), reações, indicador de digitação, busca e prévias de links |
 | `client/src/CyberLounge.tsx` | Lounge cibernético Y2K interativo para chamadas sem câmera/tela ativa e atalho para o Radinho |
 | `client/src/Rezenhex.tsx` | Logo vetorizado (`RezenhexLogo`) e mascote animado interativo (`RezenhexMascot`) na tela Início |
 | `client/src/TransmitMenu.tsx` | Popover de transmissão (Só o som, 720p, 1080p, Personalizado 480p–Nativa/30–60 fps, Foco e Som da tela) |
@@ -39,6 +39,8 @@ Todos os servidores são privados. Criação concede owner, convite aleatório d
 Migration 2 adiciona metadados de anexos; arquivos ficam em `uploads/` ao lado do SQLite, dentro do volume persistente. Um arquivo por mensagem, até 25 MiB; quota de 250 MiB por autor e 2 GiB total, 12 envios/minuto/usuário e quatro uploads simultâneos. Download exige sessão e membership; nunca servir uploads como diretório estático público. Tipos binários reconhecidos renderizam imagem/GIF/vídeo/áudio; demais tipos, incluindo SVG/HTML, são download com nosniff/sandbox. Não há antivírus ou transcodificação; codecs dependem do navegador. Exclusão de mensagem/canal remove os arquivos associados; falha abrupta pode deixar arquivo órfão, sem rotina automática de limpeza.
 
 `ChatExtras.tsx` implementa seletor de emojis Unicode com aparência nativa do sistema, prévia e mídia no chat. Seleção, colagem e arraste de arquivo são suportados. Sem busca externa de GIFs, por escolha do usuário: a API Tenor foi encerrada em 30/06/2026 ([comunicado](https://support.google.com/tenor/answer/10455265?hl=en)).
+
+Mensagens também podem mostrar até três prévias de URL por conteúdo. `LinkEmbeds.tsx` ignora URLs dentro de código, valida somente `http`/`https` e não consulta Open Graph no backend (evita SSRF, telemetria e vazamento de conteúdo privado). URLs do YouTube reconhecidas usam o player `youtube-nocookie.com` em iframe com carregamento preguiçoso; os demais domínios recebem um cartão local para abrir o destino em nova aba.
 
 ## Mídia
 

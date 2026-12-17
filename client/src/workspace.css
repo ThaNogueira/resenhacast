@@ -627,6 +627,18 @@ button.rc-live:hover { filter: brightness(1.12); transform: translateY(-1px); }
 .rc-inline-code { font-family: var(--font-mono); font-size: 12px; padding: 1px 6px; border-radius: 5px; background: rgba(0,0,0,.32); border: 1px solid var(--border); color: var(--accent-neon); }
 .rc-code-block { font-family: var(--font-mono); font-size: 12px; line-height: 1.45; margin: 6px 0; padding: 10px 12px; border-radius: 10px; background: rgba(0,0,0,.38); border: 1px solid var(--border-strong); overflow-x: auto; color: var(--text); }
 .rc-chat-link { color: var(--accent-neon); text-decoration: underline; text-underline-offset: 2px; word-break: break-all; }
+.rc-link-embeds { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 420px)); gap: 8px; max-width: 860px; margin-top: 7px; }
+.rc-link-embed { overflow: hidden; border: 1px solid var(--border-strong); border-radius: 11px; background: linear-gradient(150deg, var(--glass-top), var(--glass-bot)), var(--bg-raise); box-shadow: inset 0 1px 0 var(--gloss); }
+.rc-youtube-embed { margin: 0; }
+.rc-youtube-embed iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; background: #09090b; }
+.rc-youtube-embed figcaption { padding: 5px 9px; color: var(--text-dim); font-size: 10px; font-family: var(--font-mono); }
+.rc-generic-link-embed { min-height: 66px; display: flex; align-items: center; gap: 10px; padding: 10px 12px; color: var(--text); text-decoration: none; transition: border-color .15s ease, background .15s ease, transform .15s ease; }
+.rc-generic-link-embed:hover { border-color: var(--accent-neon); background: var(--accent-soft); transform: translateY(-1px); }
+.rc-link-embed-icon { width: 29px; height: 29px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 8px; color: var(--accent-neon); background: var(--accent-soft); border: 1px solid rgba(var(--accent-rgb), .35); font-size: 16px; }
+.rc-link-embed-copy { display: grid; min-width: 0; gap: 2px; }
+.rc-link-embed-copy strong { font-size: 12px; color: var(--accent-neon); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-link-embed-copy span { color: var(--text-dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-link-embed-open { margin-left: auto; padding-left: 6px; color: var(--text-dim); font-family: var(--font-mono); font-size: 10px; }
 .rc-msg-reactions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
 .rc-rx-chip {
   display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px;

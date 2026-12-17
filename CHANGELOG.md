@@ -1,5 +1,11 @@
 # Histórico
 
+## Prévias seguras de links no chat — 2026-12-17
+
+- [`client/src/LinkEmbeds.tsx`](client/src/LinkEmbeds.tsx) identifica URLs `http`/`https` fora de blocos/códigos inline, limita a três prévias por mensagem e renderiza players do YouTube (`watch`, `youtu.be`, `shorts`, `embed` e `live`) por `youtube-nocookie.com` com carregamento preguiçoso.
+- Outros links recebem um cartão clicável com domínio e destino, sem busca de metadados Open Graph no cliente ou servidor; assim uma mensagem privada não gera requisições do backend para hosts arbitrários.
+- `ChatPanel` mostra a prévia abaixo do texto e `workspace.css` mantém o player responsivo e os cartões compatíveis com os temas. Alteração local: ainda não publicada em produção.
+
 ## Deploy da correção de microfone e toast — 2026-12-17 03:29 BRT
 
 - Publicado `12b32da` (`12b32da5ba72820be2e2b81d23cf357a0e193931`), somente no container `resenhacast`; havia 1 peer em chamada antes da troca conforme verificação pós-relato do usuário. LiveKit (`StartedAt=2026-10-23T20:49:52`) e Caddy do sistema permaneceram ativos.

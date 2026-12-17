@@ -3,6 +3,7 @@ import { Avatar } from './components';
 import type { Channel, Message } from './community';
 import { Attachment } from './ChatExtras';
 import { IcReaction, IcReply, IcSearch, IcSend } from './icons';
+import { LinkEmbeds } from './LinkEmbeds';
 
 const time = (ts: number) => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
@@ -240,6 +241,7 @@ export function ChatPanel({
                     ) : (
                       message.content && <p><FormatText text={message.content} />{message.edited_at && <small className="rc-edited"> (editada)</small>}</p>
                     )}
+                    {editingId !== message.id && message.content && <LinkEmbeds text={message.content} />}
                     <Attachment message={message} />
                     {!!message.reactions?.length && (
                       <div className="rc-msg-reactions">
