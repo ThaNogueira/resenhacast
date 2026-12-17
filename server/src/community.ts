@@ -10,7 +10,9 @@ import { all, one, run, transaction } from './database.js';
 type User = { id: string; username: string; display_name: string; email: string; avatar: string };
 type Session = { user: User; hash: string; expires: number };
 type Voice = { userId: string; channelId: string; serverId: string; name: string; avatar: string;
-  mic: boolean; cam: boolean; screen: boolean; deafened: boolean; speaking: boolean };
+  mic: boolean; cam: boolean; screen: boolean; deafened: boolean; speaking: boolean; joinedAt: number };
+type RadioState = { channelId: string; serverId: string; stationName: string; streamUrl: string;
+  favicon: string; startedBy: string; startedByName: string; updatedAt: number };
 type Client = { ws: WebSocket; session: Session; alive: boolean; voice?: Voice; queue: Promise<void>; times: number[] };
 const COOKIE = 'resenhacast_session';
 const SESSION_AGE = 30 * 86400_000;
@@ -79,6 +81,7 @@ const messageSQL = 'SELECT m.*,u.username,u.display_name,u.avatar,a.id AS attach
 
 export function createCommunity(app: Express) {
   const clients = new Set<Client>();
+  const channelRadios = new Map<string, RadioState>();
   let uploadsInFlight = 0;
   const limits = new Map<string, { count: number; until: number }>();
   function limit(key: string, max: number, windowMs: number) {
@@ -106,6 +109,9 @@ export function createCommunity(app: Express) {
     if (!voice) return;
     client.voice = undefined;
     broadcast(voice.serverId, { type: 'voice:leave', userId: voice.userId, channelId: voice.channelId });
+    if (![...clients].some(c => c.voice?.channelId === voice.channelId) && channelRadios.delete(voice.channelId)) {
+      broadcast(voice.serverId, { type: 'radio:update', channelId: voice.channelId, radio: null });
+    }
     if (rtc) {
       try { await rtc.removeParticipant(voice.channelId, voice.userId); }
       catch { /* disconnected participants may already have left the SFU */ }
@@ -414,15 +420,40 @@ export function createCommunity(app: Express) {
               if (ws.readyState !== WebSocket.OPEN || !sessionOf(req)) return;
               channel(session.user.id, row.id); // Recheck after asynchronous SFU cleanup/token work.
               client.voice = { userId: session.user.id, channelId: row.id, serverId: row.server_id, name: session.user.display_name,
-                avatar: session.user.avatar, mic: false, cam: false, screen: false, deafened: false, speaking: false };
+                avatar: session.user.avatar, mic: false, cam: false, screen: false, deafened: false, speaking: false, joinedAt: Date.now() };
               send(client, { type: 'voice:joined', channelId: row.id, serverId: row.server_id, channelName: row.name, lkUrl: LK_URL, lkToken: jwt, userId: session.user.id });
               broadcast(row.server_id, { type: 'voice:join', voice: client.voice });
               send(client, { type: 'voice:snapshot', voices: [...clients].flatMap(c => c.voice?.channelId === row.id ? [c.voice] : []) });
+              const activeRadio = channelRadios.get(row.id) || null;
+              if (activeRadio) send(client, { type: 'radio:update', channelId: row.id, radio: activeRadio });
             } else if (msg.type === 'voice:leave') { await leaveVoice(client); send(client, { type: 'voice:ended' }); }
             else if (msg.type === 'voice:update' && client.voice) {
               const v = client.voice;
               for (const key of ['mic','cam','screen','deafened','speaking'] as const) if (typeof msg[key] === 'boolean') v[key] = msg[key];
               broadcast(v.serverId, { type: 'voice:update', voice: v });
+            } else if (msg.type === 'radio:set' && client.voice) {
+              limit(`radio:${session.user.id}`, 10, 10_000);
+              const streamUrl = typeof msg.streamUrl === 'string' ? msg.streamUrl.trim() : '';
+              if (!streamUrl) {
+                channelRadios.delete(client.voice.channelId);
+                broadcast(client.voice.serverId, { type: 'radio:update', channelId: client.voice.channelId, radio: null });
+              } else {
+                if (streamUrl.length > 500 || !/^https:\/\/\S+$/i.test(streamUrl)) fail(400, 'URL da rádio inválida.');
+                const stationName = text(msg.stationName, 1, 80, 'Estação');
+                const favicon = typeof msg.favicon === 'string' && /^https:\/\/\S+$/i.test(msg.favicon.trim()) && msg.favicon.trim().length <= 500 ? msg.favicon.trim() : '';
+                const radio: RadioState = {
+                  channelId: client.voice.channelId,
+                  serverId: client.voice.serverId,
+                  stationName,
+                  streamUrl,
+                  favicon,
+                  startedBy: session.user.id,
+                  startedByName: session.user.display_name,
+                  updatedAt: Date.now(),
+                };
+                channelRadios.set(client.voice.channelId, radio);
+                broadcast(client.voice.serverId, { type: 'radio:update', channelId: client.voice.channelId, radio });
+              }
             } else if (msg.type === 'reaction' && client.voice) {
               limit(`reaction:${session.user.id}`, 2, 1000);
               if (!['❤️','😂','🔥','👏','👍','😮','🎉','💀','🤣'].includes(msg.emoji)) fail(400, 'Reação inválida.');

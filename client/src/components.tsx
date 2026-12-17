@@ -214,12 +214,12 @@ export function VolumeDuo({
 }
 
 // ---------------------------------------------------------------- ThemeSelector
-export type Theme = "dark" | "light" | "contrast";
+export type Theme = "dark" | "toxic" | "violet" | "light" | "contrast";
 
 export function loadTheme(): Theme {
   try {
     const t = localStorage.getItem("resenhacast:theme");
-    if (t === "light" || t === "contrast" || t === "dark") return t;
+    if (t === "light" || t === "contrast" || t === "dark" || t === "toxic" || t === "violet") return t;
   } catch {
     /* padrão */
   }
@@ -235,6 +235,14 @@ export function applyTheme(t: Theme) {
   }
 }
 
+export const THEME_OPTIONS: { t: Theme; icon: ReactNode; label: string; swatch: string }[] = [
+  { t: "dark", icon: <IcMoon size={15} />, label: "Padrão (Slate)", swatch: "#38bdf8" },
+  { t: "toxic", icon: <IcStar size={15} />, label: "Toxic 2000", swatch: "#39ff14" },
+  { t: "violet", icon: <IcStar size={15} />, label: "Luminous Violet", swatch: "#a855f7" },
+  { t: "light", icon: <IcSun size={15} />, label: "Claro", swatch: "#ffffff" },
+  { t: "contrast", icon: <IcContrast size={15} />, label: "Alto contraste", swatch: "#000000" },
+];
+
 export function ThemeSelector({
   theme,
   onChange,
@@ -242,23 +250,20 @@ export function ThemeSelector({
   theme: Theme;
   onChange: (t: Theme) => void;
 }) {
-  const opts: { t: Theme; icon: ReactNode; label: string }[] = [
-    { t: "light", icon: <IcSun size={15} />, label: "Light" },
-    { t: "dark", icon: <IcMoon size={15} />, label: "Dark" },
-    { t: "contrast", icon: <IcContrast size={15} />, label: "Alto contraste" },
-  ];
   return (
     <div className="themes" role="radiogroup" aria-label="Tema">
-      {opts.map((o) => (
+      {THEME_OPTIONS.map((o) => (
         <button
           key={o.t}
+          type="button"
           className={`theme-btn ${theme === o.t ? "on" : ""}`}
           onClick={() => onChange(o.t)}
           title={o.label}
           aria-checked={theme === o.t}
           role="radio"
         >
-          {o.icon}
+          <span className="theme-swatch" style={{ background: o.swatch }} />
+          <span>{o.label}</span>
         </button>
       ))}
     </div>

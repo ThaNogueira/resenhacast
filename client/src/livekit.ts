@@ -25,28 +25,56 @@ export interface DeviceInfo {
   label: string;
 }
 
-export type Quality = "720-30" | "720-60" | "1080-30" | "1080-60";
+export type Quality =
+  | "480-30"
+  | "480-60"
+  | "720-30"
+  | "720-60"
+  | "1080-30"
+  | "1080-60"
+  | "1440-30"
+  | "1440-60"
+  | "native-30"
+  | "native-60";
+
+export type ScreenFocus = "auto" | "motion" | "detail";
 
 export const QUALITIES: Record<
   Quality,
   { width: number; height: number; frameRate: number; maxBitrate: number; label: string }
 > = {
+  "480-30": { width: 854, height: 480, frameRate: 30, maxBitrate: 1_500_000, label: "480p · 30 fps" },
+  "480-60": { width: 854, height: 480, frameRate: 60, maxBitrate: 2_200_000, label: "480p · 60 fps" },
   "720-30": { width: 1280, height: 720, frameRate: 30, maxBitrate: 2_800_000, label: "720p · 30 fps" },
   "720-60": { width: 1280, height: 720, frameRate: 60, maxBitrate: 4_500_000, label: "720p · 60 fps" },
   "1080-30": { width: 1920, height: 1080, frameRate: 30, maxBitrate: 5_000_000, label: "1080p · 30 fps" },
   "1080-60": { width: 1920, height: 1080, frameRate: 60, maxBitrate: 8_000_000, label: "1080p · 60 fps" },
+  "1440-30": { width: 2560, height: 1440, frameRate: 30, maxBitrate: 7_500_000, label: "1440p · 30 fps" },
+  "1440-60": { width: 2560, height: 1440, frameRate: 60, maxBitrate: 11_000_000, label: "1440p · 60 fps" },
+  "native-30": { width: 0, height: 0, frameRate: 30, maxBitrate: 8_000_000, label: "Nativa · 30 fps" },
+  "native-60": { width: 0, height: 0, frameRate: 60, maxBitrate: 12_000_000, label: "Nativa · 60 fps" },
 };
 
 export function loadQuality(): Quality {
   try {
     const q = localStorage.getItem("resenhacast:quality");
-    if (q === "720-30" || q === "720-60" || q === "1080-30" || q === "1080-60") return q;
+    if (q && q in QUALITIES) return q as Quality;
     if (q === "720" || q === "480") return "720-30";
     if (q === "1080") return "1080-30";
   } catch {
     /* padrão */
   }
   return "720-30";
+}
+
+export function loadScreenFocus(): ScreenFocus {
+  try {
+    const f = localStorage.getItem("resenhacast:screen-focus");
+    if (f === "auto" || f === "motion" || f === "detail") return f;
+  } catch {
+    /* padrão */
+  }
+  return "auto";
 }
 
 const log = (...a: unknown[]) => console.log("[resenhacast]", ...a);
@@ -109,6 +137,8 @@ export class MediaRoom {
   micDeviceId: string | null = null;
   camDeviceId: string | null = null;
   quality: Quality = loadQuality();
+  screenFocus: ScreenFocus = loadScreenFocus();
+  screenAudioOnly = false;
 
   onchange: () => void = () => {};
   onspeakers: (ids: Set<string>) => void = () => {};
@@ -118,6 +148,15 @@ export class MediaRoom {
     this.quality = q;
     try {
       localStorage.setItem("resenhacast:quality", q);
+    } catch {
+      /* ok */
+    }
+  }
+
+  setScreenFocus(f: ScreenFocus) {
+    this.screenFocus = f;
+    try {
+      localStorage.setItem("resenhacast:screen-focus", f);
     } catch {
       /* ok */
     }
@@ -246,19 +285,24 @@ export class MediaRoom {
   }
 
   // ---------------------------------------------------------------- tela
-  /** Compartilha com a qualidade escolhida (720/1080, 30/60 fps). */
-  async startScreen(): Promise<string> {
+  /** Compartilha com a qualidade escolhida (480/720/1080/1440/nativa, 30/60 fps) ou só o som. */
+  async startScreen(options?: { withAudio?: boolean; audioOnly?: boolean }): Promise<string> {
     if (!this.room) throw new Error("Entre na sala antes de compartilhar.");
     const room = this.room;
     const generation = this.generation;
     const q = QUALITIES[this.quality];
+    const withAudio = options?.withAudio !== false;
+    const audioOnly = !!options?.audioOnly;
+    const videoConstraints: MediaTrackConstraints = q.width > 0
+      ? { width: { ideal: q.width }, height: { ideal: q.height }, frameRate: { ideal: q.frameRate } }
+      : { frameRate: { ideal: q.frameRate } };
     // Capture directly because the LiveKit helper in the installed SDK does
     // not forward suppressLocalAudioPlayback to the browser. System audio is
     // deliberately excluded. A selected browser tab or application window may
     // publish its own track, never the global desktop mix.
     const capture = await navigator.mediaDevices.getDisplayMedia({
-      video: { width: { ideal: q.width }, height: { ideal: q.height }, frameRate: { ideal: q.frameRate } },
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      video: videoConstraints,
+      audio: withAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
       selfBrowserSurface: 'exclude', systemAudio: 'exclude', windowAudio: 'window', suppressLocalAudioPlayback: false,
     } as DisplayMediaStreamOptions & { selfBrowserSurface: 'exclude'; systemAudio: 'exclude'; windowAudio: 'window'; suppressLocalAudioPlayback: boolean });
     if (generation !== this.generation) {
@@ -267,30 +311,38 @@ export class MediaRoom {
     }
     const rawVideo = capture.getVideoTracks()[0];
     if (!rawVideo) { capture.getTracks().forEach(track => track.stop()); throw new Error("Captura cancelada."); }
-    rawVideo.contentHint = 'detail';
+    rawVideo.contentHint = this.screenFocus === 'motion' ? 'motion' : 'detail';
     // Browsers can ignore picker hints. Trust an audio track only when the
     // selected surface identifies itself as a browser tab or one application
     // window; discard it before publishing for a monitor or unknown surface.
     const surface =
       (rawVideo.getSettings() as (MediaTrackSettings & { displaySurface?: string }) | undefined)
         ?.displaySurface ?? "";
-    const video = new LocalVideoTrack(rawVideo, undefined, false); video.source = Track.Source.ScreenShare;
-    const rawAudio = surface === 'browser' || surface === 'window' ? capture.getAudioTracks()[0] : undefined;
+    const rawAudio = withAudio && (surface === 'browser' || surface === 'window') ? capture.getAudioTracks()[0] : undefined;
     for (const track of capture.getAudioTracks()) if (track !== rawAudio) track.stop();
+    if (audioOnly && !rawAudio) {
+      capture.getTracks().forEach(track => track.stop());
+      throw new Error('Para transmitir só o som, escolha uma aba ou janela e habilite o áudio dela.');
+    }
+    const video = audioOnly ? null : new LocalVideoTrack(rawVideo, undefined, false);
+    if (video) video.source = Track.Source.ScreenShare;
+    if (audioOnly) rawVideo.stop();
     const audio = rawAudio ? new LocalAudioTrack(rawAudio, undefined, false) : null;
     if (audio) audio.source = Track.Source.ScreenShareAudio;
     try {
-      await room.localParticipant.publishTrack(video, { source: Track.Source.ScreenShare, screenShareEncoding: { maxBitrate: q.maxBitrate, maxFramerate: q.frameRate } });
+      if (video) await room.localParticipant.publishTrack(video, { source: Track.Source.ScreenShare, screenShareEncoding: { maxBitrate: q.maxBitrate, maxFramerate: q.frameRate } });
       if (audio) await room.localParticipant.publishTrack(audio, { source: Track.Source.ScreenShareAudio });
-    } catch (error) { video.stop(); audio?.stop(); throw error; }
-    if (generation !== this.generation) { video.stop(); audio?.stop(); throw new Error('Compartilhamento cancelado.'); }
+    } catch (error) { video?.stop(); audio?.stop(); throw error; }
+    if (generation !== this.generation) { video?.stop(); audio?.stop(); throw new Error('Compartilhamento cancelado.'); }
     this.screenTrackLK = video;
     this.screenAudioTrackLK = audio;
     this.screenOn = true;
+    this.screenAudioOnly = audioOnly;
     this.screenHasAudio = !!audio;
     this.screenAudioOn = this.screenHasAudio;
-    this.screenStream = new MediaStream([video.mediaStreamTrack]);
-    rawVideo.addEventListener("ended", () => {
+    this.screenStream = video ? new MediaStream([video.mediaStreamTrack]) : null;
+    const endedSource = audioOnly ? rawAudio! : rawVideo;
+    endedSource.addEventListener("ended", () => {
         this.stopScreen();
         this.onScreenEnded?.();
       });
@@ -303,6 +355,7 @@ export class MediaRoom {
     const video = this.screenTrackLK, audio = this.screenAudioTrackLK;
     this.screenTrackLK = null; this.screenAudioTrackLK = null;
     this.screenOn = false;
+    this.screenAudioOnly = false;
     this.screenHasAudio = false;
     this.screenStream = null;
     if (video) { void this.room?.localParticipant.unpublishTrack(video.mediaStreamTrack); video.stop(); }

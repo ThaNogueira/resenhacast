@@ -26,7 +26,7 @@ Cadastro: username único case-insensitive, 3–24 letras/números/underscore; e
 
 Upgrade autenticado por sessão e origem. Reutiliza a biblioteca `ws`; não há polling. `ready {userId}` indica conexão pronta, após a qual o cliente sincroniza a estrutura uma vez. Após perda de conexão, reconecta e sincroniza novamente; chamada interrompida precisa ser reaberta explicitamente.
 
-Cliente → servidor: `voice:join {channelId}`, `voice:leave`, `voice:update {mic?,cam?,screen?,deafened?,speaking?}`, `reaction {emoji}`. Campos booleanos são validados; mensagens JSON inválidas retornam erro e não derrubam o processo. Payload máximo 16 KiB, máximo 20 mensagens/segundo por socket.
+Cliente → servidor: `voice:join {channelId}`, `voice:leave`, `voice:update {mic?,cam?,screen?,deafened?,speaking?}`, `radio:set {stationName,streamUrl,favicon?}`, `reaction {emoji}`. Campos booleanos são validados; `radio:set` aceita apenas URLs `https://` (ou string vazia para parar) e mensagens JSON inválidas retornam erro e não derrubam o processo. Payload máximo 16 KiB, máximo 20 mensagens/segundo por socket.
 
 Servidor → cliente:
 
@@ -35,6 +35,7 @@ Servidor → cliente:
 - `channel:create`, `channel:update`, `channel:delete {channelId}`.
 - `voice:joined {channelId,serverId,channelName,userId,lkUrl,lkToken}` somente para quem entrou.
 - `voice:join {voice}`, `voice:update {voice}`, `voice:leave {userId,channelId}`, `voice:snapshot {voices}`, `voice:ended {reason?}`.
+- `radio:update {channelId,radio}` (sincronia em memória do Radinho na sala de voz).
 - `reaction {userId,channelId,emoji}`, `error {message}`.
 
 Eventos de comunidade incluem serverId e são enviados apenas a membros. `voice` inclui identidade, canal/servidor, nome/avatar e flags mic/cam/screen/deafened/speaking. Presence vem de sockets ativos; estado de fala da infraestrutura RTC é anunciado pelo cliente. Heartbeat/expiração de sessão a cada 30 segundos.

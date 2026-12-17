@@ -282,3 +282,79 @@ export const IcAlert = (p: IconProps) => (
     <circle cx="12" cy="17" r="0.4" fill="currentColor" />
   </I>
 );
+
+export const IcRadio = (p: IconProps) => (
+  <I {...p}>
+    <rect x="3" y="8" width="18" height="12" rx="2.5" />
+    <path d="M7 8 16 3.5" />
+    <circle cx="9" cy="14" r="2.8" />
+    <path d="M14.5 12h3.5M14.5 15.5h3.5" />
+  </I>
+);
+
+export const IcSearch = (p: IconProps) => (
+  <I {...p}>
+    <circle cx="11" cy="11" r="6.5" />
+    <path d="m16 16 4.5 4.5" />
+  </I>
+);
+
+export const IcHeadphones = (p: IconProps) => (
+  <I {...p}>
+    <path d="M4 14v-2a8 8 0 0 1 16 0v2" />
+    <rect x="3" y="13.5" width="4" height="6" rx="1.5" />
+    <rect x="17" y="13.5" width="4" height="6" rx="1.5" />
+  </I>
+);
+
+export const IcBroadcast = (p: IconProps) => (
+  <I {...p}>
+    <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
+    <path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7" />
+    <path d="M5.5 5.5a9.2 9.2 0 0 0 0 13M18.5 5.5a9.2 9.2 0 0 1 0 13" />
+  </I>
+);
+
+export const IcGamepad = (p: IconProps) => (
+  <I {...p}>
+    <rect x="2.5" y="7" width="19" height="10" rx="4" />
+    <path d="M7.5 10v4M5.5 12h4" />
+    <circle cx="15.5" cy="10.8" r=".8" fill="currentColor" stroke="none" />
+    <circle cx="17.5" cy="13.2" r=".8" fill="currentColor" stroke="none" />
+  </I>
+);
+
+export const IcEye = (p: IconProps) => (
+  <I {...p}>
+    <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z" />
+    <circle cx="12" cy="12" r="2.5" />
+  </I>
+);
+
+export const IcChevronDown = (p: IconProps) => (
+  <I {...p}>
+    <path d="m6 9 6 6 6-6" />
+  </I>
+);
+
+export const IcFolder = (p: IconProps) => (
+  <I {...p}>
+    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+  </I>
+);
+
+export const IcSparkles = (p: IconProps) => (
+  <I {...p}>
+    <path d="m12 3 1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z" />
+    <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z" />
+  </I>
+);
+
+export const IcAlienCore = (p: IconProps) => (
+  <I {...p}>
+    <path d="M12 2.5 20.5 7.2v9.6L12 21.5 3.5 16.8V7.2z" />
+    <path d="M8 10.2c1.2-.8 2.4-.5 3.2.7-.8 1.2-2 1.5-3.2.7z" fill="currentColor" stroke="none" />
+    <path d="M16 10.2c-1.2-.8-2.4-.5-3.2.7.8 1.2 2 1.5 3.2.7z" fill="currentColor" stroke="none" />
+    <path d="M9.5 15.5h5" />
+  </I>
+);

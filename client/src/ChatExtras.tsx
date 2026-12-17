@@ -16,10 +16,10 @@ export function EmojiPicker({ onPick }: { onPick: (emoji: string) => void }) {
     <div className="rc-emoji-grid">{groups[group][1].split(' ').map(emoji=><button type="button" key={emoji} aria-label={`Inserir ${emoji}`} onClick={()=>onPick(emoji)}>{emoji}</button>)}</div>
   </div>;
 }
-export function FilePreview({ file }: { file: File }) {
+export function FilePreview({ file, large = false }: { file: File; large?: boolean }) {
   const [url,setUrl]=useState('');
   useEffect(()=>{const value=URL.createObjectURL(file);setUrl(value);return()=>URL.revokeObjectURL(value);},[file]);
-  return <div className="rc-file-preview">{file.type.startsWith('image/') && file.type!=='image/svg+xml' ? <img src={url} alt="Prévia do anexo"/> : <span aria-hidden="true">📎</span>}<span><strong>{file.name}</strong><small>{(file.size/1024/1024).toFixed(2)} MB</small></span></div>;
+  return <div className={`rc-file-preview ${large ? 'large' : ''}`}>{file.type.startsWith('image/') && file.type!=='image/svg+xml' ? <img src={url} alt="Prévia do anexo"/> : <span aria-hidden="true">📎</span>}<span><strong>{file.name}</strong><small>{(file.size/1024/1024).toFixed(2)} MB</small></span></div>;
 }
 export function Attachment({ message }: { message: Message }) {
   if (!message.attachment_id) return null;

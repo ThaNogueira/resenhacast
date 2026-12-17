@@ -1,5 +1,16 @@
 # Histórico
 
+## Redesign Y2K Smoked-Glass Slate, skins e paridade Salinha — 2026-12-17
+
+- Interface redesenhada com **cards flutuantes em vidro fumê 3D**, bordas especulares, botões táteis luminosos e transições suaves. Tema padrão em **Slate Charcoal + Ice-Blue Chrome** (`dark`), mantendo **Toxic 2000** (preto & verde neon), **Luminous Violet**, **Claro** e **Alto contraste** selecionáveis pelo menu rápido no cabeçalho ou em Configurações → Aparência.
+- Hub **Início** com saudação, listagem de membros online nos servidores carregados e cartões de servidores com contagem/avatares ao vivo na voz.
+- Sidebar com categorias recolhíveis, contagem de participantes nos canais de voz e dock no canto inferior esquerdo com timer da chamada, controles de câmera, **Transmitir**, **Radinho**, reações rápidas, microfone, ensurdecer e perfil.
+- **Studio Lounge** interativo para chamadas sem vídeo/tela ativa, com participantes conectados, anel de fala e card player do **Radinho** com disco holográfico animado.
+- **Radinho** com busca HTTPS na API Radio Browser, estações curadas, favoritos locais, arquivos de áudio do computador e modo individual (`Só pra mim`) ou sincronizado no canal de voz (`Pra sala toda`, eventos WS `radio:set` / `radio:update`).
+- Menu popover **Transmitir** (`Só o som`, `720p`, `1080p`, `Personalizado` com `480p`/`720p`/`1080p`/`1440p`/`Nativa`, `30`/`60 fps`, foco `Automático`/`Jogar`/`Assistir` e toggle `Som da tela`), preservando `systemAudio: 'exclude'` e áudio restrito a `browser`/`window`.
+- Palco de chamada com clique para focar/maximizar tile, halo ambiente, tira recolhível de miniaturas, proteção de prévia da própria tela (`Sua tela está no ar` + `Ver prévia`), drawer lateral **Chat** na chamada, busca de mensagens e modal de confirmação de mídia (`Mandar essa imagem?`).
+- Build de cliente (`tsc && vite build`), build de servidor (`tsc`), `node scripts/smoke-test.mjs` e inspeção visual/funcional em navegador contra servidor local + LiveKit dev aprovados (sem teste multi-usuário em hardware real/WAN nesta etapa).
+
 ## Deploy de áudio exclusivo da janela — 2026-12-10 21:31 BRT
 
 - Publicado `6122f30`, somente no container `resenhacast`; havia seis peers antes da troca e seis voltaram a ser registrados após o serviço retornar. LiveKit e Caddy do sistema permaneceram ativos.

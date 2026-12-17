@@ -3,7 +3,8 @@ export interface Community { id: string; name: string; icon: string; owner_id: s
 export interface Category { id: string; server_id: string; name: string }
 export interface Channel { id: string; server_id: string; category_id: string | null; name: string; type: 'text' | 'voice' }
 export interface Member extends User { role: 'owner' | 'member'; online: boolean }
-export interface Voice { userId: string; channelId: string; serverId: string; name: string; avatar: string; mic: boolean; cam: boolean; screen: boolean; deafened: boolean; speaking: boolean }
+export interface Voice { userId: string; channelId: string; serverId: string; name: string; avatar: string; mic: boolean; cam: boolean; screen: boolean; deafened: boolean; speaking: boolean; joinedAt?: number }
+export interface RadioState { channelId: string; serverId: string; stationName: string; streamUrl: string; favicon: string; startedBy: string; startedByName: string; updatedAt: number }
 export interface Message { id: number; channel_id: string; user_id: string; username: string; display_name: string; avatar: string; content: string; created_at: number; edited_at: number | null; attachment_id?: string; attachment_name?: string; attachment_mime?: string; attachment_size?: number }
 export interface Detail { server: Community; categories: Category[]; channels: Channel[]; members: Member[]; voices: Voice[] }
 export type Event = { type: string; [key: string]: any };
