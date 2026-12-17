@@ -1,6 +1,12 @@
 # Estado verificado — 17/12/2026
 
-## Produção atual — 17/12/2026 15:43 BRT
+## Produção atual — 17/12/2026 16:16 BRT
+
+Publicado `1b8578b4355bf7effff708e4d9618c4f7f645336` (botões Aceitar verde / Recusar vermelho em amizades, `aspect-ratio` dinâmico para vídeos/Reels do Facebook via `/api/embeds/facebook/:id` e notificações de DM estilo Discord no rail lateral, abas superiores, lista de DMs e som próprio). Imagem `resenhacast:1b8578b4355bf7effff708e4d9618c4f7f645336` (`sha256:84aa690f8a14e2ecabd20beeb4de0cf6023417f05e2995e679896592de877473`); release `/opt/resenhacast-releases/1b8578b4355bf7effff708e4d9618c4f7f645336-20261217T191525Z`. Backup privado `/opt/resenhacast-backups/20261217T191525Z-dm-fb-friends-1b8578b` contém imagem anterior (`resenhacast:rollback-20261217T191525Z-dm-fb-friends-1b8578b`), código/configuração, backup online SQLite e `data-consistent.tar.gz`.
+
+Não havia salas nem peers conectados (`rooms=0, peers=0`) no momento da troca; `livekit` (`2026-10-23T20:49:52`) e `caddy` do sistema permaneceram ativos. Container `status=running health=healthy`, health local/público `{"ok":true}` e `https://app.resenhacast.online/` `HTTP/2 200` verificados. Builds de cliente/servidor e `node scripts/smoke-test.mjs` passaram antes do deploy.
+
+## Produção anterior — 17/12/2026 15:43 BRT
 
 Publicado `8d71636b57f72e83920a02075868c4efddbeeddf` (Login com Google via OAuth 2.0 + PKCE e Migration 5 com `google_sub` no SQLite). Imagem `resenhacast:8d71636b57f72e83920a02075868c4efddbeeddf` (`sha256:081d70d954dc54e865390a8ae5b04ccba3e789f84a93c98a9ad0a8a7cb02fe20`); release `/opt/resenhacast-releases/8d71636b57f72e83920a02075868c4efddbeeddf-20261217T184242Z`. Backup privado `/opt/resenhacast-backups/20261217T184242Z-google-oauth-8d71636` contém imagem anterior (`resenhacast:rollback-20261217T184242Z-google-oauth-8d71636`), código/configuração, backup online SQLite e `data-consistent.tar.gz`.
 

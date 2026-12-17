@@ -1,5 +1,12 @@
 # Histórico
 
+## Deploy de botões de amizade, Facebook dinâmico e notificações de DM — 2026-12-17 16:16 BRT
+
+- Publicado `1b8578b` (`1b8578b4355bf7effff708e4d9618c4f7f645336`) somente no contêiner `resenhacast`; `rooms=0, peers=0` no momento da troca. LiveKit (`StartedAt=2026-10-23T20:49:52.163707511Z`) e Caddy do sistema permaneceram ativos.
+- Imagem `resenhacast:1b8578b4355bf7effff708e4d9618c4f7f645336` (`sha256:84aa690f8a14e2ecabd20beeb4de0cf6023417f05e2995e679896592de877473`), release imutável em `/opt/resenhacast-releases/1b8578b4355bf7effff708e4d9618c4f7f645336-20261217T191525Z`.
+- Backup consistente (`resenhacast.sqlite`, `data-consistent.tar.gz`, `app-image.tar.gz` com tag `resenhacast:rollback-20261217T191525Z-dm-fb-friends-1b8578b` e configurações) em `/opt/resenhacast-backups/20261217T191525Z-dm-fb-friends-1b8578b`.
+- Healthcheck isolado, contêiner `running healthy`, `https://app.resenhacast.online/health` (`{"ok":true}`) e `HTTP/2 200` verificados após a publicação.
+
 ## Correção dos botões de amizade, embed do Facebook e notificações de DM — 2026-12-17
 
 - [`client/src/workspace.css`](client/src/workspace.css): corrigido o contraste do botão **Aceitar** em `.rc-friend-actions > button.rc-primary` (verde `#4ade80` sobre fundo translúcido verde) e mantido o botão **Recusar (`×`)** em vermelho (`.danger` / `.rc-danger`).
