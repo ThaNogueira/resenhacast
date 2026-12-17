@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { Readable } from 'node:stream';
 import { MAX_UPLOAD, mediaType, uploadPath, removeUploads } from './uploads.js';
 import type { IncomingMessage, Server } from 'node:http';
 import express, { type Express, type Request, type Response, type NextFunction } from 'express';
@@ -87,6 +88,13 @@ function externalHttps(value: unknown) {
   if (typeof value !== 'string' || value.length > 4_000) return '';
   try { return new URL(value).protocol === 'https:' ? value : ''; } catch { return ''; }
 }
+function twitterMediaUrl(value: string) {
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase();
+    return url.protocol === 'https:' && (host === 'video.twimg.com' || host === 'pbs.twimg.com' || host.endsWith('.twimg.com')) ? url.href : '';
+  } catch { return ''; }
+}
 function embedText(value: unknown, max = 1_500) {
   return typeof value === 'string' ? value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').slice(0, max) : '';
 }
@@ -121,8 +129,8 @@ async function fxTwitterEmbed(id: string): Promise<LinkEmbed> {
   const video = Array.isArray(media?.videos) ? media.videos[0] as Record<string, any> | undefined : undefined;
   const photo = Array.isArray(media?.photos) ? media.photos[0] as Record<string, any> | undefined : undefined;
   const rawMedia = video || photo;
-  const mediaUrl = externalHttps(rawMedia?.url);
-  const thumbnailUrl = externalHttps(rawMedia?.thumbnail_url) || externalHttps(rawMedia?.url);
+  const mediaUrl = twitterMediaUrl(externalHttps(rawMedia?.url));
+  const thumbnailUrl = twitterMediaUrl(externalHttps(rawMedia?.thumbnail_url)) || mediaUrl;
   const result: LinkEmbed = {
     provider: 'fxtwitter',
     url: externalHttps(status.url),
@@ -293,18 +301,41 @@ export function createCommunity(app: Express) {
   });
   const me = (res: Response): Session => res.locals.session;
   api.get('/auth/me', route((_req, res) => res.json({ user: me(res).user })));
+  async function resolveEmbed(provider: 'youtube' | 'fxtwitter', id: string, userId: string) {
+    const key = `${provider}:${id}`;
+    const cached = embeds.get(key);
+    if (cached && cached.until > Date.now()) return cached.value;
+    limit(`embed:${userId}`, 40, 60_000);
+    const value = provider === 'youtube' ? await youtubeEmbed(id) : await fxTwitterEmbed(id);
+    embeds.set(key, { value, until: Date.now() + 10 * 60_000 });
+    if (embeds.size > 500) for (const [oldKey, entry] of embeds) if (entry.until <= Date.now()) embeds.delete(oldKey);
+    return value;
+  }
+  api.get('/embeds/fxtwitter/:id/media', route(async (req, res) => {
+    const id = String(req.params.id);
+    if (!/^\d{2,20}$/.test(id)) fail(400, 'Prévia inválida.');
+    const embed = await resolveEmbed('fxtwitter', id, me(res).user.id);
+    if (embed.provider !== 'fxtwitter' || embed.media?.type !== 'video' || !embed.media.url) fail(404, 'Vídeo indisponível.');
+    const range = typeof req.headers.range === 'string' && /^bytes=\d*-\d*$/.test(req.headers.range) ? req.headers.range : '';
+    let upstream: globalThis.Response;
+    try {
+      upstream = await fetch(embed.media.url, { headers: range ? { Range: range } : undefined, signal: AbortSignal.timeout(20_000) });
+    } catch { fail(502, 'Vídeo indisponível no momento.'); }
+    if (![200, 206].includes(upstream.status) || !upstream.body || !upstream.headers.get('content-type')?.startsWith('video/')) fail(502, 'Vídeo indisponível no momento.');
+    res.status(upstream.status);
+    for (const header of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+      const value = upstream.headers.get(header);
+      if (value) res.setHeader(header, value);
+    }
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    Readable.fromWeb(upstream.body as never).on('error', () => res.destroy()).pipe(res);
+  }));
   api.get('/embeds/:provider/:id', route(async (req, res) => {
     const provider = String(req.params.provider);
     const id = String(req.params.id);
     const valid = provider === 'youtube' ? /^[A-Za-z0-9_-]{11}$/.test(id) : provider === 'fxtwitter' ? /^\d{2,20}$/.test(id) : false;
     if (!valid) fail(400, 'Prévia inválida.');
-    const key = `${provider}:${id}`;
-    const cached = embeds.get(key);
-    if (cached && cached.until > Date.now()) { res.json({ embed: cached.value }); return; }
-    limit(`embed:${me(res).user.id}`, 40, 60_000);
-    const value = provider === 'youtube' ? await youtubeEmbed(id) : await fxTwitterEmbed(id);
-    embeds.set(key, { value, until: Date.now() + 10 * 60_000 });
-    if (embeds.size > 500) for (const [oldKey, entry] of embeds) if (entry.until <= Date.now()) embeds.delete(oldKey);
+    const value = await resolveEmbed(provider as 'youtube' | 'fxtwitter', id, me(res).user.id);
     res.json({ embed: value });
   }));
   api.post('/auth/logout', route(async (_req, res) => {

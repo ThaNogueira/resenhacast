@@ -1,5 +1,10 @@
 # Histórico
 
+## Correção de reprodução de vídeos FxTwitter — 2026-12-17
+
+- O player não busca mais o MP4 do post diretamente do navegador: `GET /api/embeds/fxtwitter/:id/media` consulta somente a URL `*.twimg.com` já validada para aquele ID e encaminha `video/mp4` com Range/206. Isso evita a resposta `403` do CDN quando ele recebe o Referer da aplicação, sem habilitar proxy aberto.
+- Build de cliente e servidor, smoke test e teste local autenticado para o post `2133370222585225415` aprovados. O teste de mídia retornou `206 Partial Content`, `video/mp4`, `Accept-Ranges: bytes` e os primeiros 1.024 bytes do arquivo. Alteração local, ainda não publicada em produção.
+
 ## Deploy dos embeds ricos — 2026-12-17 04:17 BRT
 
 - Publicado `9450150` (`9450150a3c930f5679f6c095502e7997a3eaefb7`) somente no contêiner `resenhacast`; não havia salas ou peers conectados antes da reinicialização. LiveKit e Caddy do sistema permaneceram ativos.

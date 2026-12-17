@@ -60,6 +60,7 @@ const suffix = Date.now().toString(36);
   await second.getByText('@gxfito',{exact:true}).waitFor();
   await second.getByText('go white boy go',{exact:true}).waitFor();
   await second.locator('.rc-social-embed video').waitFor();
+  assert.equal(await second.locator('.rc-social-embed video source').getAttribute('src'),'/api/embeds/fxtwitter/2133370222585225415/media');
   await second.getByRole('textbox',{name:'Conversar em geral'}).fill('Cheguei! Bora jogar e compartilhar a tela.');
   await second.getByRole('button',{name:'Enviar mensagem'}).click();
   await page.getByText('Cheguei! Bora jogar e compartilhar a tela.',{exact:true}).waitFor();
