@@ -146,8 +146,25 @@ export const PROFILE_COLOR_PRESETS = [
   { hex: "#94a3b8", label: "Cromo" },
 ];
 
+export async function uploadUserMedia(file: File, kind: "avatar" | "banner"): Promise<string> {
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error("O arquivo deve ter até 5 MB.");
+  }
+  const response = await fetch(`/api/auth/me/media?kind=${kind}`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/octet-stream", "X-ResenhaCast": "1" },
+    body: file,
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "Não foi possível enviar o arquivo.");
+  return String(result.url || "");
+}
+
 export function bannerBackground(banner?: string, profileColor?: string): string {
-  if (banner && banner.startsWith("data:")) return `url("${banner}") center / cover no-repeat`;
+  if (banner && (banner.startsWith("data:") || banner.startsWith("/api/") || banner.startsWith("https://"))) {
+    return `url("${banner}") center / cover no-repeat`;
+  }
   const preset = banner ? BANNER_PRESETS.find((p) => p.id === banner) : undefined;
   if (preset) return preset.css;
   if (profileColor && /^#[0-9a-f]{6}$/i.test(profileColor)) {

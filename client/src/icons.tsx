@@ -479,4 +479,17 @@ export const IcPalette = (p: IconProps) => (
   </I>
 );
 
+export const IcCheck = (p: IconProps) => (
+  <I {...p}>
+    <path d="M5 12.5 9.5 17 19 7.5" />
+  </I>
+);
 
+export const IcTrash = (p: IconProps) => (
+  <I {...p}>
+    <path d="M4.5 6.5h15" />
+    <path d="M9.5 6.5V4.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v2" />
+    <path d="M6.5 6.5l1 13a1.5 1.5 0 0 0 1.5 1.5h6a1.5 1.5 0 0 0 1.5-1.5l1-13" />
+    <path d="M10 10.5v6M14 10.5v6" />
+  </I>
+);

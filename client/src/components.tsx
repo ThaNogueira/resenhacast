@@ -39,7 +39,8 @@ export function Avatar({
 }) {
   const style = { width: size, height: size, fontSize: size * 0.55 };
   const cls = speaking ? "speak-ring" : "";
-  return avatar.startsWith("data:") ? (
+  const isImg = avatar.startsWith("data:") || avatar.startsWith("/api/") || avatar.startsWith("https://");
+  return isImg ? (
     <img className={`avatar-img ${cls}`} style={style} src={avatar} alt="" />
   ) : (
     <span className={`avatar-emoji ${cls}`} style={style}>

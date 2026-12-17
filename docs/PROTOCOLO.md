@@ -36,9 +36,18 @@ Fonte: `server/src/community.ts`. API JSON em `/api`, autenticação por cookie 
 | `GET /channels/:id/messages?before=<id>` | Membro; últimas 50 com `reply_to` e `reactions` agregadas, cursor exclusivo, `hasMore` |
 | `POST /channels/:id/messages` | Membro; content de 1–4.000 caracteres e `reply_to_id` opcional no mesmo canal |
 | `PATCH /messages/:id`, `DELETE /messages/:id` | Autor, ainda membro; edição/exclusão |
-| `POST /messages/:id/reactions` | Membro; toggle de reação emoji Unicode (1–16 chars) na mensagem |
+| `POST /messages/:id/reactions` | Membro; toggle de reação emoji Unicode ou personalizado (`ce:<uuid>:<nome>`, 1–72 chars) na mensagem |
+| `POST /auth/me/media?kind=avatar\|banner` | Autenticado; upload binário (até 5 MB) de GIF animado ou imagem para avatar/banner (`/api/user-media/:id`) |
+| `GET /expressions` | Autenticado; lista todos os emojis, figurinhas e efeitos sonoros dos servidores dos quais o usuário participa |
+| `POST /servers/:id/emojis`, `PATCH/DELETE /servers/:id/emojis/:emojiId` | Membro autorizado (`MANAGE_EXPRESSIONS` ou `allow_member_expressions`); upload (até 2 MB), renomeação e remoção de emojis (`/api/emojis/:id`) |
+| `POST /servers/:id/stickers`, `DELETE /servers/:id/stickers/:stickerId` | Membro autorizado; upload (até 4 MB) e remoção de figurinhas (`/api/stickers/:id`) |
+| `POST /servers/:id/sounds`, `DELETE /servers/:id/sounds/:soundId` | Membro autorizado; upload (MP3/OGG/WAV até 3 MB) e remoção de efeitos sonoros (`/api/sounds/:id`) |
+| `GET /gifs/search`, `GET /gifs/trending`, `GET/POST /gifs/favorites`, `POST /gifs/upload` | Autenticado; busca multi-fonte (ResenhaCast, Tenor, GIPHY, Klipy), favoritos por usuário e upload na biblioteca comunitária (`/api/gifs/file/:id`) |
+| `GET/POST/PATCH/DELETE /servers/:id/roles`, `PUT /servers/:id/members/:userId/roles` | Membro lê; `MANAGE_ROLES` cria/edita/exclui cargos com cor, hoist e permissões granulares e atribui cargos a membros |
+| `GET/POST/DELETE /servers/:id/bans` | `BAN_MEMBERS`; lista banimentos, bane (expulsando da voz e impedindo reentrada via convite) e desbane |
+| `GET /servers/:id/audit-logs` | `MANAGE_SERVER` / `MANAGE_ROLES` / `BAN_MEMBERS`; últimos 100 eventos de auditoria do servidor |
 
-Cadastro: username único case-insensitive, 3–24 letras/números/underscore; email único e formato válido; senha 8–128 caracteres. Sem verificação de email. Senhas/cookies/tokens nunca devem ser registrados. Avatares e banners personalizados só aceitam imagens raster dataURL; texto de chat é renderizado como texto por React.
+Cadastro: username único case-insensitive, 3–24 letras/números/underscore; email único e formato válido; senha 8–128 caracteres. Sem verificação de email. Senhas/cookies/tokens nunca devem ser registrados. Avatares e banners personalizados aceitam imagens raster dataURL, mídia animada enviada em `/api/user-media/:id` ou URLs permitidas da galeria de GIFs; texto de chat é renderizado como texto por React (com tokens validados para emojis personalizados e figurinhas).
 
 Embeds são leitura autenticada e não aceitam URL arbitrária: somente o provedor/ID validado acima é resolvido, com timeout de 7 segundos (10 segundos para o HTML de Reel), cache em memória de 10 minutos e máximo de 40 consultas novas por usuário/minuto. A resposta é reduzida a texto, autoria, contagens e URLs HTTPS de mídia. A mídia encaminhada pelo app é vídeo FxTwitter de `*.twimg.com` ou vídeo de Reel retornado por `oginstagram.com/offload/:shortcode/...`, sempre já validado para o ID solicitado e apenas para compatibilidade do player/Referer; não há proxy genérico nem persistência de metadados.
 
@@ -46,7 +55,7 @@ Embeds são leitura autenticada e não aceitam URL arbitrária: somente o proved
 
 Upgrade autenticado por sessão e origem. Reutiliza a biblioteca `ws`; não há polling. `ready {userId}` indica conexão pronta, após a qual o cliente sincroniza a estrutura uma vez. Após perda de conexão, reconecta e sincroniza novamente; chamada interrompida precisa ser reaberta explicitamente.
 
-Cliente → servidor: `voice:join {channelId}`, `voice:leave`, `voice:update {mic?,cam?,screen?,deafened?,speaking?}`, `typing:start {channelId?, threadId?}`, `radio:set {stationName,streamUrl,favicon?}`, `reaction {emoji}`. Campos booleanos são validados; `radio:set` aceita apenas URLs `https://` (ou string vazia para parar) e mensagens JSON inválidas retornam erro e não derrubam o processo. Payload máximo 16 KiB, máximo 20 mensagens/segundo por socket.
+Cliente → servidor: `voice:join {channelId}`, `voice:leave`, `voice:update {mic?,cam?,screen?,deafened?,speaking?}`, `typing:start {channelId?, dmThreadId?}`, `radio:set {stationName,streamUrl,favicon?}`, `reaction {emoji}`, `soundboard:play {soundId}`. Campos booleanos são validados; `radio:set` aceita apenas URLs `https://` (ou string vazia para parar) e mensagens JSON inválidas retornam erro e não derrubam o processo. Payload máximo 16 KiB, máximo 20 mensagens/segundo por socket.
 
 Servidor → cliente:
 
@@ -54,12 +63,13 @@ Servidor → cliente:
 - `typing {serverId,channelId,userId,displayName}`.
 - `dm:new {threadId,message}`, `dm:update {threadId,message}`, `dm:delete {id,threadId}`, `dm:react {threadId,messageId,reactions}`, `dm:typing {threadId,userId,displayName}`.
 - `friend:update`, `user:update {user}`.
-- `server:update`, `member:join`, `member:leave`, `member:update`, `presence:update {userId,online}`.
+- `server:update`, `expressions:update {serverId}`, `member:join`, `member:leave`, `member:update`, `presence:update {userId,online}`.
 - `category:create`, `category:update`, `category:delete {categoryId}`.
 - `channel:create`, `channel:update`, `channel:delete {channelId}`.
 - `voice:joined {channelId,serverId,channelName,userId,lkUrl,lkToken}` somente para quem entrou.
 - `voice:join {voice}`, `voice:update {voice}`, `voice:leave {userId,channelId}`, `voice:snapshot {voices}`, `voice:ended {reason?}`.
 - `radio:update {channelId,radio}` (sincronia em memória do Radinho na sala de voz).
+- `soundboard:play {channelId,serverId,soundId,soundName,emoji,volume,url,userId,displayName}`.
 - `reaction {userId,channelId,emoji}`, `error {message}`.
 
 Eventos de comunidade incluem serverId e são enviados apenas a membros. `voice` inclui identidade, canal/servidor, nome/avatar e flags mic/cam/screen/deafened/speaking. Presence vem de sockets ativos; estado de fala da infraestrutura RTC é anunciado pelo cliente. Heartbeat/expiração de sessão a cada 30 segundos.
@@ -68,6 +78,6 @@ HTTP `/health` permanece público e retorna ok, contagem de canais de voz ocupad
 
 ## Anexos (migrations 2 e 4)
 
-`POST /channels/:id/attachments?name=<nome>&caption=<legenda>` e `POST /dms/:id/attachments?name=<nome>&caption=<legenda>` usam corpo binário `application/octet-stream`, Content-Length, cookie, mesma origem e `X-ResenhaCast: 1`. Limite 25 MiB, um arquivo; cria mensagem e retorna `{message}`/201, emitindo `message:new` ou `dm:new`. Legenda opcional, até 4.000 caracteres. Mensagens incluem attachment_id/name/mime/size; mensagens antigas continuam válidas.
+`POST /channels/:id/attachments?name=<nome>&caption=<legenda>` e `POST /dms/:id/attachments?name=<nome>&caption=<legenda>` usam corpo binário `application/octet-stream`, Content-Length, cookie, mesma origem e `X-ResenhaCast: 1`. Limite 25 MiB, um arquivo; cria mensagem e retorna `{message}`/201, emitindo `message:new` ou `dm:new`. Legenda opcional, até 4.000 caracteres. Mensagens incluem attachment_id/name/mime/size; mensagens antigas continuam válidas. GIFs enviados em canais de texto (não em DMs privadas) também são indexados automaticamente na biblioteca comunitária de GIFs.
 
 `GET /attachments/:id` valida membership e `GET /dm/attachments/:id` valida participação no thread de DM, servindo mídia com suporte a Range (`?download=1` força download). Sem sessão retorna 401; fora do servidor/DM, 403. Apagar mensagem/canal também apaga anexo. Legenda de mensagem com anexo pode ser vazia. Tipos não reconhecidos nunca renderizam inline.

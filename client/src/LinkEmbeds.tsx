@@ -259,7 +259,63 @@ function InviteEmbed({ code, fallbackHref }: { code: string; fallbackHref: strin
   </article>;
 }
 
+export function isGifMediaUrl(value: string): boolean {
+  const s = value.trim();
+  if (/^\/api\/gifs\/file\/[0-9a-f-]{36}$/i.test(s)) return true;
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+    const h = u.hostname.toLowerCase();
+    const p = u.pathname.toLowerCase();
+    if (p.endsWith('.gif')) return true;
+    if ((h.endsWith('.tenor.com') || h.endsWith('.giphy.com') || h.endsWith('.klipy.com')) && /\.(gif|webp)$/i.test(p)) {
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+export function ChatGifCard({ url, title = 'GIF' }: { url: string; title?: string }) {
+  const [fav, setFav] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  async function toggleFav() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const source = url.startsWith('/api/gifs/') ? 'resenha' : url.includes('tenor.com') ? 'tenor' : url.includes('giphy.com') ? 'giphy' : url.includes('klipy.com') ? 'klipy' : 'external';
+      const res = await api<{ favorited: boolean }>('/gifs/favorites', 'POST', {
+        key: url,
+        title,
+        url,
+        preview_url: url,
+        source,
+      });
+      setFav(res.favorited);
+    } catch {}
+    setBusy(false);
+  }
+
+  return (
+    <div className="rc-chat-gif-card">
+      <img src={url} alt={title} loading="lazy" referrerPolicy="no-referrer" />
+      <button
+        type="button"
+        className={`rc-gif-fav-btn ${fav ? 'active' : ''}`}
+        title={fav ? 'Remover dos favoritos' : 'Salvar nos favoritos'}
+        aria-label={fav ? 'Remover dos favoritos' : 'Salvar nos favoritos'}
+        onClick={() => void toggleFav()}
+      >
+        ★
+      </button>
+    </div>
+  );
+}
+
 function DirectMediaEmbed({ url, type }: { url: URL; type: 'image' | 'video' | 'audio' }) {
+  if (type === 'image' && isGifMediaUrl(url.href)) {
+    return <ChatGifCard url={url.href} />;
+  }
   return <figure className={`rc-link-embed rc-direct-media rc-direct-${type}`}>{type === 'image' && <ExternalLink href={url.href}><img src={url.href} alt="Imagem compartilhada no chat" referrerPolicy="no-referrer" /></ExternalLink>}{type === 'video' && <video controls playsInline preload="metadata"><source src={url.href} /></video>}{type === 'audio' && <audio controls preload="metadata"><source src={url.href} /></audio>}<figcaption>{url.hostname}</figcaption></figure>;
 }
 

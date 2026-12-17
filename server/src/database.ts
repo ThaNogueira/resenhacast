@@ -124,7 +124,117 @@ const migrations = [
   );
   CREATE INDEX dm_reactions_msg ON dm_reactions(message_id);`,
   `ALTER TABLE users ADD COLUMN google_sub TEXT;
-  CREATE UNIQUE INDEX users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL;`
+  CREATE UNIQUE INDEX users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL;`,
+  `ALTER TABLE servers ADD COLUMN banner TEXT NOT NULL DEFAULT '';
+  ALTER TABLE servers ADD COLUMN description TEXT NOT NULL DEFAULT '';
+  ALTER TABLE servers ADD COLUMN traits TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE servers ADD COLUMN rules TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE servers ADD COLUMN tag_text TEXT NOT NULL DEFAULT '';
+  ALTER TABLE servers ADD COLUMN tag_icon TEXT NOT NULL DEFAULT '';
+  ALTER TABLE servers ADD COLUMN tag_color TEXT NOT NULL DEFAULT '';
+  ALTER TABLE servers ADD COLUMN allow_member_expressions INTEGER NOT NULL DEFAULT 1;
+  CREATE TABLE server_emojis (
+    id TEXT PRIMARY KEY,
+    server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    animated INTEGER NOT NULL DEFAULT 0,
+    uploaded_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    UNIQUE(server_id, name COLLATE NOCASE)
+  );
+  CREATE INDEX server_emojis_srv ON server_emojis(server_id, created_at);
+  CREATE TABLE server_stickers (
+    id TEXT PRIMARY KEY,
+    server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    tags TEXT NOT NULL DEFAULT '',
+    mime TEXT NOT NULL,
+    animated INTEGER NOT NULL DEFAULT 0,
+    uploaded_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX server_stickers_srv ON server_stickers(server_id, created_at);
+  CREATE TABLE server_sounds (
+    id TEXT PRIMARY KEY,
+    server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    emoji TEXT NOT NULL DEFAULT '🔊',
+    volume REAL NOT NULL DEFAULT 1.0,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    uploaded_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX server_sounds_srv ON server_sounds(server_id, created_at);
+  CREATE TABLE gif_items (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    tags TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL,
+    preview_url TEXT NOT NULL,
+    mime TEXT NOT NULL DEFAULT 'image/gif',
+    source TEXT NOT NULL DEFAULT 'upload',
+    width INTEGER NOT NULL DEFAULT 0,
+    height INTEGER NOT NULL DEFAULT 0,
+    uploaded_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX gif_items_created ON gif_items(created_at DESC);
+  CREATE TABLE user_favorite_gifs (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    gif_key TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL,
+    preview_url TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'external',
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY(user_id, gif_key)
+  );
+  CREATE TABLE server_roles (
+    id TEXT PRIMARY KEY,
+    server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT '#94a3b8',
+    position INTEGER NOT NULL DEFAULT 0,
+    hoist INTEGER NOT NULL DEFAULT 0,
+    permissions INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX server_roles_srv ON server_roles(server_id, position DESC);
+  CREATE TABLE member_roles (
+    server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role_id TEXT NOT NULL REFERENCES server_roles(id) ON DELETE CASCADE,
+    PRIMARY KEY(server_id, user_id, role_id)
+  );
+  CREATE INDEX member_roles_user ON member_roles(server_id, user_id);
+  CREATE TABLE server_bans (
+    server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    banned_by TEXT NOT NULL REFERENCES users(id),
+    reason TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY(server_id, user_id)
+  );
+  CREATE TABLE server_audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+    actor_id TEXT NOT NULL REFERENCES users(id),
+    action TEXT NOT NULL,
+    target_label TEXT NOT NULL DEFAULT '',
+    details TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX server_audit_srv ON server_audit_logs(server_id, id DESC);
+  CREATE TABLE user_media (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind IN ('avatar','banner')),
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );`
 ];
 const version = Number((db.prepare('PRAGMA user_version').get() as {user_version: number}).user_version);
 if (version > migrations.length) throw new Error('Database newer than this application. Restore a compatible release.');

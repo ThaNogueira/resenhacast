@@ -12,10 +12,54 @@ export interface User {
   profile_tag?: string;
   created_at?: number;
 }
-export interface Community { id: string; name: string; icon: string; owner_id: string; role?: 'owner' | 'member' }
+export const PERM = {
+  MANAGE_SERVER: 1,
+  MANAGE_ROLES: 2,
+  MANAGE_CHANNELS: 4,
+  MANAGE_EXPRESSIONS: 8,
+  KICK_MEMBERS: 16,
+  BAN_MEMBERS: 32,
+  MANAGE_MESSAGES: 64,
+  ADMINISTRATOR: 128,
+} as const;
+
+export function hasPermMask(mask: number | undefined, perm: number): boolean {
+  const m = Number(mask || 0);
+  return (m & PERM.ADMINISTRATOR) !== 0 || (m & perm) === perm;
+}
+
+export interface ServerRole {
+  id: string;
+  server_id: string;
+  name: string;
+  color: string;
+  position: number;
+  hoist: boolean;
+  permissions: number;
+  created_at: number;
+  member_count?: number;
+}
+
+export interface Community {
+  id: string;
+  name: string;
+  icon: string;
+  owner_id: string;
+  role?: 'owner' | 'member';
+  banner?: string;
+  description?: string;
+  traits?: string[];
+  rules?: string[];
+  tag_text?: string;
+  tag_icon?: string;
+  tag_color?: string;
+  allow_member_expressions?: boolean;
+  my_permissions?: number;
+  can_manage_expressions?: boolean;
+}
 export interface Category { id: string; server_id: string; name: string }
 export interface Channel { id: string; server_id: string; category_id: string | null; name: string; type: 'text' | 'voice' }
-export interface Member extends User { role: 'owner' | 'member'; online: boolean }
+export interface Member extends User { role: 'owner' | 'member'; online: boolean; joined_at?: number; role_ids?: string[] }
 export interface Voice { userId: string; channelId: string; serverId: string; name: string; avatar: string; mic: boolean; cam: boolean; screen: boolean; deafened: boolean; speaking: boolean; joinedAt?: number }
 export interface RadioState { channelId: string; serverId: string; stationName: string; streamUrl: string; favicon: string; startedBy: string; startedByName: string; updatedAt: number }
 export interface ReplyPreview { id: number; user_id: string; display_name: string; username: string; content: string }
@@ -39,7 +83,97 @@ export interface Message {
   reply_to?: ReplyPreview | null;
   reactions?: MessageReaction[];
 }
-export interface Detail { server: Community; categories: Category[]; channels: Channel[]; members: Member[]; voices: Voice[] }
+export interface Detail { server: Community; categories: Category[]; channels: Channel[]; members: Member[]; voices: Voice[]; roles?: ServerRole[] }
+
+export interface ServerEmoji {
+  id: string;
+  server_id: string;
+  server_name: string;
+  server_icon: string;
+  name: string;
+  mime: string;
+  animated: boolean;
+  uploaded_by: string;
+  uploader_name: string;
+  uploader_username: string;
+  uploader_avatar: string;
+  created_at: number;
+  url: string;
+}
+
+export interface ServerSticker {
+  id: string;
+  server_id: string;
+  server_name: string;
+  server_icon: string;
+  name: string;
+  tags: string;
+  mime: string;
+  animated: boolean;
+  uploaded_by: string;
+  uploader_name: string;
+  uploader_username: string;
+  uploader_avatar: string;
+  created_at: number;
+  url: string;
+}
+
+export interface ServerSound {
+  id: string;
+  server_id: string;
+  server_name: string;
+  server_icon: string;
+  name: string;
+  emoji: string;
+  volume: number;
+  mime: string;
+  size: number;
+  uploaded_by: string;
+  uploader_name: string;
+  uploader_username: string;
+  uploader_avatar: string;
+  created_at: number;
+  url: string;
+}
+
+export interface ExpressionsState {
+  emojis: ServerEmoji[];
+  stickers: ServerSticker[];
+  sounds: ServerSound[];
+}
+
+export interface GifItem {
+  key: string;
+  title: string;
+  url: string;
+  preview_url: string;
+  source: 'resenha' | 'tenor' | 'giphy' | 'klipy' | string;
+  width?: number;
+  height?: number;
+}
+
+export interface ServerBan {
+  user_id: string;
+  username: string;
+  display_name: string;
+  avatar: string;
+  reason: string;
+  banned_by_name: string;
+  created_at: number;
+}
+
+export interface AuditLogEntry {
+  id: number;
+  action: string;
+  target_label: string;
+  details: string;
+  created_at: number;
+  actor_id: string;
+  actor_name: string;
+  actor_username: string;
+  actor_avatar: string;
+}
+
 export type RelationshipStatus = 'self' | 'none' | 'pending_outgoing' | 'pending_incoming' | 'friends' | 'blocked_by_me' | 'blocked_me';
 export interface UserProfileData {
   user: User & { online: boolean };
@@ -75,5 +209,17 @@ export async function api<T = { ok: boolean }>(path: string, method = 'GET', bod
     body: body === undefined ? undefined : JSON.stringify(body) });
   const result = await response.json();
   if (!response.ok) throw new ApiError(result.error || 'Não foi possível concluir.', response.status);
+  return result as T;
+}
+
+export async function apiUpload<T = Record<string, any>>(path: string, file: Blob): Promise<T> {
+  const response = await fetch(`/api${path}`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/octet-stream', 'X-ResenhaCast': '1' },
+    body: file,
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new ApiError(result.error || 'Não foi possível enviar o arquivo.', response.status);
   return result as T;
 }

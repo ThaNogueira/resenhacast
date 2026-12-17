@@ -6,8 +6,9 @@ import {
 } from './icons';
 import {
   avatarFromFile, BANNER_PRESETS, bannerBackground, bannerFromFile, computeProfileBadges,
-  formatPtDate, PROFILE_COLOR_PRESETS, profileThemeStyle,
+  formatPtDate, PROFILE_COLOR_PRESETS, profileThemeStyle, uploadUserMedia,
 } from './profile';
+import { GifBrowserPanel } from './ExpressionPicker';
 import { RezenhexLogo } from './Rezenhex';
 
 function ProfileBadges({
@@ -734,8 +735,50 @@ export function ProfileEditor({
   const [banner, setBanner] = useState(user.banner || '');
   const [profileColor, setProfileColor] = useState(user.profile_color || '');
   const [saving, setSaving] = useState(false);
+  const [uploadingKind, setUploadingKind] = useState<'' | 'avatar' | 'banner'>('');
+  const [gifPickFor, setGifPickFor] = useState<null | 'avatar' | 'banner'>(null);
 
   const previewStyle = profileThemeStyle(profileColor) as CSSProperties | undefined;
+
+  async function handleAvatarFile(file: File) {
+    if (file.type === 'image/gif') {
+      setUploadingKind('avatar');
+      try {
+        const url = await uploadUserMedia(file, 'avatar');
+        setAvatar(url);
+      } catch (err) {
+        onError(err);
+      } finally {
+        setUploadingKind('');
+      }
+      return;
+    }
+    try {
+      setAvatar(await avatarFromFile(file));
+    } catch (err) {
+      onError(err);
+    }
+  }
+
+  async function handleBannerFile(file: File) {
+    if (file.type === 'image/gif') {
+      setUploadingKind('banner');
+      try {
+        const url = await uploadUserMedia(file, 'banner');
+        setBanner(url);
+      } catch (err) {
+        onError(err);
+      } finally {
+        setUploadingKind('');
+      }
+      return;
+    }
+    try {
+      setBanner(await bannerFromFile(file));
+    } catch (err) {
+      onError(err);
+    }
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -782,22 +825,37 @@ export function ProfileEditor({
           </label>
 
           <div className="rc-editor-media-group">
-            <label>Foto de perfil
-              <input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => {
+            <label>Foto de perfil (JPG, PNG, WebP ou GIF animado)
+              <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" disabled={uploadingKind === 'avatar'} onChange={e => {
                 const file = e.target.files?.[0];
-                if (file) void avatarFromFile(file).then(setAvatar).catch(onError);
+                if (file) void handleAvatarFile(file);
+                e.currentTarget.value = '';
               }} />
             </label>
-            {avatar && <button type="button" className="rc-quiet" onClick={() => setAvatar('')}>Remover foto</button>}
+            <div className="rc-editor-media-actions">
+              <button type="button" className="rc-secondary" onClick={() => setGifPickFor('avatar')}>
+                Escolher GIF da galeria
+              </button>
+              {uploadingKind === 'avatar' && <span className="rc-muted">Enviando GIF…</span>}
+              {avatar && <button type="button" className="rc-quiet" onClick={() => setAvatar('')}>Remover foto</button>}
+            </div>
           </div>
 
           <div className="rc-editor-media-group">
-            <label>Banner personalizado (imagem)
-              <input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => {
+            <label>Banner personalizado (imagem ou GIF animado)
+              <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" disabled={uploadingKind === 'banner'} onChange={e => {
                 const file = e.target.files?.[0];
-                if (file) void bannerFromFile(file).then(setBanner).catch(onError);
+                if (file) void handleBannerFile(file);
+                e.currentTarget.value = '';
               }} />
             </label>
+            <div className="rc-editor-media-actions">
+              <button type="button" className="rc-secondary" onClick={() => setGifPickFor('banner')}>
+                Escolher GIF pro banner
+              </button>
+              {uploadingKind === 'banner' && <span className="rc-muted">Enviando GIF…</span>}
+              {banner && <button type="button" className="rc-quiet" onClick={() => setBanner('')}>Limpar banner</button>}
+            </div>
             <div className="rc-banner-presets" role="group" aria-label="Modelos de banner">
               {BANNER_PRESETS.map(p => (
                 <button
@@ -809,7 +867,6 @@ export function ProfileEditor({
                   onClick={() => { setBanner(p.id); if (!profileColor) setProfileColor(p.accent); }}
                 />
               ))}
-              {banner && <button type="button" className="rc-quiet" onClick={() => setBanner('')}>Limpar banner</button>}
             </div>
           </div>
 
@@ -868,9 +925,30 @@ export function ProfileEditor({
       </div>
 
       <footer>
-        <button type="submit" className="rc-primary" disabled={saving}>{saving ? 'Salvando…' : 'Salvar perfil'}</button>
+        <button type="submit" className="rc-primary" disabled={saving || !!uploadingKind}>{saving ? 'Salvando…' : 'Salvar perfil'}</button>
         <button type="button" className="rc-danger-text" onClick={() => void onLogout()}>Sair da conta</button>
       </footer>
+
+      {gifPickFor && (
+        <div className="rc-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setGifPickFor(null); }}>
+          <div className="rc-modal rc-gif-picker-modal" role="dialog" aria-modal="true" aria-label="Escolher GIF">
+            <header className="rc-modal-head">
+              <h3>{gifPickFor === 'avatar' ? 'Escolher GIF para foto de perfil' : 'Escolher GIF para banner do perfil'}</h3>
+              <button type="button" className="rc-icon" aria-label="Fechar" onClick={() => setGifPickFor(null)}>
+                <IcClose size={16} />
+              </button>
+            </header>
+            <GifBrowserPanel
+              selectLabel={gifPickFor === 'avatar' ? 'Usar como foto' : 'Usar como banner'}
+              onSelectGif={(gif) => {
+                if (gifPickFor === 'avatar') setAvatar(gif.url);
+                else setBanner(gif.url);
+                setGifPickFor(null);
+              }}
+            />
+          </div>
+        </div>
+      )}
     </form>
   );
 }

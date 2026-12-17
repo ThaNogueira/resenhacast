@@ -7,6 +7,11 @@ import express, { type Express, type Request, type Response, type NextFunction }
 import { WebSocketServer, WebSocket } from 'ws';
 import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
 import { all, one, run, transaction } from './database.js';
+import {
+  attachServerExtras, canManageExpressions, hasPerm, indexGifBytes, isBannedFromServer,
+  logAudit, memberRoleIdsMap, PERM, serverRolesList, userPermissions,
+} from './serverExtras.js';
+import { isAllowedGifUrl } from './gifSources.js';
 
 type User = {
   id: string; username: string; display_name: string; email: string; avatar: string; bio: string; custom_status: string;
@@ -54,18 +59,37 @@ function singleLineText(value: unknown, min: number, max: number, field: string)
   if (/[\r\n\x00-\x1f\x7f]/.test(clean)) fail(400, `${field}: use apenas uma linha.`);
   return clean;
 }
+function isInternalMediaPath(value: string): boolean {
+  return /^\/api\/(user-media|gifs\/file)\/[0-9a-f-]{36}$/i.test(value);
+}
 function image(value: unknown): string {
   if (value === '' || value == null) return '';
-  if (typeof value === 'string' && value.length <= 60_000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(value)) return value;
-  return fail(400, 'Use uma imagem JPG, PNG ou WebP de até 45 KB.');
+  if (typeof value === 'string') {
+    if (isInternalMediaPath(value) || isAllowedGifUrl(value)) return value;
+    if (value.length <= 60_000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(value)) return value;
+    if (value.length <= 250_000 && /^data:image\/gif;base64,[A-Za-z0-9+/=]+$/.test(value)) return value;
+  }
+  return fail(400, 'Use uma imagem JPG, PNG, WebP ou GIF.');
 }
 function bannerValue(value: unknown): string {
   if (value === '' || value == null) return '';
   if (typeof value === 'string') {
     if (/^preset:[a-z0-9-]{1,24}$/.test(value)) return value;
+    if (isInternalMediaPath(value) || isAllowedGifUrl(value)) return value;
     if (value.length <= 180_000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(value)) return value;
+    if (value.length <= 250_000 && /^data:image\/gif;base64,[A-Za-z0-9+/=]+$/.test(value)) return value;
   }
-  return fail(400, 'Banner inválido: use uma imagem JPG, PNG ou WebP de até 130 KB ou um modelo.');
+  return fail(400, 'Banner inválido: use uma imagem JPG, PNG, WebP, GIF ou um modelo.');
+}
+function parseJsonStringArray(raw: unknown, max: number): string[] {
+  if (typeof raw !== 'string' || !raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).slice(0, max);
+  } catch {
+    return [];
+  }
 }
 function hexColor(value: unknown): string {
   if (value === '' || value == null) return '';
@@ -806,7 +830,28 @@ export function createCommunity(app: Express) {
     res.json({ user: updatedUser });
   }));
 
-  api.get('/servers', route((_req, res) => res.json({ servers: all('SELECT s.*,m.role FROM servers s JOIN server_members m ON m.server_id=s.id WHERE m.user_id=? ORDER BY m.joined_at,s.id', me(res).user.id) })));
+  function formatServerRow(srv: Record<string, any>, myId: string, role?: string) {
+    return {
+      ...srv,
+      role: role ?? srv.role,
+      banner: srv.banner || '',
+      description: srv.description || '',
+      traits: parseJsonStringArray(srv.traits, 5),
+      rules: parseJsonStringArray(srv.rules, 15),
+      tag_text: srv.tag_text || '',
+      tag_icon: srv.tag_icon || '',
+      tag_color: srv.tag_color || '',
+      allow_member_expressions: Number(srv.allow_member_expressions ?? 1) === 1,
+      my_permissions: userPermissions(myId, srv.id),
+      can_manage_expressions: canManageExpressions(myId, srv.id),
+    };
+  }
+
+  api.get('/servers', route((_req, res) => {
+    const myId = me(res).user.id;
+    const rows = all('SELECT s.*,m.role FROM servers s JOIN server_members m ON m.server_id=s.id WHERE m.user_id=? ORDER BY m.joined_at,s.id', myId);
+    res.json({ servers: rows.map((r) => formatServerRow(r, myId)) });
+  }));
   api.post('/servers', route((req, res) => {
     const userId = me(res).user.id;
     limit(`server:${userId}`, 10, 3600_000);
@@ -814,7 +859,7 @@ export function createCommunity(app: Express) {
     const serverId = id();
     const icon = image(req.body?.icon);
     transaction(() => {
-      run('INSERT INTO servers VALUES (?,?,?,?,?)', serverId, name, icon, userId, Date.now());
+      run('INSERT INTO servers(id,name,icon,owner_id,created_at) VALUES (?,?,?,?,?)', serverId, name, icon, userId, Date.now());
       run('INSERT INTO server_members VALUES (?,?,?,?)', serverId, userId, 'owner', Date.now());
       for (const [label, type, channelName] of [['CANAIS DE TEXTO', 'text', 'geral'], ['CANAIS DE VOZ', 'voice', 'Geral']]) {
         const categoryId = id();
@@ -822,25 +867,68 @@ export function createCommunity(app: Express) {
         run('INSERT INTO channels VALUES (?,?,?,?,?,?,?)', id(), serverId, categoryId, channelName, type, 0, Date.now());
       }
     });
-    res.status(201).json({ server: one('SELECT * FROM servers WHERE id=?', serverId) });
+    res.status(201).json({ server: formatServerRow(one('SELECT * FROM servers WHERE id=?', serverId)!, userId, 'owner') });
   }));
   api.get('/servers/:id', route((req, res) => {
     const serverId = String(req.params.id);
-    const role = member(me(res).user.id, serverId).role;
+    const myId = me(res).user.id;
+    const role = member(myId, serverId).role;
     const online = new Set([...clients].filter(c => c.ws.readyState === WebSocket.OPEN).map(c => c.session.user.id));
-    res.json({ server: { ...one('SELECT * FROM servers WHERE id=?', serverId), role },
+    const roleMap = memberRoleIdsMap(serverId);
+    res.json({
+      server: formatServerRow(one('SELECT * FROM servers WHERE id=?', serverId)!, myId, role),
       categories: all('SELECT * FROM categories WHERE server_id=? ORDER BY position,rowid', serverId),
       channels: all('SELECT * FROM channels WHERE server_id=? ORDER BY position,rowid', serverId),
-      members: all('SELECT u.id,u.username,u.display_name,u.avatar,u.bio,u.custom_status,u.banner,u.pronouns,u.profile_color,u.profile_tag,u.created_at,m.role FROM server_members m JOIN users u ON u.id=m.user_id WHERE m.server_id=? ORDER BY m.role DESC,u.display_name', serverId).map(u => ({ ...u, online: online.has(u.id) })),
-      voices: [...clients].flatMap(c => c.voice?.serverId === serverId ? [c.voice] : []) });
+      roles: serverRolesList(serverId),
+      members: all('SELECT u.id,u.username,u.display_name,u.avatar,u.bio,u.custom_status,u.banner,u.pronouns,u.profile_color,u.profile_tag,u.created_at,m.role,m.joined_at FROM server_members m JOIN users u ON u.id=m.user_id WHERE m.server_id=? ORDER BY m.role DESC,u.display_name', serverId)
+        .map(u => ({ ...u, joined_at: Number(u.joined_at || 0), role_ids: roleMap.get(u.id) || [], online: online.has(u.id) })),
+      voices: [...clients].flatMap(c => c.voice?.serverId === serverId ? [c.voice] : []),
+    });
   }));
   api.patch('/servers/:id', route((req, res) => {
-    const serverId = String(req.params.id); member(me(res).user.id, serverId, true);
-    const name = text(req.body?.name, 1, 60, 'Nome');
-    const existing = one('SELECT icon FROM servers WHERE id=?', serverId)!;
-    const nextIcon = req.body.icon === undefined ? existing.icon : image(req.body.icon);
-    run('UPDATE servers SET name=?,icon=? WHERE id=?', name, nextIcon, serverId);
-    broadcast(serverId, { type: 'server:update', server: { id: serverId, name, icon: nextIcon } }); res.json({ ok: true });
+    const serverId = String(req.params.id);
+    const actorId = me(res).user.id;
+    member(actorId, serverId);
+    if (!hasPerm(actorId, serverId, PERM.MANAGE_SERVER)) fail(403, 'Sem permissão para editar este servidor.');
+    const existing = one('SELECT * FROM servers WHERE id=?', serverId)!;
+    const name = req.body?.name === undefined ? existing.name : text(req.body.name, 1, 60, 'Nome');
+    const nextIcon = req.body?.icon === undefined ? existing.icon : image(req.body.icon);
+    const nextBanner = req.body?.banner === undefined ? (existing.banner || '') : bannerValue(req.body.banner);
+    const nextDesc = req.body?.description === undefined ? (existing.description || '') : text(req.body.description, 0, 300, 'Descrição');
+    let nextTraits = existing.traits || '[]';
+    if (req.body?.traits !== undefined) {
+      if (!Array.isArray(req.body.traits)) fail(400, 'Características inválidas.');
+      const cleaned = req.body.traits.slice(0, 5).map((t: unknown) => singleLineText(t, 1, 32, 'Característica'));
+      nextTraits = JSON.stringify(cleaned);
+    }
+    let nextRules = existing.rules || '[]';
+    if (req.body?.rules !== undefined) {
+      if (!Array.isArray(req.body.rules)) fail(400, 'Regras inválidas.');
+      const cleaned = req.body.rules.slice(0, 15).map((r: unknown) => singleLineText(r, 1, 200, 'Regra'));
+      nextRules = JSON.stringify(cleaned);
+    }
+    const nextTagText = req.body?.tag_text === undefined ? (existing.tag_text || '') : singleLineText(req.body.tag_text, 0, 8, 'Tag do servidor');
+    const nextTagIcon = req.body?.tag_icon === undefined ? (existing.tag_icon || '') : singleLineText(req.body.tag_icon, 0, 8, 'Ícone da tag');
+    const nextTagColor = req.body?.tag_color === undefined ? (existing.tag_color || '') : hexColor(req.body.tag_color);
+    const nextAllowExpr = req.body?.allow_member_expressions === undefined
+      ? Number(existing.allow_member_expressions ?? 1)
+      : (req.body.allow_member_expressions ? 1 : 0);
+    run(
+      'UPDATE servers SET name=?,icon=?,banner=?,description=?,traits=?,rules=?,tag_text=?,tag_icon=?,tag_color=?,allow_member_expressions=? WHERE id=?',
+      name, nextIcon, nextBanner, nextDesc, nextTraits, nextRules, nextTagText, nextTagIcon, nextTagColor, nextAllowExpr, serverId,
+    );
+    logAudit(serverId, actorId, 'server.update', name);
+    const updated = one('SELECT * FROM servers WHERE id=?', serverId)!;
+    broadcast(serverId, {
+      type: 'server:update',
+      server: {
+        id: serverId, name, icon: nextIcon, banner: nextBanner, description: nextDesc,
+        traits: parseJsonStringArray(nextTraits, 5), rules: parseJsonStringArray(nextRules, 15),
+        tag_text: nextTagText, tag_icon: nextTagIcon, tag_color: nextTagColor,
+        allow_member_expressions: nextAllowExpr === 1,
+      },
+    });
+    res.json({ ok: true, server: formatServerRow(updated, actorId) });
   }));
   api.delete('/servers/:id/members/:userId', route(async (req, res) => {
     const serverId = String(req.params.id);
@@ -849,9 +937,18 @@ export function createCommunity(app: Express) {
     const srv = one('SELECT owner_id FROM servers WHERE id=?', serverId);
     if (!srv) fail(404, 'Servidor não encontrado.');
     if (targetId === srv.owner_id) fail(400, 'O owner não pode ser removido.');
-    if (actorId !== targetId) member(actorId, serverId, true);
-    else member(actorId, serverId);
-    run('DELETE FROM server_members WHERE server_id=? AND user_id=?', serverId, targetId);
+    if (actorId !== targetId) {
+      member(actorId, serverId);
+      if (!hasPerm(actorId, serverId, PERM.KICK_MEMBERS)) fail(403, 'Sem permissão para expulsar membros.');
+    } else {
+      member(actorId, serverId);
+    }
+    const targetUser = one<{ display_name: string }>('SELECT display_name FROM users WHERE id=?', targetId);
+    transaction(() => {
+      run('DELETE FROM member_roles WHERE server_id=? AND user_id=?', serverId, targetId);
+      run('DELETE FROM server_members WHERE server_id=? AND user_id=?', serverId, targetId);
+    });
+    if (actorId !== targetId) logAudit(serverId, actorId, 'member.kick', targetUser?.display_name || targetId);
     for (const c of clients) if (c.session.user.id === targetId && c.voice?.serverId === serverId) {
       await leaveVoice(c); send(c, { type: 'voice:ended', reason: 'Você saiu do servidor.' });
     }
@@ -860,35 +957,48 @@ export function createCommunity(app: Express) {
   }));
 
   api.post('/servers/:id/categories', route((req, res) => {
-    const serverId = String(req.params.id); member(me(res).user.id, serverId, true);
+    const serverId = String(req.params.id);
+    const actorId = me(res).user.id;
+    member(actorId, serverId);
+    if (!hasPerm(actorId, serverId, PERM.MANAGE_CHANNELS)) fail(403, 'Sem permissão para criar categorias.');
     const name = text(req.body?.name, 1, 40, 'Categoria');
     const categoryId = id();
     const pos = Date.now();
     run('INSERT INTO categories VALUES (?,?,?,?)', categoryId, serverId, name, pos);
     const created = { id: categoryId, server_id: serverId, name, position: pos };
+    logAudit(serverId, actorId, 'category.create', name);
     broadcast(serverId, { type: 'category:create', category: created });
     res.status(201).json({ id: categoryId, category: created });
   }));
   api.patch('/categories/:id', route((req, res) => {
     const row = one('SELECT * FROM categories WHERE id=?', String(req.params.id));
     if (!row) fail(404, 'Categoria não encontrada.');
-    member(me(res).user.id, row.server_id, true);
+    const actorId = me(res).user.id;
+    member(actorId, row.server_id);
+    if (!hasPerm(actorId, row.server_id, PERM.MANAGE_CHANNELS)) fail(403, 'Sem permissão para editar categorias.');
     const name = text(req.body?.name, 1, 40, 'Categoria');
     run('UPDATE categories SET name=? WHERE id=?', name, row.id);
+    logAudit(row.server_id, actorId, 'category.update', name);
     broadcast(row.server_id, { type: 'category:update', category: { ...row, name } });
     res.json({ ok: true });
   }));
   api.delete('/categories/:id', route((req, res) => {
     const row = one('SELECT * FROM categories WHERE id=?', String(req.params.id));
     if (!row) fail(404, 'Categoria não encontrada.');
-    member(me(res).user.id, row.server_id, true);
+    const actorId = me(res).user.id;
+    member(actorId, row.server_id);
+    if (!hasPerm(actorId, row.server_id, PERM.MANAGE_CHANNELS)) fail(403, 'Sem permissão para excluir categorias.');
     run('DELETE FROM categories WHERE id=?', row.id);
+    logAudit(row.server_id, actorId, 'category.delete', row.name);
     broadcast(row.server_id, { type: 'category:delete', categoryId: row.id });
     res.json({ ok: true });
   }));
 
   api.post('/servers/:id/channels', route((req, res) => {
-    const serverId = String(req.params.id); member(me(res).user.id, serverId, true);
+    const serverId = String(req.params.id);
+    const actorId = me(res).user.id;
+    member(actorId, serverId);
+    if (!hasPerm(actorId, serverId, PERM.MANAGE_CHANNELS)) fail(403, 'Sem permissão para criar canais.');
     const name = text(req.body?.name, 1, 40, 'Canal');
     if (!['text','voice'].includes(req.body?.type)) fail(400, 'Tipo de canal inválido.');
     const categoryId = req.body.category_id || null;
@@ -897,42 +1007,64 @@ export function createCommunity(app: Express) {
     const now = Date.now();
     run('INSERT INTO channels VALUES (?,?,?,?,?,?,?)', channelId, serverId, categoryId, name, req.body.type, now, now);
     const created = { id: channelId, server_id: serverId, category_id: categoryId, name, type: req.body.type };
+    logAudit(serverId, actorId, 'channel.create', name);
     broadcast(serverId, { type: 'channel:create', channel: created });
     res.status(201).json({ id: channelId, channel: created });
   }));
   api.patch('/channels/:id', route((req, res) => {
-    const row = channel(me(res).user.id, String(req.params.id), true);
+    const actorId = me(res).user.id;
+    const row = channel(actorId, String(req.params.id));
+    if (!hasPerm(actorId, row.server_id, PERM.MANAGE_CHANNELS)) fail(403, 'Sem permissão para editar canais.');
     const name = text(req.body?.name, 1, 40, 'Canal');
     run('UPDATE channels SET name=? WHERE id=?', name, row.id);
+    logAudit(row.server_id, actorId, 'channel.update', name);
     broadcast(row.server_id, { type: 'channel:update', channel: { ...row, name } }); res.json({ ok: true });
   }));
   api.delete('/channels/:id', route(async (req, res) => {
-    const row = channel(me(res).user.id, String(req.params.id), true);
+    const actorId = me(res).user.id;
+    const row = channel(actorId, String(req.params.id));
+    if (!hasPerm(actorId, row.server_id, PERM.MANAGE_CHANNELS)) fail(403, 'Sem permissão para excluir canais.');
     const files = all('SELECT a.id FROM attachments a JOIN messages m ON m.id=a.message_id WHERE m.channel_id=?', row.id);
     run('DELETE FROM channels WHERE id=?', row.id);
     removeUploads(files.map(file => file.id));
+    logAudit(row.server_id, actorId, 'channel.delete', row.name);
     for (const c of clients) if (c.voice?.channelId === row.id) { await leaveVoice(c); send(c, { type: 'voice:ended', reason: 'Canal excluído.' }); }
     broadcast(row.server_id, { type: 'channel:delete', channelId: row.id }); res.json({ ok: true });
   }));
 
   api.get('/servers/:id/invites', route((req, res) => {
-    const serverId = String(req.params.id); member(me(res).user.id, serverId, true);
-    const invites = all('SELECT code,created_at,expires_at FROM invites WHERE server_id=? AND expires_at>? ORDER BY created_at DESC', serverId, Date.now());
+    const serverId = String(req.params.id);
+    const actorId = me(res).user.id;
+    member(actorId, serverId);
+    if (!hasPerm(actorId, serverId, PERM.MANAGE_SERVER)) fail(403, 'Sem permissão para ver convites.');
+    const invites = all(
+      `SELECT i.code, i.created_at, i.expires_at, u.display_name AS inviter_name, u.username AS inviter_username
+       FROM invites i LEFT JOIN users u ON u.id=i.created_by
+       WHERE i.server_id=? AND i.expires_at>? ORDER BY i.created_at DESC`,
+      serverId, Date.now(),
+    );
     res.json({ invites });
   }));
   api.post('/servers/:id/invites', route((req, res) => {
-    const serverId = String(req.params.id); member(me(res).user.id, serverId, true);
-    limit(`invite:${me(res).user.id}`, 20, 3600_000);
+    const serverId = String(req.params.id);
+    const actorId = me(res).user.id;
+    member(actorId, serverId);
+    if (!hasPerm(actorId, serverId, PERM.MANAGE_SERVER)) fail(403, 'Sem permissão para criar convites.');
+    limit(`invite:${actorId}`, 20, 3600_000);
     const code = crypto.randomBytes(18).toString('base64url');
     const expires = Date.now() + 7 * 86400_000;
-    run('INSERT INTO invites VALUES (?,?,?,?,?)', code, serverId, me(res).user.id, Date.now(), expires);
+    run('INSERT INTO invites VALUES (?,?,?,?,?)', code, serverId, actorId, Date.now(), expires);
+    logAudit(serverId, actorId, 'invite.create', code.slice(0, 10));
     res.status(201).json({ code, expires_at: expires });
   }));
   api.delete('/invites/:code', route((req, res) => {
     const row = one('SELECT * FROM invites WHERE code=?', String(req.params.code));
     if (!row) fail(404, 'Convite não encontrado.');
-    member(me(res).user.id, row.server_id, true);
+    const actorId = me(res).user.id;
+    member(actorId, row.server_id);
+    if (!hasPerm(actorId, row.server_id, PERM.MANAGE_SERVER)) fail(403, 'Sem permissão para revogar convites.');
     run('DELETE FROM invites WHERE code=?', row.code);
+    logAudit(row.server_id, actorId, 'invite.revoke', row.code.slice(0, 10));
     res.json({ ok: true });
   }));
   function invite(code: string) {
@@ -951,8 +1083,10 @@ export function createCommunity(app: Express) {
   api.post('/invites/:code/accept', route((req, res) => {
     const row = invite(String(req.params.code));
     const u = me(res).user;
-    const inserted = run('INSERT OR IGNORE INTO server_members VALUES (?,?,?,?)', row.server_id, u.id, 'member', Date.now());
-    if (inserted.changes) broadcast(row.server_id, { type: 'member:join', userId: u.id, member: { ...publicUser(u), role: 'member', online: true } });
+    if (isBannedFromServer(u.id, row.server_id)) fail(403, 'Você está banido deste servidor.');
+    const now = Date.now();
+    const inserted = run('INSERT OR IGNORE INTO server_members VALUES (?,?,?,?)', row.server_id, u.id, 'member', now);
+    if (inserted.changes) broadcast(row.server_id, { type: 'member:join', userId: u.id, member: { ...publicUser(u), role: 'member', joined_at: now, role_ids: [], online: true } });
     res.json({ serverId: row.server_id });
   }));
 
@@ -1005,16 +1139,20 @@ export function createCommunity(app: Express) {
       const own = one('SELECT coalesce((SELECT sum(a.size) FROM attachments a JOIN messages m ON m.id=a.message_id WHERE m.user_id=?),0) + coalesce((SELECT sum(a.size) FROM dm_attachments a JOIN dm_messages m ON m.id=a.message_id WHERE m.user_id=?),0) AS size', me(res).user.id, me(res).user.id)!.size;
       if (total + size > 2 * 1024 ** 3 || own + size > 250 * 1024 ** 2) fail(413, 'Limite de armazenamento atingido. Apague anexos antigos.');
       const bytes = Buffer.concat(chunks), fileId = id();
+      const detectedMime = mediaType(bytes);
       fs.writeFileSync(uploadPath(fileId), bytes, { flag: 'wx', mode: 0o600 });
       let messageId: number;
       try {
         messageId = transaction(() => {
           const result = run('INSERT INTO messages(channel_id,user_id,content,created_at,reply_to_id) VALUES (?,?,?,?,?)', row.id, me(res).user.id, caption, Date.now(), replyToId);
           const value = Number(result.lastInsertRowid);
-          run('INSERT INTO attachments VALUES (?,?,?,?,?)', fileId, value, name, mediaType(bytes), size);
+          run('INSERT INTO attachments VALUES (?,?,?,?,?)', fileId, value, name, detectedMime, size);
           return value;
         });
       } catch (error) { removeUploads([fileId]); throw error; }
+      if (detectedMime === 'image/gif') {
+        try { indexGifBytes(bytes, name, caption, me(res).user.id); } catch {}
+      }
       const message = hydrateMessage(messageId);
       broadcast(row.server_id, { type: 'message:new', message }); res.status(201).json({ message });
     } finally { uploadsInFlight--; }
@@ -1042,7 +1180,7 @@ export function createCommunity(app: Express) {
     const message = one('SELECT * FROM messages WHERE id=?', msgId);
     if (!message) fail(404, 'Mensagem não encontrada.');
     const row = channel(me(res).user.id, message.channel_id);
-    const emoji = text(req.body?.emoji, 1, 16, 'Emoji');
+    const emoji = text(req.body?.emoji, 1, 72, 'Emoji');
     limit(`msgreact:${me(res).user.id}`, 12, 5000);
     const existing = one('SELECT 1 FROM message_reactions WHERE message_id=? AND user_id=? AND emoji=?', msgId, me(res).user.id, emoji);
     if (existing) run('DELETE FROM message_reactions WHERE message_id=? AND user_id=? AND emoji=?', msgId, me(res).user.id, emoji);
@@ -1055,13 +1193,17 @@ export function createCommunity(app: Express) {
   for (const method of ['patch', 'delete'] as const) api[method]('/messages/:id', route((req, res) => {
     const message = one('SELECT * FROM messages WHERE id=?', String(req.params.id));
     if (!message) fail(404, 'Mensagem não encontrada.');
-    const row = channel(me(res).user.id, message.channel_id);
-    if (message.user_id !== me(res).user.id) fail(403, 'Você só pode alterar suas mensagens.');
+    const myId = me(res).user.id;
+    const row = channel(myId, message.channel_id);
     if (method === 'patch') {
+      if (message.user_id !== myId) fail(403, 'Você só pode alterar suas mensagens.');
       const hasAttachment = !!one('SELECT id FROM attachments WHERE message_id=?', message.id);
       run('UPDATE messages SET content=?,edited_at=? WHERE id=?', text(req.body?.content, hasAttachment ? 0 : 1, 4000, 'Mensagem'), Date.now(), message.id);
       broadcast(row.server_id, { type: 'message:update', message: hydrateMessage(Number(message.id)) });
     } else {
+      if (message.user_id !== myId && !hasPerm(myId, row.server_id, PERM.MANAGE_MESSAGES)) {
+        fail(403, 'Você só pode apagar suas mensagens.');
+      }
       const file = one('SELECT id FROM attachments WHERE message_id=?', message.id);
       run('DELETE FROM messages WHERE id=?', message.id);
       if (file) removeUploads([file.id]);
@@ -1357,6 +1499,7 @@ export function createCommunity(app: Express) {
       const own = one('SELECT coalesce((SELECT sum(a.size) FROM attachments a JOIN messages m ON m.id=a.message_id WHERE m.user_id=?),0) + coalesce((SELECT sum(a.size) FROM dm_attachments a JOIN dm_messages m ON m.id=a.message_id WHERE m.user_id=?),0) AS size', myId, myId)!.size;
       if (total + size > 2 * 1024 ** 3 || own + size > 250 * 1024 ** 2) fail(413, 'Limite de armazenamento atingido. Apague anexos antigos.');
       const bytes = Buffer.concat(chunks), fileId = id();
+      const detectedMime = mediaType(bytes);
       fs.writeFileSync(uploadPath(fileId), bytes, { flag: 'wx', mode: 0o600 });
       let messageId: number;
       const now = Date.now();
@@ -1364,7 +1507,7 @@ export function createCommunity(app: Express) {
         messageId = transaction(() => {
           const result = run('INSERT INTO dm_messages(thread_id,user_id,content,created_at,reply_to_id) VALUES (?,?,?,?,?)', thread.id, myId, caption, now, replyToId);
           const value = Number(result.lastInsertRowid);
-          run('INSERT INTO dm_attachments VALUES (?,?,?,?,?)', fileId, value, name, mediaType(bytes), size);
+          run('INSERT INTO dm_attachments VALUES (?,?,?,?,?)', fileId, value, name, detectedMime, size);
           run('UPDATE dm_threads SET last_message_at=?, user1_hidden=0, user2_hidden=0 WHERE id=?', now, thread.id);
           return value;
         });
@@ -1394,7 +1537,7 @@ export function createCommunity(app: Express) {
     const message = one('SELECT * FROM dm_messages WHERE id=?', msgId);
     if (!message) fail(404, 'Mensagem não encontrada.');
     const thread = dmParticipant(me(res).user.id, message.thread_id);
-    const emoji = text(req.body?.emoji, 1, 16, 'Emoji');
+    const emoji = text(req.body?.emoji, 1, 72, 'Emoji');
     limit(`msgreact:${me(res).user.id}`, 12, 5000);
     const existing = one('SELECT 1 FROM dm_reactions WHERE message_id=? AND user_id=? AND emoji=?', msgId, me(res).user.id, emoji);
     if (existing) run('DELETE FROM dm_reactions WHERE message_id=? AND user_id=? AND emoji=?', msgId, me(res).user.id, emoji);
@@ -1425,6 +1568,16 @@ export function createCommunity(app: Express) {
     }
     res.json({ ok: true });
   }));
+
+  attachServerExtras(api, {
+    route, fail, text, singleLineText, hexColor, limit, me, membership, member, broadcast,
+    async kickFromVoice(userId: string, serverId: string, reason: string) {
+      for (const c of clients) if (c.session.user.id === userId && c.voice?.serverId === serverId) {
+        await leaveVoice(c);
+        send(c, { type: 'voice:ended', reason });
+      }
+    },
+  });
 
   api.use((_req, _res, next) => next(new ApiError(404, 'Rota não encontrada.')));
   api.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
@@ -1542,6 +1695,51 @@ export function createCommunity(app: Express) {
               limit(`reaction:${session.user.id}`, 2, 1000);
               if (!['❤️','😂','🔥','👏','👍','😮','🎉','💀','🤣'].includes(msg.emoji)) fail(400, 'Reação inválida.');
               broadcast(client.voice.serverId, { type: 'reaction', userId: session.user.id, channelId: client.voice.channelId, emoji: msg.emoji });
+            } else if (msg.type === 'soundboard:play' && client.voice) {
+              limit(`soundboard:${session.user.id}`, 4, 5000);
+              const soundId = singleLineText(msg.soundId, 1, 80, 'Som');
+              const BUILTINS: Record<string, { name: string; emoji: string }> = {
+                'builtin:airhorn': { name: 'Buzina', emoji: '📣' },
+                'builtin:drum': { name: 'Ba Dum Tss', emoji: '🥁' },
+                'builtin:fanfare': { name: 'Vitória', emoji: '🎺' },
+                'builtin:cricket': { name: 'Grilos', emoji: '🦗' },
+                'builtin:wow': { name: 'Uau!', emoji: '✨' },
+                'builtin:quack': { name: 'Quack', emoji: '🦆' },
+              };
+              if (BUILTINS[soundId]) {
+                const b = BUILTINS[soundId];
+                broadcast(client.voice.serverId, {
+                  type: 'soundboard:play',
+                  channelId: client.voice.channelId,
+                  serverId: client.voice.serverId,
+                  soundId,
+                  soundName: b.name,
+                  emoji: b.emoji,
+                  volume: 0.9,
+                  url: '',
+                  userId: session.user.id,
+                  displayName: session.user.display_name,
+                });
+              } else {
+                const sound = one<{ id: string; server_id: string; name: string; emoji: string; volume: number }>(
+                  'SELECT id, server_id, name, emoji, volume FROM server_sounds WHERE id=?',
+                  soundId,
+                );
+                if (!sound) fail(404, 'Som não encontrado.');
+                if (!membership(session.user.id, sound.server_id)) fail(403, 'Sem acesso a este som.');
+                broadcast(client.voice.serverId, {
+                  type: 'soundboard:play',
+                  channelId: client.voice.channelId,
+                  serverId: client.voice.serverId,
+                  soundId: sound.id,
+                  soundName: sound.name,
+                  emoji: sound.emoji,
+                  volume: Number(sound.volume || 1),
+                  url: `/api/sounds/${sound.id}`,
+                  userId: session.user.id,
+                  displayName: session.user.display_name,
+                });
+              }
             }
           }).catch(error => send(client, { type: 'error', message: error instanceof ApiError ? error.message : 'Falha na conexão de voz.' }));
         });

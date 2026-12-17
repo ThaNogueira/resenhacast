@@ -143,7 +143,7 @@ try {
   assert.ok(second.messages.at(-1).id<first.messages[0].id);
   assert.ok(db.prepare('SELECT password_hash FROM users WHERE id=?').get(ownerUser.id).password_hash.startsWith('scrypt$'));
   assert.equal(db.prepare('SELECT count(*) AS n FROM sessions WHERE token_hash=?').get(owner.cookie.split('=')[1]).n,0);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version,5);db.close();
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version,6);db.close();
   const snapshot=path.join(directory,'snapshot.sqlite');
   execFileSync(process.execPath,['dist/backup.js',snapshot],{cwd:fileURLToPath(new URL('../server/',import.meta.url)),env:{...process.env,DATABASE_PATH:dbPath},windowsHide:true,stdio:'pipe'});
   const restored=new DatabaseSync(snapshot,{readOnly:true});
@@ -169,6 +169,9 @@ try {
   assert.deepEqual(Buffer.from(await accessible.arrayBuffer()),gif);
   const partial=await fetch(mediaURL,{headers:{Cookie:member.cookie,Range:'bytes=0-5'}});assert.equal(partial.status,206);
   assert.equal((await partial.arrayBuffer()).byteLength,6);
+  // Uploaded channel GIF should also be indexed in ResenhaCast GIF library
+  const resenhaGifs=await member.request('/gifs/search?source=resenha&q=reaction');
+  assert.ok(resenhaGifs.items.length>=1);
   const unsafe=await upload(owner,Buffer.from('<svg onload="alert(1)"></svg>'),'script.svg');
   assert.equal(unsafe.attachment_mime,'application/octet-stream');
   const download=await fetch(`${base}/api/attachments/${unsafe.attachment_id}`,{headers:{Cookie:owner.cookie}});
@@ -177,7 +180,8 @@ try {
   await owner.request(`/messages/${media.id}`,'DELETE');
   await owner.request(`/messages/${unsafe.id}`,'DELETE');
   assert.equal((await fetch(mediaURL,{headers:{Cookie:member.cookie}})).status,404);
-  assert.equal(fs.readdirSync(path.join(directory,'uploads')).length,0);
+  assert.equal(fs.existsSync(path.join(directory,'uploads',media.attachment_id)),false);
+  assert.equal(fs.existsSync(path.join(directory,'uploads',unsafe.attachment_id)),false);
   const tooLarge=await fetch(`${base}/api/channels/${textChannel.id}/attachments?name=large.bin`,{method:'POST',headers:{Cookie:owner.cookie,Origin:base,'X-ResenhaCast':'1','Content-Type':'application/octet-stream'},body:Buffer.alloc(25*1024*1024+1)});
   assert.equal(tooLarge.status,413);
   a.send(null);assert.match((await a.next('error')).message,/inválida/);
@@ -223,7 +227,7 @@ try {
   assert.equal((await fetch(`${base}/api/dm/attachments/${dmMedia.attachment_id}`,{headers:{Cookie:member.cookie}})).status,200);
   await owner.request(`/dm/messages/${dmMedia.id}`,'DELETE');
   await b.next('dm:delete');
-  assert.equal(fs.readdirSync(path.join(directory,'uploads')).length,0);
+  assert.equal(fs.existsSync(path.join(directory,'uploads',dmMedia.attachment_id)),false);
   await owner.request(`/dms/${thread.id}`,'DELETE');
   assert.equal((await owner.request('/dms')).threads.length,0);
   await member.request(`/dms/${thread.id}/messages`,'POST',{content:'Reaparecendo DM'},201);
@@ -232,6 +236,67 @@ try {
   await owner.request(`/users/${memberUser.id}/block`,'POST',{});
   await member.request(`/dms/${thread.id}/messages`,'POST',{content:'Bloqueado'},403);
   await owner.request(`/users/${memberUser.id}/block`,'DELETE');
+
+  // --- Migration 6: Expressions (Emojis, Stickers, Soundboard), GIFs, Animated Avatar/Banner, Roles, Bans, Audit ---
+  const emojiRes=await fetch(`${base}/api/servers/${server.id}/emojis?name=risada_top`,{method:'POST',headers:{Cookie:member.cookie,Origin:base,'X-ResenhaCast':'1','Content-Type':'application/octet-stream'},body:gif});
+  assert.equal(emojiRes.status,201);
+  const createdEmoji=(await emojiRes.json()).emoji;
+  assert.equal(createdEmoji.animated,true);
+  await member.request(`/servers/${server.id}/emojis/${createdEmoji.id}`,'PATCH',{name:'risada_v2'});
+  const stickerRes=await fetch(`${base}/api/servers/${server.id}/stickers?name=FiguTop&tags=meme`,{method:'POST',headers:{Cookie:owner.cookie,Origin:base,'X-ResenhaCast':'1','Content-Type':'application/octet-stream'},body:gif});
+  assert.equal(stickerRes.status,201);
+  const createdSticker=(await stickerRes.json()).sticker;
+  const wav=Buffer.from('UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=','base64');
+  const soundRes=await fetch(`${base}/api/servers/${server.id}/sounds?name=Buzina&emoji=${encodeURIComponent('📣')}&volume=0.8`,{method:'POST',headers:{Cookie:owner.cookie,Origin:base,'X-ResenhaCast':'1','Content-Type':'application/octet-stream'},body:wav});
+  assert.equal(soundRes.status,201);
+  const createdSound=(await soundRes.json()).sound;
+  const exprs=await member.request('/expressions');
+  assert.equal(exprs.emojis.length,1);
+  assert.equal(exprs.stickers.length,1);
+  assert.equal(exprs.sounds.length,1);
+  // Custom emoji reaction (>16 chars)
+  const msgForCustomRx=(await owner.request(`/channels/${textChannel.id}/messages`,'POST',{content:`<:${createdEmoji.name}:${createdEmoji.id}>`},201)).message;
+  await member.request(`/messages/${msgForCustomRx.id}/reactions`,'POST',{emoji:`ce:${createdEmoji.id}:risada_v2`});
+  // GIF upload + favorite toggle
+  const gifUpRes=await fetch(`${base}/api/gifs/upload?title=MeuGif&tags=teste`,{method:'POST',headers:{Cookie:member.cookie,Origin:base,'X-ResenhaCast':'1','Content-Type':'application/octet-stream'},body:gif});
+  assert.equal(gifUpRes.status,201);
+  const uploadedGif=(await gifUpRes.json()).gif;
+  const favOn=await member.request('/gifs/favorites','POST',{key:uploadedGif.key,title:uploadedGif.title,url:uploadedGif.url,preview_url:uploadedGif.url,source:'resenha'},201);
+  assert.equal(favOn.favorited,true);
+  assert.equal((await member.request('/gifs/favorites')).items.length,1);
+  // Animated GIF avatar & banner upload
+  const avGifRes=await fetch(`${base}/api/auth/me/media?kind=avatar`,{method:'POST',headers:{Cookie:owner.cookie,Origin:base,'X-ResenhaCast':'1','Content-Type':'application/octet-stream'},body:gif});
+  assert.equal(avGifRes.status,201);
+  const avUrl=(await avGifRes.json()).url;
+  const bnGifRes=await fetch(`${base}/api/auth/me/media?kind=banner`,{method:'POST',headers:{Cookie:owner.cookie,Origin:base,'X-ResenhaCast':'1','Content-Type':'application/octet-stream'},body:gif});
+  assert.equal(bnGifRes.status,201);
+  const bnUrl=(await bnGifRes.json()).url;
+  const savedAnimated=await owner.request('/auth/me','PATCH',{display_name:'Owner Test',avatar:avUrl,banner:bnUrl});
+  assert.equal(savedAnimated.user.avatar,avUrl);
+  assert.equal(savedAnimated.user.banner,bnUrl);
+  // Server profile, tag, rules, roles & permissions
+  await owner.request(`/servers/${server.id}`,'PATCH',{description:'Servidor da resenha',traits:['Jogos','Música'],rules:['Respeitar geral'],tag_text:'RSN',tag_icon:'⚡',tag_color:'#38bdf8',allow_member_expressions:true});
+  const modRole=(await owner.request(`/servers/${server.id}/roles`,'POST',{name:'Moderador',color:'#22c55e',hoist:true,permissions:4|64},201)).role;
+  await owner.request(`/servers/${server.id}/members/${memberUser.id}/roles`,'PUT',{roleIds:[modRole.id]});
+  // Now member has MANAGE_CHANNELS (4), so creating a channel succeeds!
+  const modChan=await member.request(`/servers/${server.id}/channels`,'POST',{name:'canal-do-mod',type:'text'},201);
+  await member.request(`/channels/${modChan.id}`,'DELETE');
+  // Audit logs exist
+  const audit=await owner.request(`/servers/${server.id}/audit-logs`);
+  assert.ok(audit.logs.length>=5);
+  // Ban outsider after joining and verify banned user cannot rejoin via invite
+  const outsiderInvite=await owner.request(`/servers/${server.id}/invites`,'POST',{},201);
+  await outsider.request(`/invites/${outsiderInvite.code}/accept`,'POST',{});
+  await owner.request(`/servers/${server.id}/bans`,'POST',{userId:(await outsider.request('/auth/me')).user.id,reason:'Spam teste'},201);
+  await outsider.request(`/invites/${outsiderInvite.code}/accept`,'POST',{},403);
+  assert.equal((await owner.request(`/servers/${server.id}/bans`)).bans.length,1);
+  await owner.request(`/servers/${server.id}/bans/${(await outsider.request('/auth/me')).user.id}`,'DELETE');
+  assert.equal((await owner.request(`/servers/${server.id}/bans`)).bans.length,0);
+  // Cleanup created expressions
+  await owner.request(`/servers/${server.id}/emojis/${createdEmoji.id}`,'DELETE');
+  await owner.request(`/servers/${server.id}/stickers/${createdSticker.id}`,'DELETE');
+  await owner.request(`/servers/${server.id}/sounds/${createdSound.id}`,'DELETE');
+
   await stop();await start();
   assert.equal((await owner.request('/auth/me')).user.display_name,'Owner Test');
   assert.equal((await owner.request(`/servers/${server.id}`)).members.length,2);
@@ -241,7 +306,7 @@ try {
   const closed=once(reconnected.ws,'close');await member.request('/auth/logout','POST',{});await closed;
   await member.request('/auth/me','GET',undefined,401);
   assert.equal(memberUser.username,'friend');
-  console.log('PASS: auth, unique identities, CSRF, private membership, invites, owner permissions, realtime edits/deletes, pagination, password/session hashing, malformed WS, unavailable SFU, migrations v4, profiles/notes, friends/blocks, DMs/attachments, online backup integrity, persistence/restart and logout.');
+  console.log('PASS: auth, unique identities, CSRF, private membership, invites, owner/role permissions, realtime edits/deletes, pagination, password/session hashing, malformed WS, unavailable SFU, migrations v6, profiles/notes/animated-gif, friends/blocks, DMs/attachments, expressions (emojis/stickers/sounds), GIF library/favorites, bans, audit logs, online backup integrity, persistence/restart and logout.');
 } finally {
   await stop();
   // Only the unique directory created by this test is removed.

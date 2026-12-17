@@ -1,30 +1,46 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Avatar } from './components';
-import type { Channel, Message } from './community';
+import type { Channel, ExpressionsState, GifItem, Message, ServerSticker } from './community';
 import { Attachment } from './ChatExtras';
+import { ExpressionPicker, parseCustomEmojiToken } from './ExpressionPicker';
 import { IcReaction, IcReply, IcSearch, IcSend } from './icons';
-import { LinkEmbeds } from './LinkEmbeds';
+import { ChatGifCard, isGifMediaUrl, LinkEmbeds } from './LinkEmbeds';
 
 const time = (ts: number) => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
-/** Safe React inline markdown formatter: **bold**, *italic*, ~~strike~~, `code`, ```block```, and https:// links. */
+const STICKER_RE = /^\[sticker:([0-9a-f-]{36}):([^\]]{1,64})\]$/i;
+const CUSTOM_EMOJI_RE = /<:([A-Za-z0-9_]{2,32}):([0-9a-f-]{36})>/g;
+
+function isEmojiOnlyMessage(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  const withoutCustom = trimmed.replace(CUSTOM_EMOJI_RE, '').replace(/\s+/g, '');
+  if (withoutCustom.length === 0) {
+    const count = (trimmed.match(CUSTOM_EMOJI_RE) || []).length;
+    return count >= 1 && count <= 10;
+  }
+  return false;
+}
+
+/** Safe React inline markdown formatter: **bold**, *italic*, ~~strike~~, `code`, ```block```, custom emojis, and https:// links. */
 function FormatText({ text }: { text: string }) {
+  const jumbo = isEmojiOnlyMessage(text);
   const parts = text.split(/(```[\s\S]*?```)/g);
   return (
-    <>
+    <span className={jumbo ? 'rc-jumbo-emojis' : undefined}>
       {parts.map((part, i) => {
         if (part.startsWith('```') && part.endsWith('```') && part.length >= 6) {
           const code = part.slice(3, -3).replace(/^\n/, '');
           return <pre key={i} className="rc-code-block"><code>{code}</code></pre>;
         }
-        return <span key={i}>{formatInline(part)}</span>;
+        return <span key={i}>{formatInline(part, jumbo)}</span>;
       })}
-    </>
+    </span>
   );
 }
 
-function formatInline(input: string): ReactNode[] {
-  const regex = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|https?:\/\/[^\s<>"']+)/g;
+function formatInline(input: string, jumbo = false): ReactNode[] {
+  const regex = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|<:[A-Za-z0-9_]{2,32}:[0-9a-f-]{36}>|https?:\/\/[^\s<>"']+)/gi;
   const nodes: ReactNode[] = [];
   let last = 0;
   let match: RegExpExecArray | null;
@@ -40,6 +56,22 @@ function formatInline(input: string): ReactNode[] {
       nodes.push(<em key={key++}>{token.slice(1, -1)}</em>);
     } else if (token.startsWith('~~')) {
       nodes.push(<del key={key++}>{token.slice(2, -2)}</del>);
+    } else if (token.startsWith('<:')) {
+      const parsed = parseCustomEmojiToken(token);
+      if (parsed) {
+        nodes.push(
+          <img
+            key={key++}
+            className={`rc-custom-emoji ${jumbo ? 'jumbo' : ''}`}
+            src={`/api/emojis/${parsed.id}`}
+            alt={`:${parsed.name}:`}
+            title={`:${parsed.name}:`}
+            loading="lazy"
+          />
+        );
+      } else {
+        nodes.push(token);
+      }
     } else {
       nodes.push(
         <a key={key++} className="rc-chat-link" href={token} target="_blank" rel="noopener noreferrer">
@@ -51,6 +83,21 @@ function formatInline(input: string): ReactNode[] {
   }
   if (last < input.length) nodes.push(input.slice(last));
   return nodes;
+}
+
+function ReactionVisual({ token }: { token: string }) {
+  const custom = parseCustomEmojiToken(token);
+  if (custom) {
+    return (
+      <img
+        className="rc-rx-custom-emoji"
+        src={`/api/emojis/${custom.id}`}
+        alt={`:${custom.name}:`}
+        title={`:${custom.name}:`}
+      />
+    );
+  }
+  return <span>{token}</span>;
 }
 
 const QUICK_REACTS = ['👍', '😂', '🔥', '❤️', '💀'];
@@ -74,14 +121,21 @@ export function ChatPanel({
   welcomeHeader,
   composerPlaceholder,
   composerDisabledReason,
+  expressions,
+  currentServerId,
+  canManageExpressions,
+  canModerateMessages,
+  memberColorMap,
   onOlder,
   onDraftChange,
   onSend,
+  onSendDirect,
   onEdit,
   onRequestDelete,
   onToggleReaction,
   onChooseFile,
   onOpenEmoji,
+  onOpenServerExpressions,
   onTyping,
   onInspectAuthor,
   composerRef,
@@ -102,14 +156,21 @@ export function ChatPanel({
   welcomeHeader?: ReactNode;
   composerPlaceholder?: string;
   composerDisabledReason?: string;
+  expressions?: ExpressionsState;
+  currentServerId?: string;
+  canManageExpressions?: boolean;
+  canModerateMessages?: boolean;
+  memberColorMap?: Map<string, string>;
   onOlder: () => void;
   onDraftChange: (v: string) => void;
   onSend: (e: FormEvent, replyToId?: number | null) => void;
+  onSendDirect?: (content: string, replyToId?: number | null) => Promise<void>;
   onEdit: (id: number, content: string) => Promise<void>;
   onRequestDelete: (m: Message) => void;
   onToggleReaction: (id: number, emoji: string) => void;
   onChooseFile: (files: FileList | null) => void;
   onOpenEmoji: () => void;
+  onOpenServerExpressions?: (tab: 'emojis' | 'stickers') => void;
   onTyping: () => void;
   onInspectAuthor: (userId: string, rect?: { x: number; y: number }) => void;
   composerRef: React.RefObject<HTMLTextAreaElement>;
@@ -123,6 +184,8 @@ export function ChatPanel({
   const [editText, setEditText] = useState('');
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [reactPickerMsg, setReactPickerMsg] = useState<number | null>(null);
+  const [exprPickerTab, setExprPickerTab] = useState<null | 'gif' | 'sticker' | 'emoji'>(null);
+  const [stickerInfoMsg, setStickerInfoMsg] = useState<number | null>(null);
   const [selectedMsgId, setSelectedMsgId] = useState<number | null>(null);
   const [scrolledUp, setScrolledUp] = useState(false);
   const initialSettledRef = useRef(false);
@@ -136,6 +199,8 @@ export function ChatPanel({
     setEditingId(null);
     setReplyTo(null);
     setReactPickerMsg(null);
+    setExprPickerTab(null);
+    setStickerInfoMsg(null);
     setSelectedMsgId(null);
     initialSettledRef.current = false;
     firstMsgIdRef.current = null;
@@ -229,6 +294,21 @@ export function ChatPanel({
     }
   }
 
+  function insertAtCursor(token: string) {
+    const { start, end } = selectionRef.current;
+    const prefix = draft.slice(0, start);
+    const suffix = draft.slice(end);
+    const space = token.startsWith('<:') ? ' ' : '';
+    const next = `${prefix}${token}${space}${suffix}`.slice(0, 4000);
+    const pos = Math.min(next.length, start + token.length + space.length);
+    selectionRef.current = { start: pos, end: pos };
+    onDraftChange(next);
+    requestAnimationFrame(() => {
+      composerRef.current?.focus();
+      composerRef.current?.setSelectionRange(pos, pos);
+    });
+  }
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (composerDisabledReason) return;
@@ -236,6 +316,15 @@ export function ChatPanel({
     onSend(e, replyId);
     setReplyTo(null);
   }
+
+  function handleSendInstant(content: string) {
+    if (composerDisabledReason || !onSendDirect) return;
+    const replyId = replyTo?.id ?? null;
+    void onSendDirect(content, replyId);
+    setReplyTo(null);
+  }
+
+  const safeExpressions: ExpressionsState = expressions || { emojis: [], stickers: [], sounds: [] };
 
   return (
     <>
@@ -287,6 +376,13 @@ export function ChatPanel({
           const msgDate = new Date(message.created_at).toLocaleDateString('pt-BR');
           const showDate = !previous || new Date(previous.created_at).toLocaleDateString('pt-BR') !== msgDate;
           const isSelected = selectedMsgId === message.id;
+          const trimmedContent = (message.content || '').trim();
+          const stickerMatch = STICKER_RE.exec(trimmedContent);
+          const pureGifUrl = !stickerMatch && !message.attachment_id && isGifMediaUrl(trimmedContent) ? trimmedContent : '';
+          const authorColor = memberColorMap?.get(message.user_id);
+          const canDelete = message.user_id === userId || Boolean(canModerateMessages);
+          const stickerMeta = stickerMatch ? safeExpressions.stickers.find((s) => s.id === stickerMatch[1]) : undefined;
+
           return (
             <div key={message.id} data-msg-id={message.id}>
               {showDate && <div className="rc-date"><span>{msgDate}</span></div>}
@@ -294,16 +390,17 @@ export function ChatPanel({
                 className={`rc-message ${same && !showDate ? 'grouped' : ''} ${isSelected ? 'is-selected' : ''}`}
                 onClick={e => {
                   const t = e.target as HTMLElement;
-                  if (t.closest('button, a, input, textarea, video, audio, img, form')) return;
+                  if (t.closest('button, a, input, textarea, video, audio, img, form, .rc-expr-popover')) return;
                   setSelectedMsgId(prev => prev === message.id ? null : message.id);
                   if (reactPickerMsg && reactPickerMsg !== message.id) setReactPickerMsg(null);
+                  if (stickerInfoMsg && stickerInfoMsg !== message.id) setStickerInfoMsg(null);
                 }}
               >
                 {message.reply_to && (
                   <button type="button" className="rc-reply-quote" onClick={() => jumpToMessage(message.reply_to!.id)}>
                     <IcReply size={12} />
                     <strong>@{message.reply_to.display_name}</strong>
-                    <span>{message.reply_to.content || 'Anexo'}</span>
+                    <span>{STICKER_RE.test(message.reply_to.content || '') ? 'Figurinha' : (message.reply_to.content || 'Anexo')}</span>
                   </button>
                 )}
                 <div className="rc-message-row">
@@ -325,6 +422,7 @@ export function ChatPanel({
                         <button
                           type="button"
                           className="rc-author-name"
+                          style={authorColor ? { color: authorColor } : undefined}
                           title={`@${message.username}`}
                           onClick={e => onInspectAuthor(message.user_id, { x: e.clientX, y: e.clientY })}
                         >
@@ -339,10 +437,32 @@ export function ChatPanel({
                         <input aria-label="Editar mensagem" value={editText} maxLength={4000} onChange={e => setEditText(e.target.value)} autoFocus />
                         <small>Enter para salvar · <button type="button" onClick={() => setEditingId(null)}>Cancelar</button></small>
                       </form>
+                    ) : stickerMatch ? (
+                      <div className="rc-chat-sticker-wrap">
+                        <button
+                          type="button"
+                          className="rc-chat-sticker-btn"
+                          title={stickerMatch[2]}
+                          onClick={() => setStickerInfoMsg(cur => cur === message.id ? null : message.id)}
+                        >
+                          <img src={`/api/stickers/${stickerMatch[1]}`} alt={stickerMatch[2]} loading="lazy" />
+                        </button>
+                        {stickerInfoMsg === message.id && (
+                          <div className="rc-sticker-info-pop">
+                            <img src={`/api/stickers/${stickerMatch[1]}`} alt={stickerMatch[2]} />
+                            <div>
+                              <strong>{stickerMeta?.name || stickerMatch[2]}</strong>
+                              <small>{stickerMeta ? `Figurinha de ${stickerMeta.server_name}` : 'Figurinha personalizada'}</small>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ) : pureGifUrl ? (
+                      <ChatGifCard url={pureGifUrl} />
                     ) : (
                       message.content && <p><FormatText text={message.content} />{message.edited_at && <small className="rc-edited"> (editada)</small>}</p>
                     )}
-                    {editingId !== message.id && message.content && <LinkEmbeds text={message.content} />}
+                    {editingId !== message.id && message.content && !stickerMatch && !pureGifUrl && <LinkEmbeds text={message.content} />}
                     <Attachment message={message} />
                     {!!message.reactions?.length && (
                       <div className="rc-msg-reactions">
@@ -355,7 +475,7 @@ export function ChatPanel({
                               className={`rc-rx-chip ${mine ? 'mine' : ''}`}
                               onClick={() => onToggleReaction(message.id, rx.emoji)}
                             >
-                              <span>{rx.emoji}</span>
+                              <ReactionVisual token={rx.emoji} />
                               <b>{rx.count}</b>
                             </button>
                           );
@@ -371,19 +491,29 @@ export function ChatPanel({
                   ))}
                   <button type="button" title="Mais reações" onClick={() => setReactPickerMsg(p => p === message.id ? null : message.id)}><IcReaction size={13} /></button>
                   <button type="button" title="Responder" onClick={() => { setReplyTo(message); composerRef.current?.focus(); }}><IcReply size={13} /></button>
-                  {message.user_id === userId && (
-                    <>
-                      <button type="button" aria-label="Editar mensagem" onClick={() => { setEditingId(message.id); setEditText(message.content); }}>Editar</button>
-                      <button type="button" aria-label="Apagar mensagem" onClick={() => onRequestDelete(message)}>Apagar</button>
-                    </>
+                  {message.user_id === userId && !stickerMatch && (
+                    <button type="button" aria-label="Editar mensagem" onClick={() => { setEditingId(message.id); setEditText(message.content); }}>Editar</button>
+                  )}
+                  {canDelete && (
+                    <button type="button" aria-label="Apagar mensagem" onClick={() => onRequestDelete(message)}>Apagar</button>
                   )}
                 </div>
 
                 {reactPickerMsg === message.id && (
-                  <div className="rc-mini-rx-pop">
-                    {['👍', '😂', '🔥', '❤️', '👏', '😮', '🎉', '💀', '🤣', '🤝', '⚡', '👀'].map(emoji => (
-                      <button key={emoji} type="button" onClick={() => { onToggleReaction(message.id, emoji); setReactPickerMsg(null); }}>{emoji}</button>
-                    ))}
+                  <div className="rc-rx-picker-anchor">
+                    <ExpressionPicker
+                      mode="reaction"
+                      initialTab="emoji"
+                      expressions={safeExpressions}
+                      currentServerId={currentServerId}
+                      canManageCurrentServer={canManageExpressions}
+                      onPickEmoji={(token) => {
+                        onToggleReaction(message.id, token);
+                        setReactPickerMsg(null);
+                      }}
+                      onOpenServerExpressions={onOpenServerExpressions}
+                      onClose={() => setReactPickerMsg(null)}
+                    />
                   </div>
                 )}
               </article>
@@ -423,31 +553,84 @@ export function ChatPanel({
 
       {replyTo && (
         <div className="rc-reply-banner">
-          <span><IcReply size={13} /> Respondendo a <strong>{replyTo.display_name}</strong>: <small>{replyTo.content || 'Anexo'}</small></span>
+          <span><IcReply size={13} /> Respondendo a <strong>{replyTo.display_name}</strong>: <small>{STICKER_RE.test(replyTo.content || '') ? 'Figurinha' : (replyTo.content || 'Anexo')}</small></span>
           <button type="button" aria-label="Cancelar resposta" onClick={() => setReplyTo(null)}>×</button>
         </div>
       )}
 
-      <form className="rc-composer" onSubmit={handleSubmit} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); if (!composerDisabledReason) onChooseFile(e.dataTransfer.files); }}>
-        <input hidden ref={fileInputRef} type="file" aria-label="Arquivo para enviar" onChange={e => { onChooseFile(e.target.files); e.target.value = ''; }} />
-        <button type="button" aria-label="Anexar arquivo" title="Foto, GIF, vídeo ou arquivo (até 25 MB)" disabled={sending || !!composerDisabledReason} onClick={() => fileInputRef.current?.click()}>＋</button>
-        <textarea
-          ref={composerRef}
-          aria-label={`Conversar em ${channel.name}`}
-          placeholder={composerDisabledReason || composerPlaceholder || `Conversar em #${channel.name}`}
-          value={draft}
-          disabled={sending || !!composerDisabledReason}
-          maxLength={4000}
-          rows={1}
-          onChange={e => { onDraftChange(e.target.value); if (e.target.value.trim()) onTyping(); }}
-          onSelect={e => { selectionRef.current = { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd }; }}
-          onPaste={e => { if (e.clipboardData.files.length && !composerDisabledReason) { e.preventDefault(); onChooseFile(e.clipboardData.files); } }}
-          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); handleSubmit(e); } }}
-        />
-        <button type="button" aria-label="Escolher emoji" title="Emojis" disabled={sending || !!composerDisabledReason} onClick={() => { const input = composerRef.current; selectionRef.current = { start: input?.selectionStart ?? draft.length, end: input?.selectionEnd ?? draft.length }; onOpenEmoji(); }}>☺</button>
-        <button aria-label={attachmentOpen ? undefined : 'Enviar mensagem'} title="Enviar mensagem" disabled={(!draft.trim() && !attachmentOpen) || sending || !!composerDisabledReason}>{sending ? '…' : <IcSend size={18} />}</button>
-      </form>
-      {!compact && <div className="rc-composer-hint">Enter envia · **negrito**, *itálico*, `código` · Arraste ou cole um arquivo</div>}
+      <div className="rc-composer-shell">
+        {exprPickerTab && (
+          <div className="rc-composer-expr-anchor">
+            <ExpressionPicker
+              initialTab={exprPickerTab}
+              mode="chat"
+              expressions={safeExpressions}
+              currentServerId={currentServerId}
+              canManageCurrentServer={canManageExpressions}
+              onPickEmoji={(token) => insertAtCursor(token)}
+              onPickSticker={(st: ServerSticker) => handleSendInstant(`[sticker:${st.id}:${st.name}]`)}
+              onPickGif={(gif: GifItem) => handleSendInstant(gif.url)}
+              onOpenServerExpressions={onOpenServerExpressions}
+              onClose={() => setExprPickerTab(null)}
+            />
+          </div>
+        )}
+
+        <form className="rc-composer" onSubmit={handleSubmit} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); if (!composerDisabledReason) onChooseFile(e.dataTransfer.files); }}>
+          <input hidden ref={fileInputRef} type="file" aria-label="Arquivo para enviar" onChange={e => { onChooseFile(e.target.files); e.target.value = ''; }} />
+          <button type="button" aria-label="Anexar arquivo" title="Foto, GIF, vídeo ou arquivo (até 25 MB)" disabled={sending || !!composerDisabledReason} onClick={() => fileInputRef.current?.click()}>＋</button>
+          <textarea
+            ref={composerRef}
+            aria-label={`Conversar em ${channel.name}`}
+            placeholder={composerDisabledReason || composerPlaceholder || `Conversar em #${channel.name}`}
+            value={draft}
+            disabled={sending || !!composerDisabledReason}
+            maxLength={4000}
+            rows={1}
+            onChange={e => { onDraftChange(e.target.value); if (e.target.value.trim()) onTyping(); }}
+            onSelect={e => { selectionRef.current = { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd }; }}
+            onPaste={e => { if (e.clipboardData.files.length && !composerDisabledReason) { e.preventDefault(); onChooseFile(e.clipboardData.files); } }}
+            onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); handleSubmit(e); } }}
+          />
+          <button
+            type="button"
+            className={`rc-comp-pill-btn ${exprPickerTab === 'gif' ? 'active' : ''}`}
+            aria-label="Escolher GIF"
+            title="Enviar GIF"
+            disabled={sending || !!composerDisabledReason}
+            onClick={() => setExprPickerTab(cur => cur === 'gif' ? null : 'gif')}
+          >
+            GIF
+          </button>
+          <button
+            type="button"
+            className={`rc-comp-icon-btn ${exprPickerTab === 'sticker' ? 'active' : ''}`}
+            aria-label="Escolher figurinha"
+            title="Enviar figurinha"
+            disabled={sending || !!composerDisabledReason}
+            onClick={() => setExprPickerTab(cur => cur === 'sticker' ? null : 'sticker')}
+          >
+            ✦
+          </button>
+          <button
+            type="button"
+            className={exprPickerTab === 'emoji' ? 'active' : ''}
+            aria-label="Escolher emoji"
+            title="Emojis"
+            disabled={sending || !!composerDisabledReason}
+            onClick={() => {
+              const input = composerRef.current;
+              selectionRef.current = { start: input?.selectionStart ?? draft.length, end: input?.selectionEnd ?? draft.length };
+              if (onSendDirect) setExprPickerTab(cur => cur === 'emoji' ? null : 'emoji');
+              else onOpenEmoji();
+            }}
+          >
+            ☺
+          </button>
+          <button aria-label={attachmentOpen ? undefined : 'Enviar mensagem'} title="Enviar mensagem" disabled={(!draft.trim() && !attachmentOpen) || sending || !!composerDisabledReason}>{sending ? '…' : <IcSend size={18} />}</button>
+        </form>
+      </div>
+      {!compact && <div className="rc-composer-hint">Enter envia · **negrito**, *itálico*, `código` · GIFs, figurinhas e emojis personalizados</div>}
     </>
   );
 }
