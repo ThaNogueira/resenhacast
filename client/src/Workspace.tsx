@@ -252,6 +252,7 @@ export default function Workspace() {
     }
     if (joining) return;
     current.current.call = null; local.stopAll(); callGeneration.current++;
+    local.warmupAudio();
     setCall(null); setJoining(true); setConnection('connecting'); setCallView(true);
     setWatching(watch || null); setFocusedCamera(null); setTransmitOpen(false);
     if (watch) setCallLayout('focus-screen');
@@ -389,7 +390,14 @@ export default function Workspace() {
         local.camDeviceId = current.current.prefs.camDevice || null;
         await local.connect(event.lkUrl, event.lkToken, event.userId);
         if (generation !== callGeneration.current) return;
-        try { if (!local.micOn) await local.toggleMic(); } catch { setNotice('Você entrou com o microfone desligado. Libere a permissão para falar.'); }
+        try { if (!local.micOn) await local.toggleMic(); } catch (err) {
+          console.warn('[resenhacast] mic auto-start:', err);
+          const name = (err as { name?: string })?.name;
+          if (name === 'NotFoundError' || name === 'DevicesNotFoundError') setNotice('Você entrou sem microfone: nenhum microfone foi encontrado.');
+          else if (name === 'NotReadableError' || name === 'TrackStartError') setNotice('Você entrou com o microfone desligado: aparelho em uso por outro app.');
+          else if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') setNotice('Você entrou com o microfone desligado. Libere a permissão no cadeado do navegador.');
+          else setNotice('Você entrou com o microfone desligado. Clique no ícone do microfone para tentar de novo.');
+        }
         if (generation !== callGeneration.current) { local.stopAll(); return; }
         publishState(); setJoining(false);
       })().catch(e => { if (generation === callGeneration.current) { disconnect(); notifyError(e); } });

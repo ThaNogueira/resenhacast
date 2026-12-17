@@ -1,5 +1,12 @@
 # Histórico
 
+## Correção de fallback de microfone e toast — 2026-12-17
+
+- [`client/src/livekit.ts`](client/src/livekit.ts): `toggleMic()` agora faz fallback automático para o microfone padrão do sistema se um `micDeviceId` salvo falhar com `OverconstrainedError` ou `NotFoundError`, aquece o `AudioContext` no gesto do usuário (`warmupAudio()` após `stopAll()`), e usa fallback sem `InputGain` caso o processador Web Audio falhe, evitando que a captura trave antes de publicar no LiveKit.
+- [`client/src/Workspace.tsx`](client/src/Workspace.tsx): mensagens específicas na entrada em chamada conforme o tipo de falha (`NotFoundError`, `NotReadableError`, `NotAllowedError` ou erro genérico com retry no botão do microfone) e log de diagnóstico no console.
+- [`client/src/workspace.css`](client/src/workspace.css): `.rc-toast` centralizado com `margin-inline: auto` sem conflito de `transform` com `rcPopIn`.
+- Build de cliente (`tsc && vite build`), build de servidor (`tsc`) e `node scripts/smoke-test.mjs` aprovados.
+
 ## Deploy do mascote e logo Rezenhex — 2026-12-17 03:21 BRT
 
 - Publicado `99d513b` (`99d513bdd396ffde2c9d1370e5785f4cebcb7165`), somente no container `resenhacast`; não havia peers conectados no momento da troca. LiveKit (`StartedAt=2026-10-23T20:49:52`) e Caddy do sistema permaneceram ativos.

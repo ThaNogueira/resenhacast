@@ -215,22 +215,52 @@ export class MediaRoom {
     this.onchange();
   }
 
+  warmupAudio() {
+    try {
+      this.audioContext ??= new AudioContext();
+      if (this.audioContext.state === "suspended") void this.audioContext.resume();
+    } catch {
+      /* ok */
+    }
+  }
+
   // ---------------------------------------------------------------- mic
   async toggleMic(): Promise<boolean> {
     const generation = this.generation;
     if (!this.micTrackLK) {
-      const t = await createLocalAudioTrack({
+      const baseAudio = {
         echoCancellation: this.audioPreferences.echoCancellation,
         noiseSuppression: this.audioPreferences.noiseSuppression,
         autoGainControl: this.audioPreferences.autoGainControl,
-        ...(this.micDeviceId ? { deviceId: { exact: this.micDeviceId } } : {}),
-      });
+      };
+      let t: LocalAudioTrack;
+      try {
+        t = await createLocalAudioTrack({
+          ...baseAudio,
+          ...(this.micDeviceId ? { deviceId: { exact: this.micDeviceId } } : {}),
+        });
+      } catch (err) {
+        const name = (err as { name?: string })?.name;
+        if (this.micDeviceId && (name === "OverconstrainedError" || name === "NotFoundError")) {
+          log("microfone salvo indisponível, usando padrão do sistema");
+          this.micDeviceId = null;
+          t = await createLocalAudioTrack(baseAudio);
+        } else {
+          throw err;
+        }
+      }
       if (generation !== this.generation) { t.stop(); return false; }
       this.micTrackLK = t;
-      this.audioContext ??= new AudioContext();
-      t.setAudioContext(this.audioContext);
-      this.gainProcessor = new InputGain(this.audioPreferences.inputVolume);
-      await t.setProcessor(this.gainProcessor);
+      try {
+        this.audioContext ??= new AudioContext();
+        if (this.audioContext.state === "suspended") await this.audioContext.resume();
+        t.setAudioContext(this.audioContext);
+        this.gainProcessor = new InputGain(this.audioPreferences.inputVolume);
+        await t.setProcessor(this.gainProcessor);
+      } catch (err) {
+        log("InputGain fallback (usando áudio direto do microfone):", err);
+        this.gainProcessor = null;
+      }
       if (generation !== this.generation) { t.stop(); return false; }
       this.mediaStream.addTrack(t.mediaStreamTrack);
       if (this.room)
