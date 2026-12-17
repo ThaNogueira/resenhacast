@@ -1,6 +1,12 @@
 # Estado verificado — 17/12/2026
 
-## Produção atual — 17/12/2026 16:30 BRT
+## Produção atual — 17/12/2026 16:37 BRT
+
+Publicado `f71bb20412dfe57d85a34b6d9a5ed50f8f84d4e0` (revamp da aba Aparência com `AppearanceStudio.tsx`, prévias visuais por opção, filtros por categoria e painel **Prévia ao vivo** fixo à direita). Imagem `resenhacast:f71bb20412dfe57d85a34b6d9a5ed50f8f84d4e0` (`sha256:a702cca90aad864b10a87e4be998f398a8e48b1ee7d912ba48152cecd7922d15`); release `/opt/resenhacast-releases/f71bb20412dfe57d85a34b6d9a5ed50f8f84d4e0-20261217T193652Z`. Backup privado `/opt/resenhacast-backups/20261217T193652Z-appearance-studio-f71bb20` contém imagem anterior (`resenhacast:rollback-20261217T193652Z-appearance-studio-f71bb20`), código/configuração, backup online SQLite e `data-consistent.tar.gz`.
+
+Não havia salas nem peers conectados (`rooms=0, peers=0`) no momento da troca; `livekit` (`2026-10-23T20:49:52`) e `caddy` do sistema permaneceram ativos. Container `status=running health=healthy`, health local/público `{"ok":true}` e `https://app.resenhacast.online/` `HTTP/2 200` verificados.
+
+## Produção anterior — 17/12/2026 16:30 BRT
 
 Publicado `63976706401c5ef2c8d33e683e09361c36083afb` (restauração de 6 linhas corrompidas em `client/src/workspace.css`, eliminando avisos de sintaxe na minificação CSS). Imagem `resenhacast:63976706401c5ef2c8d33e683e09361c36083afb` (`sha256:cb2c8fd2dfabf931084f18cc8984ea72f4854624b74545e29352e0e2eb558382`); release `/opt/resenhacast-releases/63976706401c5ef2c8d33e683e09361c36083afb-20261217T192943Z`. Backup privado `/opt/resenhacast-backups/20261217T192943Z-cssfix-6397670` contém imagem anterior (`resenhacast:rollback-20261217T192943Z-cssfix-6397670`), código/configuração, backup online SQLite e `data-consistent.tar.gz`.
 

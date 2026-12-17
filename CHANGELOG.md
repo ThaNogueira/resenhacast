@@ -1,5 +1,12 @@
 # Histórico
 
+## Deploy do revamp da aba Aparência — 2026-12-17 16:37 BRT
+
+- Publicado `f71bb20` (`f71bb20412dfe57d85a34b6d9a5ed50f8f84d4e0`) somente no contêiner `resenhacast`; `rooms=0, peers=0` no momento da troca. LiveKit (`StartedAt=2026-10-23T20:49:52.163707511Z`) e Caddy do sistema permaneceram ativos.
+- Imagem `resenhacast:f71bb20412dfe57d85a34b6d9a5ed50f8f84d4e0` (`sha256:a702cca90aad864b10a87e4be998f398a8e48b1ee7d912ba48152cecd7922d15`), release imutável em `/opt/resenhacast-releases/f71bb20412dfe57d85a34b6d9a5ed50f8f84d4e0-20261217T193652Z`.
+- Backup consistente (`resenhacast.sqlite`, `data-consistent.tar.gz`, `app-image.tar.gz` com tag `resenhacast:rollback-20261217T193652Z-appearance-studio-f71bb20` e configurações) em `/opt/resenhacast-backups/20261217T193652Z-appearance-studio-f71bb20`.
+- Healthcheck isolado, contêiner `running healthy`, `https://app.resenhacast.online/health` (`{"ok":true}`) e `HTTP/2 200` verificados.
+
 ## Revamp da aba Aparência com prévias por opção e painel ao vivo — 2026-12-17
 
 - Criado [`client/src/AppearanceStudio.tsx`](client/src/AppearanceStudio.tsx) e integrado em [`client/src/SettingsModal.tsx`](client/src/SettingsModal.tsx) e [`client/src/workspace.css`](client/src/workspace.css):
