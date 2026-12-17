@@ -1,5 +1,11 @@
 # Histórico
 
+## Deploy dos ajustes de call e players sociais — 2026-12-17 13:42 BRT
+
+- Publicado `8afbdcf` (`8afbdcf5f4d0fc52c00916f912834dee291cc2c2`) apenas no contêiner `resenhacast`; não havia salas nem peers conectados antes da troca. A imagem `sha256:aec969e88188c850b2e702a6b73a40d9e38de295c870681c1d83169b4d31f5eb` foi construída com os lockfiles e passou em inicialização isolada.
+- Release imutável: `/opt/resenhacast-releases/8afbdcf5f4d0fc52c00916f912834dee291cc2c2-20261217T163856Z`. Backup privado completo: `/opt/resenhacast-backups/20261217T163856Z-call-social-8afbdcf5f4d0fc52c00916f912834dee291cc2c2`, com imagem anterior, config/código, backup SQLite online e snapshot conjunto `data-consistent.tar.gz`. Rollback: `resenhacast:rollback-20261217T163856Z-call-social-8afbdcf5f4d0fc52c00916f912834dee291cc2c2`.
+- Após a publicação e um reinício adicional somente para completar o snapshot consistente, o app ficou `running healthy`; health local e público retornaram `{"ok":true,"rooms":0,"peers":0}`, a página pública respondeu `HTTP/2 200`, Caddy do sistema permaneceu `active` e LiveKit permaneceu `running`. Não foi executado teste humano com dois navegadores/dispositivos ou com conteúdo real das redes sociais.
+
 ## Ajustes de chamada e players sociais — 2026-12-17
 
 - A lista de participantes agora é ordenada de forma determinística em toda renderização: transmissões no topo e, dentro de cada grupo, nome/ID. Eventos de fala continuam somente como indicador visual e não deslocam cards ou itens da barra lateral.
