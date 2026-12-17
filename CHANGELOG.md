@@ -1,5 +1,11 @@
 # Histórico
 
+## Deploy do revamp estrutural — 2026-12-17 01:23 BRT
+
+- Publicado `ecf60bb` (`ecf60bb145a7b49a6086a6380b262165a8b3d670`), somente no container `resenhacast`; não havia peers conectados no momento da troca. LiveKit (`StartedAt=2026-10-23T20:49:52`) e Caddy do sistema permaneceram ativos.
+- Backup consistente (`data-consistent.tar.gz` com `resenhacast` parado), imagem anterior (`resenhacast:rollback-20261217-revamp-ecf60bb`) e configuração/código preservados em `/opt/resenhacast-backups/20261217-revamp-ecf60bb`.
+- Release imutável em `/opt/resenhacast-releases/ecf60bb145a7b49a6086a6380b262165a8b3d670-20261217-revamp-ecf60bb`; imagem compilada com lockfiles e validada isoladamente (`{"ok":true}`); container `status=running health=healthy`, `https://app.resenhacast.online/health` e `HTTP/2 200` verificados após a publicação. Não houve teste com hardware/contas reais de produção nesta etapa.
+
 ## Revamp estrutural (Backend granular + CallStage + Chat modular) — 2026-12-17
 
 - **Migration 3 no SQLite (`PRAGMA user_version = 3`)**: campos `bio` e `custom_status` em `users`; coluna `reply_to_id` em `messages` (com índice e cascade/SET NULL seguro); tabela `message_reactions` com chave composta `(message_id, user_id, emoji)`.
