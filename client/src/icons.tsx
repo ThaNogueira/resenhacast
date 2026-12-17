@@ -301,9 +301,19 @@ export const IcSearch = (p: IconProps) => (
 
 export const IcHeadphones = (p: IconProps) => (
   <I {...p}>
-    <path d="M4 14v-2a8 8 0 0 1 16 0v2" />
-    <rect x="3" y="13.5" width="4" height="6" rx="1.5" />
-    <rect x="17" y="13.5" width="4" height="6" rx="1.5" />
+    <path d="M3.5 14v-2a8.5 8.5 0 0 1 17 0v2" />
+    <rect x="3" y="13" width="4.5" height="7" rx="2" />
+    <rect x="16.5" y="13" width="4.5" height="7" rx="2" />
+  </I>
+);
+
+export const IcHeadphonesOff = (p: IconProps) => (
+  <I {...p}>
+    <path d="M8.5 4.3A8.5 8.5 0 0 1 20.5 12v2" />
+    <path d="M3.5 14v-2c0-2 .7-3.8 1.8-5.3" />
+    <rect x="3" y="13" width="4.5" height="7" rx="2" />
+    <path d="M16.5 16.5v1.5a2 2 0 0 0 2 2h.5a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2h-.5" />
+    <path d="M3.5 3.5l17 17" />
   </I>
 );
 
@@ -435,4 +445,39 @@ export const IcAt = (p: IconProps) => (
     <path d="M15.5 12v1a2.5 2.5 0 0 0 5 0v-1a8.5 8.5 0 1 0-3.4 6.8" />
   </I>
 );
+
+export const IcPhoneOff = (p: IconProps) => (
+  <I {...p}>
+    <path d="M3.5 13.8c4.8-4.2 12.2-4.2 17 0l1.2 1.2a1.5 1.5 0 0 1 0 2.1l-1.8 1.5a1.5 1.5 0 0 1-2.1-.1l-1.6-1.4a1.4 1.4 0 0 0-1-.4H8.8a1.4 1.4 0 0 0-1 .4L6.2 18.5a1.5 1.5 0 0 1-2.1.1l-1.8-1.5a1.5 1.5 0 0 1 0-2.1z" />
+  </I>
+);
+
+export const IcNoiseWave = (p: IconProps) => (
+  <I {...p}>
+    <path d="M4 10v4M8 6.5v11M12 4v16M16 6.5v11M20 10v4" />
+  </I>
+);
+
+export const IcSignal = (p: IconProps) => (
+  <I {...p}>
+    <path d="M4 19v-3M9 19v-6M14 19v-9M19 19V6" />
+  </I>
+);
+
+export const IcBell = (p: IconProps) => (
+  <I {...p}>
+    <path d="M18 8.5a6 6 0 0 0-12 0c0 7-3 8.5-3 8.5h18s-3-1.5-3-8.5" />
+    <path d="M10.3 20.5a2 2 0 0 0 3.4 0" />
+  </I>
+);
+
+export const IcPalette = (p: IconProps) => (
+  <I {...p}>
+    <path d="M12 3a9 9 0 1 0 0 18 1.8 1.8 0 0 0 1.8-1.8c0-.5-.2-.9-.5-1.2-.3-.3-.4-.7-.4-1.2a1.8 1.8 0 0 1 1.8-1.8H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8z" />
+    <circle cx="8" cy="10" r="1.1" fill="currentColor" stroke="none" />
+    <circle cx="11.5" cy="7.5" r="1.1" fill="currentColor" stroke="none" />
+    <circle cx="15.5" cy="9.5" r="1.1" fill="currentColor" stroke="none" />
+  </I>
+);
+
 

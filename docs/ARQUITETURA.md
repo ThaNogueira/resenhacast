@@ -19,9 +19,11 @@ Atualizada em 17/12/2026. A implementação evolui a v7 sem trocar React/Vite, E
 | `client/src/sounds.ts` | Sintetizador Web Audio próprio para feedback sonoro suave (entrada/saída, mute/deafen, câmera, transmissão, chat, reações e Radinho) |
 | `client/src/community.ts` | Tipos e cliente HTTP com credenciais same-origin |
 | `client/src/signaling.ts` | Transporte WebSocket existente, agora genérico para eventos de comunidades, amizades e DMs |
-| `client/src/livekit.ts` | Transporte SFU preservado, captura, dispositivos, processamento nativo, ganho local, fallback progressivo de `getDisplayMedia` em celular e limpeza |
+| `client/src/livekit.ts` | Transporte SFU preservado, captura, dispositivos, ponte com `InputAudioProcessor` (`RNNoise` / `NoiseGate`), ganho local, fallback progressivo de `getDisplayMedia` em celular e limpeza |
+| `client/src/audioProcessing.ts` | Pipeline local de áudio em `AudioWorklet` 48 kHz com `@sapphi-red/web-noise-suppressor` (`RNNoise` WASM), `NoiseGate` manual/automático, fallback nativo e teste local com retorno opcional |
+| `client/src/SettingsModal.tsx` | Modal de configurações no estilo Discord (`Conta`, `Perfil`, `Voz e vídeo`, `Aparência`, `Notificações e Sons`), teste com medidor LED, perfis de entrada e diagnósticos |
 | `client/src/components.tsx` | Avatares, temas, bottom sheets móveis com gesto de arraste (`.sheet`), vídeo, áudio e volumes separados; vídeos remotos usam attach/detach do SDK e IntersectionObserver |
-| `client/src/workspace.css` | Layout responsivo (desktop 4 cartões; mobile/paisagem estilo Discord com drawers laterais colapsáveis, alvos táteis, `100dvh` e `safe-area-inset`), blocos 3D quadrados de vidro com grupos unidos por `--hairline`, fonte Futura/Jost e suporte a 5 temas |
+| `client/src/workspace.css` | Layout responsivo (desktop encaixado e contínuo; mobile/paisagem estilo Discord com drawers laterais colapsáveis, alvos táteis, `100dvh` e `safe-area-inset`), dock de voz persistente, modal de configurações, fonte Futura/Jost e suporte a 5 temas |
 | `server/src/index.ts` | Express/HTTP/HTTPS, estáticos e health; anexa módulo de comunidades |
 | `server/src/community.ts` | API, autenticação, autorização, mensagens de canal/DM, amizades/bloqueios, perfis, presença, signaling de voz e metadados/mídia de embeds conhecidos |
 | `server/src/database.ts` | SQLite, helpers parametrizados e migrations incrementais em transação |
@@ -51,7 +53,7 @@ Cada canal de voz corresponde a uma sala LiveKit, com identidade do usuário aut
 
 O estado de navegação (servidor/chat/view) é separado da conexão de mídia. O usuário pode continuar ouvindo/falando enquanto navega. Voz e som de tela são tracks/volumes distintos; deafen silencia recebimento e microfone, preservando a intenção anterior ao reativar. Mídia usa `adaptiveStream`, dynacast, câmera com simulcast e attach/detach de vídeos visíveis. A qualidade de recepção é automática; a qualidade de envio da próxima transmissão pode ser 480/720/1080p. Não prometer camadas que a publicação não fornece.
 
-Supressão de ruído, eco e ganho automático usam constraints nativas do navegador; um GainNode leve implementa volume de entrada. Detecção de fala vem do LiveKit. Dispositivos e opções dependem de suporte do navegador; saída usa setSinkId quando disponível. Teste de microfone apenas mostra nível local, sem enviar áudio ao servidor. Sem modelos de IA adicionais ou serviço pago.
+Supressão de ruído padrão usa **RNNoise gratuito e open-source em WebAssembly/AudioWorklet** (`@sapphi-red/web-noise-suppressor` em `client/src/audioProcessing.ts`, `AudioContext` 48 kHz), mantendo opção para supressão nativa do navegador (`Navegador`) ou desligada (`Desligada`), além de fallback automático para `noiseSuppression` nativo caso `AudioWorklet`/WASM não carregue. Sensibilidade manual aplica `NoiseGateWorkletNode` com limiar ajustável em dB, eco e ganho automático continuam nas constraints do navegador, e um `GainNode` controla o volume local de entrada. Detecção de fala vem do LiveKit. Dispositivos e opções dependem de suporte do navegador; saída usa `setSinkId` quando disponível. Teste de microfone mede o áudio pós-processado localmente e permite ouvir o próprio retorno via fones, sem enviar áudio ao servidor e sem depender de modelos proprietários ou serviços pagos.
 
 ### Correção de áudio e layouts — publicada em 21/09/2026, commit `1ba8679`
 
@@ -73,7 +75,7 @@ Os layouts de chamada e a qualidade de próxima transmissão ficam no menu de tr
 
 - [LiveKit JS, Apache-2.0](https://github.com/livekit/client-sdk-js): SDK já instalado e documentação correspondente à versão 2.22.3; preservado.
 - [AudioCaptureOptions](https://docs.livekit.io/reference/client-sdk-js/interfaces/AudioCaptureOptions.html): suporte nativo a noiseSuppression/echoCancellation/autoGainControl.
-- [RNNoise, BSD-3-Clause](https://github.com/xiph/rnnoise): alternativa estudada, não incorporada; não há medição que justifique adicionar modelo/WASM agora.
+- [RNNoise, BSD-3-Clause](https://github.com/xiph/rnnoise) via [@sapphi-red/web-noise-suppressor, MIT](https://github.com/sapphi-red/web-noise-suppressor): incorporado em `client/src/audioProcessing.ts` (`RnnoiseWorkletNode` e `NoiseGateWorkletNode`) para supressão neural gratuita no navegador com fallback automático.
 - [SQLite do Node](https://nodejs.org/download/release/latest-jod/docs/api/sqlite.html): evita serviço/binding adicional para poucos amigos. Requer Node 22.16+ (ou 24); API ainda traz ressalvas de estabilidade conforme a linha do Node.
 
 Não foi copiado código de outro aplicativo de comunicação nem branding proprietário. A referência visual define organização/densidade, não reprodução pixel a pixel.
