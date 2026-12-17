@@ -1,5 +1,12 @@
 # Histórico
 
+## Interface 3D em blocos retos de vidro, grupos contínuos e fonte Futura — 2026-12-17
+
+- **Identidade visual em blocos quadrados 3D sem oscilação de fundo ([`client/src/styles.css`](client/src/styles.css), [`client/src/workspace.css`](client/src/workspace.css))**: raios de borda reduzidos para cantos arquiteturais retos (`2px–4px`, preservando avatares circulares e LEDs de presença), novos tokens `--hairline` e `--depth-face` nos cinco temas (`Slate`, `Toxic 2000`, `Luminous Violet`, `Claro` e `Alto Contraste`), profundidade táctil em degrau inferior com resposta sutil apenas nos botões (removidos saltos/oscilações em cartões, mascote, embeds e painéis), além de controles deslizantes e switches retangulares.
+- **Controles e abas agrupados contínuos ([`client/src/workspace.css`](client/src/workspace.css))**: grupos de ações e abas (`.rc-tab-strip`, `.rc-call-controls`, `.rc-dock-media`, `.rc-friends-pills`, `.rc-settings-tabs`, `.rc-manage`, `.rc-pill-row`, `.rc-radinho-scope`, `.rc-radinho-regions`, `.rc-radinho-tabs`, `.rc-layout-picker` e `.rc-message-actions`) unidos sem espaçamento entre si (`gap: 0`), separados exclusivamente por linhas finas e discretas (`var(--hairline)`), destacando o item ativo em bloco de vidro translúcido brilhante; dock da chamada e filtros de Amigos ajustados no mobile (`390px` e `320px`) para encaixe limpo em linha única sem cortes horizontais.
+- **Tipografia Futura ([`client/index.html`](client/index.html), [`client/src/styles.css`](client/src/styles.css))**: fontes de exibição e corpo atualizadas para `"Futura", "Jost", "Century Gothic", system-ui, sans-serif` com carregamento via Google Fonts (`Jost` + `JetBrains Mono`), garantindo renderização geométrica fiel mesmo em sistemas sem Futura nativa instalada.
+- **Validação**: `npm --prefix client run build`, `npm --prefix server run build`, `node scripts/smoke-test.mjs` e suítes Playwright desktop/mobile/call (`320px`, `360px`, `390px`, `430px`, `768px`, `844×390` e `1366×768`) aprovados e inspecionados visualmente após o último ajuste.
+
 ## Deploy das abas, DMs, perfis, UX mobile e compartilhamento de tela no celular — 2026-12-17 10:33 BRT
 
 - Publicado `9e2a1f9` (`9e2a1f9b1e98f121636e2daee60140bd7d788176`) somente no contêiner `resenhacast`, já incluindo o merge das alterações anteriores de embeds ricos e proxy FxTwitter (`4357cd9`). Não havia salas ou peers conectados antes da troca (`{"ok":true,"rooms":0,"peers":0}`); `livekit` (StartedAt `2026-10-23T20:49:52`) e o Caddy do sistema permaneceram ativos.

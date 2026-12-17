@@ -1,6 +1,6 @@
 # Arquitetura — comunidades privadas
 
-Atualizada em 17/12/2026. A implementação evolui a v7 sem trocar React/Vite, Express, WebSocket ou LiveKit. Reestruturação inicial em comunidades publicada em 20/09/2026 (`47ec310`); produção atual no commit `9e2a1f9` (17/12/2026 10:33 BRT).
+Atualizada em 17/12/2026. A implementação evolui a v7 sem trocar React/Vite, Express, WebSocket ou LiveKit. Reestruturação inicial em comunidades publicada em 20/09/2026 (`47ec310`); visual atualizado em blocos 3D retos sem oscilação, grupos com divisórias hairline e tipografia Futura (`Jost`).
 
 ## Componentes ativos
 
@@ -21,7 +21,7 @@ Atualizada em 17/12/2026. A implementação evolui a v7 sem trocar React/Vite, E
 | `client/src/signaling.ts` | Transporte WebSocket existente, agora genérico para eventos de comunidades, amizades e DMs |
 | `client/src/livekit.ts` | Transporte SFU preservado, captura, dispositivos, processamento nativo, ganho local, fallback progressivo de `getDisplayMedia` em celular e limpeza |
 | `client/src/components.tsx` | Avatares, temas, bottom sheets móveis com gesto de arraste (`.sheet`), vídeo, áudio e volumes separados; vídeos remotos usam attach/detach do SDK e IntersectionObserver |
-| `client/src/workspace.css` | Layout responsivo (desktop 4 cartões; mobile/paisagem estilo Discord com drawers laterais colapsáveis, alvos táteis, `100dvh` e `safe-area-inset`) com suporte a temas, abas, amigos, DMs e cartões de perfil |
+| `client/src/workspace.css` | Layout responsivo (desktop 4 cartões; mobile/paisagem estilo Discord com drawers laterais colapsáveis, alvos táteis, `100dvh` e `safe-area-inset`), blocos 3D quadrados de vidro com grupos unidos por `--hairline`, fonte Futura/Jost e suporte a 5 temas |
 | `server/src/index.ts` | Express/HTTP/HTTPS, estáticos e health; anexa módulo de comunidades |
 | `server/src/community.ts` | API, autenticação, autorização, mensagens de canal/DM, amizades/bloqueios, perfis, presença, signaling de voz e metadados/mídia de embeds conhecidos |
 | `server/src/database.ts` | SQLite, helpers parametrizados e migrations incrementais em transação |

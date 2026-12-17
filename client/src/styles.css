@@ -23,9 +23,11 @@
   --warn: #fbbf24;
   --shadow: rgba(0, 0, 0, 0.55);
   --gloss: rgba(255, 255, 255, 0.28);
-  --radius: 16px;
-  --font-display: "Chakra Petch", "Space Grotesk", system-ui, sans-serif;
-  --font-body: "Inter", system-ui, sans-serif;
+  --hairline: rgba(255, 255, 255, 0.075);
+  --depth-face: rgba(0, 0, 0, 0.48);
+  --radius: 3px;
+  --font-display: "Futura", "Jost", "Century Gothic", system-ui, sans-serif;
+  --font-body: "Futura", "Jost", "Century Gothic", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
   color-scheme: dark;
 }
@@ -55,6 +57,8 @@
   --warn: #ffc83d;
   --shadow: rgba(0, 0, 0, 0.7);
   --gloss: rgba(180, 255, 165, 0.3);
+  --hairline: rgba(120, 255, 100, 0.12);
+  --depth-face: rgba(0, 0, 0, 0.58);
   color-scheme: dark;
 }
 
@@ -83,6 +87,8 @@
   --warn: #fbbf24;
   --shadow: rgba(0, 0, 0, 0.7);
   --gloss: rgba(235, 215, 255, 0.32);
+  --hairline: rgba(210, 185, 255, 0.095);
+  --depth-face: rgba(4, 2, 12, 0.62);
   color-scheme: dark;
 }
 
@@ -111,6 +117,8 @@
   --warn: #d97706;
   --shadow: rgba(20, 30, 50, 0.14);
   --gloss: rgba(255, 255, 255, 0.95);
+  --hairline: rgba(20, 30, 48, 0.10);
+  --depth-face: rgba(20, 30, 48, 0.18);
   color-scheme: light;
 }
 
@@ -139,6 +147,8 @@
   --warn: #ffd75e;
   --shadow: rgba(0, 0, 0, 0.9);
   --gloss: rgba(255, 255, 255, 0.35);
+  --hairline: rgba(255, 255, 255, 0.28);
+  --depth-face: rgba(255, 255, 255, 0.25);
   color-scheme: dark;
 }
 
