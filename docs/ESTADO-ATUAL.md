@@ -1,6 +1,12 @@
 # Estado verificado — 17/12/2026
 
-## Produção atual — 17/12/2026 01:23 BRT
+## Produção atual — 17/12/2026 03:21 BRT
+
+Publicado `99d513bdd396ffde2c9d1370e5785f4cebcb7165` (mascote animado e logo vetorizado minimalista **Rezenhex** na tela Início, barra lateral, autenticação e favicon, sobre o revamp estrutural `ecf60bb`). Imagem `resenhacast:99d513bdd396ffde2c9d1370e5785f4cebcb7165`; release `/opt/resenhacast-releases/99d513bdd396ffde2c9d1370e5785f4cebcb7165-20261217-rezenhex-99d513b`. Backup privado `/opt/resenhacast-backups/20261217-rezenhex-99d513b` contém imagem anterior, código/configuração e `data-consistent.tar.gz`. Rollback image `resenhacast:rollback-20261217-rezenhex-99d513b`; preservar dados posteriores e confirmar compatibilidade de schema (v3) antes de voltar a uma imagem antiga.
+
+Não havia peers conectados no momento da troca; `livekit` (`2026-10-23T20:49:52`) e `caddy` do sistema permaneceram ativos. A imagem compilou com lockfiles e respondeu ao healthcheck isolado; após a publicação, container `status=running health=healthy`, health público `{"ok":true}` e `https://app.resenhacast.online/` `HTTP/2 200` verificados. Build do cliente, build do servidor, `node scripts/smoke-test.mjs` e inspeção visual em navegador local passaram antes do deploy; teste multi-usuário com hardware/WAN real em produção não foi executado. Os registros abaixo são históricos.
+
+## Produção anterior — 17/12/2026 01:23 BRT
 
 Publicado `ecf60bb145a7b49a6086a6380b262165a8b3d670` (revamp estrutural com Migration 3 no SQLite, API/WebSocket granulares para replies/reações/typing/categorias/perfil, `CallStage` modular com tela cheia nativa + fallback in-app/Modo Teatro/PiP, `ChatPanel` modular com Markdown-lite e contadores de não lidas). Imagem `resenhacast:ecf60bb145a7b49a6086a6380b262165a8b3d670`; release `/opt/resenhacast-releases/ecf60bb145a7b49a6086a6380b262165a8b3d670-20261217-revamp-ecf60bb`. Backup privado `/opt/resenhacast-backups/20261217-revamp-ecf60bb` contém imagem anterior, código/configuração e `data-consistent.tar.gz`. Rollback image `resenhacast:rollback-20261217-revamp-ecf60bb`; preservar dados posteriores e confirmar compatibilidade de schema (v3) antes de voltar a uma imagem antiga.
 

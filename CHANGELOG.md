@@ -1,5 +1,11 @@
 # Histórico
 
+## Deploy do mascote e logo Rezenhex — 2026-12-17 03:21 BRT
+
+- Publicado `99d513b` (`99d513bdd396ffde2c9d1370e5785f4cebcb7165`), somente no container `resenhacast`; não havia peers conectados no momento da troca. LiveKit (`StartedAt=2026-10-23T20:49:52`) e Caddy do sistema permaneceram ativos.
+- Backup consistente (`data-consistent.tar.gz` com `resenhacast` parado), imagem anterior (`resenhacast:rollback-20261217-rezenhex-99d513b`) e configuração/código preservados em `/opt/resenhacast-backups/20261217-rezenhex-99d513b`.
+- Release imutável em `/opt/resenhacast-releases/99d513bdd396ffde2c9d1370e5785f4cebcb7165-20261217-rezenhex-99d513b`; imagem compilada com lockfiles e validada isoladamente (`{"ok":true}`); container `status=running health=healthy`, `https://app.resenhacast.online/health` e `HTTP/2 200` verificados após a publicação.
+
 ## Mascote e logo vetorizado Rezenhex — 2026-12-17
 
 - Criado [`client/src/Rezenhex.tsx`](client/src/Rezenhex.tsx) com o ícone vetorizado minimalista **`RezenhexLogo`** (bonezinho, olhos expressivos, sorrisão e barbinha) e o componente animado interativo **`RezenhexMascot`** na tela **Início** (flutuação suave, piscada nos olhos, brilho de vidro fumê e clique com balão de falas e efeito sonoro).
