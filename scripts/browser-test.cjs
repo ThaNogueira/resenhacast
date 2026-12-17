@@ -11,6 +11,8 @@ const suffix = Date.now().toString(36);
  const friend=await browser.newContext({viewport:{width:1366,height:768}});
  const page=await owner.newPage(), second=await friend.newPage();
  page.setDefaultTimeout(10000);second.setDefaultTimeout(10000);
+ const fxEmbed={embed:{provider:'fxtwitter',url:'https://x.com/gxfito/status/2133370222585225415',author:{name:'gxfito',handle:'gxfito',avatarUrl:''},text:'go white boy go',createdAt:'2026-12-17T01:14:31.000Z',stats:{replies:34,reposts:1618,likes:14666,views:211327},media:{type:'video',url:'https://example.test/video.mp4',thumbnailUrl:'https://example.test/thumb.jpg',width:1280,height:720}}};
+ for(const p of [page,second])await p.route('**/api/embeds/fxtwitter/2133370222585225415',route=>route.fulfill({contentType:'application/json',body:JSON.stringify(fxEmbed)}));
  if(process.env.TEST_RTC)for(const context of [owner,friend])await context.addInitScript(()=>{
   // Synthetic test pattern only; does not capture the user's desktop or microphone.
   navigator.mediaDevices.getDisplayMedia=async options=>{
@@ -53,6 +55,11 @@ const suffix = Date.now().toString(36);
   const youtubePreview=second.getByTitle('Vídeo do YouTube');
   await youtubePreview.waitFor();
   assert.match(await youtubePreview.getAttribute('src'),/^https:\/\/www\.youtube-nocookie\.com\/embed\/dQw4w9WgXcQ\?/);
+  await page.getByRole('textbox',{name:'Conversar em geral'}).fill('Post da resenha: https://fxtwitter.com/gxfito/status/2133370222585225415/video/1');
+  await page.getByRole('button',{name:'Enviar mensagem'}).click();
+  await second.getByText('@gxfito',{exact:true}).waitFor();
+  await second.getByText('go white boy go',{exact:true}).waitFor();
+  await second.locator('.rc-social-embed video').waitFor();
   await second.getByRole('textbox',{name:'Conversar em geral'}).fill('Cheguei! Bora jogar e compartilhar a tela.');
   await second.getByRole('button',{name:'Enviar mensagem'}).click();
   await page.getByText('Cheguei! Bora jogar e compartilhar a tela.',{exact:true}).waitFor();

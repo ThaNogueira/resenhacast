@@ -8,6 +8,8 @@ Fonte: `server/src/community.ts`. API JSON em `/api`, autenticação por cookie 
 | `POST /auth/login` | Público: login (username/email), password |
 | `GET /auth/me`, `POST /auth/logout` | Usuário autenticado; lê conta/revoga sessão |
 | `PATCH /auth/me` | `display_name`, avatar dataURL JPG/PNG/WebP (até 60.000 chars), `bio` (160) e `custom_status` (60) |
+| `GET /embeds/youtube/:id` | Autenticado; ID de vídeo YouTube com 11 caracteres; retorna título, autoria e thumbnail normalizados via endpoint oEmbed fixo |
+| `GET /embeds/fxtwitter/:id` | Autenticado; ID numérico de post X/Twitter (2–20 dígitos); retorna post/mídia normalizados pela API FxTwitter fixa |
 | `GET /servers`, `POST /servers` | Lista somente memberships/cria servidor privado; aceita name e icon opcional |
 | `GET /servers/:id` | Membro; retorna server, categories, channels, members (com `bio` e `custom_status`), voices |
 | `PATCH /servers/:id` | Owner; renomear/ícone |
@@ -25,6 +27,8 @@ Fonte: `server/src/community.ts`. API JSON em `/api`, autenticação por cookie 
 | `POST /messages/:id/reactions` | Membro; toggle de reação emoji Unicode (1–16 chars) na mensagem |
 
 Cadastro: username único case-insensitive, 3–24 letras/números/underscore; email único e formato válido; senha 8–128 caracteres. Sem verificação de email. Senhas/cookies/tokens nunca devem ser registrados. Avatares só aceitam imagens raster dataURL; texto de chat é renderizado como texto por React.
+
+Embeds são leitura autenticada e não aceitam URL arbitrária: somente o provedor/ID validado acima é resolvido, com timeout de 7 segundos, cache em memória de 10 minutos e máximo de 40 consultas novas por usuário/minuto. A resposta é reduzida a texto, autoria, contagens e URLs HTTPS de mídia; a aplicação não faz proxy de vídeo/imagem nem persiste esses metadados.
 
 ## WebSocket `/ws`
 

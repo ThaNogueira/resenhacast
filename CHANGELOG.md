@@ -1,5 +1,11 @@
 # Histórico
 
+## Embeds ricos de provedores conhecidos — 2026-12-17
+
+- `LinkEmbeds.tsx` reconhece posts de X/Twitter/FxTwitter/FixupX/VxTwitter, URLs YouTube, mídia direta e Spotify. Cards do YouTube recebem título/autoria; posts sociais mostram autor, texto, contagens e player de vídeo ou imagem quando a fonte fornece mídia.
+- `GET /api/embeds/:provider/:id` exige sessão, aceita somente IDs validados de `youtube` e `fxtwitter`, busca endpoints fixos com timeout/cache/limite por usuário e devolve payload reduzido. Não há proxy ou fetch de URLs arbitrárias.
+- Build de cliente e servidor, smoke test e chamada local autenticada ao post `2133370222585225415` aprovados; a resposta confirmou autor, texto, thumbnail e URL MP4. Alteração local, ainda não publicada em produção.
+
 ## Deploy das prévias de links — 2026-12-17 03:59 BRT
 
 - Publicado `c398eb2` (`c398eb2758a80f97f39db92b67ebe6bb1eb3991e`) somente no contêiner `resenhacast`. Não havia salas ou peers conectados antes da reinicialização; LiveKit e Caddy do sistema permaneceram ativos.
