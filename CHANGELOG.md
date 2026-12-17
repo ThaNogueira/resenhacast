@@ -1,5 +1,12 @@
 # Histórico
 
+## Deploy da correção de sintaxe CSS — 2026-12-17 16:30 BRT
+
+- Publicado `6397670` (`63976706401c5ef2c8d33e683e09361c36083afb`) somente no contêiner `resenhacast`; `rooms=0, peers=0` no momento da troca. LiveKit (`StartedAt=2026-10-23T20:49:52.163707511Z`) e Caddy do sistema permaneceram ativos.
+- Imagem `resenhacast:63976706401c5ef2c8d33e683e09361c36083afb` (`sha256:cb2c8fd2dfabf931084f18cc8984ea72f4854624b74545e29352e0e2eb558382`), release imutável em `/opt/resenhacast-releases/63976706401c5ef2c8d33e683e09361c36083afb-20261217T192943Z`.
+- Backup consistente (`resenhacast.sqlite`, `data-consistent.tar.gz`, `app-image.tar.gz` com tag `resenhacast:rollback-20261217T192943Z-cssfix-6397670` e configurações) em `/opt/resenhacast-backups/20261217T192943Z-cssfix-6397670`.
+- Build CSS sem avisos, healthcheck isolado, contêiner `running healthy`, `https://app.resenhacast.online/health` (`{"ok":true}`) e `HTTP/2 200` verificados.
+
 ## Correção de sintaxe CSS em `workspace.css` — 2026-12-17
 
 - [`client/src/workspace.css`](client/src/workspace.css): removidas/restauradas 6 linhas com sintaxe corrompida (`.rc-social-embed`, `.rc-settings-nav-group > button`, `.rc-full-identity`, `w0;`, `.rc-mk-cta` e `.rc-composer` compacto) que quebravam o minificador CSS do Vite e afetavam o layout/bordas. Build do cliente aprovado sem nenhum aviso CSS. Alteração local: ainda não publicada em produção.

@@ -1,6 +1,12 @@
 # Estado verificado — 17/12/2026
 
-## Produção atual — 17/12/2026 16:26 BRT
+## Produção atual — 17/12/2026 16:30 BRT
+
+Publicado `63976706401c5ef2c8d33e683e09361c36083afb` (restauração de 6 linhas corrompidas em `client/src/workspace.css`, eliminando avisos de sintaxe na minificação CSS). Imagem `resenhacast:63976706401c5ef2c8d33e683e09361c36083afb` (`sha256:cb2c8fd2dfabf931084f18cc8984ea72f4854624b74545e29352e0e2eb558382`); release `/opt/resenhacast-releases/63976706401c5ef2c8d33e683e09361c36083afb-20261217T192943Z`. Backup privado `/opt/resenhacast-backups/20261217T192943Z-cssfix-6397670` contém imagem anterior (`resenhacast:rollback-20261217T192943Z-cssfix-6397670`), código/configuração, backup online SQLite e `data-consistent.tar.gz`.
+
+Não havia salas nem peers conectados (`rooms=0, peers=0`) no momento da troca; `livekit` (`2026-10-23T20:49:52`) e `caddy` do sistema permaneceram ativos. Container `status=running health=healthy`, health local/público `{"ok":true}` e `https://app.resenhacast.online/` `HTTP/2 200` verificados.
+
+## Produção anterior — 17/12/2026 16:26 BRT
 
 Publicado `18b4a4d1e49e5eb1169d07a9b61362623207b7bf` (borda externa `.rc-mini-avatar-ring` adaptável a `--ui-avatar-radius`, abertura de chats sempre na última mensagem sem auto-carregar histórico antigo, memória apenas para scroll profundo `> 320px` e botão **Novas mensagens ↓** discreto e animado). Imagem `resenhacast:18b4a4d1e49e5eb1169d07a9b61362623207b7bf` (`sha256:9b0c04809a680501ef3ec247dd84dac2bf3486aedb8eeacc02e39aae56d88f4f`); release `/opt/resenhacast-releases/18b4a4d1e49e5eb1169d07a9b61362623207b7bf-20261217T192557Z`. Backup privado `/opt/resenhacast-backups/20261217T192557Z-avatar-scroll-18b4a4d` contém imagem anterior (`resenhacast:rollback-20261217T192557Z-avatar-scroll-18b4a4d`), código/configuração, backup online SQLite e `data-consistent.tar.gz`.
 
