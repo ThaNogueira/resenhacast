@@ -1,5 +1,10 @@
 # Histórico
 
+## Visualizador de mídia (lightbox) e anexos sem link vermelho — 2026-12-17
+
+- Novo [`MediaLightbox.tsx`](client/src/MediaLightbox.tsx): clicar numa imagem/GIF do chat abre popup com fundo desfocado, mídia ampliada e, no canto superior direito, **Encaminhar** (Web Share ou cópia do link), **Baixar** e fechar (Esc/clique fora). Anexos de imagem/vídeo não mostram mais o link vermelho com nome do arquivo; ao passar o mouse aparecem os botões encaminhar/baixar (o link permanece só para arquivos genéricos). GIFs mantêm o botão de favoritar ★ no hover.
+- Validação: build do cliente aprovado; teste visual manual não realizado. Alteração local, não publicada.
+
 ## Deploy de menções, tag de servidor e efeitos sonoros na chamada — 2026-12-17 18:12 BRT
 
 - Publicado `ab9dac09228535286fca3357a1302b2b39a56af2` (inclui `dc89cc7`, menções) somente no contêiner `resenhacast`, imagem `resenhacast:ab9dac09…` (`sha256:c8b964ad8864e6819cb00675adb4a80066afeb860020e3c63d3d295e70d90ada`). Backup completo (imagem anterior, SQLite consistente, `data-consistent.tar.gz`, configuração) em `/opt/resenhacast-backups/20261217T211142Z-tags-soundpad-ab9dac0`.

@@ -4961,3 +4961,20 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 /* Painel de efeitos sonoros no palco da chamada */
 .rc-stage-sb { position: absolute; left: 50%; transform: translateX(-50%); bottom: 88px; z-index: 70; width: min(460px, calc(100vw - 24px)); height: min(420px, 60vh); }
 .rc-stage-sb .rc-sb-popover { position: relative; left: auto; bottom: auto; width: 100%; height: 100%; }
+
+/* Mídia: lightbox, ferramentas ao passar o mouse */
+.rc-attachment-media { position: relative; display: inline-block; max-width: 100%; }
+.rc-attachment-open { display: block; padding: 0; margin: 0; border: 0; background: none; cursor: zoom-in; line-height: 0; }
+.rc-attachment-tools { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; opacity: 0; transition: opacity .14s ease; }
+.rc-attachment-media:hover .rc-attachment-tools, .rc-attachment-tools:focus-within { opacity: 1; }
+.rc-attachment-tools button { width: 28px; height: 28px; border-radius: 6px; border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.65); color: #e2e8f0; cursor: pointer; font-size: 14px; display: grid; place-items: center; }
+.rc-attachment-tools button:hover { background: rgba(0,0,0,.85); color: #fff; }
+.rc-attachment-note { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); padding: 3px 10px; border-radius: 999px; background: rgba(0,0,0,.8); color: #fff; font-size: 11px; pointer-events: none; }
+.rc-chat-gif-card .rc-attachment-open { cursor: zoom-in; }
+.rc-lightbox { position: fixed; inset: 0; z-index: 400; display: grid; place-items: center; background: rgba(5,8,14,.62); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); animation: rc-lb-in .16s ease; }
+@keyframes rc-lb-in { from { opacity: 0; } to { opacity: 1; } }
+.rc-lightbox > img, .rc-lightbox > video { max-width: 92vw; max-height: 88vh; border-radius: 10px; box-shadow: 0 24px 80px rgba(0,0,0,.6); object-fit: contain; }
+.rc-lightbox-bar { position: absolute; top: 14px; right: 16px; display: flex; align-items: center; gap: 8px; }
+.rc-lightbox-bar button { width: 38px; height: 38px; border-radius: 10px; border: 1px solid rgba(255,255,255,.18); background: rgba(20,24,34,.75); color: #e2e8f0; display: grid; place-items: center; cursor: pointer; transition: background .14s ease, transform .14s ease; }
+.rc-lightbox-bar button:hover { background: rgba(50,58,78,.9); transform: translateY(-1px); }
+.rc-lightbox-note { padding: 4px 10px; border-radius: 999px; background: rgba(0,0,0,.75); color: #fff; font-size: 12px; }

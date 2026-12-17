@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { api } from './community';
+import { MediaLightbox } from './MediaLightbox';
 
 const URL_PATTERN = /https?:\/\/[^\s<>"']+/gi;
 const MAX_EMBEDS_PER_MESSAGE = 3;
@@ -278,6 +279,7 @@ export function isGifMediaUrl(value: string): boolean {
 export function ChatGifCard({ url, title = 'GIF' }: { url: string; title?: string }) {
   const [fav, setFav] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
 
   async function toggleFav() {
     if (busy) return;
@@ -298,7 +300,8 @@ export function ChatGifCard({ url, title = 'GIF' }: { url: string; title?: strin
 
   return (
     <div className="rc-chat-gif-card">
-      <img src={url} alt={title} loading="lazy" referrerPolicy="no-referrer" />
+      <button type="button" className="rc-attachment-open" onClick={() => setOpen(true)} aria-label="Ampliar GIF"><img src={url} alt={title} loading="lazy" referrerPolicy="no-referrer" /></button>
+      {open && <MediaLightbox src={url} name="gif" onClose={() => setOpen(false)} />}
       <button
         type="button"
         className={`rc-gif-fav-btn ${fav ? 'active' : ''}`}
@@ -316,7 +319,12 @@ function DirectMediaEmbed({ url, type }: { url: URL; type: 'image' | 'video' | '
   if (type === 'image' && isGifMediaUrl(url.href)) {
     return <ChatGifCard url={url.href} />;
   }
-  return <figure className={`rc-link-embed rc-direct-media rc-direct-${type}`}>{type === 'image' && <ExternalLink href={url.href}><img src={url.href} alt="Imagem compartilhada no chat" referrerPolicy="no-referrer" /></ExternalLink>}{type === 'video' && <video controls playsInline preload="metadata"><source src={url.href} /></video>}{type === 'audio' && <audio controls preload="metadata"><source src={url.href} /></audio>}<figcaption>{url.hostname}</figcaption></figure>;
+  return <DirectMediaFigure url={url} type={type} />;
+}
+
+function DirectMediaFigure({ url, type }: { url: URL; type: 'image' | 'video' | 'audio' }) {
+  const [open, setOpen] = useState(false);
+  return <figure className={`rc-link-embed rc-direct-media rc-direct-${type}`}>{type === 'image' && <button type="button" className="rc-attachment-open" onClick={() => setOpen(true)} aria-label="Ampliar imagem"><img src={url.href} alt="Imagem compartilhada no chat" referrerPolicy="no-referrer" /></button>}{open && <MediaLightbox src={url.href} name={url.pathname.split('/').pop() || 'imagem'} onClose={() => setOpen(false)} />}{type === 'video' && <video controls playsInline preload="metadata"><source src={url.href} /></video>}{type === 'audio' && <audio controls preload="metadata"><source src={url.href} /></audio>}<figcaption>{url.hostname}</figcaption></figure>;
 }
 
 function SpotifyEmbed({ type, id }: { type: string; id: string }) {
