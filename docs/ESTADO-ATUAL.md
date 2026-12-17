@@ -1,6 +1,12 @@
 # Estado verificado — 17/12/2026
 
-## Produção atual — 17/12/2026 14:38 BRT
+## Produção atual — 17/12/2026 15:28 BRT
+
+Publicado `5219c970c841fad8acaa196285759601f9fbdc5c` (legenda dos Reels limitada a 2 linhas com botão **Ver mais / Ver menos** e meta tags Open Graph/Twitter Card + `/invite/:code/image` para embed universal de convites). Imagem `resenhacast:5219c970c841fad8acaa196285759601f9fbdc5c` (`sha256:5eaf1f767c8a9aadb7cf208224d3d61dd491ef08ea92b50592f99e1876b8425f`); release `/opt/resenhacast-releases/5219c970c841fad8acaa196285759601f9fbdc5c-20261217T182702Z`. Backup privado `/opt/resenhacast-backups/20261217T182702Z-og-igclamp-5219c97` contém imagem anterior (`resenhacast:rollback-20261217T182702Z-og-igclamp-5219c97`), código/configuração, backup online SQLite e `data-consistent.tar.gz`.
+
+Não havia salas nem peers conectados (`rooms=0, peers=0`) no momento da troca; `livekit` (`2026-10-23T20:49:52`) e `caddy` do sistema permaneceram ativos. Container `status=running health=healthy`, health local/público `{"ok":true}`, `https://app.resenhacast.online/` `HTTP/2 200` e endpoints `/invite/:code` + `/invite/:code/image` verificados. Builds de cliente/servidor e `node scripts/smoke-test.mjs` passaram antes do deploy. Os registros abaixo são históricos.
+
+## Produção anterior — 17/12/2026 14:38 BRT
 
 Publicado `237d3a43d562e425ce1caf2bd3684a6d41d40490` na imagem `sha256:b00c0ba30e638ee5fb94e18fafd6c4536f5978c602f5a4ec72af490af1903ff5`. Release `/opt/resenhacast-releases/237d3a43d562e425ce1caf2bd3684a6d41d40490-20261217T173622Z`. Backup privado `/opt/resenhacast-backups/20261217T173622Z-embeds-237d3a4` com imagem anterior, configuração, cópia online do SQLite e snapshot conjunto de banco e uploads com o app parado. Rollback para `8afbdcf` com a imagem `resenhacast:rollback-20261217T173622Z-embeds-237d3a4`.
 

@@ -1,5 +1,12 @@
 # Histórico
 
+## Deploy da legenda compacta e embed universal de convite — 2026-12-17 15:28 BRT
+
+- Publicado `5219c97` (`5219c970c841fad8acaa196285759601f9fbdc5c`) somente no contêiner `resenhacast`; `rooms=0, peers=0` no momento da troca. LiveKit (`StartedAt=2026-10-23T20:49:52.163707511Z`) e Caddy do sistema permaneceram ativos.
+- Imagem `resenhacast:5219c970c841fad8acaa196285759601f9fbdc5c` (`sha256:5eaf1f767c8a9aadb7cf208224d3d61dd491ef08ea92b50592f99e1876b8425f`), release imutável em `/opt/resenhacast-releases/5219c970c841fad8acaa196285759601f9fbdc5c-20261217T182702Z`.
+- Backup consistente (`resenhacast.sqlite`, `data-consistent.tar.gz`, `app-image.tar.gz` com tag `resenhacast:rollback-20261217T182702Z-og-igclamp-5219c97` e configurações) em `/opt/resenhacast-backups/20261217T182702Z-og-igclamp-5219c97`.
+- Healthcheck isolado, contêiner `running healthy`, `https://app.resenhacast.online/health` (`{"ok":true}`), `HTTP/2 200` e endpoints públicos `/invite/:code` + `/invite/:code/image` verificados.
+
 ## Legenda compacta no Instagram e embed universal de convite — 2026-12-17
 
 - [`client/src/LinkEmbeds.tsx`](client/src/LinkEmbeds.tsx) e [`client/src/workspace.css`](client/src/workspace.css): legenda dos Reels do Instagram agora exibe no máximo 2 linhas por padrão (`.rc-social-text-clamped`) com botão **Ver mais / Ver menos** quando o texto ultrapassa duas linhas.
