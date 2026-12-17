@@ -10,6 +10,7 @@ Atualizada em 10/12/2026. A implementação evolui a v7 sem trocar React/Vite, E
 | `client/src/CallStage.tsx` | Palco de chamada responsivo com grade adaptativa, destaque (Focus), Modo Teatro, Picture-in-Picture (PiP), tela cheia nativa com fallback in-app e dock único de controles |
 | `client/src/ChatPanel.tsx` | Chat modular reutilizado no canal principal e no drawer da chamada, com Markdown-lite, respostas (`reply_to`), reações em mensagem, indicador de digitação e busca |
 | `client/src/CyberLounge.tsx` | Lounge cibernético Y2K interativo para chamadas sem câmera/tela ativa e atalho para o Radinho |
+| `client/src/Rezenhex.tsx` | Logo vetorizado (`RezenhexLogo`) e mascote animado interativo (`RezenhexMascot`) na tela Início |
 | `client/src/TransmitMenu.tsx` | Popover de transmissão (Só o som, 720p, 1080p, Personalizado 480p–Nativa/30–60 fps, Foco e Som da tela) |
 | `client/src/RadinhoModal.tsx` | Player de rádio online (HTTPS via Radio Browser / estações curadas / arquivo local) com modo individual ou sincronizado na sala |
 | `client/src/sounds.ts` | Sintetizador Web Audio próprio para feedback sonoro suave (entrada/saída, mute/deafen, câmera, transmissão, chat, reações e Radinho) |

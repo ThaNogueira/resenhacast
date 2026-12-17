@@ -1,5 +1,11 @@
 # Histórico
 
+## Mascote e logo vetorizado Rezenhex — 2026-12-17
+
+- Criado [`client/src/Rezenhex.tsx`](client/src/Rezenhex.tsx) com o ícone vetorizado minimalista **`RezenhexLogo`** (bonezinho, olhos expressivos, sorrisão e barbinha) e o componente animado interativo **`RezenhexMascot`** na tela **Início** (flutuação suave, piscada nos olhos, brilho de vidro fumê e clique com balão de falas e efeito sonoro).
+- `RezenhexLogo` adotado como marca oficial na tela de login/cadastro, loading, rail esquerdo, barra lateral, cabeçalho **Início** e favicon SVG em [`client/index.html`](client/index.html), respeitando todas as skins (`Padrão (Slate)`, `Toxic 2000`, `Luminous Violet`, `Claro` e `Alto contraste`) e `prefers-reduced-motion`.
+- Build de cliente (`tsc && vite build`), build de servidor (`tsc`), `node scripts/smoke-test.mjs` e inspeção visual em navegador local (`http://127.0.0.1:3100`, login e Home Hub nas skins Slate e Toxic 2000) aprovados.
+
 ## Deploy do revamp estrutural — 2026-12-17 01:23 BRT
 
 - Publicado `ecf60bb` (`ecf60bb145a7b49a6086a6380b262165a8b3d670`), somente no container `resenhacast`; não havia peers conectados no momento da troca. LiveKit (`StartedAt=2026-10-23T20:49:52`) e Caddy do sistema permaneceram ativos.

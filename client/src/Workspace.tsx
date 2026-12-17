@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Avatar, RemoteAudio, ThemeSelector, THEME_OPTIONS, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs, type Theme } from './components';
 import {
-  IcAlienCore, IcCam, IcChat, IcChevronDown, IcClose, IcLeave, IcLink,
+  IcCam, IcChat, IcChevronDown, IcClose, IcLeave, IcLink,
   IcMic, IcMicOff, IcRadio, IcSearch, IcSettings, IcSparkles, IcStop,
   IcUsers, IcVolume, IcVolumeOff,
 } from './icons';
+import { RezenhexLogo, RezenhexMascot } from './Rezenhex';
 import { MediaRoom, type AudioPreferences, type Quality } from './livekit';
 import { avatarFromFile } from './profile';
 import { Signaling } from './signaling';
@@ -81,7 +82,7 @@ function Auth({ onLogin }: { onLogin: (user: User) => void }) {
   }
   return <div className="rc-auth">
     <div className="rc-auth-grid" aria-hidden="true" />
-    <div className="rc-auth-brand"><span className="rc-mark"><IcAlienCore size={22} /></span> ResenhaCast</div>
+    <div className="rc-auth-brand"><span className="rc-mark"><RezenhexLogo size={26} /></span> ResenhaCast</div>
     <form className="rc-auth-form" onSubmit={submit}>
       <span className="rc-eyebrow">SEU ESPAÇO. SUA GALERA.</span>
       <h1>{register ? 'Sua próxima resenha começa aqui.' : 'Bom ter você de volta.'}</h1>
@@ -605,7 +606,7 @@ export default function Workspace() {
   }
   async function logout() { await api('/auth/logout', 'POST', {}); endLocalCall(); socket.current?.close(); setUser(null); setServers([]); setDetail(null); setSettings(false); setVoices([]); }
 
-  if (loading) return <div className="rc-loading"><span className="rc-mark"><IcAlienCore size={26} /></span><p>Abrindo sua resenha…</p></div>;
+  if (loading) return <div className="rc-loading"><span className="rc-mark"><RezenhexLogo size={28} /></span><p>Abrindo sua resenha…</p></div>;
   if (!user) return <Auth onLogin={setUser} />;
 
   const owner = detail?.server.owner_id === user.id;
@@ -678,7 +679,7 @@ export default function Workspace() {
 
   return <div className={`rc-workspace ${rightOpen ? '' : 'without-members'} ${sidebarOpen ? 'sidebar-open' : ''}`}>
     <nav className="rc-servers" aria-label="Servidores">
-      <button className={`rc-server-icon rc-home ${!serverId ? 'chosen' : ''}`} title="ResenhaCast — início" aria-label="Início" data-tip="Início" onClick={() => selectServer('')}><IcAlienCore size={22} /></button>
+      <button className={`rc-server-icon rc-home ${!serverId ? 'chosen' : ''}`} title="ResenhaCast — início" aria-label="Início" data-tip="Início" onClick={() => selectServer('')}><RezenhexLogo size={25} /></button>
       <div className="rc-rail-rule" />
       {servers.map(server => {
         const hasVoice = voices.some(v => v.serverId === server.id);
@@ -746,7 +747,7 @@ export default function Workspace() {
           })}
         </> : <div className="rc-side-home">
           <button type="button" className="rc-home-pill active" onClick={() => selectServer('')}>
-            <IcAlienCore size={16} /> <span>Início</span>
+            <RezenhexLogo size={18} /> <span>Início</span>
           </button>
           <div className="rc-side-section-title">ONLINE AGORA · {onlineFriends.length}</div>
           {onlineFriends.length ? onlineFriends.map(f => (
@@ -827,7 +828,7 @@ export default function Workspace() {
           </div>
         ) : (
           <>
-            <span className="rc-header-symbol">{selected ? '#' : <IcAlienCore size={20} />}</span>
+            <span className="rc-header-symbol">{selected ? '#' : <RezenhexLogo size={22} />}</span>
             <strong>{selected?.name || 'Início'}</strong>
             <span className="rc-header-description">{detail ? 'Um lugar para a sua galera.' : 'Sua resenha, do seu jeito.'}</span>
           </>
@@ -910,15 +911,18 @@ export default function Workspace() {
         />
       ) : selected?.type === 'text' ? renderChat(false) : (
         <div className="rc-home-hub">
-          <div className="rc-home-hero">
-            <span className="rc-eyebrow">RESENHACAST</span>
-            <h1>Só mais uma resenha, <span>{user.display_name}</span>?</h1>
-            <p>Um espaço privado para conversar, ouvir música no Radinho e transmitir em alta definição.</p>
-            <div className="rc-home-cta-row">
-              <button className="rc-primary" onClick={() => { openModal({ kind: 'server' }); setFormIcon(''); }}>Criar um servidor</button>
-              <button className="rc-secondary" onClick={() => openModal({ kind: 'join' })}>Tenho um convite</button>
-              <button className="rc-secondary" onClick={() => setRadinhoOpen(true)}><IcRadio size={15} /> Abrir Radinho</button>
+          <div className="rc-home-banner">
+            <div className="rc-home-hero">
+              <span className="rc-eyebrow">RESENHACAST</span>
+              <h1>Só mais uma resenha, <span>{user.display_name}</span>?</h1>
+              <p>Um espaço privado para conversar, ouvir música no Radinho e transmitir em alta definição.</p>
+              <div className="rc-home-cta-row">
+                <button className="rc-primary" onClick={() => { openModal({ kind: 'server' }); setFormIcon(''); }}>Criar um servidor</button>
+                <button className="rc-secondary" onClick={() => openModal({ kind: 'join' })}>Tenho um convite</button>
+                <button className="rc-secondary" onClick={() => setRadinhoOpen(true)}><IcRadio size={15} /> Abrir Radinho</button>
+              </div>
             </div>
+            <RezenhexMascot userName={user.display_name} />
           </div>
 
           <section className="rc-home-section">
