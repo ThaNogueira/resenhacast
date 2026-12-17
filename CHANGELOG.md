@@ -1,5 +1,13 @@
 # Histórico
 
+## Revamp estrutural (Backend granular + CallStage + Chat modular) — 2026-12-17
+
+- **Migration 3 no SQLite (`PRAGMA user_version = 3`)**: campos `bio` e `custom_status` em `users`; coluna `reply_to_id` em `messages` (com índice e cascade/SET NULL seguro); tabela `message_reactions` com chave composta `(message_id, user_id, emoji)`.
+- **Backend & WebSocket granulares (`server/src/community.ts`)**: hidratação de respostas e reações em mensagens/anexos, toggle `POST /messages/:id/reactions`, eventos `message:react` e `typing:start`, CRUD completo de categorias (`PATCH`/`DELETE /categories/:id`), gestão/revogação de convites, remoção/saída de membros (`DELETE /servers/:id/members/:userId`) e payloads granulares para atualização em memória no cliente sem refetch integral de `/servers/:id`.
+- **Palco de chamada (`client/src/CallStage.tsx`)**: unificação da barra de controles, correção do toggle de tela cheia (sincronizado com `fullscreenchange` + fallback CSS `is-fullscreen` que permite entrar e sair pelo próprio botão ou `Esc`), **Modo Teatro** (recolher/expandir faixa de participantes), **Mini janela (PiP)**, volume inline na transmissão em foco e grade adaptativa (`single-tile` / `two-tiles`).
+- **Chat modular e perfis (`client/src/ChatPanel.tsx`, `Workspace.tsx`)**: Markdown-lite (`**negrito**`, `*itálico*`, `` `código` ``, blocos e links seguros), barra e citação de resposta clicável (`Responder`), reações rápidas e picker em mensagens, indicador ao vivo de digitação, botão `Novas mensagens ↓`, badges de não lidas na barra lateral e modal interativo de cartão de perfil ao clicar em membros/autores (incluindo volume individual e ação de expulsar para owner).
+- **Validação local**: `tsc && vite build`, `tsc` (servidor), `node scripts/smoke-test.mjs` (incluindo migration 3, replies, reactions e category rename/delete) e verificação ponta a ponta em navegador local com LiveKit dev aprovados (sem teste multi-usuário em hardware/WAN nesta etapa).
+
 ## Sons customizados de interface e chamada — 2026-12-17
 
 - Adicionado `client/src/sounds.ts`, sintetizador próprio via Web Audio API com timbres suaves de marimba/cristal (sem arquivos externos e sem ruídos estridentes) para: entrada/saída na chamada, entrada/saída de outros participantes, mutar/desmutar microfone, ensurdecer/reativar áudio, câmera ligada/desligada, início/fim de compartilhamento de tela, mensagem recebida, reação em chamada e sintonia do Radinho.

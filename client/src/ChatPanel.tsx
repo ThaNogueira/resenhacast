@@ -1,0 +1,343 @@
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Avatar } from './components';
+import type { Channel, Message } from './community';
+import { Attachment } from './ChatExtras';
+import { IcReaction, IcReply, IcSearch, IcSend } from './icons';
+
+const time = (ts: number) => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+
+/** Safe React inline markdown formatter: **bold**, *italic*, ~~strike~~, `code`, ```block```, and https:// links. */
+function FormatText({ text }: { text: string }) {
+  const parts = text.split(/(```[\s\S]*?```)/g);
+  return (
+    <>
+      {parts.map((part, i) => {
+        if (part.startsWith('```') && part.endsWith('```') && part.length >= 6) {
+          const code = part.slice(3, -3).replace(/^\n/, '');
+          return <pre key={i} className="rc-code-block"><code>{code}</code></pre>;
+        }
+        return <span key={i}>{formatInline(part)}</span>;
+      })}
+    </>
+  );
+}
+
+function formatInline(input: string): ReactNode[] {
+  const regex = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|https?:\/\/[^\s<>"']+)/g;
+  const nodes: ReactNode[] = [];
+  let last = 0;
+  let match: RegExpExecArray | null;
+  let key = 0;
+  while ((match = regex.exec(input)) !== null) {
+    if (match.index > last) nodes.push(input.slice(last, match.index));
+    const token = match[0];
+    if (token.startsWith('`')) {
+      nodes.push(<code key={key++} className="rc-inline-code">{token.slice(1, -1)}</code>);
+    } else if (token.startsWith('**')) {
+      nodes.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
+    } else if (token.startsWith('*')) {
+      nodes.push(<em key={key++}>{token.slice(1, -1)}</em>);
+    } else if (token.startsWith('~~')) {
+      nodes.push(<del key={key++}>{token.slice(2, -2)}</del>);
+    } else {
+      nodes.push(
+        <a key={key++} className="rc-chat-link" href={token} target="_blank" rel="noopener noreferrer">
+          {token}
+        </a>
+      );
+    }
+    last = match.index + token.length;
+  }
+  if (last < input.length) nodes.push(input.slice(last));
+  return nodes;
+}
+
+const QUICK_REACTS = ['👍', '😂', '🔥', '❤️', '💀'];
+
+export function ChatPanel({
+  channel,
+  userId,
+  messages,
+  hasMore,
+  historyBusy,
+  draft,
+  sending,
+  attachmentOpen,
+  typingUsers,
+  compact = false,
+  searchOpen,
+  avatarOf,
+  onOlder,
+  onDraftChange,
+  onSend,
+  onEdit,
+  onRequestDelete,
+  onToggleReaction,
+  onChooseFile,
+  onOpenEmoji,
+  onTyping,
+  onInspectAuthor,
+  composerRef,
+  selectionRef,
+}: {
+  channel: Channel | null;
+  userId: string;
+  messages: Message[];
+  hasMore: boolean;
+  historyBusy: boolean;
+  draft: string;
+  sending: boolean;
+  attachmentOpen: boolean;
+  typingUsers: string[];
+  compact?: boolean;
+  searchOpen: boolean;
+  avatarOf: (value: string, name: string) => string;
+  onOlder: () => void;
+  onDraftChange: (v: string) => void;
+  onSend: (e: FormEvent, replyToId?: number | null) => void;
+  onEdit: (id: number, content: string) => Promise<void>;
+  onRequestDelete: (m: Message) => void;
+  onToggleReaction: (id: number, emoji: string) => void;
+  onChooseFile: (files: FileList | null) => void;
+  onOpenEmoji: () => void;
+  onTyping: () => void;
+  onInspectAuthor: (userId: string) => void;
+  composerRef: React.RefObject<HTMLTextAreaElement>;
+  selectionRef: React.MutableRefObject<{ start: number; end: number }>;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [search, setSearch] = useState('');
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editText, setEditText] = useState('');
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const [reactPickerMsg, setReactPickerMsg] = useState<number | null>(null);
+  const [scrolledUp, setScrolledUp] = useState(false);
+  const prevLenRef = useRef(0);
+
+  useEffect(() => {
+    setSearch('');
+    setEditingId(null);
+    setReplyTo(null);
+    setReactPickerMsg(null);
+    setScrolledUp(false);
+    prevLenRef.current = 0;
+  }, [channel?.id]);
+
+  // Auto-scroll when new message arrives and user is near bottom
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (messages.length > prevLenRef.current) {
+      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+      if (nearBottom || prevLenRef.current === 0) {
+        requestAnimationFrame(() => el.scrollTo({ top: el.scrollHeight, behavior: prevLenRef.current === 0 ? 'auto' : 'smooth' }));
+        setScrolledUp(false);
+      } else {
+        setScrolledUp(true);
+      }
+    }
+    prevLenRef.current = messages.length;
+  }, [messages.length]);
+
+  if (!channel || channel.type !== 'text') {
+    return <p className="rc-muted">Selecione um canal de texto para conversar.</p>;
+  }
+
+  const visibleMessages = search.trim()
+    ? messages.filter(m =>
+        m.content.toLowerCase().includes(search.trim().toLowerCase()) ||
+        m.display_name.toLowerCase().includes(search.trim().toLowerCase())
+      )
+    : messages;
+
+  function jumpToMessage(id: number) {
+    const node = scrollRef.current?.querySelector(`[data-msg-id="${id}"]`);
+    if (node) {
+      node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      node.classList.add('flash-highlight');
+      window.setTimeout(() => node.classList.remove('flash-highlight'), 1200);
+    }
+  }
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    const replyId = replyTo?.id ?? null;
+    onSend(e, replyId);
+    setReplyTo(null);
+  }
+
+  return (
+    <>
+      {searchOpen && (
+        <div className="rc-chat-search-bar">
+          <IcSearch size={14} />
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar mensagens neste canal…" aria-label="Buscar mensagens" autoFocus />
+          {search && <button type="button" onClick={() => setSearch('')}>×</button>}
+        </div>
+      )}
+
+      <div
+        className="rc-messages"
+        ref={scrollRef}
+        onScroll={() => {
+          const el = scrollRef.current;
+          if (!el) return;
+          if (el.scrollTop < 30 && hasMore && !historyBusy) onOlder();
+          setScrolledUp(el.scrollHeight - el.scrollTop - el.clientHeight > 160);
+        }}
+      >
+        {hasMore ? (
+          <button className="rc-history" disabled={historyBusy} onClick={onOlder}>
+            {historyBusy ? 'Carregando…' : 'Carregar mensagens anteriores'}
+          </button>
+        ) : (
+          <div className={`rc-chat-start ${compact ? 'compact' : ''}`}>
+            <div>#</div>
+            <h1>Bem-vindo a #{channel.name}</h1>
+            <p>O começo de uma boa resenha. Manda a primeira mensagem.</p>
+          </div>
+        )}
+
+        {visibleMessages.map((message, index) => {
+          const previous = visibleMessages[index - 1];
+          const same = !message.reply_to && previous?.user_id === message.user_id && message.created_at - previous.created_at < 300000;
+          const msgDate = new Date(message.created_at).toLocaleDateString('pt-BR');
+          const showDate = !previous || new Date(previous.created_at).toLocaleDateString('pt-BR') !== msgDate;
+          return (
+            <div key={message.id} data-msg-id={message.id}>
+              {showDate && <div className="rc-date"><span>{msgDate}</span></div>}
+              <article className={`rc-message ${same && !showDate ? 'grouped' : ''}`}>
+                {message.reply_to && (
+                  <button type="button" className="rc-reply-quote" onClick={() => jumpToMessage(message.reply_to!.id)}>
+                    <IcReply size={12} />
+                    <strong>@{message.reply_to.display_name}</strong>
+                    <span>{message.reply_to.content || 'Anexo'}</span>
+                  </button>
+                )}
+                <div className="rc-message-row">
+                  <div className="rc-message-avatar">
+                    {!same || showDate ? (
+                      <button type="button" className="rc-avatar-btn" onClick={() => onInspectAuthor(message.user_id)} title={`Ver perfil de ${message.display_name}`}>
+                        <Avatar avatar={avatarOf(message.avatar, message.display_name)} size={compact ? 30 : 36} />
+                      </button>
+                    ) : <time>{time(message.created_at)}</time>}
+                  </div>
+                  <div className="rc-message-body">
+                    {(!same || showDate) && (
+                      <header>
+                        <button type="button" className="rc-author-name" title={`@${message.username}`} onClick={() => onInspectAuthor(message.user_id)}>
+                          {message.display_name}
+                        </button>
+                        <time dateTime={new Date(message.created_at).toISOString()}>{time(message.created_at)}</time>
+                      </header>
+                    )}
+                    {editingId === message.id ? (
+                      <form onSubmit={e => { e.preventDefault(); void onEdit(message.id, editText).then(() => setEditingId(null)); }}>
+                        <input aria-label="Editar mensagem" value={editText} maxLength={4000} onChange={e => setEditText(e.target.value)} autoFocus />
+                        <small>Enter para salvar · <button type="button" onClick={() => setEditingId(null)}>Cancelar</button></small>
+                      </form>
+                    ) : (
+                      message.content && <p><FormatText text={message.content} />{message.edited_at && <small className="rc-edited"> (editada)</small>}</p>
+                    )}
+                    <Attachment message={message} />
+                    {!!message.reactions?.length && (
+                      <div className="rc-msg-reactions">
+                        {message.reactions.map(rx => {
+                          const mine = rx.users.includes(userId);
+                          return (
+                            <button
+                              key={rx.emoji}
+                              type="button"
+                              className={`rc-rx-chip ${mine ? 'mine' : ''}`}
+                              onClick={() => onToggleReaction(message.id, rx.emoji)}
+                            >
+                              <span>{rx.emoji}</span>
+                              <b>{rx.count}</b>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="rc-message-actions">
+                  {QUICK_REACTS.map(emoji => (
+                    <button key={emoji} type="button" className="rc-act-emoji" title={`Reagir ${emoji}`} onClick={() => onToggleReaction(message.id, emoji)}>{emoji}</button>
+                  ))}
+                  <button type="button" title="Mais reações" onClick={() => setReactPickerMsg(p => p === message.id ? null : message.id)}><IcReaction size={13} /></button>
+                  <button type="button" title="Responder" onClick={() => { setReplyTo(message); composerRef.current?.focus(); }}><IcReply size={13} /></button>
+                  {message.user_id === userId && (
+                    <>
+                      <button type="button" aria-label="Editar mensagem" onClick={() => { setEditingId(message.id); setEditText(message.content); }}>Editar</button>
+                      <button type="button" aria-label="Apagar mensagem" onClick={() => onRequestDelete(message)}>Apagar</button>
+                    </>
+                  )}
+                </div>
+
+                {reactPickerMsg === message.id && (
+                  <div className="rc-mini-rx-pop">
+                    {['👍', '😂', '🔥', '❤️', '👏', '😮', '🎉', '💀', '🤣', '🤝', '⚡', '👀'].map(emoji => (
+                      <button key={emoji} type="button" onClick={() => { onToggleReaction(message.id, emoji); setReactPickerMsg(null); }}>{emoji}</button>
+                    ))}
+                  </div>
+                )}
+              </article>
+            </div>
+          );
+        })}
+        {historyBusy && !messages.length && <p className="rc-muted">Carregando conversa…</p>}
+      </div>
+
+      {scrolledUp && (
+        <button
+          type="button"
+          className="rc-jump-bottom"
+          onClick={() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' }); setScrolledUp(false); }}
+        >
+          Novas mensagens ↓
+        </button>
+      )}
+
+      {!!typingUsers.length && (
+        <div className="rc-typing-bar" aria-live="polite">
+          <span className="rc-typing-dots"><i /><i /><i /></span>
+          <span>
+            {typingUsers.length === 1
+              ? `${typingUsers[0]} está digitando…`
+              : `${typingUsers.slice(0, 2).join(', ')} estão digitando…`}
+          </span>
+        </div>
+      )}
+
+      {replyTo && (
+        <div className="rc-reply-banner">
+          <span><IcReply size={13} /> Respondendo a <strong>{replyTo.display_name}</strong>: <small>{replyTo.content || 'Anexo'}</small></span>
+          <button type="button" aria-label="Cancelar resposta" onClick={() => setReplyTo(null)}>×</button>
+        </div>
+      )}
+
+      <form className="rc-composer" onSubmit={handleSubmit} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); onChooseFile(e.dataTransfer.files); }}>
+        <input hidden ref={fileInputRef} type="file" aria-label="Arquivo para enviar" onChange={e => { onChooseFile(e.target.files); e.target.value = ''; }} />
+        <button type="button" aria-label="Anexar arquivo" title="Foto, GIF, vídeo ou arquivo (até 25 MB)" disabled={sending} onClick={() => fileInputRef.current?.click()}>＋</button>
+        <textarea
+          ref={composerRef}
+          aria-label={`Conversar em ${channel.name}`}
+          placeholder={`Conversar em #${channel.name}`}
+          value={draft}
+          disabled={sending}
+          maxLength={4000}
+          rows={1}
+          onChange={e => { onDraftChange(e.target.value); if (e.target.value.trim()) onTyping(); }}
+          onSelect={e => { selectionRef.current = { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd }; }}
+          onPaste={e => { if (e.clipboardData.files.length) { e.preventDefault(); onChooseFile(e.clipboardData.files); } }}
+          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); handleSubmit(e); } }}
+        />
+        <button type="button" aria-label="Escolher emoji" title="Emojis" disabled={sending} onClick={() => { const input = composerRef.current; selectionRef.current = { start: input?.selectionStart ?? draft.length, end: input?.selectionEnd ?? draft.length }; onOpenEmoji(); }}>☺</button>
+        <button aria-label={attachmentOpen ? undefined : 'Enviar mensagem'} title="Enviar mensagem" disabled={(!draft.trim() && !attachmentOpen) || sending}>{sending ? '…' : <IcSend size={18} />}</button>
+      </form>
+      {!compact && <div className="rc-composer-hint">Enter envia · **negrito**, *itálico*, `código` · Arraste ou cole um arquivo</div>}
+    </>
+  );
+}

@@ -350,6 +350,33 @@ export const IcSparkles = (p: IconProps) => (
   </I>
 );
 
+export const IcMinimize = (p: IconProps) => (
+  <I {...p}>
+    <path d="M4 14h5v5M20 14h-5v5M4 10h5V5M20 10h-5V5" />
+  </I>
+);
+
+export const IcPip = (p: IconProps) => (
+  <I {...p}>
+    <rect x="3" y="4" width="18" height="15" rx="2.5" />
+    <rect x="11.5" y="10.5" width="7.5" height="5.5" rx="1.2" fill="currentColor" stroke="none" />
+  </I>
+);
+
+export const IcReply = (p: IconProps) => (
+  <I {...p}>
+    <path d="M9 14 4 9l5-5" />
+    <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v4" />
+  </I>
+);
+
+export const IcTheater = (p: IconProps) => (
+  <I {...p}>
+    <rect x="2.5" y="4.5" width="19" height="15" rx="2.5" />
+    <path d="M6 15.5h12" />
+  </I>
+);
+
 export const IcAlienCore = (p: IconProps) => (
   <I {...p}>
     <path d="M12 2.5 20.5 7.2v9.6L12 21.5 3.5 16.8V7.2z" />

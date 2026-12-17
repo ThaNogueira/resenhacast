@@ -1,36 +1,37 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Avatar, MediaVideo, RemoteAudio, ThemeSelector, THEME_OPTIONS, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs, type Theme } from './components';
+import { Avatar, RemoteAudio, ThemeSelector, THEME_OPTIONS, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs, type Theme } from './components';
 import {
-  IcAlienCore, IcCam, IcChat, IcChevronDown, IcClose, IcExpand, IcFoco, IcGrid,
-  IcLeave, IcLink, IcMic, IcMicOff, IcMore, IcRadio, IcReaction, IcScreen,
-  IcSearch, IcSend, IcSettings, IcSparkles, IcStop, IcUsers, IcVolume, IcVolumeOff,
+  IcAlienCore, IcCam, IcChat, IcChevronDown, IcClose, IcLeave, IcLink,
+  IcMic, IcMicOff, IcRadio, IcSearch, IcSettings, IcSparkles, IcStop,
+  IcUsers, IcVolume, IcVolumeOff,
 } from './icons';
-import { MediaRoom, QUALITIES, type AudioPreferences, type Quality, type ScreenFocus } from './livekit';
+import { MediaRoom, type AudioPreferences, type Quality } from './livekit';
 import { avatarFromFile } from './profile';
 import { Signaling } from './signaling';
-import { api, ApiError, type User, type Community, type Detail, type Channel, type Voice, type Message, type Event, type RadioState } from './community';
+import { api, ApiError, type User, type Community, type Detail, type Category, type Channel, type Member, type Voice, type Message, type Event, type RadioState } from './community';
 import './workspace.css';
-import { Attachment, EmojiPicker, FilePreview } from './ChatExtras';
-import { CyberLounge } from './CyberLounge';
+import { EmojiPicker, FilePreview } from './ChatExtras';
 import { TransmitMenu } from './TransmitMenu';
 import { RadinhoModal } from './RadinhoModal';
+import { CallStage, type CallLayout } from './CallStage';
+import { ChatPanel } from './ChatPanel';
 import { playSound, setSoundPreferences } from './sounds';
 
 type Call = { channelId: string; serverId: string; name: string; startedAt: number };
-type CallLayout = 'cameras' | 'screens' | 'mixed' | 'focus-screen' | 'focus-camera' | 'participants';
-type CallTile = { kind: 'camera' | 'screen'; voice: Voice };
-type Modal = { kind: 'server' | 'category' | 'channel' | 'rename-server' | 'rename-channel' | 'delete-channel' | 'delete-message' | 'join'; channel?: Channel; message?: Message } | null;
+type Modal = {
+  kind: 'server' | 'category' | 'rename-category' | 'delete-category' | 'channel' | 'rename-server' | 'rename-channel' | 'delete-channel' | 'delete-message' | 'join';
+  category?: Category;
+  channel?: Channel;
+  message?: Message;
+} | null;
 type Preferences = AudioPreferences & { outputVolume: number; outputDevice: string; micDevice: string; camDevice: string; soundsEnabled: boolean; soundVolume: number };
 const defaults: Preferences = { noiseSuppression: true, echoCancellation: true, autoGainControl: true, inputVolume: 100, outputVolume: 100, outputDevice: '', micDevice: '', camDevice: '', soundsEnabled: true, soundVolume: 65 };
 function storedPrefs(): Preferences { try { return { ...defaults, ...JSON.parse(localStorage.getItem('resenhacast:voice-prefs') || '{}') }; } catch { return defaults; } }
 const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map(s => s[0]).join('').toUpperCase();
-const time = (ts: number) => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 const avatar = (value: string, name: string) => value || initials(name);
 const formatDuration = (ms: number) => {
   const sec = Math.max(0, Math.floor(ms / 1000));
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${m}:${String(s).padStart(2, '0')}`;
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 };
 
 function IconButton({ title, children, onClick, active = false, disabled = false, danger = false, className = '' }: {
@@ -107,16 +108,15 @@ export default function Workspace() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [historyBusy, setHistoryBusy] = useState(false);
+  const [unreadChannels, setUnreadChannels] = useState<Record<string, number>>({});
+  const [typingMap, setTypingMap] = useState<Record<string, Record<string, { name: string; until: number }>>>({});
+  const lastTypingSent = useRef(0);
   const [draft, setDraft] = useState('');
   const [attachment, setAttachment] = useState<File | null>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const composerInput = useRef<HTMLTextAreaElement>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
   const selection = useRef({ start: 0, end: 0 });
   const [sending, setSending] = useState(false);
-  const [editing, setEditing] = useState<number | null>(null);
-  const [editText, setEditText] = useState('');
-  const [chatSearch, setChatSearch] = useState('');
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [call, setCall] = useState<Call | null>(null);
@@ -127,14 +127,8 @@ export default function Workspace() {
   const [watching, setWatching] = useState<string | null>(null);
   const [callLayout, setCallLayout] = useState<CallLayout>('mixed');
   const [focusedCamera, setFocusedCamera] = useState<string | null>(null);
-  const [stripCollapsed, setStripCollapsed] = useState(false);
-  const [showSelfScreenPreview, setShowSelfScreenPreview] = useState(false);
-  const [mirrorHintDismissed, setMirrorHintDismissed] = useState(false);
-  const [callControlsHidden, setCallControlsHidden] = useState(false);
-  const [callMenuOpen, setCallMenuOpen] = useState(false);
   const [transmitOpen, setTransmitOpen] = useState(false);
   const [screenAudioDesired, setScreenAudioDesired] = useState(true);
-  const [dockReactionsOpen, setDockReactionsOpen] = useState(false);
   const [radinhoOpen, setRadinhoOpen] = useState(false);
   const [roomRadio, setRoomRadio] = useState<RadioState | null>(null);
   const [localRadio, setLocalRadio] = useState<{ name: string; url: string } | null>(null);
@@ -153,9 +147,12 @@ export default function Workspace() {
   const [prefs, setPrefs] = useState(storedPrefs);
   const [audioPrefs, setAudioPrefs] = useState<Record<string, PeerAudioPrefs>>({});
   const [volumeUser, setVolumeUser] = useState<string | null>(null);
+  const [profileMember, setProfileMember] = useState<Member | null>(null);
   const [devices, setDevices] = useState<{ mics: MediaDeviceInfo[]; cams: MediaDeviceInfo[]; outputs: MediaDeviceInfo[] }>({ mics: [], cams: [], outputs: [] });
   const [displayName, setDisplayName] = useState('');
   const [profileAvatar, setProfileAvatar] = useState('');
+  const [profileBio, setProfileBio] = useState('');
+  const [profileStatus, setProfileStatus] = useState('');
   const [modal, setModal] = useState<Modal>(null);
   const [formName, setFormName] = useState('');
   const [formType, setFormType] = useState<'text' | 'voice'>('text');
@@ -176,12 +173,9 @@ export default function Workspace() {
   if (!media.current) media.current = new MediaRoom();
   const local = media.current;
   const socket = useRef<Signaling<Event> | null>(null);
-  const scroll = useRef<HTMLDivElement>(null);
-  const stage = useRef<HTMLDivElement>(null);
   const current = useRef({ user, serverId, selected, call, callView, prefs, deafened });
   current.current = { user, serverId, selected, call, callView, prefs, deafened };
   const eventHandler = useRef<(event: Event) => void>(() => {});
-  const refreshTimer = useRef<number>();
   const speakingSent = useRef(false);
   const micTest = useRef<{ stream: MediaStream; context: AudioContext; frame: number }>();
   const micTestGeneration = useRef(0);
@@ -209,13 +203,6 @@ export default function Workspace() {
       : result.channels.find(c => c.type === 'text') || null);
   }, []);
 
-  function scheduleRefresh(target: string) {
-    window.clearTimeout(refreshTimer.current);
-    refreshTimer.current = window.setTimeout(() => {
-      safe(loadServers);
-      if (target && target === current.current.serverId) safe(() => loadDetail(target));
-    }, 100);
-  }
   function publishState() {
     socket.current?.send({ type: 'voice:update', mic: local.micOn, cam: local.camOn, screen: local.screenOn, deafened: current.current.deafened });
     renderMedia(n => n + 1);
@@ -223,17 +210,17 @@ export default function Workspace() {
   function endLocalCall() {
     callGeneration.current++; current.current.call = null; local.stopAll();
     setCall(null); setCallView(false); setWatching(null); setFocusedCamera(null);
-    setCallControlsHidden(false); setCallMenuOpen(false); setTransmitOpen(false);
-    setDockReactionsOpen(false); setJoining(false); setConnection('disconnected');
-    setDeafened(false); setRoomRadio(null); setShowSelfScreenPreview(false);
+    setTransmitOpen(false); setJoining(false); setConnection('disconnected');
+    setDeafened(false); setRoomRadio(null);
   }
   function disconnect() { if (current.current.call) playSound('leave'); socket.current?.send({ type: 'voice:leave' }); endLocalCall(); }
   async function toggleMicWithSound() { await local.toggleMic(); playSound(local.micOn ? 'unmute' : 'mute'); publishState(); }
   async function toggleCamWithSound() { await local.toggleCam(); playSound(local.camOn ? 'camOn' : 'camOff'); publishState(); }
+
   function selectServer(target: string) {
     setServerId(target); setDetail(target ? serverDetails[target] || null : null);
     setSelected(null); setMessages([]); setCallView(false); setSidebarOpen(false);
-    setChatSearch(''); setChatSearchOpen(false);
+    setChatSearchOpen(false);
     current.current.serverId = target;
     localStorage.setItem('resenhacast:selected-server', target);
     if (!target) {
@@ -245,22 +232,27 @@ export default function Workspace() {
       });
     }
   }
+
   function openModal(value: NonNullable<Modal>) {
-    setFormName(value.kind === 'rename-server' ? detail?.server.name || '' : value.channel?.name || '');
+    setFormName(
+      value.kind === 'rename-server' ? detail?.server.name || ''
+      : value.kind === 'rename-category' ? value.category?.name || ''
+      : value.channel?.name || ''
+    );
     setFormIcon(detail?.server.icon || ''); setFormType('text'); setFormCategory(''); setError(''); setModal(value);
   }
+
   async function joinVoice(channel: Channel, watch?: string) {
     if (!socket.current?.open) { setError('A conexão está sendo restabelecida. Tente novamente.'); return; }
     if (current.current.call?.channelId === channel.id) {
       setCallView(true); setWatching(watch || null);
-      if (watch) { setCallLayout('focus-screen'); setStripCollapsed(false); }
+      if (watch) setCallLayout('focus-screen');
       return;
     }
     if (joining) return;
     current.current.call = null; local.stopAll(); callGeneration.current++;
     setCall(null); setJoining(true); setConnection('connecting'); setCallView(true);
-    setWatching(watch || null); setFocusedCamera(null); setCallControlsHidden(false);
-    setCallMenuOpen(false); setTransmitOpen(false); setShowSelfScreenPreview(false);
+    setWatching(watch || null); setFocusedCamera(null); setTransmitOpen(false);
     if (watch) setCallLayout('focus-screen');
     setDeafened(false); deafenRestore.current = false;
     socket.current.send({ type: 'voice:join', channelId: channel.id });
@@ -268,16 +260,10 @@ export default function Workspace() {
 
   async function startScreenShare(opts?: { withAudio?: boolean; audioOnly?: boolean }) {
     if (local.screenOn && !opts) {
-      local.stopScreen();
-      setShowSelfScreenPreview(false);
-      playSound('screenStop');
-      publishState();
-      return;
+      local.stopScreen(); playSound('screenStop'); publishState(); return;
     }
     if (local.screenOn && opts) local.stopScreen();
     const surface = await local.startScreen(opts);
-    setShowSelfScreenPreview(false);
-    setMirrorHintDismissed(false);
     playSound('screenStart');
     if (opts?.withAudio !== false) {
       if (surface !== 'browser' && surface !== 'window') {
@@ -289,28 +275,92 @@ export default function Workspace() {
     publishState();
   }
 
+  // Granular real-time WebSocket event handler (no full-page reload flicker)
   eventHandler.current = event => {
-    if (event.type === 'ready') { setRealtime(true); scheduleRefresh(current.current.serverId); }
+    if (event.type === 'ready') {
+      setRealtime(true);
+      safe(loadServers);
+      if (current.current.serverId) safe(() => loadDetail(current.current.serverId));
+    }
     else if (event.type === 'message:new' || event.type === 'message:update') {
       const message = event.message as Message;
-      if (event.type === 'message:new' && message.user_id !== current.current.user?.id && !current.current.deafened) {
-        playSound('message');
+      const viewingChannel = message.channel_id === current.current.selected?.id && (!current.current.callView || callChatOpen);
+      if (event.type === 'message:new' && message.user_id !== current.current.user?.id) {
+        if (!current.current.deafened) playSound('message');
+        if (!viewingChannel) {
+          setUnreadChannels(prev => ({ ...prev, [message.channel_id]: (prev[message.channel_id] || 0) + 1 }));
+        }
       }
       if (message.channel_id === current.current.selected?.id) {
-        const nearBottom = !scroll.current || scroll.current.scrollHeight - scroll.current.scrollTop - scroll.current.clientHeight < 100;
         setMessages(previous => [...previous.filter(m => m.id !== message.id), message].sort((a, b) => a.id - b.id));
-        if (nearBottom) requestAnimationFrame(() => scroll.current?.scrollTo({ top: scroll.current.scrollHeight }));
+        // Clear typing indicator for sender
+        setTypingMap(prev => {
+          const ch = prev[message.channel_id];
+          if (!ch || !ch[message.user_id]) return prev;
+          const nextCh = { ...ch }; delete nextCh[message.user_id];
+          return { ...prev, [message.channel_id]: nextCh };
+        });
       }
-    } else if (event.type === 'message:delete') setMessages(previous => previous.filter(m => m.id !== event.id));
-    else if (event.type === 'presence:update') {
-      setDetail(previous => previous && previous.server.id === event.serverId ? { ...previous, members: previous.members.map(m => m.id === event.userId ? { ...m, online: event.online } : m) } : previous);
-      setServerDetails(prev => {
-        const existing = prev[event.serverId];
-        if (!existing) return prev;
-        return { ...prev, [event.serverId]: { ...existing, members: existing.members.map(m => m.id === event.userId ? { ...m, online: event.online } : m) } };
-      });
     }
-    else if (['server:update', 'member:join', 'member:update', 'channel:create', 'channel:update', 'channel:delete'].includes(event.type)) scheduleRefresh(event.serverId);
+    else if (event.type === 'message:delete') {
+      setMessages(previous => previous.filter(m => m.id !== event.id));
+    }
+    else if (event.type === 'message:react') {
+      setMessages(previous => previous.map(m => m.id === event.messageId ? { ...m, reactions: event.reactions } : m));
+    }
+    else if (event.type === 'typing' && event.userId !== current.current.user?.id) {
+      const until = Date.now() + 3800;
+      setTypingMap(prev => ({
+        ...prev,
+        [event.channelId]: { ...(prev[event.channelId] || {}), [event.userId]: { name: event.displayName, until } },
+      }));
+    }
+    else if (
+      event.type === 'presence:update' || event.type === 'server:update'
+      || event.type === 'category:create' || event.type === 'category:update' || event.type === 'category:delete'
+      || event.type === 'channel:create' || event.type === 'channel:update' || event.type === 'channel:delete'
+      || event.type === 'member:join' || event.type === 'member:leave' || event.type === 'member:update'
+    ) {
+      const updateDetail = (fn: (d: Detail) => Detail) => {
+        setDetail(prev => (prev && prev.server.id === event.serverId ? fn(prev) : prev));
+        setServerDetails(prev => (prev[event.serverId] ? { ...prev, [event.serverId]: fn(prev[event.serverId]) } : prev));
+      };
+      if (event.type === 'presence:update') {
+        updateDetail(d => ({ ...d, members: d.members.map(m => m.id === event.userId ? { ...m, online: event.online } : m) }));
+      } else if (event.type === 'server:update' && event.server) {
+        setServers(prev => prev.map(s => s.id === event.serverId ? { ...s, ...event.server } : s));
+        updateDetail(d => ({ ...d, server: { ...d.server, ...event.server } }));
+      } else if (event.type === 'category:create' && event.category) {
+        updateDetail(d => ({ ...d, categories: [...d.categories.filter(c => c.id !== event.category.id), event.category] }));
+      } else if (event.type === 'category:update' && event.category) {
+        updateDetail(d => ({ ...d, categories: d.categories.map(c => c.id === event.category.id ? event.category : c) }));
+      } else if (event.type === 'category:delete') {
+        updateDetail(d => ({
+          ...d,
+          categories: d.categories.filter(c => c.id !== event.categoryId),
+          channels: d.channels.map(ch => ch.category_id === event.categoryId ? { ...ch, category_id: null } : ch),
+        }));
+      } else if (event.type === 'channel:create' && event.channel) {
+        updateDetail(d => ({ ...d, channels: [...d.channels.filter(c => c.id !== event.channel.id), event.channel] }));
+      } else if (event.type === 'channel:update' && event.channel) {
+        updateDetail(d => ({ ...d, channels: d.channels.map(c => c.id === event.channel.id ? event.channel : c) }));
+        setSelected(prev => prev && prev.id === event.channel.id ? { ...prev, ...event.channel } : prev);
+      } else if (event.type === 'channel:delete') {
+        updateDetail(d => ({ ...d, channels: d.channels.filter(c => c.id !== event.channelId) }));
+        if (current.current.selected?.id === event.channelId) setSelected(null);
+      } else if (event.type === 'member:join' && event.member) {
+        updateDetail(d => ({ ...d, members: [...d.members.filter(m => m.id !== event.member.id), event.member] }));
+      } else if (event.type === 'member:leave') {
+        if (event.userId === current.current.user?.id) {
+          setServers(prev => prev.filter(s => s.id !== event.serverId));
+          if (current.current.serverId === event.serverId) selectServer('');
+        } else {
+          updateDetail(d => ({ ...d, members: d.members.filter(m => m.id !== event.userId) }));
+        }
+      } else if (event.type === 'member:update' && event.member) {
+        updateDetail(d => ({ ...d, members: d.members.map(m => m.id === event.userId ? { ...m, ...event.member } : m) }));
+      }
+    }
     else if (event.type === 'voice:join' || event.type === 'voice:update') {
       if (event.type === 'voice:join' && event.voice.channelId === current.current.call?.channelId && event.voice.userId !== current.current.user?.id && !current.current.deafened) {
         playSound('peerJoin');
@@ -357,22 +407,34 @@ export default function Workspace() {
     return () => window.clearInterval(id);
   }, [call?.channelId, call?.startedAt]);
 
+  // Prune expired typing indicators every 1.2s
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setTypingMap(prev => {
+        let changed = false;
+        const next: typeof prev = {};
+        for (const [chId, users] of Object.entries(prev)) {
+          const kept: Record<string, { name: string; until: number }> = {};
+          for (const [uid, info] of Object.entries(users)) {
+            if (info.until > now) kept[uid] = info; else changed = true;
+          }
+          if (Object.keys(kept).length) next[chId] = kept;
+        }
+        return changed ? next : prev;
+      });
+    }, 1200);
+    return () => window.clearInterval(id);
+  }, []);
+
   const activeRadioUrl = localRadio?.url || roomRadio?.streamUrl || '';
   useEffect(() => {
     const el = radioAudioRef.current;
     if (!el) return;
     el.volume = Math.max(0, Math.min(1, radioVolume / 100));
     el.muted = deafened;
-    if (!activeRadioUrl) {
-      el.pause();
-      el.removeAttribute('src');
-      el.load();
-      return;
-    }
-    if (el.src !== activeRadioUrl) {
-      el.src = activeRadioUrl;
-      void el.play().catch(() => setAudioBlocked(true));
-    }
+    if (!activeRadioUrl) { el.pause(); el.removeAttribute('src'); el.load(); return; }
+    if (el.src !== activeRadioUrl) { el.src = activeRadioUrl; void el.play().catch(() => setAudioBlocked(true)); }
   }, [activeRadioUrl, radioVolume, deafened]);
 
   useEffect(() => {
@@ -426,11 +488,12 @@ export default function Workspace() {
   useEffect(() => {
     if (!selected || selected.type !== 'text') return;
     let cancelled = false;
-    setMessages([]); setHasMore(false); setHistoryBusy(true); setDraft(''); setAttachment(null); setEmojiOpen(false); setEditing(null);
+    setUnreadChannels(prev => { if (!prev[selected.id]) return prev; const n = { ...prev }; delete n[selected.id]; return n; });
+    setMessages([]); setHasMore(false); setHistoryBusy(true); setDraft(''); setAttachment(null); setEmojiOpen(false);
     api<{ messages: Message[]; hasMore: boolean }>(`/channels/${selected.id}/messages`).then(result => {
       if (cancelled) return;
       setMessages(previous => [...new Map([...result.messages, ...previous.filter(m => m.channel_id === selected.id)].map(m => [m.id, m])).values()].sort((a, b) => a.id - b.id));
-      setHasMore(result.hasMore); requestAnimationFrame(() => scroll.current?.scrollTo({ top: scroll.current.scrollHeight }));
+      setHasMore(result.hasMore);
     }).catch(e => { if (!cancelled) notifyError(e); }).finally(() => { if (!cancelled) setHistoryBusy(false); });
     return () => { cancelled = true; };
   }, [selected?.id]);
@@ -445,21 +508,22 @@ export default function Workspace() {
   useEffect(() => {
     if (!settings) return;
     setDisplayName(user?.display_name || ''); setProfileAvatar(user?.avatar || '');
+    setProfileBio(user?.bio || ''); setProfileStatus(user?.custom_status || '');
     const enumerate = () => navigator.mediaDevices?.enumerateDevices().then(list => setDevices({ mics: list.filter(d => d.kind === 'audioinput'), cams: list.filter(d => d.kind === 'videoinput'), outputs: list.filter(d => d.kind === 'audiooutput') })).catch(notifyError);
     enumerate(); navigator.mediaDevices?.addEventListener('devicechange', enumerate);
     return () => { navigator.mediaDevices?.removeEventListener('devicechange', enumerate); stopMicTest(); };
   }, [settings]);
-  useEffect(() => () => { window.clearTimeout(refreshTimer.current); stopMicTest(); }, []);
+  useEffect(() => () => { stopMicTest(); }, []);
 
   async function older() {
     if (!hasMore || historyBusy || !selected || !messages.length) return;
-    const target = selected.id, beforeHeight = scroll.current?.scrollHeight || 0;
+    const target = selected.id;
     setHistoryBusy(true);
     try {
       const result = await api<{ messages: Message[]; hasMore: boolean }>(`/channels/${target}/messages?before=${messages[0].id}`);
       if (current.current.selected?.id !== target) return;
-      setMessages(previous => [...new Map([...result.messages, ...previous].map(m => [m.id, m])).values()].sort((a, b) => a.id - b.id)); setHasMore(result.hasMore);
-      requestAnimationFrame(() => { if (scroll.current) scroll.current.scrollTop += scroll.current.scrollHeight - beforeHeight; });
+      setMessages(previous => [...new Map([...result.messages, ...previous].map(m => [m.id, m])).values()].sort((a, b) => a.id - b.id));
+      setHasMore(result.hasMore);
     } finally { if (current.current.selected?.id === target) setHistoryBusy(false); }
   }
   function chooseFile(files: FileList | null) {
@@ -469,20 +533,24 @@ export default function Workspace() {
     if (!file.size || file.size > 25 * 1024 * 1024) { notifyError(new Error('Escolha um arquivo de até 25 MB.')); return; }
     setAttachment(file);
   }
-  async function sendMessage(event: FormEvent) {
+  async function sendMessage(event: FormEvent, replyToId?: number | null) {
     event.preventDefault(); if ((!draft.trim() && !attachment) || !selected || sending) return;
     setSending(true); const target = selected.id, content = draft;
     try {
       let result: { message: Message };
       if (attachment) {
         const query = new URLSearchParams({ name: attachment.name, caption: content });
+        if (replyToId) query.set('reply_to_id', String(replyToId));
         const response = await fetch(`/api/channels/${target}/attachments?${query}`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/octet-stream', 'X-ResenhaCast': '1' }, body: attachment });
         const value = await response.json();
         if (!response.ok) throw new ApiError(value.error || 'Falha ao enviar arquivo.', response.status);
         result = value;
-      } else result = await api<{ message: Message }>(`/channels/${target}/messages`, 'POST', { content });
-      if (current.current.selected?.id === target) setAttachment(null);
-      if (current.current.selected?.id === target) { setDraft(''); setMessages(previous => [...previous.filter(m => m.id !== result.message.id), result.message].sort((a, b) => a.id - b.id)); requestAnimationFrame(() => scroll.current?.scrollTo({ top: scroll.current.scrollHeight })); }
+      } else result = await api<{ message: Message }>(`/channels/${target}/messages`, 'POST', { content, ...(replyToId ? { reply_to_id: replyToId } : {}) });
+      if (current.current.selected?.id === target) {
+        setAttachment(null);
+        setDraft('');
+        setMessages(previous => [...previous.filter(m => m.id !== result.message.id), result.message].sort((a, b) => a.id - b.id));
+      }
     } catch (e) { notifyError(e); } finally { setSending(false); }
   }
   async function submitModal(event: FormEvent) {
@@ -492,13 +560,15 @@ export default function Workspace() {
       if (modal.kind === 'server') {
         const result = await api<{ server: Community }>('/servers', 'POST', { name: formName, icon: formIcon }); await loadServers(); selectServer(result.server.id);
       } else if (modal.kind === 'category') await api(`/servers/${serverId}/categories`, 'POST', { name: formName });
+      else if (modal.kind === 'rename-category') await api(`/categories/${modal.category!.id}`, 'PATCH', { name: formName });
+      else if (modal.kind === 'delete-category') await api(`/categories/${modal.category!.id}`, 'DELETE');
       else if (modal.kind === 'channel') await api(`/servers/${serverId}/channels`, 'POST', { name: formName, type: formType, category_id: formCategory || null });
       else if (modal.kind === 'rename-server') await api(`/servers/${serverId}`, 'PATCH', { name: formName, icon: formIcon });
       else if (modal.kind === 'rename-channel') await api(`/channels/${modal.channel!.id}`, 'PATCH', { name: formName });
       else if (modal.kind === 'delete-channel') await api(`/channels/${modal.channel!.id}`, 'DELETE');
       else if (modal.kind === 'delete-message') { await api(`/messages/${modal.message!.id}`, 'DELETE'); setMessages(previous => previous.filter(m => m.id !== modal.message!.id)); }
       else if (modal.kind === 'join') { const code = formName.trim().split('/').filter(Boolean).at(-1) || ''; setInviteCode(code); }
-      if (serverId) scheduleRefresh(serverId); setModal(null);
+      setModal(null);
     } catch (e) { notifyError(e); } finally { setFormBusy(false); }
   }
   async function acceptInvite() {
@@ -540,20 +610,14 @@ export default function Workspace() {
 
   const owner = detail?.server.owner_id === user.id;
   const callPeers = voices.filter(v => v.channelId === call?.channelId).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }) || a.userId.localeCompare(b.userId));
-  const screens = callPeers.filter(v => v.screen);
-  const cameras = callPeers.filter(v => v.cam);
-  const anyVisualMedia = screens.length > 0 || cameras.length > 0;
-  const focusScreen = screens.find(v => v.userId === watching) || screens[0] || null;
-  const focusCamera = cameras.find(v => v.userId === focusedCamera) || cameras[0] || null;
-  const layoutTiles: CallTile[] = callLayout === 'screens' ? screens.map(voice => ({ kind: 'screen', voice }))
-    : callLayout === 'mixed' ? [...screens.map(voice => ({ kind: 'screen' as const, voice })), ...callPeers.filter(v => !v.screen).map(voice => ({ kind: 'camera' as const, voice }))]
-      : callLayout === 'focus-screen' ? [...screens.filter(v => v.userId !== focusScreen?.userId).map(voice => ({ kind: 'screen' as const, voice })), ...callPeers.map(voice => ({ kind: 'camera' as const, voice }))]
-        : callLayout === 'focus-camera' ? [...screens.map(voice => ({ kind: 'screen' as const, voice })), ...callPeers.filter(v => v.userId !== focusCamera?.userId).map(voice => ({ kind: 'camera' as const, voice }))]
-          : callPeers.map(voice => ({ kind: 'camera', voice }));
   const personPrefs = (id: string) => audioPrefs[id] || DEFAULT_PREFS;
   const showCall = callView && !!call;
   const selectedVoice = volumeUser ? callPeers.find(v => v.userId === volumeUser) : undefined;
-  const modalTitle = modal ? { server: 'Criar servidor', category: 'Criar categoria', channel: 'Criar canal', 'rename-server': 'Editar servidor', 'rename-channel': 'Renomear canal', 'delete-channel': 'Excluir canal', 'delete-message': 'Apagar mensagem', join: 'Entrar com convite' }[modal.kind] : '';
+  const modalTitle = modal ? {
+    server: 'Criar servidor', category: 'Criar categoria', 'rename-category': 'Editar categoria', 'delete-category': 'Excluir categoria',
+    channel: 'Criar canal', 'rename-server': 'Editar servidor', 'rename-channel': 'Renomear canal',
+    'delete-channel': 'Excluir canal', 'delete-message': 'Apagar mensagem', join: 'Entrar com convite',
+  }[modal.kind] : '';
   const radioPlaying = !!(localRadio || roomRadio);
   const callServerName = servers.find(s => s.id === call?.serverId)?.name || detail?.server.name || '';
   const textChannels = detail?.channels.filter(c => c.type === 'text') || [];
@@ -567,46 +631,48 @@ export default function Workspace() {
     });
   });
   const onlineFriends = [...onlinePeersMap.values()];
+  const activeTypingUsers = selected ? Object.values(typingMap[selected.id] || {}).map(x => x.name) : [];
 
-  const visibleMessages = chatSearch.trim()
-    ? messages.filter(m => m.content.toLowerCase().includes(chatSearch.trim().toLowerCase()) || m.display_name.toLowerCase().includes(chatSearch.trim().toLowerCase()))
-    : messages;
-
-  const renderChatFeed = (compact = false) => selected?.type === 'text' ? <>
-    {chatSearchOpen && (
-      <div className="rc-chat-search-bar">
-        <IcSearch size={14} />
-        <input value={chatSearch} onChange={e => setChatSearch(e.target.value)} placeholder="Buscar mensagens neste canal…" aria-label="Buscar mensagens" autoFocus />
-        {chatSearch && <button type="button" onClick={() => setChatSearch('')}>×</button>}
-      </div>
-    )}
-    <div className="rc-messages" ref={scroll} onScroll={() => { if (scroll.current && scroll.current.scrollTop < 30 && hasMore && !historyBusy) safe(older); }}>
-      {hasMore ? <button className="rc-history" disabled={historyBusy} onClick={() => safe(older)}>{historyBusy ? 'Carregando…' : 'Carregar mensagens anteriores'}</button>
-        : <div className={`rc-chat-start ${compact ? 'compact' : ''}`}><div>#</div><h1>Bem-vindo a #{selected.name}</h1><p>O começo de uma boa resenha. Manda a primeira mensagem.</p></div>}
-      {visibleMessages.map((message, index) => {
-        const previous = visibleMessages[index - 1];
-        const same = previous?.user_id === message.user_id && message.created_at - previous.created_at < 300000;
-        const msgDate = new Date(message.created_at).toLocaleDateString('pt-BR');
-        const showDate = !previous || new Date(previous.created_at).toLocaleDateString('pt-BR') !== msgDate;
-        return <div key={message.id}>{showDate && <div className="rc-date"><span>{msgDate}</span></div>}<article className={`rc-message ${same && !showDate ? 'grouped' : ''}`}>
-          <div className="rc-message-avatar">{!same || showDate ? <Avatar avatar={avatar(message.avatar, message.display_name)} size={compact ? 30 : 36} /> : <time>{time(message.created_at)}</time>}</div>
-          <div className="rc-message-body">{(!same || showDate) && <header><strong title={`@${message.username}`}>{message.display_name}</strong><time dateTime={new Date(message.created_at).toISOString()}>{time(message.created_at)}</time></header>}
-            {editing === message.id ? <form onSubmit={e => { e.preventDefault(); safe(async () => { await api(`/messages/${message.id}`, 'PATCH', { content: editText }); setMessages(previous => previous.map(m => m.id === message.id ? { ...m, content: editText, edited_at: Date.now() } : m)); setEditing(null); }); }}><input aria-label="Editar mensagem" value={editText} maxLength={4000} onChange={e => setEditText(e.target.value)} autoFocus /><small>Enter para salvar · <button type="button" onClick={() => setEditing(null)}>Cancelar</button></small></form> : <p>{message.content}{message.edited_at && <small className="rc-edited"> (editada)</small>}</p>}
-            <Attachment message={message} />
-          </div>{message.user_id === user.id && <div className="rc-message-actions"><button aria-label="Editar mensagem" onClick={() => { setEditing(message.id); setEditText(message.content); }}>Editar</button><button aria-label="Apagar mensagem" onClick={() => openModal({ kind: 'delete-message', message })}>Apagar</button></div>}
-        </article></div>;
-      })}
-      {historyBusy && !messages.length && <p className="rc-muted">Carregando conversa…</p>}
-    </div>
-    <form className="rc-composer" onSubmit={sendMessage} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); chooseFile(e.dataTransfer.files); }}>
-      <input hidden ref={fileInput} type="file" aria-label="Arquivo para enviar" onChange={e => { chooseFile(e.target.files); e.target.value = ''; }} />
-      <button type="button" aria-label="Anexar arquivo" title="Foto, GIF, vídeo ou arquivo (até 25 MB)" disabled={sending} onClick={() => fileInput.current?.click()}>＋</button>
-      <textarea ref={composerInput} aria-label={`Conversar em ${selected.name}`} placeholder={`Conversar em #${selected.name}`} value={draft} disabled={sending} maxLength={4000} rows={1} onChange={e => setDraft(e.target.value)} onSelect={e => { selection.current = { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd }; }} onPaste={e => { if (e.clipboardData.files.length) { e.preventDefault(); chooseFile(e.clipboardData.files); } }} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void sendMessage(e); } }} />
-      <button type="button" aria-label="Escolher emoji" title="Emojis" disabled={sending} onClick={() => { const input = composerInput.current; selection.current = { start: input?.selectionStart ?? draft.length, end: input?.selectionEnd ?? draft.length }; setEmojiOpen(true); }}>☺</button>
-      <button aria-label={attachment ? undefined : 'Enviar mensagem'} title="Enviar mensagem" disabled={(!draft.trim() && !attachment) || sending}>{sending ? '…' : <IcSend size={18} />}</button>
-    </form>
-    {!compact && <div className="rc-composer-hint">Enter envia · Arraste ou cole uma imagem/arquivo · Até 25 MB</div>}
-  </> : <p className="rc-muted">Selecione um canal de texto para conversar.</p>;
+  const renderChat = (compact = false) => (
+    <ChatPanel
+      channel={selected}
+      userId={user.id}
+      messages={messages}
+      hasMore={hasMore}
+      historyBusy={historyBusy}
+      draft={draft}
+      sending={sending}
+      attachmentOpen={!!attachment}
+      typingUsers={activeTypingUsers}
+      compact={compact}
+      searchOpen={chatSearchOpen}
+      avatarOf={avatar}
+      onOlder={() => safe(older)}
+      onDraftChange={setDraft}
+      onSend={(e, replyId) => safe(() => sendMessage(e, replyId))}
+      onEdit={async (id, content) => {
+        await api(`/messages/${id}`, 'PATCH', { content });
+        setMessages(previous => previous.map(m => m.id === id ? { ...m, content, edited_at: Date.now() } : m));
+      }}
+      onRequestDelete={(message) => openModal({ kind: 'delete-message', message })}
+      onToggleReaction={(id, emoji) => safe(() => api(`/messages/${id}/reactions`, 'POST', { emoji }))}
+      onChooseFile={chooseFile}
+      onOpenEmoji={() => setEmojiOpen(true)}
+      onTyping={() => {
+        const now = Date.now();
+        if (selected && now - lastTypingSent.current > 2400) {
+          lastTypingSent.current = now;
+          socket.current?.send({ type: 'typing:start', channelId: selected.id });
+        }
+      }}
+      onInspectAuthor={(uid) => {
+        const m = detail?.members.find(x => x.id === uid);
+        if (m) setProfileMember(m);
+      }}
+      composerRef={composerInput}
+      selectionRef={selection}
+    />
+  );
 
   const rightOpen = (showCall && callChatOpen) || membersOpen;
 
@@ -643,17 +709,24 @@ export default function Workspace() {
             if (!channels.length && !category.id) return null;
             const collapsed = !!collapsedCategories[category.id || 'none'];
             return <section className={`rc-category ${collapsed ? 'collapsed' : ''}`} key={category.id}>
-              <button type="button" className="rc-cat-toggle" onClick={() => setCollapsedCategories(p => ({ ...p, [category.id || 'none']: !collapsed }))}>
-                <IcChevronDown size={11} />
-                <h3>{category.name}</h3>
-              </button>
+              <div className="rc-cat-row">
+                <button type="button" className="rc-cat-toggle" onClick={() => setCollapsedCategories(p => ({ ...p, [category.id || 'none']: !collapsed }))}>
+                  <IcChevronDown size={11} />
+                  <h3>{category.name}</h3>
+                </button>
+                {owner && category.id && (
+                  <button type="button" className="rc-cat-edit" title={`Editar ${category.name}`} onClick={() => openModal({ kind: 'rename-category', category })}>···</button>
+                )}
+              </div>
               {!collapsed && channels.map(channel => {
                 const channelVoices = channel.type === 'voice' ? voices.filter(v => v.channelId === channel.id) : [];
+                const unread = unreadChannels[channel.id] || 0;
                 return <div key={channel.id}>
-                  <div className={`rc-channel-row ${selected?.id === channel.id && !showCall ? 'selected' : ''} ${call?.channelId === channel.id ? 'connected' : ''}`}>
+                  <div className={`rc-channel-row ${selected?.id === channel.id && !showCall ? 'selected' : ''} ${call?.channelId === channel.id ? 'connected' : ''} ${unread ? 'unread' : ''}`}>
                     <button className="rc-channel-link" onClick={() => { if (channel.type === 'voice') safe(() => joinVoice(channel)); else { setSelected(channel); setCallView(false); setWatching(null); setSidebarOpen(false); } }}>
                       <span className="rc-channel-symbol">{channel.type === 'text' ? '#' : <IcVolume size={17} />}</span>
                       <span>{channel.name}</span>
+                      {unread > 0 && <span className="rc-unread-badge">{unread > 99 ? '99+' : unread}</span>}
                       {channel.type === 'voice' && channelVoices.length > 0 && <span className="rc-voice-count">{channelVoices.length}</span>}
                       {call?.channelId === channel.id && <i className="rc-dot" />}
                     </button>
@@ -688,29 +761,8 @@ export default function Workspace() {
         </div>}
       </div>
 
-      {/* Bottom-left Cyber Deck Dock */}
+      {/* Bottom-left Dock: compact when on Stage (no duplicate bars!), full voice mini-bar when browsing chat */}
       <div className="rc-user-dock">
-        {transmitOpen && call && (
-          <TransmitMenu
-            quality={local.quality}
-            focus={local.screenFocus}
-            screenOn={local.screenOn}
-            screenAudio={screenAudioDesired}
-            onChangeQuality={(q: Quality) => { local.setQuality(q); renderMedia(n => n + 1); }}
-            onChangeFocus={(f: ScreenFocus) => { local.setScreenFocus(f); renderMedia(n => n + 1); }}
-            onChangeScreenAudio={(on: boolean) => { setScreenAudioDesired(on); if (local.screenOn) { local.setScreenAudio(on); renderMedia(n => n + 1); } }}
-            onStart={(opts) => safe(() => startScreenShare(opts))}
-            onStop={() => { local.stopScreen(); setShowSelfScreenPreview(false); playSound('screenStop'); publishState(); }}
-            onClose={() => setTransmitOpen(false)}
-          />
-        )}
-        {dockReactionsOpen && call && (
-          <div className="rc-dock-reactions" role="dialog" aria-label="Reações rápidas">
-            {['👍', '😂', '🔥', '❤️', '👏', '🎉', '💀'].map(emoji => (
-              <button key={emoji} type="button" onClick={() => { socket.current?.send({ type: 'reaction', emoji }); setDockReactionsOpen(false); }}>{emoji}</button>
-            ))}
-          </div>
-        )}
         {radioPlaying && (
           <div className="rc-dock-radio-bar">
             <button type="button" className="rc-dock-radio-info" onClick={() => setRadinhoOpen(true)}>
@@ -723,31 +775,42 @@ export default function Workspace() {
             }}><IcStop size={12} /></button>
           </div>
         )}
-        {(call || joining) && <div className="rc-call-dock">
-          <div>
-            <button className="rc-call-status" onClick={() => setCallView(true)}>
-              {connection === 'connected' ? '● Voz conectada' : connection === 'reconnecting' ? 'Reconectando…' : 'Conectando…'}
-            </button>
-            <span className="rc-call-timer">{callElapsed}</span>
-            <small>{call?.name || 'Canal de voz'}{callServerName ? ` · ${callServerName}` : ''} · {callPeers.length} na sala</small>
-          </div>
-          <IconButton title="Desconectar" onClick={disconnect} danger><IcLeave size={17} /></IconButton>
-        </div>}
-        {call && <div className="rc-dock-media">
-          <IconButton title={local.camOn ? 'Desligar câmera' : 'Ligar câmera'} active={local.camOn} onClick={() => safe(toggleCamWithSound)}><IcCam size={17} /></IconButton>
-          <IconButton title="Opções de transmissão" active={local.screenOn || transmitOpen} onClick={() => { setTransmitOpen(o => !o); setDockReactionsOpen(false); }}><IcScreen size={17} /></IconButton>
-          <IconButton title="Abrir Radinho" active={radioPlaying} onClick={() => setRadinhoOpen(true)}><IcRadio size={17} /></IconButton>
-          <IconButton title="Reagir na chamada" active={dockReactionsOpen} onClick={() => { setDockReactionsOpen(o => !o); setTransmitOpen(false); }}><IcReaction size={17} /></IconButton>
-          <IconButton title="Abrir chamada" active={showCall} onClick={() => setCallView(true)}><IcGrid size={17} /></IconButton>
-        </div>}
+        {(call || joining) && !showCall && (
+          <>
+            {transmitOpen && call && (
+              <TransmitMenu
+                quality={local.quality}
+                focus={local.screenFocus}
+                screenOn={local.screenOn}
+                screenAudio={screenAudioDesired}
+                onChangeQuality={(q: Quality) => { local.setQuality(q); renderMedia(n => n + 1); }}
+                onChangeFocus={(f) => { local.setScreenFocus(f); renderMedia(n => n + 1); }}
+                onChangeScreenAudio={(on: boolean) => { setScreenAudioDesired(on); if (local.screenOn) { local.setScreenAudio(on); renderMedia(n => n + 1); } }}
+                onStart={(opts) => safe(() => startScreenShare(opts))}
+                onStop={() => { local.stopScreen(); playSound('screenStop'); publishState(); }}
+                onClose={() => setTransmitOpen(false)}
+              />
+            )}
+            <div className="rc-call-dock">
+              <div>
+                <button className="rc-call-status" onClick={() => setCallView(true)}>
+                  {connection === 'connected' ? '● Voz conectada' : connection === 'reconnecting' ? 'Reconectando…' : 'Conectando…'}
+                </button>
+                <span className="rc-call-timer">{callElapsed}</span>
+                <small>{call?.name || 'Canal de voz'}{callServerName ? ` · ${callServerName}` : ''}</small>
+              </div>
+              <IconButton title="Desconectar" onClick={disconnect} danger><IcLeave size={17} /></IconButton>
+            </div>
+          </>
+        )}
         <div className="rc-self">
           <button className="rc-self-profile" onClick={() => { setSettingsTab('profile'); setSettings(true); }}>
             <Avatar avatar={avatar(user.avatar, user.display_name)} size={32} />
-            <span><strong>{user.display_name}</strong><small>{call ? 'Em voz' : 'Online'}</small></span>
+            <span><strong>{user.display_name}</strong><small>{call ? `Em voz · ${callElapsed}` : (user.custom_status || 'Online')}</small></span>
           </button>
-          <IconButton title={local.micOn ? 'Mutar microfone' : 'Ativar microfone'} active={!!call && !local.micOn} disabled={!call || deafened} onClick={() => safe(toggleMicWithSound)}>{local.micOn ? <IcMic /> : <IcMicOff />}</IconButton>
-          <IconButton title={deafened ? 'Reativar áudio' : 'Ensurdecer'} active={deafened} disabled={!call} onClick={() => safe(toggleDeafen)}>{deafened ? <IcVolumeOff /> : <IcVolume />}</IconButton>
-          <IconButton title="Configurações" onClick={() => setSettings(true)}><IcSettings /></IconButton>
+          <IconButton title={local.micOn ? 'Mutar microfone' : 'Ativar microfone'} active={!!call && !local.micOn} disabled={!call || deafened} onClick={() => safe(toggleMicWithSound)}>{local.micOn ? <IcMic size={16} /> : <IcMicOff size={16} />}</IconButton>
+          <IconButton title={deafened ? 'Reativar áudio' : 'Ensurdecer'} active={deafened} disabled={!call} onClick={() => safe(toggleDeafen)}>{deafened ? <IcVolumeOff size={16} /> : <IcVolume size={16} />}</IconButton>
+          <IconButton title="Configurações" onClick={() => setSettings(true)}><IcSettings size={16} /></IconButton>
         </div>
       </div>
     </aside>
@@ -781,7 +844,7 @@ export default function Workspace() {
             </button>
           )}
           {!showCall && selected?.type === 'text' && (
-            <IconButton title="Buscar mensagens" active={chatSearchOpen} onClick={() => { setChatSearchOpen(o => !o); setChatSearch(''); }}>
+            <IconButton title="Buscar mensagens" active={chatSearchOpen} onClick={() => setChatSearchOpen(o => !o)}>
               <IcSearch size={17} />
             </IconButton>
           )}
@@ -814,118 +877,38 @@ export default function Workspace() {
 
       {!realtime && <div className="rc-connection-banner" role="status">Conectando à resenha…</div>}
 
-      {showCall ? <div className="rc-call-content" ref={stage}>
-        {!anyVisualMedia ? (
-          <CyberLounge
-            peers={callPeers}
-            meId={user.id}
-            avatarOf={avatar}
-            radioActive={radioPlaying}
-            roomRadio={roomRadio}
-            onSelectPeer={(id) => setVolumeUser(id)}
-            onOpenRadinho={() => setRadinhoOpen(true)}
-          />
-        ) : (
-          <>
-            {(callLayout === 'focus-screen' && focusScreen) && (() => {
-              const isSelfScreen = focusScreen.userId === user.id;
-              const stream = local.getScreenStream(focusScreen.userId);
-              return <div className="rc-stream-stage rc-focus-stage">
-                <div className="rc-ambient-glow" aria-hidden="true" />
-                {isSelfScreen && !showSelfScreenPreview ? (
-                  <div className="rc-self-screen-guard">
-                    <span className="rc-guard-icon"><IcScreen size={26} /></span>
-                    <strong>Sua tela está no ar</strong>
-                    <p>A prévia fica desligada pra não pesar no seu PC. Quem assiste vê normal.</p>
-                    <button type="button" className="rc-secondary" onClick={() => setShowSelfScreenPreview(true)}>
-                      Ver prévia
-                    </button>
-                  </div>
-                ) : stream ? (
-                  <MediaVideo stream={stream} fit="contain" remoteTrack={local.getVideoTrack(focusScreen.userId, 'screen')} />
-                ) : (
-                  <div className="rc-stream-wait">Aguardando transmissão de {focusScreen.name}…</div>
-                )}
-                <div className="rc-stream-label"><span className="rc-live">AO VIVO</span> {isSelfScreen ? 'Sua tela' : `Tela de ${focusScreen.name}`}</div>
-                <button type="button" className="rc-unfocus-btn" title="Voltar para grade" onClick={() => setCallLayout('mixed')}>
-                  <IcGrid size={15} />
-                </button>
-                {isSelfScreen && showSelfScreenPreview && !mirrorHintDismissed && (
-                  <div className="rc-mirror-hint">
-                    <span>Ampliar a sua própria tela cria um "espelho infinito" na transmissão — quem assiste vê normal</span>
-                    <button type="button" onClick={() => setMirrorHintDismissed(true)} aria-label="Fechar aviso">×</button>
-                  </div>
-                )}
-                <div className="rc-stream-controls">
-                  {isSelfScreen && showSelfScreenPreview && (
-                    <button type="button" className="rc-secondary rc-guard-hide" onClick={() => setShowSelfScreenPreview(false)}>Ocultar prévia</button>
-                  )}
-                  {!isSelfScreen && <label>Volume<input aria-label="Volume da transmissão em destaque" type="range" min={0} max={100} value={personPrefs(focusScreen.userId).screenVol} onChange={e => setAudioPrefs(previous => ({ ...previous, [focusScreen.userId]: { ...personPrefs(focusScreen.userId), screenVol: Number(e.target.value) } }))} /></label>}
-                  <IconButton title="Tela cheia" onClick={() => safe(async () => { await stage.current?.querySelector('.rc-focus-stage')?.requestFullscreen(); })}><IcExpand size={18} /></IconButton>
-                </div>
-              </div>;
-            })()}
-
-            {(callLayout === 'focus-camera' && focusCamera) && <div className="rc-stream-stage rc-focus-stage">
-              <div className="rc-ambient-glow" aria-hidden="true" />
-              {local.getCamStream(focusCamera.userId)
-                ? <MediaVideo stream={local.getCamStream(focusCamera.userId)!} mirror={focusCamera.userId === user.id} remoteTrack={local.getVideoTrack(focusCamera.userId, 'camera')} />
-                : <div className="rc-stream-wait">Câmera de {focusCamera.name} indisponível.</div>}
-              <div className="rc-stream-label">{focusCamera.userId === user.id ? 'Sua câmera tá ligada' : `Câmera de ${focusCamera.name}`}</div>
-              <button type="button" className="rc-unfocus-btn" title="Voltar para grade" onClick={() => setCallLayout('mixed')}>
-                <IcGrid size={15} />
-              </button>
-            </div>}
-
-            {callLayout.startsWith('focus') && (
-              <div className="rc-strip-divider">
-                <button type="button" className="rc-strip-toggle" onClick={() => setStripCollapsed(c => !c)} title={stripCollapsed ? 'Mostrar participantes' : 'Recolher participantes'}>
-                  <IcChevronDown size={14} className={stripCollapsed ? 'flipped' : ''} />
-                </button>
-              </div>
-            )}
-
-            {(!callLayout.startsWith('focus') || !stripCollapsed) && (
-              <div className={`rc-video-grid rc-layout-${callLayout} ${callLayout.startsWith('focus') ? 'with-stream' : ''}`}>
-                {layoutTiles.map(item => {
-                  const v = item.voice; const screen = item.kind === 'screen';
-                  const cam = local.getCamStream(v.userId), shared = local.getScreenStream(v.userId);
-                  const isSelfScreen = screen && v.userId === user.id;
-                  return <div
-                    className={`rc-video-tile ${screen ? 'rc-screen-tile' : ''} ${v.speaking ? 'speaking' : ''}`}
-                    key={`${item.kind}-${v.userId}`}
-                    onClick={() => {
-                      if (screen) { setWatching(v.userId); setCallLayout('focus-screen'); setStripCollapsed(false); }
-                      else if (v.cam) { setFocusedCamera(v.userId); setCallLayout('focus-camera'); setStripCollapsed(false); }
-                    }}
-                  >
-                    {isSelfScreen && !showSelfScreenPreview ? (
-                      <div className="rc-self-screen-guard compact" onClick={e => e.stopPropagation()}>
-                        <IcScreen size={20} />
-                        <strong>Sua tela está no ar</strong>
-                        <button type="button" className="rc-secondary" onClick={() => { setWatching(v.userId); setCallLayout('focus-screen'); setShowSelfScreenPreview(true); }}>Ver prévia</button>
-                      </div>
-                    ) : screen && shared ? (
-                      <MediaVideo stream={shared} fit="contain" remoteTrack={local.getVideoTrack(v.userId, 'screen')} />
-                    ) : v.cam && cam ? (
-                      <MediaVideo stream={cam} mirror={v.userId === user.id} remoteTrack={local.getVideoTrack(v.userId, 'camera')} />
-                    ) : (
-                      <div className="rc-video-avatar"><Avatar avatar={avatar(v.avatar, v.name)} size={callLayout.startsWith('focus') ? 48 : 76} speaking={v.speaking} /></div>
-                    )}
-                    {v.userId === user.id && v.cam && !screen && <div className="rc-self-cam-pill">Sua câmera tá ligada</div>}
-                    <div className="rc-tile-label"><span>{screen ? 'Tela de ' : ''}{v.name}{v.userId === user.id ? ' (você)' : ''}</span>{!screen && !v.mic && <IcMicOff size={14} />}</div>
-                    {v.screen && !screen && <button className="rc-tile-live" onClick={e => { e.stopPropagation(); setWatching(v.userId); setCallLayout('focus-screen'); }}><span className="rc-live">AO VIVO</span> Destacar tela</button>}
-                    {!screen && v.cam && <button className="rc-tile-live rc-camera-focus" onClick={e => { e.stopPropagation(); setFocusedCamera(v.userId); setCallLayout('focus-camera'); }}>Destacar câmera</button>}
-                    {v.userId !== user.id && <button className="rc-tile-volume" aria-label={`Volume de ${v.name}`} onClick={e => { e.stopPropagation(); setVolumeUser(v.userId); }}><IcVolume size={16} /></button>}
-                  </div>;
-                })}
-              </div>
-            )}
-          </>
-        )}
-        {!callPeers.length && <p className="rc-muted">Conectando à chamada…</p>}
-        {reaction && <div className="rc-reaction-pop" aria-live="polite">{reaction}</div>}
-      </div> : selected?.type === 'text' ? renderChatFeed(false) : (
+      {showCall ? (
+        <CallStage
+          callPeers={callPeers}
+          userId={user.id}
+          local={local}
+          avatarOf={avatar}
+          deafened={deafened}
+          radioPlaying={radioPlaying}
+          roomRadio={roomRadio}
+          callLayout={callLayout}
+          watching={watching}
+          focusedCamera={focusedCamera}
+          audioPrefs={audioPrefs}
+          reaction={reaction}
+          screenAudioDesired={screenAudioDesired}
+          onSetLayout={setCallLayout}
+          onSetWatching={setWatching}
+          onSetFocusedCamera={setFocusedCamera}
+          onSetPeerAudio={(id, patch) => setAudioPrefs(prev => ({ ...prev, [id]: { ...personPrefs(id), ...patch } }))}
+          onOpenVolumeModal={(id) => setVolumeUser(id)}
+          onToggleMic={() => safe(toggleMicWithSound)}
+          onToggleCam={() => safe(toggleCamWithSound)}
+          onToggleDeafen={() => safe(toggleDeafen)}
+          onDisconnect={disconnect}
+          onStartScreen={(opts) => safe(() => startScreenShare(opts))}
+          onStopScreen={() => { local.stopScreen(); playSound('screenStop'); publishState(); }}
+          onChangeScreenAudio={(on) => { setScreenAudioDesired(on); if (local.screenOn) { local.setScreenAudio(on); renderMedia(n => n + 1); } }}
+          onOpenRadinho={() => setRadinhoOpen(true)}
+          onSendReaction={(emoji) => socket.current?.send({ type: 'reaction', emoji })}
+          onRenderMedia={() => renderMedia(n => n + 1)}
+        />
+      ) : selected?.type === 'text' ? renderChat(false) : (
         <div className="rc-home-hub">
           <div className="rc-home-hero">
             <span className="rc-eyebrow">RESENHACAST</span>
@@ -987,27 +970,6 @@ export default function Workspace() {
           {!servers.length && <h2 className="rc-sr-only">Junta a galera.</h2>}
         </div>
       )}
-
-      {/* Stage HUD Controls (preserved for call layouts, screen share & hide/show controls) */}
-      {call && <div className={`rc-floating-call ${callControlsHidden ? 'is-hidden' : ''}`}>
-        <footer className="rc-call-controls" aria-label="Controles da chamada">
-          <IconButton title={local.micOn ? 'Mutar microfone' : 'Ativar microfone'} disabled={deafened} active={!local.micOn} onClick={() => safe(toggleMicWithSound)}>{local.micOn ? <IcMic /> : <IcMicOff />}</IconButton>
-          <IconButton title="Câmera" active={local.camOn} onClick={() => safe(toggleCamWithSound)}><IcCam /></IconButton>
-          <IconButton title={local.screenOn ? 'Parar compartilhamento' : 'Compartilhar tela'} active={local.screenOn} onClick={() => safe(() => startScreenShare())}><IcScreen /></IconButton>
-          <IconButton title="Ensurdecer" active={deafened} onClick={() => safe(toggleDeafen)}><IcVolumeOff /></IconButton>
-          <IconButton title="Desconectar" danger onClick={disconnect}><IcLeave /></IconButton>
-          <IconButton title="Mais opções da chamada" active={callMenuOpen} onClick={() => setCallMenuOpen(open => !open)}><IcMore /></IconButton>
-          <div className="rc-reactions">{['👍', '😂', '🔥', '❤️'].map(emoji => <button key={emoji} title={`Reagir ${emoji}`} onClick={() => socket.current?.send({ type: 'reaction', emoji })}>{emoji}</button>)}</div>
-          <button type="button" className="rc-call-controls-hide" title="Esconder controles" aria-label="Esconder controles" onClick={() => { setCallMenuOpen(false); setCallControlsHidden(true); }}>⌄</button>
-        </footer>
-        {callMenuOpen && <section className="rc-call-menu" role="dialog" aria-label="Opções da chamada">
-          <strong>Visualização</strong>
-          <div className="rc-layout-picker" role="group" aria-label="Layout da chamada">{([['cameras', 'Câmeras'], ['screens', 'Telas'], ['mixed', 'Misto'], ['focus-screen', 'Destacar tela'], ['focus-camera', 'Destacar câmera'], ['participants', 'Participantes']] as [CallLayout, string][]).map(([layout, label]) => <button key={layout} className={callLayout === layout ? 'selected' : ''} onClick={() => { setCallLayout(layout); setCallMenuOpen(false); }}>{layout.startsWith('focus') && <IcFoco size={14} />} {label}</button>)}</div>
-          <label>Qualidade da próxima transmissão<select aria-label="Qualidade da próxima transmissão" value={local.quality} onChange={e => { local.setQuality(e.target.value as Quality); renderMedia(n => n + 1); }}>{Object.entries(QUALITIES).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}</select></label>
-          <small>Escolha antes de compartilhar a tela.</small>
-        </section>}
-        <button type="button" className="rc-call-controls-show" aria-label="Mostrar controles da chamada" onClick={() => setCallControlsHidden(false)}>⌃ Mostrar controles</button>
-      </div>}
     </main>
 
     {showCall && callChatOpen ? (
@@ -1019,19 +981,15 @@ export default function Workspace() {
           </div>
           <div className="rc-drawer-tools">
             {textChannels.length > 1 && (
-              <select
-                aria-label="Canal do chat"
-                value={selected?.id || ''}
-                onChange={e => setSelected(textChannels.find(c => c.id === e.target.value) || null)}
-              >
+              <select aria-label="Canal do chat" value={selected?.id || ''} onChange={e => setSelected(textChannels.find(c => c.id === e.target.value) || null)}>
                 {textChannels.map(c => <option key={c.id} value={c.id}>#{c.name}</option>)}
               </select>
             )}
-            <IconButton title="Buscar mensagens" active={chatSearchOpen} onClick={() => { setChatSearchOpen(o => !o); setChatSearch(''); }}><IcSearch size={15} /></IconButton>
+            <IconButton title="Buscar mensagens" active={chatSearchOpen} onClick={() => setChatSearchOpen(o => !o)}><IcSearch size={15} /></IconButton>
             <IconButton title="Fechar chat" onClick={() => setCallChatOpen(false)}><IcClose size={15} /></IconButton>
           </div>
         </header>
-        {renderChatFeed(true)}
+        {renderChat(true)}
       </aside>
     ) : membersOpen && (
       <aside className="rc-members" aria-label="Membros">
@@ -1042,9 +1000,9 @@ export default function Workspace() {
           return <section key={String(online)}><h3>{online ? 'ONLINE' : 'OFFLINE'} — {list.length}</h3>{list.map(member => {
             const v = voices.find(v => v.userId === member.id);
             return <div className={`rc-member ${online ? '' : 'offline'}`} key={member.id}>
-              <button onClick={() => { if (v && call?.channelId === v.channelId && member.id !== user.id) setVolumeUser(member.id); }}>
+              <button onClick={() => setProfileMember(member)}>
                 <span className="rc-member-avatar"><Avatar avatar={avatar(member.avatar, member.display_name)} size={32} speaking={!!v?.speaking} /><i className={`rc-presence ${online ? 'online' : ''}`} /></span>
-                <span><strong>{member.display_name} {member.role === 'owner' && <b title="Owner">♛</b>}</strong><small>{v ? 'Em voz' : online ? 'Disponível' : 'Offline'}</small></span>
+                <span><strong>{member.display_name} {member.role === 'owner' && <b title="Owner">♛</b>}</strong><small>{v ? 'Em voz' : (member.custom_status || (online ? 'Disponível' : 'Offline'))}</small></span>
               </button>
               {v?.screen && <button className="rc-live" onClick={() => { const channel = detail?.channels.find(c => c.id === v.channelId); if (channel) safe(() => joinVoice(channel, v.userId)); }}>AO VIVO</button>}
             </div>;
@@ -1061,7 +1019,7 @@ export default function Workspace() {
     {(error || notice) && <div className={`rc-toast ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}><span>{error || notice}</span><button aria-label="Fechar aviso" onClick={() => { setError(''); setNotice(''); }}>×</button></div>}
 
     {attachment && <Dialog title={attachment.type.startsWith('image/') ? 'Mandar essa imagem?' : 'Mandar esse arquivo?'} onClose={() => { if (!sending) setAttachment(null); }} className="rc-attach-dialog">
-      <form onSubmit={sendMessage}>
+      <form onSubmit={e => safe(() => sendMessage(e))}>
         <FilePreview file={attachment} large />
         <label>Legenda opcional
           <input value={draft} maxLength={4000} disabled={sending} onChange={e => setDraft(e.target.value)} placeholder="Escreva algo junto da mídia (opcional)" />
@@ -1094,18 +1052,56 @@ export default function Workspace() {
       onClose={() => setRadinhoOpen(false)}
     />}
 
+    {/* Member Profile Popover Card */}
+    {profileMember && <Dialog title={profileMember.display_name} onClose={() => setProfileMember(null)}>
+      <div className="rc-profile-card">
+        <Avatar avatar={avatar(profileMember.avatar, profileMember.display_name)} size={64} />
+        <div>
+          <strong>@{profileMember.username} {profileMember.role === 'owner' && <span className="rc-owner-tag">Owner</span>}</strong>
+          {profileMember.custom_status && <p className="rc-profile-status">{profileMember.custom_status}</p>}
+          <p className="rc-profile-bio">{profileMember.bio || 'Sem bio definida.'}</p>
+        </div>
+      </div>
+      {(() => {
+        const v = voices.find(x => x.userId === profileMember.id && x.channelId === call?.channelId);
+        if (!v || profileMember.id === user.id) return null;
+        return <div className="rc-profile-vol">
+          <strong>Volume na chamada</strong>
+          <VolumeDuo prefs={personPrefs(profileMember.id)} hasScreenAudio={!!local.getScreenAudioStream(profileMember.id)} onChange={patch => setAudioPrefs(prev => ({ ...prev, [profileMember.id]: { ...personPrefs(profileMember.id), ...patch } }))} />
+        </div>;
+      })()}
+      {owner && profileMember.id !== user.id && (
+        <footer>
+          <button type="button" className="rc-danger-btn" onClick={() => safe(async () => {
+            await api(`/servers/${serverId}/members/${profileMember.id}`, 'DELETE');
+            setProfileMember(null);
+            setNotice('Membro removido do servidor.');
+          })}>Expulsar do servidor</button>
+        </footer>
+      )}
+    </Dialog>}
+
     {modal && <Dialog title={modalTitle} onClose={() => setModal(null)}><form onSubmit={submitModal}>
-      {modal.kind === 'delete-channel' || modal.kind === 'delete-message' ? <p>Tem certeza? {modal.kind === 'delete-channel' ? 'O canal e seu histórico serão excluídos.' : 'Esta mensagem será apagada para todos.'}</p> : <label>{modal.kind === 'join' ? 'Link ou código de convite' : 'Nome'}<input autoFocus required maxLength={modal.kind === 'join' ? 300 : 60} value={formName} onChange={e => setFormName(e.target.value)} placeholder={modal.kind === 'server' ? "Big Pelota's Club" : modal.kind === 'join' ? 'https://…/invite/…' : ''} /></label>}
+      {modal.kind === 'delete-channel' || modal.kind === 'delete-message' || modal.kind === 'delete-category' ? (
+        <p>Tem certeza? {modal.kind === 'delete-channel' ? 'O canal e seu histórico serão excluídos.' : modal.kind === 'delete-category' ? 'A categoria será removida (os canais ficam sem categoria).' : 'Esta mensagem será apagada para todos.'}</p>
+      ) : (
+        <label>{modal.kind === 'join' ? 'Link ou código de convite' : 'Nome'}
+          <input autoFocus required maxLength={modal.kind === 'join' ? 300 : 60} value={formName} onChange={e => setFormName(e.target.value)} placeholder={modal.kind === 'server' ? "Big Pelota's Club" : modal.kind === 'join' ? 'https://…/invite/…' : ''} />
+        </label>
+      )}
       {(modal.kind === 'server' || modal.kind === 'rename-server') && <label>Ícone opcional<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e => { const file = e.target.files?.[0]; if (file) safe(async () => setFormIcon(await avatarFromFile(file))); }} />{formIcon && <Avatar avatar={formIcon} size={48} />}</label>}
       {modal.kind === 'channel' && <><label>Tipo<select value={formType} onChange={e => setFormType(e.target.value as 'text' | 'voice')}><option value="text"># Texto</option><option value="voice">Voz</option></select></label><label>Categoria<select value={formCategory} onChange={e => setFormCategory(e.target.value)}><option value="">Sem categoria</option>{detail?.categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label></>}
       {modal.kind === 'rename-channel' && <button type="button" className="rc-danger-text" onClick={() => setModal({ kind: 'delete-channel', channel: modal.channel })}>Excluir este canal…</button>}
+      {modal.kind === 'rename-category' && <button type="button" className="rc-danger-text" onClick={() => setModal({ kind: 'delete-category', category: modal.category })}>Excluir esta categoria…</button>}
       <footer><button type="button" className="rc-secondary" onClick={() => setModal(null)}>Cancelar</button><button className="rc-primary" disabled={formBusy}>{formBusy ? 'Salvando…' : modal.kind.startsWith('delete') ? 'Excluir' : 'Continuar'}</button></footer>
     </form></Dialog>}
+
     {inviteLink && <Dialog title="Chama a galera" onClose={() => setInviteLink('')}><p>Quem receber este link pode entrar no servidor depois de criar uma conta. Válido por 7 dias.</p><label>Link de convite<input readOnly value={inviteLink} onFocus={e => e.target.select()} /></label><button className="rc-primary" onClick={() => safe(async () => { await navigator.clipboard.writeText(inviteLink); setNotice('Convite copiado!'); })}>Copiar convite</button></Dialog>}
     {invitation && <Dialog title="Você recebeu um convite" onClose={() => { setInvitation(null); setInviteCode(''); history.replaceState(null, '', '/'); }}><div className="rc-invitation"><Avatar avatar={avatar(invitation.icon, invitation.name)} size={64} /><p>Você foi convidado para</p><h2>{invitation.name}</h2><small>Servidor privado · ResenhaCast</small></div><button className="rc-primary" disabled={formBusy} onClick={() => safe(acceptInvite)}>Entrar no servidor</button></Dialog>}
     {selectedVoice && <Dialog title={selectedVoice.name} onClose={() => setVolumeUser(null)}><p>Estes volumes mudam apenas o que você ouve.</p><VolumeDuo prefs={personPrefs(selectedVoice.userId)} hasScreenAudio={!!local.getScreenAudioStream(selectedVoice.userId)} onChange={patch => setAudioPrefs(previous => ({ ...previous, [selectedVoice.userId]: { ...personPrefs(selectedVoice.userId), ...patch } }))} /></Dialog>}
+
     {settings && <Dialog title="Configurações" onClose={() => setSettings(false)}><div className="rc-settings-tabs">{[['profile', 'Perfil'], ['voice', 'Voz e vídeo'], ['appearance', 'Aparência']].map(([key, label]) => <button className={settingsTab === key ? 'selected' : ''} key={key} onClick={() => { setSettingsTab(key); stopMicTest(); }}>{label}</button>)}</div>
-      {settingsTab === 'profile' && <form onSubmit={e => { e.preventDefault(); safe(async () => { const result = await api<{ user: User }>('/auth/me', 'PATCH', { display_name: displayName, avatar: profileAvatar }); setUser(result.user); setNotice('Perfil atualizado.'); }); }}><div className="rc-profile-preview"><Avatar avatar={avatar(profileAvatar, displayName || user.username)} size={64} /><div><strong>@{user.username}</strong><small>{user.email}</small></div></div><label>Nome de exibição<input value={displayName} required maxLength={32} onChange={e => setDisplayName(e.target.value)} /></label><label>Avatar<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => { const file = e.target.files?.[0]; if (file) safe(async () => setProfileAvatar(await avatarFromFile(file))); }} /></label>{profileAvatar && <button type="button" className="rc-quiet" onClick={() => setProfileAvatar('')}>Remover avatar</button>}<footer><button className="rc-primary">Salvar perfil</button><button type="button" className="rc-danger-text" onClick={() => safe(logout)}>Sair da conta</button></footer></form>}
+      {settingsTab === 'profile' && <form onSubmit={e => { e.preventDefault(); safe(async () => { const result = await api<{ user: User }>('/auth/me', 'PATCH', { display_name: displayName, avatar: profileAvatar, bio: profileBio, custom_status: profileStatus }); setUser(result.user); setNotice('Perfil atualizado.'); }); }}><div className="rc-profile-preview"><Avatar avatar={avatar(profileAvatar, displayName || user.username)} size={64} /><div><strong>@{user.username}</strong><small>{user.email}</small></div></div><label>Nome de exibição<input value={displayName} required maxLength={32} onChange={e => setDisplayName(e.target.value)} /></label><label>Status rápido<input value={profileStatus} maxLength={60} placeholder="Jogando, ouvindo rádio, de boa…" onChange={e => setProfileStatus(e.target.value)} /></label><label>Bio<input value={profileBio} maxLength={160} placeholder="Conte um pouco sobre você" onChange={e => setProfileBio(e.target.value)} /></label><label>Avatar<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => { const file = e.target.files?.[0]; if (file) safe(async () => setProfileAvatar(await avatarFromFile(file))); }} /></label>{profileAvatar && <button type="button" className="rc-quiet" onClick={() => setProfileAvatar('')}>Remover avatar</button>}<footer><button className="rc-primary">Salvar perfil</button><button type="button" className="rc-danger-text" onClick={() => safe(logout)}>Sair da conta</button></footer></form>}
       {settingsTab === 'appearance' && <><h3>Tema</h3><p>A mesma resenha, do seu jeito.</p><ThemeSelector theme={theme} onChange={setTheme} /></>}
       {settingsTab === 'voice' && <div className="rc-voice-settings">
         {[['micDevice', 'Microfone', devices.mics], ['outputDevice', 'Saída de áudio', devices.outputs], ['camDevice', 'Câmera', devices.cams]].map(([key, label, list]) => <label key={key as string}>{label as string}<select value={prefs[key as 'micDevice']} disabled={key === 'outputDevice' && !('setSinkId' in HTMLMediaElement.prototype)} onChange={e => safe(() => changePrefs({ [key as string]: e.target.value }))}><option value="">Padrão do sistema</option>{(list as MediaDeviceInfo[]).map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{d.label || `${label} ${i + 1}`}</option>)}</select></label>)}

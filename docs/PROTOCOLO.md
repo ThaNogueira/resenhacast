@@ -7,18 +7,22 @@ Fonte: `server/src/community.ts`. API JSON em `/api`, autenticação por cookie 
 | `POST /auth/register` | Público: username, email, password; cria conta e sessão |
 | `POST /auth/login` | Público: login (username/email), password |
 | `GET /auth/me`, `POST /auth/logout` | Usuário autenticado; lê conta/revoga sessão |
-| `PATCH /auth/me` | display_name e avatar dataURL JPG/PNG/WebP até 60.000 caracteres |
+| `PATCH /auth/me` | `display_name`, avatar dataURL JPG/PNG/WebP (até 60.000 chars), `bio` (160) e `custom_status` (60) |
 | `GET /servers`, `POST /servers` | Lista somente memberships/cria servidor privado; aceita name e icon opcional |
-| `GET /servers/:id` | Membro; retorna server, categories, channels, members, voices |
+| `GET /servers/:id` | Membro; retorna server, categories, channels, members (com `bio` e `custom_status`), voices |
 | `PATCH /servers/:id` | Owner; renomear/ícone |
 | `POST /servers/:id/categories` | Owner; name |
+| `PATCH /categories/:id`, `DELETE /categories/:id` | Owner; renomear ou remover categoria (desvincula canais sem apagar histórico) |
 | `POST /servers/:id/channels` | Owner; name, type=text/voice, category_id opcional |
 | `PATCH /channels/:id`, `DELETE /channels/:id` | Owner; renomear/excluir, com cascade de mensagens |
-| `POST /servers/:id/invites` | Owner; retorna code e expires_at (7 dias) |
+| `GET /servers/:id/invites`, `POST /servers/:id/invites` | Owner; lista ou cria convite (`code`, `expires_at` 7 dias) |
+| `DELETE /invites/:code` | Owner; revoga convite |
+| `DELETE /servers/:id/members/:userId` | Owner remove membro (exceto o próprio owner) ou próprio membro sai do servidor |
 | `GET /invites/:code`, `POST /invites/:code/accept` | Autenticado; prévia do nome/ícone e aceite explícito |
-| `GET /channels/:id/messages?before=<id>` | Membro; últimas 50, cursor exclusivo, hasMore |
-| `POST /channels/:id/messages` | Membro; content de 1–4.000 caracteres |
+| `GET /channels/:id/messages?before=<id>` | Membro; últimas 50 com `reply_to` e `reactions` agregadas, cursor exclusivo, `hasMore` |
+| `POST /channels/:id/messages` | Membro; content de 1–4.000 caracteres e `reply_to_id` opcional no mesmo canal |
 | `PATCH /messages/:id`, `DELETE /messages/:id` | Autor, ainda membro; edição/exclusão |
+| `POST /messages/:id/reactions` | Membro; toggle de reação emoji Unicode (1–16 chars) na mensagem |
 
 Cadastro: username único case-insensitive, 3–24 letras/números/underscore; email único e formato válido; senha 8–128 caracteres. Sem verificação de email. Senhas/cookies/tokens nunca devem ser registrados. Avatares só aceitam imagens raster dataURL; texto de chat é renderizado como texto por React.
 
@@ -26,12 +30,14 @@ Cadastro: username único case-insensitive, 3–24 letras/números/underscore; e
 
 Upgrade autenticado por sessão e origem. Reutiliza a biblioteca `ws`; não há polling. `ready {userId}` indica conexão pronta, após a qual o cliente sincroniza a estrutura uma vez. Após perda de conexão, reconecta e sincroniza novamente; chamada interrompida precisa ser reaberta explicitamente.
 
-Cliente → servidor: `voice:join {channelId}`, `voice:leave`, `voice:update {mic?,cam?,screen?,deafened?,speaking?}`, `radio:set {stationName,streamUrl,favicon?}`, `reaction {emoji}`. Campos booleanos são validados; `radio:set` aceita apenas URLs `https://` (ou string vazia para parar) e mensagens JSON inválidas retornam erro e não derrubam o processo. Payload máximo 16 KiB, máximo 20 mensagens/segundo por socket.
+Cliente → servidor: `voice:join {channelId}`, `voice:leave`, `voice:update {mic?,cam?,screen?,deafened?,speaking?}`, `typing:start {channelId}`, `radio:set {stationName,streamUrl,favicon?}`, `reaction {emoji}`. Campos booleanos são validados; `radio:set` aceita apenas URLs `https://` (ou string vazia para parar) e mensagens JSON inválidas retornam erro e não derrubam o processo. Payload máximo 16 KiB, máximo 20 mensagens/segundo por socket.
 
 Servidor → cliente:
 
-- `message:new {message}`, `message:update {message}`, `message:delete {id,channelId}`.
-- `server:update`, `member:join`, `member:update`, `presence:update {userId,online}`.
+- `message:new {message}`, `message:update {message}`, `message:delete {id,channelId}`, `message:react {serverId,channelId,messageId,reactions}`.
+- `typing {serverId,channelId,userId,displayName}`.
+- `server:update`, `member:join`, `member:leave`, `member:update`, `presence:update {userId,online}`.
+- `category:create`, `category:update`, `category:delete {categoryId}`.
 - `channel:create`, `channel:update`, `channel:delete {channelId}`.
 - `voice:joined {channelId,serverId,channelName,userId,lkUrl,lkToken}` somente para quem entrou.
 - `voice:join {voice}`, `voice:update {voice}`, `voice:leave {userId,channelId}`, `voice:snapshot {voices}`, `voice:ended {reason?}`.

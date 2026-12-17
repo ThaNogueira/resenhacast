@@ -6,7 +6,9 @@ Atualizada em 10/12/2026. A implementação evolui a v7 sem trocar React/Vite, E
 
 | Arquivo | Responsabilidade |
 | --- | --- |
-| `client/src/main.tsx` → `Workspace.tsx` | Autenticação, hub Início, servidores/canais, chat, drawer de chat na chamada, chamada independente da navegação, convites e configurações |
+| `client/src/main.tsx` → `Workspace.tsx` | Autenticação, hub Início, servidores/canais, contadores de não lidos, cartão de perfil de membro, estado granular via WS, convites e configurações |
+| `client/src/CallStage.tsx` | Palco de chamada responsivo com grade adaptativa, destaque (Focus), Modo Teatro, Picture-in-Picture (PiP), tela cheia nativa com fallback in-app e dock único de controles |
+| `client/src/ChatPanel.tsx` | Chat modular reutilizado no canal principal e no drawer da chamada, com Markdown-lite, respostas (`reply_to`), reações em mensagem, indicador de digitação e busca |
 | `client/src/CyberLounge.tsx` | Lounge cibernético Y2K interativo para chamadas sem câmera/tela ativa e atalho para o Radinho |
 | `client/src/TransmitMenu.tsx` | Popover de transmissão (Só o som, 720p, 1080p, Personalizado 480p–Nativa/30–60 fps, Foco e Som da tela) |
 | `client/src/RadinhoModal.tsx` | Player de rádio online (HTTPS via Radio Browser / estações curadas / arquivo local) com modo individual ou sincronizado na sala |
@@ -25,7 +27,7 @@ Atualizada em 10/12/2026. A implementação evolui a v7 sem trocar React/Vite, E
 
 ## Persistência e privacidade
 
-SQLite em WAL com foreign keys. Tabelas: users, sessions, servers, server_members, categories, channels, messages e invites. `PRAGMA user_version` identifica a migration aplicada. Nenhum banco dos outros aplicativos da VPS é utilizado. Não há tabela de sessão de voz: presença e chamada são transitórias.
+SQLite em WAL com foreign keys. Tabelas: users, sessions, servers, server_members, categories, channels, messages (`reply_to_id` na migration 3), message_reactions (migration 3) e invites. `PRAGMA user_version` (atualmente 3) identifica a migration aplicada. Nenhum banco dos outros aplicativos da VPS é utilizado. Não há tabela de sessão de voz: presença e chamada são transitórias.
 
 Senhas usam scrypt assíncrono com salt aleatório (`N=32768,r=8,p=3`); tokens de sessão de 32 bytes são guardados como SHA256 no banco. Cookie HttpOnly, SameSite=Lax, Secure em produção, duração de 30 dias. Mutações HTTP exigem `X-ResenhaCast: 1` e origem permitida. WebSocket exige cookie válido e origem permitida; logout revoga sessão e fecha sockets. Cadastro/login têm limitação em memória. Atrás do proxy, o limite por conexão pode ser compartilhado entre usuários; não habilitar trust-proxy global sem revisar os hops.
 
