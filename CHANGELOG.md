@@ -1,5 +1,11 @@
 # Histórico
 
+## Correção dos botões de amizade, embed do Facebook e notificações de DM — 2026-12-17
+
+- [`client/src/workspace.css`](client/src/workspace.css): corrigido o contraste do botão **Aceitar** em `.rc-friend-actions > button.rc-primary` (verde `#4ade80` sobre fundo translúcido verde) e mantido o botão **Recusar (`×`)** em vermelho (`.danger` / `.rc-danger`).
+- [`client/src/workspace.css`](client/src/workspace.css), [`client/src/LinkEmbeds.tsx`](client/src/LinkEmbeds.tsx) e [`server/src/community.ts`](server/src/community.ts): adicionada consulta `/api/embeds/facebook/:id` (dimensões via `og:video`/`og:image`) para aplicar `aspect-ratio` dinâmico exato no player oficial do Facebook (evitando corte vertical ou faixa branca em Reels quadrados/paisagem/9:16).
+- [`client/src/Workspace.tsx`](client/src/Workspace.tsx), [`client/src/sounds.ts`](client/src/sounds.ts) e [`client/src/workspace.css`](client/src/workspace.css): DMs não lidas agora exibem contador vermelho na lista lateral (`.rc-unread-badge`), na barra de abas superior (`.rc-tab-unread`, abrindo aba automática em segundo plano que permanece após a leitura) e no rail esquerdo de servidores (`.rc-rail-dm` com avatar + badge vermelho que some ao abrir a conversa), além de toque sonoro próprio (`playSound('dm')`) e persistência local de leitura (`resenhacast:dm-read:<userId>`). Alteração local: ainda não publicada em produção.
+
 ## Deploy do Login com Google — 2026-12-17 15:43 BRT
 
 - Publicado `8d71636` (`8d71636b57f72e83920a02075868c4efddbeeddf`) somente no contêiner `resenhacast`; `rooms=0, peers=0` no momento da troca. LiveKit (`StartedAt=2026-10-23T20:49:52.163707511Z`) e Caddy do sistema permaneceram ativos.

@@ -405,11 +405,70 @@ export default function Workspace() {
     return result;
   }, []);
 
+  const ensureBackgroundDmTab = useCallback((thread: DmThread) => {
+    const target: TabTarget = {
+      kind: 'dm',
+      threadId: thread.id,
+      userId: thread.peer.id,
+      label: thread.peer.display_name,
+      avatar: thread.peer.avatar,
+    };
+    const key = targetKey(target);
+    setTabs(prev => {
+      if (prev.some(t => targetKey(t.target) === key)) return prev;
+      return [...prev.slice(0, 11), { id: `tab-dm-${thread.id}`, pinned: false, target }];
+    });
+  }, []);
+
+  const markDmRead = useCallback((threadId: string, messageId?: number) => {
+    setUnreadDms(prev => {
+      if (!prev[threadId]) return prev;
+      const next = { ...prev };
+      delete next[threadId];
+      return next;
+    });
+    const uid = current.current.user?.id;
+    if (!uid || !messageId) return;
+    try {
+      const storageKey = `resenhacast:dm-read:${uid}`;
+      const map = JSON.parse(localStorage.getItem(storageKey) || '{}') as Record<string, number>;
+      if ((map[threadId] || 0) < messageId) {
+        map[threadId] = messageId;
+        localStorage.setItem(storageKey, JSON.stringify(map));
+      }
+    } catch { /* ignore storage errors */ }
+  }, []);
+
   const loadDms = useCallback(async () => {
     const result = await api<{ threads: DmThread[] }>('/dms');
     setDmThreads(result.threads);
+    const uid = current.current.user?.id;
+    let readMap: Record<string, number> = {};
+    if (uid) {
+      try { readMap = JSON.parse(localStorage.getItem(`resenhacast:dm-read:${uid}`) || '{}') as Record<string, number>; } catch { readMap = {}; }
+    }
+    const pendingUnread: Record<string, number> = {};
+    for (const thread of result.threads) {
+      const last = thread.last_message;
+      if (!last || last.user_id === uid) continue;
+      if (current.current.activeDmId === thread.id && !current.current.callView) {
+        markDmRead(thread.id, last.id);
+      } else if (last.id > (readMap[thread.id] || 0)) {
+        pendingUnread[thread.id] = 1;
+        ensureBackgroundDmTab(thread);
+      }
+    }
+    if (Object.keys(pendingUnread).length) {
+      setUnreadDms(prev => {
+        const next = { ...prev };
+        for (const [tid, count] of Object.entries(pendingUnread)) {
+          if (!next[tid]) next[tid] = count;
+        }
+        return next;
+      });
+    }
     return result.threads;
-  }, []);
+  }, [ensureBackgroundDmTab, markDmRead]);
 
   const loadDetail = useCallback(async (target: string) => {
     if (!target) return;
@@ -552,6 +611,7 @@ export default function Workspace() {
     setHomeView('dm');
     setActiveDmId(thread.id);
     current.current.activeDmId = thread.id;
+    markDmRead(thread.id, thread.last_message?.id);
     setCallView(false);
     setSidebarOpen(false);
     setChatSearchOpen(false);
@@ -561,13 +621,20 @@ export default function Workspace() {
       setCallChatOpen(false);
     }
     if (!skipTabSync) {
-      syncActiveTab({
+      const target: TabTarget = {
         kind: 'dm',
         threadId: thread.id,
         userId: thread.peer.id,
         label: thread.peer.display_name,
         avatar: thread.peer.avatar,
-      });
+      };
+      const existing = tabs.find(t => !t.pinned && targetKey(t.target) === targetKey(target));
+      if (existing) {
+        setActiveTabId(existing.id);
+        current.current.activeTabId = existing.id;
+      } else {
+        syncActiveTab(target);
+      }
     }
   }
 
@@ -766,12 +833,17 @@ export default function Workspace() {
     else if (event.type === 'dm:new' || event.type === 'dm:update') {
       const message = event.message as Message;
       const threadId = String(event.threadId);
-      const viewingDm = current.current.activeDmId === threadId && !current.current.callView;
+      const isActiveDm = current.current.activeDmId === threadId && !current.current.callView;
+      const viewingDm = isActiveDm && (typeof document === 'undefined' || !document.hidden);
       if (event.type === 'dm:new' && message.user_id !== current.current.user?.id) {
-        if (!current.current.deafened) playSound('message');
-        if (!viewingDm) setUnreadDms(prev => ({ ...prev, [threadId]: (prev[threadId] || 0) + 1 }));
+        if (!current.current.deafened) playSound('dm');
+        if (viewingDm) {
+          markDmRead(threadId, message.id);
+        } else {
+          setUnreadDms(prev => ({ ...prev, [threadId]: (prev[threadId] || 0) + 1 }));
+        }
       }
-      if (viewingDm) {
+      if (isActiveDm) {
         setMessages(previous => [...previous.filter(m => m.id !== message.id), message].sort((a, b) => a.id - b.id));
         setDmTypingMap(prev => {
           const t = prev[threadId];
@@ -781,8 +853,11 @@ export default function Workspace() {
         });
       }
       setDmThreads(prev => {
-        const exists = prev.some(t => t.id === threadId);
-        if (!exists) { safe(loadDms); return prev; }
+        const matched = prev.find(t => t.id === threadId);
+        if (!matched) { safe(loadDms); return prev; }
+        if (event.type === 'dm:new' && message.user_id !== current.current.user?.id && !viewingDm) {
+          queueMicrotask(() => ensureBackgroundDmTab(matched));
+        }
         const updated = prev.map(t => t.id === threadId ? {
           ...t,
           last_message_at: Math.max(t.last_message_at, message.created_at),
@@ -1083,9 +1158,10 @@ export default function Workspace() {
       if (cancelled) return;
       setMessages(previous => [...new Map([...result.messages, ...previous.filter(m => (isDm ? m.thread_id : m.channel_id) === targetId)].map(m => [m.id, m])).values()].sort((a, b) => a.id - b.id));
       setHasMore(result.hasMore);
+      if (isDm) markDmRead(targetId, result.messages.at(-1)?.id);
     }).catch(e => { if (!cancelled) notifyError(e); }).finally(() => { if (!cancelled) setHistoryBusy(false); });
     return () => { cancelled = true; };
-  }, [activeConvoKey, notifyError]);
+  }, [activeConvoKey, markDmRead, notifyError]);
 
   useEffect(() => {
     if (!user || !inviteCode) return;
@@ -1484,6 +1560,22 @@ export default function Workspace() {
           <RezenhexLogo size={25} />
           {pendingFriendsCount > 0 && <span className="rc-rail-badge">{pendingFriendsCount > 9 ? '9+' : pendingFriendsCount}</span>}
         </button>
+        {dmThreads.filter(t => (unreadDms[t.id] || 0) > 0).map(thread => {
+          const count = unreadDms[thread.id] || 0;
+          return (
+            <button
+              key={`rail-dm-${thread.id}`}
+              className="rc-server-icon rc-rail-dm"
+              title={`${thread.peer.display_name} (${count} ${count === 1 ? 'nova mensagem' : 'novas mensagens'})`}
+              aria-label={`Abrir conversa com ${thread.peer.display_name}`}
+              data-tip={thread.peer.display_name}
+              onClick={() => activateDmThread(thread)}
+            >
+              <Avatar avatar={avatar(thread.peer.avatar, thread.peer.display_name)} size={36} />
+              <span className="rc-rail-badge">{count > 99 ? '99+' : count}</span>
+            </button>
+          );
+        })}
         <div className="rc-rail-rule" />
         {servers.map(server => {
           const hasVoice = voices.some(v => v.serverId === server.id);

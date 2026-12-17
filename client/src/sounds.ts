@@ -15,6 +15,7 @@ export type SoundCue =
   | 'screenStart'
   | 'screenStop'
   | 'message'
+  | 'dm'
   | 'reaction'
   | 'radio';
 
@@ -164,6 +165,12 @@ const CUES: Record<SoundCue, ToneSpec[]> = {
   message: [
     { freq: 783.99, endFreq: 1046.50, delay: 0.00, dur: 0.09, gain: 0.065, lpf: 3200 },
   ],
+  // Distinct crisp crystal chime for incoming direct message (D5 -> A5 -> D6)
+  dm: [
+    { freq: 587.33, delay: 0.00, dur: 0.13, gain: 0.12, overtone: 2, lpf: 4000 },
+    { freq: 880.00, delay: 0.07, dur: 0.16, gain: 0.12, overtone: 2, lpf: 4400 },
+    { freq: 1174.66, delay: 0.14, dur: 0.22, gain: 0.095, overtone: 1.5, lpf: 4800 },
+  ],
   // Tiny sparkle chime for call reactions
   reaction: [
     { freq: 880.00, delay: 0.00, dur: 0.09, gain: 0.06, overtone: 2, lpf: 3800 },
@@ -178,6 +185,7 @@ const CUES: Record<SoundCue, ToneSpec[]> = {
 
 const COOLDOWN_MS: Partial<Record<SoundCue, number>> = {
   message: 1100,
+  dm: 900,
   reaction: 700,
   peerJoin: 400,
   peerLeave: 400,

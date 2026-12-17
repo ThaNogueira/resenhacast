@@ -7,7 +7,8 @@ const MAX_EMBEDS_PER_MESSAGE = 3;
 type RemoteEmbed =
   | { provider: 'youtube'; title: string; author: string; thumbnailUrl: string }
   | { provider: 'fxtwitter'; url: string; author: { name: string; handle: string; avatarUrl: string }; text: string; createdAt: string; stats: { replies: number; reposts: number; likes: number; views: number }; media?: { type: 'video' | 'image'; url: string; thumbnailUrl: string; width: number; height: number } }
-  | { provider: 'instagram'; url: string; author: { name: string; handle: string; avatarUrl: string }; text: string; createdAt: string; stats: { comments: number; likes: number }; media: { url: string; thumbnailUrl: string; width: number; height: number } };
+  | { provider: 'instagram'; url: string; author: { name: string; handle: string; avatarUrl: string }; text: string; createdAt: string; stats: { comments: number; likes: number }; media: { url: string; thumbnailUrl: string; width: number; height: number } }
+  | { provider: 'facebook'; width: number; height: number };
 
 type InvitePreview = { code: string; server_id: string; name: string; icon: string; expires_at: number; member_count: number; is_member: boolean };
 
@@ -84,7 +85,7 @@ function spotifyTarget(url: URL) {
   return ['track', 'album', 'playlist', 'episode', 'show'].includes(type) && /^[A-Za-z0-9]{10,40}$/.test(id) ? { type, id } : null;
 }
 
-type SocialPlayerTarget = { provider: 'facebook' | 'instagram' | 'tiktok'; variant?: 'reel'; src: string; label: string };
+type SocialPlayerTarget = { provider: 'facebook' | 'instagram' | 'tiktok'; variant?: 'reel'; id?: string; src: string; label: string };
 
 function socialPlayerTarget(url: URL): SocialPlayerTarget | null {
   const host = url.hostname.toLowerCase().replace(/^www\./, '');
@@ -93,7 +94,8 @@ function socialPlayerTarget(url: URL): SocialPlayerTarget | null {
     const isReel = parts[0] === 'reel' && /^\d{5,30}$/.test(parts[1] || '');
     const videoId = url.searchParams.get('v');
     const isVideo = (parts.includes('videos') && /^\d{5,30}$/.test(parts.at(-1) || '')) || /^\d{5,30}$/.test(videoId || '');
-    if (isReel || isVideo) return { provider: 'facebook', variant: isReel ? 'reel' : undefined, label: 'Facebook', src: `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(url.href)}&show_text=false&width=560` };
+    const fbId = isReel ? parts[1] : (/^\d{5,30}$/.test(videoId || '') ? videoId! : (parts.includes('videos') ? parts.at(-1) : undefined));
+    if (isReel || isVideo) return { provider: 'facebook', variant: isReel ? 'reel' : undefined, id: fbId, label: 'Facebook', src: `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(url.href)}&show_text=false&width=${isReel ? 400 : 560}` };
   }
   if (host === 'instagram.com') {
     const kindAt = parts.findIndex(part => ['p', 'reel', 'tv'].includes(part));
@@ -125,7 +127,7 @@ function resenhaInviteCode(url: URL) {
   return code && /^[A-Za-z0-9_-]{12,64}$/.test(code) ? code : null;
 }
 
-function useRemoteEmbed(provider: 'youtube' | 'fxtwitter' | 'instagram', id: string) {
+function useRemoteEmbed(provider: 'youtube' | 'fxtwitter' | 'instagram' | 'facebook', id: string) {
   const [state, setState] = useState<{ value?: RemoteEmbed; failed: boolean }>({ failed: false });
   useEffect(() => {
     const controller = new AbortController();
@@ -265,7 +267,27 @@ function SpotifyEmbed({ type, id }: { type: string; id: string }) {
   return <iframe className="rc-link-embed rc-spotify-embed" title="Player do Spotify" src={`https://open.spotify.com/embed/${type}/${id}?utm_source=resenhacast`} loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" />;
 }
 
+function FacebookPlayerEmbed({ target, href }: { target: SocialPlayerTarget; href: string }) {
+  const { value } = useRemoteEmbed('facebook', target.id || '');
+  const dims = value?.provider === 'facebook' && value.width > 0 && value.height > 0 ? value : null;
+  const portrait = dims ? dims.width < dims.height : target.variant === 'reel';
+  const figureStyle = dims
+    ? { maxWidth: portrait ? `min(400px, calc(72vh * ${(dims.width / dims.height).toFixed(4)}))` : '560px' }
+    : undefined;
+  const iframeStyle = dims
+    ? { aspectRatio: `${dims.width} / ${dims.height}`, minHeight: 0, maxHeight: 'none' }
+    : undefined;
+  const src = dims
+    ? `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(href)}&show_text=false&width=${portrait ? 400 : 560}`
+    : target.src;
+  return <figure className={`rc-link-embed rc-social-player-embed rc-facebook-embed ${portrait ? 'rc-facebook-reel' : ''}`} style={figureStyle}>
+    <div className="rc-embed-heading"><span>{target.label}</span><ExternalLink href={href}>Abrir original</ExternalLink></div>
+    <iframe title="Vídeo do Facebook" src={src} style={iframeStyle} loading="lazy" referrerPolicy="strict-origin-when-cross-origin" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture; web-share" allowFullScreen />
+  </figure>;
+}
+
 function SocialPlayerEmbed({ target, href }: { target: SocialPlayerTarget; href: string }) {
+  if (target.provider === 'facebook' && target.id) return <FacebookPlayerEmbed target={target} href={href} />;
   return <figure className={`rc-link-embed rc-social-player-embed rc-${target.provider}-embed ${target.variant ? `rc-${target.provider}-${target.variant}` : ''}`}>
     <div className="rc-embed-heading"><span>{target.label}</span><ExternalLink href={href}>Abrir original</ExternalLink></div>
     <iframe title={`Vídeo do ${target.label}`} src={target.src} loading="lazy" referrerPolicy="strict-origin-when-cross-origin" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture; web-share" allowFullScreen />

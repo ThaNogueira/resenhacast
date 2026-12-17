@@ -21,7 +21,8 @@ type Client = { ws: WebSocket; session: Session; alive: boolean; voice?: Voice; 
 type LinkEmbed =
   | { provider: 'youtube'; title: string; author: string; thumbnailUrl: string }
   | { provider: 'fxtwitter'; url: string; author: { name: string; handle: string; avatarUrl: string }; text: string; createdAt: string; stats: { replies: number; reposts: number; likes: number; views: number }; media?: { type: 'video' | 'image'; url: string; thumbnailUrl: string; width: number; height: number } }
-  | { provider: 'instagram'; url: string; author: { name: string; handle: string; avatarUrl: string }; text: string; createdAt: string; stats: { comments: number; likes: number }; media: { url: string; thumbnailUrl: string; width: number; height: number } };
+  | { provider: 'instagram'; url: string; author: { name: string; handle: string; avatarUrl: string }; text: string; createdAt: string; stats: { comments: number; likes: number }; media: { url: string; thumbnailUrl: string; width: number; height: number } }
+  | { provider: 'facebook'; width: number; height: number };
 
 const COOKIE = 'resenhacast_session';
 const OAUTH_COOKIE = 'resenhacast_oauth';
@@ -273,6 +274,73 @@ async function instagramEmbed(id: string): Promise<LinkEmbed> {
       height: embedCount(Number(htmlMeta(html, 'og:video:height'))),
     },
   };
+}
+function imageDimensions(buf: Buffer): { width: number; height: number } | null {
+  if (buf.length >= 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    const width = buf.readUInt32BE(16), height = buf.readUInt32BE(20);
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+  if (buf.length >= 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < buf.length) {
+      if (buf[i] !== 0xff) { i++; continue; }
+      const marker = buf[i + 1];
+      if (marker === 0xff) { i++; continue; }
+      if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2 || marker === 0xc3) {
+        const height = buf.readUInt16BE(i + 5), width = buf.readUInt16BE(i + 7);
+        return width > 0 && height > 0 ? { width, height } : null;
+      }
+      if (marker === 0xd9 || marker === 0xda) break;
+      const segLen = buf.readUInt16BE(i + 2);
+      if (segLen < 2) break;
+      i += 2 + segLen;
+    }
+  }
+  if (buf.length >= 30 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') {
+    const chunk = buf.subarray(12, 16).toString('ascii');
+    if (chunk === 'VP8X') {
+      const width = 1 + buf.readUIntLE(24, 3), height = 1 + buf.readUIntLE(27, 3);
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    if (chunk === 'VP8 ' && buf[23] === 0x9d && buf[24] === 0x01 && buf[25] === 0x2a) {
+      const width = buf.readUInt16LE(26) & 0x3fff, height = buf.readUInt16LE(28) & 0x3fff;
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+  }
+  return null;
+}
+async function facebookEmbed(id: string): Promise<LinkEmbed> {
+  const ua = 'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)';
+  let html = '';
+  for (const target of [`https://www.facebook.com/reel/${id}`, `https://www.facebook.com/watch/?v=${id}`]) {
+    try {
+      const response = await fetch(target, { headers: { 'User-Agent': ua, Accept: 'text/html' }, signal: AbortSignal.timeout(7_000) });
+      if (response.ok && response.headers.get('content-type')?.includes('text/html')) {
+        const body = await response.text();
+        if (body.length <= 2_500_000) { html = body; break; }
+      }
+    } catch { /* try next */ }
+  }
+  if (!html) fail(502, 'Prévia do Facebook indisponível no momento.');
+  const metaW = embedCount(Number(htmlMeta(html, 'og:video:width') || htmlMeta(html, 'og:image:width')));
+  const metaH = embedCount(Number(htmlMeta(html, 'og:video:height') || htmlMeta(html, 'og:image:height')));
+  if (metaW > 0 && metaH > 0) return { provider: 'facebook', width: metaW, height: metaH };
+  const imgUrl = externalHttps(htmlMeta(html, 'og:image'));
+  let imgHost = '';
+  try { imgHost = imgUrl ? new URL(imgUrl).hostname.toLowerCase() : ''; } catch { imgHost = ''; }
+  if (!imgUrl || (!imgHost.endsWith('.fbcdn.net') && !imgHost.endsWith('.facebook.com'))) {
+    fail(502, 'Prévia do Facebook indisponível no momento.');
+  }
+  let dims: { width: number; height: number } | null = null;
+  try {
+    const imgRes = await fetch(imgUrl, { signal: AbortSignal.timeout(6_000) });
+    if (imgRes.ok) {
+      const buf = Buffer.from(await imgRes.arrayBuffer());
+      if (buf.length <= 2_000_000) dims = imageDimensions(buf);
+    }
+  } catch { /* ignore */ }
+  if (!dims) fail(502, 'Prévia do Facebook indisponível no momento.');
+  return { provider: 'facebook', width: dims.width, height: dims.height };
 }
 
 const messageSQL = `
@@ -633,12 +701,12 @@ export function createCommunity(app: Express) {
   });
   const me = (res: Response): Session => res.locals.session;
   api.get('/auth/me', route((_req, res) => res.json({ user: me(res).user })));
-  async function resolveEmbed(provider: 'youtube' | 'fxtwitter' | 'instagram', id: string, userId: string) {
+  async function resolveEmbed(provider: 'youtube' | 'fxtwitter' | 'instagram' | 'facebook', id: string, userId: string) {
     const key = `${provider}:${id}`;
     const cached = embeds.get(key);
     if (cached && cached.until > Date.now()) return cached.value;
     limit(`embed:${userId}`, 40, 60_000);
-    const value = provider === 'youtube' ? await youtubeEmbed(id) : provider === 'fxtwitter' ? await fxTwitterEmbed(id) : await instagramEmbed(id);
+    const value = provider === 'youtube' ? await youtubeEmbed(id) : provider === 'fxtwitter' ? await fxTwitterEmbed(id) : provider === 'instagram' ? await instagramEmbed(id) : await facebookEmbed(id);
     embeds.set(key, { value, until: Date.now() + 10 * 60_000 });
     if (embeds.size > 500) for (const [oldKey, entry] of embeds) if (entry.until <= Date.now()) embeds.delete(oldKey);
     return value;
@@ -692,9 +760,9 @@ export function createCommunity(app: Express) {
   api.get('/embeds/:provider/:id', route(async (req, res) => {
     const provider = String(req.params.provider);
     const id = String(req.params.id);
-    const valid = provider === 'youtube' ? /^[A-Za-z0-9_-]{11}$/.test(id) : provider === 'fxtwitter' ? /^\d{2,20}$/.test(id) : provider === 'instagram' ? /^[A-Za-z0-9_-]{5,40}$/.test(id) : false;
+    const valid = provider === 'youtube' ? /^[A-Za-z0-9_-]{11}$/.test(id) : provider === 'fxtwitter' ? /^\d{2,20}$/.test(id) : provider === 'instagram' ? /^[A-Za-z0-9_-]{5,40}$/.test(id) : provider === 'facebook' ? /^\d{5,30}$/.test(id) : false;
     if (!valid) fail(400, 'Prévia inválida.');
-    const value = await resolveEmbed(provider as 'youtube' | 'fxtwitter' | 'instagram', id, me(res).user.id);
+    const value = await resolveEmbed(provider as 'youtube' | 'fxtwitter' | 'instagram' | 'facebook', id, me(res).user.id);
     res.json({ embed: value });
   }));
   api.post('/auth/logout', route(async (_req, res) => {
