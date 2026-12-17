@@ -1,5 +1,11 @@
 # Histórico
 
+## Tag de servidor escolhível, painel de efeitos sonoros na chamada e barra de chamada enxuta — 2026-12-17
+
+- **Migration 7** (`ALTER TABLE users ADD COLUMN server_tag_id`; schema agora v7). Novo `PUT /auth/me/server-tag {server_id|null}` (exige ser membro de um servidor com tag); `server_tag {server_id,server_name,text,icon,color}` passa a vir em `/auth/me`, membros, mensagens e `member:update`/`user:update`. Seletor em Configurações → Perfil ([`ProfileViews.tsx`](client/src/ProfileViews.tsx)) e selo `ServerTagBadge` ao lado do nome em mensagens e lista de membros.
+- Barra do palco da chamada ([`CallStage.tsx`](client/src/CallStage.tsx)) e dock lateral: removidos Radinho e Reações (e a barra de rádio do dock); adicionado botão **Efeitos sonoros** (ícone de pads) que abre o painel também no palco. Volume padrão dos efeitos agora 50% (preferência já salva é mantida).
+- Validação: builds e smoke test (agora schema v7, com checagem da tag) aprovados. Teste manual com dois dispositivos em chamada real não realizado.
+
 ## Menções e notificações — 2026-12-17
 
 - Menções `@usuario`, cargos (`<@&id>` / `@Cargo`), `@everyone` e `@here` em canais de servidor (DMs só aceitam `@usuario`). Autocomplete `@` no compositor, pílulas nas mensagens, destaque âmbar na mensagem que menciona você, som `mention`, selos vermelhos em canais/ícone do servidor/abas e toast clicável; Notification do navegador com a aba oculta.

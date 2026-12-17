@@ -25,7 +25,7 @@ export function getSoundboardVolume(): number {
     const v = Number(localStorage.getItem(SB_VOL_KEY));
     if (Number.isFinite(v) && v >= 0 && v <= 1) return v;
   } catch {}
-  return 0.75;
+  return 0.5;
 }
 
 function setSoundboardVolume(v: number) {

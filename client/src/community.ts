@@ -11,7 +11,10 @@ export interface User {
   profile_color?: string;
   profile_tag?: string;
   created_at?: number;
+  server_tag_id?: string | null;
+  server_tag?: ServerTag | null;
 }
+export interface ServerTag { server_id: string; server_name: string; text: string; icon: string; color: string }
 export const PERM = {
   MANAGE_SERVER: 1,
   MANAGE_ROLES: 2,
@@ -73,6 +76,7 @@ export interface Message {
   display_name: string;
   avatar: string;
   profile_tag?: string;
+  server_tag?: ServerTag | null;
   content: string;
   created_at: number;
   edited_at: number | null;

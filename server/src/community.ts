@@ -15,7 +15,7 @@ import { isAllowedGifUrl } from './gifSources.js';
 
 type User = {
   id: string; username: string; display_name: string; email: string; avatar: string; bio: string; custom_status: string;
-  banner: string; pronouns: string; profile_color: string; profile_tag: string; created_at: number;
+  banner: string; pronouns: string; profile_color: string; profile_tag: string; created_at: number; server_tag_id?: string | null;
 };
 type Session = { user: User; hash: string; expires: number };
 type Voice = { userId: string; channelId: string; serverId: string; name: string; avatar: string;
@@ -41,11 +41,17 @@ const rtc = LK_URL && LK_KEY && LK_SECRET
   ? new RoomServiceClient(LK_URL.replace(/^ws/, 'http'), LK_KEY, LK_SECRET) : null;
 const digest = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
 const id = () => crypto.randomUUID();
+function serverTagOf(userId: string, tagServerId?: string | null) {
+  const sid = tagServerId === undefined ? one('SELECT server_tag_id FROM users WHERE id=?', userId)?.server_tag_id : tagServerId;
+  if (!sid) return null;
+  const row = one('SELECT s.id,s.name,s.tag_text,s.tag_icon,s.tag_color FROM servers s JOIN server_members m ON m.server_id=s.id AND m.user_id=? WHERE s.id=? AND s.tag_text<>\'\'', userId, sid);
+  return row ? { server_id: row.id, server_name: row.name, text: row.tag_text, icon: row.tag_icon || '', color: row.tag_color || '' } : null;
+}
 const publicUser = (u: User) => ({
   id: u.id, username: u.username, display_name: u.display_name, avatar: u.avatar || '',
   bio: u.bio || '', custom_status: u.custom_status || '', banner: u.banner || '',
   pronouns: u.pronouns || '', profile_color: u.profile_color || '', profile_tag: u.profile_tag || '',
-  created_at: Number(u.created_at || 0),
+  created_at: Number(u.created_at || 0), server_tag: serverTagOf(u.id),
 });
 
 class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
@@ -115,7 +121,7 @@ function sessionOf(req: IncomingMessage): Session | undefined {
   const token = req.headers.cookie?.split(';').map(v => v.trim()).find(v => v.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
   if (!token || !/^[a-f0-9]{64}$/.test(token)) return;
   const hash = digest(token);
-  const row = one('SELECT u.id,u.username,u.email,u.display_name,u.avatar,u.bio,u.custom_status,u.banner,u.pronouns,u.profile_color,u.profile_tag,u.created_at,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?', hash, Date.now());
+  const row = one('SELECT u.id,u.username,u.email,u.display_name,u.avatar,u.bio,u.custom_status,u.banner,u.pronouns,u.profile_color,u.profile_tag,u.server_tag_id,u.created_at,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?', hash, Date.now());
   if (row) return { user: row as User, hash, expires: row.expires_at };
 }
 function originAllowed(req: IncomingMessage): boolean {
@@ -424,7 +430,7 @@ function hydrateRows(rows: Record<string, any>[], rxMap: Map<number, { emoji: st
       content: String(r.reply_content || '').slice(0, 140),
     } : null;
     const { reply_id, reply_user_id, reply_content, reply_display_name, reply_username, ...rest } = r;
-    return { ...rest, reply_to, reactions: rxMap.get(Number(r.id)) || [] };
+    return { ...rest, server_tag: serverTagOf(String(r.user_id)), reply_to, reactions: rxMap.get(Number(r.id)) || [] };
   });
 }
 function hydrateMessages(rows: Record<string, any>[]) {
@@ -724,7 +730,28 @@ export function createCommunity(app: Express) {
     next();
   });
   const me = (res: Response): Session => res.locals.session;
-  api.get('/auth/me', route((_req, res) => res.json({ user: me(res).user })));
+  api.get('/auth/me', route((_req, res) => { const u = me(res).user; res.json({ user: { ...u, server_tag: serverTagOf(u.id, u.server_tag_id) } }); }));
+  api.put('/auth/me/server-tag', route((req, res) => {
+    const user = me(res).user;
+    const raw = req.body?.server_id;
+    const sid = raw ? String(raw) : null;
+    if (sid) {
+      const row = one('SELECT s.tag_text FROM servers s JOIN server_members m ON m.server_id=s.id AND m.user_id=? WHERE s.id=?', user.id, sid);
+      if (!row) fail(403, 'Você não participa desse servidor.');
+      if (!row.tag_text) fail(400, 'Esse servidor não tem uma tag.');
+    }
+    run('UPDATE users SET server_tag_id=? WHERE id=?', sid, user.id);
+    const updatedUser: User = { ...user, server_tag_id: sid };
+    for (const c of clients) if (c.session.user.id === user.id) c.session.user = updatedUser;
+    const publicUpdate = publicUser(updatedUser);
+    const serverUsers = new Set<string>();
+    for (const row of all('SELECT server_id FROM server_members WHERE user_id=?', user.id)) {
+      broadcast(row.server_id, { type: 'member:update', userId: user.id, member: publicUpdate });
+      for (const m of all<{ user_id: string }>('SELECT user_id FROM server_members WHERE server_id=?', row.server_id)) serverUsers.add(m.user_id);
+    }
+    for (const peerId of relatedPeerIds(user.id)) if (!serverUsers.has(peerId)) sendToUser(peerId, { type: 'user:update', user: publicUpdate });
+    res.json({ user: { ...updatedUser, server_tag: publicUpdate.server_tag } });
+  }));
   async function resolveEmbed(provider: 'youtube' | 'fxtwitter' | 'instagram' | 'facebook', id: string, userId: string) {
     const key = `${provider}:${id}`;
     const cached = embeds.get(key);
@@ -827,7 +854,7 @@ export function createCommunity(app: Express) {
     for (const peerId of relatedPeerIds(user.id)) {
       if (!serverUsers.has(peerId)) sendToUser(peerId, { type: 'user:update', user: publicUpdate });
     }
-    res.json({ user: updatedUser });
+    res.json({ user: { ...updatedUser, server_tag: publicUpdate.server_tag } });
   }));
 
   function formatServerRow(srv: Record<string, any>, myId: string, role?: string) {
@@ -881,7 +908,7 @@ export function createCommunity(app: Express) {
       channels: all('SELECT * FROM channels WHERE server_id=? ORDER BY position,rowid', serverId),
       roles: serverRolesList(serverId),
       members: all('SELECT u.id,u.username,u.display_name,u.avatar,u.bio,u.custom_status,u.banner,u.pronouns,u.profile_color,u.profile_tag,u.created_at,m.role,m.joined_at FROM server_members m JOIN users u ON u.id=m.user_id WHERE m.server_id=? ORDER BY m.role DESC,u.display_name', serverId)
-        .map(u => ({ ...u, joined_at: Number(u.joined_at || 0), role_ids: roleMap.get(u.id) || [], online: online.has(u.id) })),
+        .map(u => ({ ...u, server_tag: serverTagOf(u.id), joined_at: Number(u.joined_at || 0), role_ids: roleMap.get(u.id) || [], online: online.has(u.id) })),
       voices: [...clients].flatMap(c => c.voice?.serverId === serverId ? [c.voice] : []),
     });
   }));

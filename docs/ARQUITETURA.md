@@ -83,4 +83,4 @@ Não foi copiado código de outro aplicativo de comunicação nem branding propr
 
 ## Menções e notificações
 
-`ChatPanel` oferece autocomplete `@`, pílulas e destaque de mensagens que mencionam o usuário; `sounds.ts` tem o cue `mention`; `Workspace` mantém selos de menção (canal, servidor, abas) e toast. O servidor resolve menções em `extractChannelMentions` (`community.ts`) e as anexa ao `message:new`. Sem migration (schema v6).
+`ChatPanel` oferece autocomplete `@`, pílulas e destaque de mensagens que mencionam o usuário; `sounds.ts` tem o cue `mention`; `Workspace` mantém selos de menção (canal, servidor, abas) e toast. O servidor resolve menções em `extractChannelMentions` (`community.ts`) e as anexa ao `message:new`. Sem migration (schema v6 na época; hoje v7 por causa da tag de servidor).

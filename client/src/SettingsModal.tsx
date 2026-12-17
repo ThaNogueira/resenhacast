@@ -126,6 +126,7 @@ export function SettingsModal({
   onToggleMicMonitor,
   onStopMicTest,
   onSaveProfile,
+  onServerTagChange,
   onLogout,
   onError,
   onClose,
@@ -154,6 +155,7 @@ export function SettingsModal({
   onToggleMicMonitor: (on: boolean) => void;
   onStopMicTest: () => void;
   onSaveProfile: (patch: Partial<User>) => Promise<void>;
+  onServerTagChange?: (user: User) => void;
   onLogout: () => Promise<void>;
   onError: (err: unknown) => void;
   onClose: () => void;
@@ -504,6 +506,7 @@ export function SettingsModal({
                 user={user}
                 avatarOf={avatarOf}
                 onSave={onSaveProfile}
+                onServerTagChange={onServerTagChange}
                 onLogout={onLogout}
                 onError={onError}
               />

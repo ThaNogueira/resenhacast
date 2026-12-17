@@ -143,7 +143,7 @@ try {
   assert.ok(second.messages.at(-1).id<first.messages[0].id);
   assert.ok(db.prepare('SELECT password_hash FROM users WHERE id=?').get(ownerUser.id).password_hash.startsWith('scrypt$'));
   assert.equal(db.prepare('SELECT count(*) AS n FROM sessions WHERE token_hash=?').get(owner.cookie.split('=')[1]).n,0);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version,6);db.close();
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version,7);db.close();
   const snapshot=path.join(directory,'snapshot.sqlite');
   execFileSync(process.execPath,['dist/backup.js',snapshot],{cwd:fileURLToPath(new URL('../server/',import.meta.url)),env:{...process.env,DATABASE_PATH:dbPath},windowsHide:true,stdio:'pipe'});
   const restored=new DatabaseSync(snapshot,{readOnly:true});
@@ -276,6 +276,10 @@ try {
   assert.equal(savedAnimated.user.banner,bnUrl);
   // Server profile, tag, rules, roles & permissions
   await owner.request(`/servers/${server.id}`,'PATCH',{description:'Servidor da resenha',traits:['Jogos','Música'],rules:['Respeitar geral'],tag_text:'RSN',tag_icon:'⚡',tag_color:'#38bdf8',allow_member_expressions:true});
+  const tagSet=await owner.request('/auth/me/server-tag','PUT',{server_id:server.id});assert.equal(tagSet.user.server_tag.text,'RSN');
+  assert.equal((await owner.request('/auth/me')).user.server_tag.server_id,server.id);
+  assert.equal((await owner.request('/auth/me/server-tag','PUT',{server_id:null})).user.server_tag,null);
+  await owner.request('/auth/me/server-tag','PUT',{server_id:server.id});
   const modRole=(await owner.request(`/servers/${server.id}/roles`,'POST',{name:'Moderador',color:'#22c55e',hoist:true,permissions:4|64},201)).role;
   await owner.request(`/servers/${server.id}/members/${memberUser.id}/roles`,'PUT',{roleIds:[modRole.id]});
   // Mentions resolution over WebSocket (@user, <@&roleId>, @everyone, @here, ignoring code)
@@ -335,7 +339,7 @@ try {
   const closed=once(reconnected.ws,'close');await member.request('/auth/logout','POST',{});await closed;
   await member.request('/auth/me','GET',undefined,401);
   assert.equal(memberUser.username,'friend');
-  console.log('PASS: auth, unique identities, CSRF, private membership, invites, owner/role permissions, realtime edits/deletes, pagination, password/session hashing, malformed WS, unavailable SFU, migrations v6, profiles/notes/animated-gif, friends/blocks, DMs/attachments, expressions (emojis/stickers/sounds), GIF library/favorites, bans, audit logs, online backup integrity, persistence/restart and logout.');
+  console.log('PASS: auth, unique identities, CSRF, private membership, invites, owner/role permissions, realtime edits/deletes, pagination, password/session hashing, malformed WS, unavailable SFU, migrations v7, profiles/notes/animated-gif, friends/blocks, DMs/attachments, expressions (emojis/stickers/sounds), GIF library/favorites, bans, audit logs, online backup integrity, persistence/restart and logout.');
 } finally {
   await stop();
   // Only the unique directory created by this test is removed.

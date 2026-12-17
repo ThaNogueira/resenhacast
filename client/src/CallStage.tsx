@@ -3,7 +3,7 @@ import { Avatar, MediaVideo, DEFAULT_PREFS, type PeerAudioPrefs } from './compon
 import type { RadioState, Voice } from './community';
 import {
   IcCam, IcChevronDown, IcExpand, IcGrid, IcHeadphones, IcHeadphonesOff, IcMic, IcMicOff,
-  IcMinimize, IcMore, IcPhoneOff, IcPip, IcRadio, IcReaction, IcScreen, IcTheater,
+  IcMinimize, IcMore, IcPhoneOff, IcPip, IcScreen, IcSoundpad, IcTheater,
   IcVolume,
 } from './icons';
 import { QUALITIES, type MediaRoom, type Quality, type ScreenFocus } from './livekit';
@@ -61,7 +61,9 @@ export function CallStage({
   onStopScreen,
   onChangeScreenAudio,
   onOpenRadinho,
-  onSendReaction,
+  soundboardOpen,
+  soundboardNode,
+  onToggleSoundboard,
   onRenderMedia,
 }: {
   callPeers: Voice[];
@@ -91,7 +93,9 @@ export function CallStage({
   onStopScreen: () => void;
   onChangeScreenAudio: (on: boolean) => void;
   onOpenRadinho: () => void;
-  onSendReaction: (emoji: string) => void;
+  soundboardOpen: boolean;
+  soundboardNode: ReactNode;
+  onToggleSoundboard: () => void;
   onRenderMedia: () => void;
 }) {
   const shellRef = useRef<HTMLDivElement>(null);
@@ -105,7 +109,6 @@ export function CallStage({
   const [controlsHidden, setControlsHidden] = useState(false);
   const [transmitOpen, setTransmitOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [reactOpen, setReactOpen] = useState(false);
 
   useEffect(() => {
     const syncFs = () => {
@@ -182,10 +185,9 @@ export function CallStage({
   const gridColsClass = !isFocus && layoutTiles.length === 1 ? 'single-tile' : !isFocus && layoutTiles.length === 2 ? 'two-tiles' : '';
 
   const closePopovers = () => {
-    if (transmitOpen || moreOpen || reactOpen) {
+    if (transmitOpen || moreOpen) {
       setTransmitOpen(false);
       setMoreOpen(false);
-      setReactOpen(false);
     }
   };
 
@@ -405,13 +407,7 @@ export function CallStage({
             onClose={() => setTransmitOpen(false)}
           />
         )}
-        {reactOpen && (
-          <div className="rc-stage-reactions-pop" role="dialog" aria-label="Reações rápidas">
-            {['👍', '😂', '🔥', '❤️', '👏', '🎉', '💀'].map(emoji => (
-              <button key={emoji} type="button" onClick={() => { onSendReaction(emoji); setReactOpen(false); }}>{emoji}</button>
-            ))}
-          </div>
-        )}
+        {soundboardOpen && <div className="rc-stage-sb">{soundboardNode}</div>}
         {moreOpen && (
           <section className="rc-call-menu" role="dialog" aria-label="Opções da chamada">
             <strong>Visualização</strong>
@@ -438,14 +434,11 @@ export function CallStage({
           <StageIcon title={local.camOn ? 'Desligar câmera' : 'Ligar câmera'} active={local.camOn} onClick={onToggleCam}>
             <IcCam size={19} />
           </StageIcon>
-          <StageIcon title={local.screenOn ? 'Parar compartilhamento' : 'Transmitir tela'} active={local.screenOn || transmitOpen} onClick={() => { setTransmitOpen(o => !o); setMoreOpen(false); setReactOpen(false); }}>
+          <StageIcon title={local.screenOn ? 'Parar compartilhamento' : 'Transmitir tela'} active={local.screenOn || transmitOpen} onClick={() => { setTransmitOpen(o => !o); setMoreOpen(false); }}>
             <IcScreen size={19} />
           </StageIcon>
-          <StageIcon title="Radinho" active={radioPlaying} onClick={onOpenRadinho}>
-            <IcRadio size={19} />
-          </StageIcon>
-          <StageIcon title="Reagir" active={reactOpen} onClick={() => { setReactOpen(o => !o); setTransmitOpen(false); setMoreOpen(false); }}>
-            <IcReaction size={19} />
+          <StageIcon title="Efeitos sonoros" active={soundboardOpen} onClick={() => { onToggleSoundboard(); setTransmitOpen(false); setMoreOpen(false); }}>
+            <IcSoundpad size={19} />
           </StageIcon>
           {anyVisualMedia && (
             <StageIcon title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'} active={isFullscreen} onClick={() => void toggleFullscreen()}>
@@ -455,7 +448,7 @@ export function CallStage({
           <StageIcon title={deafened ? 'Reativar áudio' : 'Ensurdecer'} active={deafened} onClick={onToggleDeafen}>
             {deafened ? <IcHeadphonesOff size={19} /> : <IcHeadphones size={19} />}
           </StageIcon>
-          <StageIcon title="Mais opções da chamada" active={moreOpen} onClick={() => { setMoreOpen(o => !o); setTransmitOpen(false); setReactOpen(false); }}>
+          <StageIcon title="Mais opções da chamada" active={moreOpen} onClick={() => { setMoreOpen(o => !o); setTransmitOpen(false); }}>
             <IcMore size={19} />
           </StageIcon>
           <span className="rc-call-leave">

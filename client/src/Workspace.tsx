@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { applyAppearance, DEFAULT_APPEARANCE, loadAppearance, type AppearancePrefs } from './appearance';
-import { Avatar, RemoteAudio, THEME_OPTIONS, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs, type Theme } from './components';
+import { Avatar, ServerTagBadge, RemoteAudio, THEME_OPTIONS, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs, type Theme } from './components';
 import {
   IcBan, IcCam, IcCamOff, IcChat, IcChevronDown, IcClose, IcHeadphones, IcHeadphonesOff,
   IcLink, IcMic, IcMicOff, IcNoiseWave, IcPhoneOff, IcPlus, IcRadio,
-  IcScreen, IcScreenOff, IcSearch, IcSettings, IcSignal, IcSparkles, IcStop,
+  IcScreen, IcScreenOff, IcSearch, IcSoundpad, IcSettings, IcSignal, IcSparkles, IcStop,
   IcUser, IcUserCheck, IcUserPlus, IcUsers, IcVolume,
 } from './icons';
 import { RezenhexLogo, RezenhexMascot } from './Rezenhex';
@@ -329,7 +329,6 @@ export default function Workspace() {
   const [noiseOpen, setNoiseOpen] = useState(false);
   const [micMenuOpen, setMicMenuOpen] = useState(false);
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
-  const [dockReactionsOpen, setDockReactionsOpen] = useState(false);
   const [soundboardOpen, setSoundboardOpen] = useState(false);
   const [soundboardToast, setSoundboardToast] = useState('');
   const [expressions, setExpressions] = useState<ExpressionsState>({ emojis: [], stickers: [], sounds: [] });
@@ -402,12 +401,11 @@ export default function Workspace() {
     if (!stillBlocked) setAudioBlocked(false);
   }, [local]);
   const safe = (fn: () => Promise<unknown>) => { void fn().catch(notifyError); };
-  const closeDockPopovers = useCallback((keep?: 'transmit' | 'noise' | 'mic' | 'audio' | 'reactions' | 'soundboard') => {
+  const closeDockPopovers = useCallback((keep?: 'transmit' | 'noise' | 'mic' | 'audio' | 'soundboard') => {
     if (keep !== 'transmit') setTransmitOpen(false);
     if (keep !== 'noise') setNoiseOpen(false);
     if (keep !== 'mic') setMicMenuOpen(false);
     if (keep !== 'audio') setAudioMenuOpen(false);
-    if (keep !== 'reactions') setDockReactionsOpen(false);
     if (keep !== 'soundboard') setSoundboardOpen(false);
   }, []);
 
@@ -1285,9 +1283,11 @@ export default function Workspace() {
   }, [settings, micMenuOpen, audioMenuOpen, refreshDevices]);
 
   useEffect(() => {
-    if (!transmitOpen && !noiseOpen && !micMenuOpen && !audioMenuOpen && !dockReactionsOpen && !soundboardOpen) return;
+    if (!transmitOpen && !noiseOpen && !micMenuOpen && !audioMenuOpen && !soundboardOpen) return;
     const onPointer = (e: PointerEvent) => {
-      if (userDockRef.current && !userDockRef.current.contains(e.target as Node)) closeDockPopovers();
+      const t = e.target as HTMLElement;
+      if (t.closest?.('.rc-stage-sb, .rc-call-controls')) return;
+      if (userDockRef.current && !userDockRef.current.contains(t)) closeDockPopovers();
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') closeDockPopovers();
@@ -1298,7 +1298,7 @@ export default function Workspace() {
       document.removeEventListener('pointerdown', onPointer);
       document.removeEventListener('keydown', onKey);
     };
-  }, [transmitOpen, noiseOpen, micMenuOpen, audioMenuOpen, dockReactionsOpen, soundboardOpen, closeDockPopovers]);
+  }, [transmitOpen, noiseOpen, micMenuOpen, audioMenuOpen, soundboardOpen, closeDockPopovers]);
 
   useEffect(() => { if (!noiseOpen && !settings) stopMicTest(); }, [noiseOpen, settings]);
   useEffect(() => () => { stopMicTest(); }, []);
@@ -1482,6 +1482,20 @@ export default function Workspace() {
   const callPeers = voices.filter(v => v.channelId === call?.channelId).sort(compareVoiceParticipants);
   const personPrefs = (id: string) => audioPrefs[id] || DEFAULT_PREFS;
   const showCall = callView && !!call;
+  const soundboardNode = call ? (
+    <SoundboardPopover
+      sounds={expressions.sounds}
+      currentServerId={call.serverId}
+      canManageCurrentServer={Boolean(serverDetails[call.serverId]?.server.can_manage_expressions || detail?.server.can_manage_expressions)}
+      onPlaySound={(soundId) => socket.current?.send({ type: 'soundboard:play', soundId })}
+      onOpenManageSounds={() => {
+        setSoundboardOpen(false);
+        if (call.serverId && call.serverId !== serverId) selectServer(call.serverId);
+        setServerSettingsTab('sounds');
+      }}
+      onClose={() => setSoundboardOpen(false)}
+    />
+  ) : null;
   const selectedVoice = volumeUser ? callPeers.find(v => v.userId === volumeUser) : undefined;
   const modalTitle = modal ? {
     server: 'Criar servidor', category: 'Criar categoria', 'rename-category': 'Editar categoria', 'delete-category': 'Excluir categoria',
@@ -2107,50 +2121,7 @@ export default function Workspace() {
             </section>
           )}
 
-          {soundboardOpen && call && (
-            <SoundboardPopover
-              sounds={expressions.sounds}
-              currentServerId={call.serverId}
-              canManageCurrentServer={Boolean(serverDetails[call.serverId]?.server.can_manage_expressions || detail?.server.can_manage_expressions)}
-              onPlaySound={(soundId) => socket.current?.send({ type: 'soundboard:play', soundId })}
-              onOpenManageSounds={() => {
-                setSoundboardOpen(false);
-                if (call.serverId && call.serverId !== serverId) selectServer(call.serverId);
-                setServerSettingsTab('sounds');
-              }}
-              onClose={() => setSoundboardOpen(false)}
-            />
-          )}
-
-          {dockReactionsOpen && call && (
-            <div className="rc-dock-reactions" role="dialog" aria-label="Reações rápidas e palco">
-              {!showCall && (
-                <button type="button" className="rc-dock-stage-btn" onClick={() => { setCallView(true); setDockReactionsOpen(false); }}>
-                  Ver palco da call
-                </button>
-              )}
-              <div className="rc-dock-emoji-row">
-                {['👍', '😂', '🔥', '❤️', '👏', '🎉', '💀'].map(emoji => (
-                  <button key={emoji} type="button" onClick={() => { socket.current?.send({ type: 'reaction', emoji }); setDockReactionsOpen(false); }}>
-                    {emoji}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {radioPlaying && (
-            <div className="rc-dock-radio-bar">
-              <button type="button" className="rc-dock-radio-info" onClick={() => setRadinhoOpen(true)}>
-                <span className="rc-eq-mini" aria-hidden="true"><i /><i /><i /></span>
-                <span>{roomRadio?.stationName || localRadio?.name}</span>
-              </button>
-              <button type="button" className="rc-dock-radio-stop" title="Parar Radinho" aria-label="Parar Radinho" onClick={() => {
-                setLocalRadio(null);
-                if (roomRadio && call) socket.current?.send({ type: 'radio:set', streamUrl: '' });
-              }}><IcStop size={12} /></button>
-            </div>
-          )}
+          {soundboardOpen && call && !showCall && soundboardNode}
 
           {(call || joining) && (
             <div className="rc-voice-card">
@@ -2209,28 +2180,7 @@ export default function Workspace() {
                   disabled={!call}
                   onClick={() => { closeDockPopovers('soundboard'); setSoundboardOpen(o => !o); }}
                 >
-                  <IcVolume size={18} />
-                </button>
-                <button
-                  type="button"
-                  className={`rc-icon ${radioPlaying ? 'active' : ''}`}
-                  title="Radinho"
-                  aria-label="Radinho"
-                  aria-pressed={radioPlaying}
-                  onClick={() => { closeDockPopovers(); setRadinhoOpen(true); }}
-                >
-                  <IcRadio size={18} />
-                </button>
-                <button
-                  type="button"
-                  className={`rc-icon ${dockReactionsOpen ? 'active' : ''}`}
-                  title="Reações e palco"
-                  aria-label="Reações e palco"
-                  aria-pressed={dockReactionsOpen}
-                  disabled={!call}
-                  onClick={() => { closeDockPopovers('reactions'); setDockReactionsOpen(o => !o); }}
-                >
-                  <IcSparkles size={18} />
+                  <IcSoundpad size={18} />
                 </button>
               </div>
             </div>
@@ -2446,6 +2396,10 @@ export default function Workspace() {
             deafened={deafened}
             radioPlaying={radioPlaying}
             roomRadio={roomRadio}
+            onOpenRadinho={() => setRadinhoOpen(true)}
+            soundboardOpen={soundboardOpen}
+            soundboardNode={soundboardNode}
+            onToggleSoundboard={() => { closeDockPopovers('soundboard'); setSoundboardOpen(o => !o); }}
             callLayout={callLayout}
             watching={watching}
             focusedCamera={focusedCamera}
@@ -2465,8 +2419,6 @@ export default function Workspace() {
             onStartScreen={(opts) => safe(() => startScreenShare(opts))}
             onStopScreen={() => { local.stopScreen(); playSound('screenStop'); publishState(); }}
             onChangeScreenAudio={(on) => { setScreenAudioDesired(on); if (local.screenOn) { local.setScreenAudio(on); renderMedia(n => n + 1); } }}
-            onOpenRadinho={() => setRadinhoOpen(true)}
-            onSendReaction={(emoji) => socket.current?.send({ type: 'reaction', emoji })}
             onRenderMedia={() => renderMedia(n => n + 1)}
           />
         ) : activeDmThread ? renderChat(false) : selected?.type === 'text' ? renderChat(false) : homeView === 'friends' && !detail ? (
@@ -2620,6 +2572,7 @@ export default function Workspace() {
                           <strong style={roleColor ? { color: roleColor } : undefined}>
                             {member.display_name}
                             {member.profile_tag && <span className="rc-msg-user-tag">{member.profile_tag}</span>}
+                            <ServerTagBadge tag={member.server_tag} />
                             {member.role === 'owner' && <b title="Owner"> ♛</b>}
                           </strong>
                           <small>{v ? 'Em voz' : (member.custom_status || (sec.online ? 'Disponível' : 'Offline'))}</small>
@@ -2873,6 +2826,7 @@ export default function Workspace() {
           setUser(result.user);
           setNotice('Perfil atualizado.');
         }}
+        onServerTagChange={setUser}
         onLogout={logout}
         onError={notifyError}
         onClose={() => setSettings(false)}

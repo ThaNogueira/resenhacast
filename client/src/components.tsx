@@ -432,3 +432,13 @@ export function UserPopup({
     </>
   );
 }
+
+export function ServerTagBadge({ tag }: { tag?: { text: string; icon?: string; color?: string; server_name?: string } | null }) {
+  if (!tag || !tag.text) return null;
+  const color = /^#[0-9a-fA-F]{6}$/.test(tag.color || '') ? tag.color! : '#38bdf8';
+  return (
+    <span className="rc-server-tag-badge" title={tag.server_name ? `Tag do servidor ${tag.server_name}` : 'Tag de servidor'} style={{ '--tag-color': color } as import('react').CSSProperties}>
+      {tag.icon ? <i>{tag.icon}</i> : null}{tag.text}
+    </span>
+  );
+}

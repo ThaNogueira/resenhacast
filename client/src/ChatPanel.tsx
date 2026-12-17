@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
-import { Avatar } from './components';
+import { Avatar, ServerTagBadge } from './components';
 import type { Channel, ExpressionsState, GifItem, Member, Message, ServerRole, ServerSticker } from './community';
 import { Attachment } from './ChatExtras';
 import { ExpressionPicker, parseCustomEmojiToken } from './ExpressionPicker';
@@ -685,6 +685,7 @@ export function ChatPanel({
                           {message.display_name}
                         </button>
                         {message.profile_tag && <span className="rc-msg-user-tag">{message.profile_tag}</span>}
+                        <ServerTagBadge tag={message.server_tag} />
                         <time dateTime={new Date(message.created_at).toISOString()}>{time(message.created_at)}</time>
                       </header>
                     )}

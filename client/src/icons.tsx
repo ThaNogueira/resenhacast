@@ -493,3 +493,12 @@ export const IcTrash = (p: IconProps) => (
     <path d="M10 10.5v6M14 10.5v6" />
   </I>
 );
+
+export const IcSoundpad = (p: IconProps) => (
+  <I {...p}>
+    <rect x="3" y="3" width="7.5" height="7.5" rx="1.8" />
+    <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.8" />
+    <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.8" />
+    <path d="M17.2 14.5v5.2" /><path d="M14.6 17.1h5.2" />
+  </I>
+);

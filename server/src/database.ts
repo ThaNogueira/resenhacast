@@ -234,7 +234,8 @@ const migrations = [
     mime TEXT NOT NULL,
     size INTEGER NOT NULL,
     created_at INTEGER NOT NULL
-  );`
+  );`,
+  `ALTER TABLE users ADD COLUMN server_tag_id TEXT;`
 ];
 const version = Number((db.prepare('PRAGMA user_version').get() as {user_version: number}).user_version);
 if (version > migrations.length) throw new Error('Database newer than this application. Restore a compatible release.');

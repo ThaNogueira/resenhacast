@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
-import { Avatar, UserPopup, VolumeDuo, type PeerAudioPrefs } from './components';
+import { Avatar, ServerTagBadge, UserPopup, VolumeDuo, type PeerAudioPrefs } from './components';
 import { api, type Community, type Member, type RelationshipStatus, type User, type UserProfileData, type Voice } from './community';
 import {
   IcBan, IcChat, IcClose, IcCopy, IcEdit, IcKick, IcLink, IcMore, IcUser, IcUserCheck, IcUserPlus,
@@ -717,18 +717,34 @@ export function ProfileEditor({
   user,
   avatarOf,
   onSave,
+  onServerTagChange,
   onLogout,
   onError,
 }: {
   user: User;
   avatarOf: (value: string, name: string) => string;
   onSave: (patch: Partial<User>) => Promise<void>;
+  onServerTagChange?: (user: User) => void;
   onLogout: () => Promise<void>;
   onError: (err: unknown) => void;
 }) {
   const [displayName, setDisplayName] = useState(user.display_name || '');
   const [pronouns, setPronouns] = useState(user.pronouns || '');
   const [profileTag, setProfileTag] = useState(user.profile_tag || '');
+  const [tagServers, setTagServers] = useState<Community[]>([]);
+  const [tagBusy, setTagBusy] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    api<{ servers: Community[] }>('/servers').then(r => { if (alive) setTagServers(r.servers.filter(s => s.tag_text)); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  async function pickServerTag(serverId: string | null) {
+    setTagBusy(true);
+    try {
+      const r = await api<{ user: User }>('/auth/me/server-tag', 'PUT', { server_id: serverId });
+      onServerTagChange?.(r.user);
+    } catch (e) { onError(e); } finally { setTagBusy(false); }
+  }
   const [status, setStatus] = useState(user.custom_status || '');
   const [bio, setBio] = useState(user.bio || '');
   const [avatar, setAvatar] = useState(user.avatar || '');
@@ -816,6 +832,20 @@ export function ProfileEditor({
             <label>Tag curta
               <input value={profileTag} maxLength={10} placeholder="ex: BR, DEV" onChange={e => setProfileTag(e.target.value)} />
             </label>
+          </div>
+          <div className="rc-tag-picker" role="group" aria-label="Tag de servidor">
+            <span className="rc-tag-picker-title">Tag de servidor</span>
+            <small>Escolha qual tag aparece ao lado do seu nome. Só servidores com tag configurada aparecem aqui.</small>
+            <div className="rc-tag-picker-list">
+              <button type="button" disabled={tagBusy} className={!user.server_tag ? 'selected' : ''} onClick={() => void pickServerTag(null)}>Nenhuma</button>
+              {tagServers.map(s => (
+                <button key={s.id} type="button" disabled={tagBusy} className={user.server_tag?.server_id === s.id ? 'selected' : ''} onClick={() => void pickServerTag(s.id)} title={s.name}>
+                  <ServerTagBadge tag={{ text: s.tag_text || '', icon: s.tag_icon, color: s.tag_color }} />
+                  <em>{s.name}</em>
+                </button>
+              ))}
+              {tagServers.length === 0 && <small>Nenhum dos seus servidores tem tag ainda (Configurações do servidor → Tag).</small>}
+            </div>
           </div>
           <label>Status rápido
             <input value={status} maxLength={60} placeholder="Jogando, ouvindo rádio, de boa…" onChange={e => setStatus(e.target.value)} />

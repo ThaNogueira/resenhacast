@@ -81,3 +81,7 @@ HTTP `/health` permanece público e retorna ok, contagem de canais de voz ocupad
 `POST /channels/:id/attachments?name=<nome>&caption=<legenda>` e `POST /dms/:id/attachments?name=<nome>&caption=<legenda>` usam corpo binário `application/octet-stream`, Content-Length, cookie, mesma origem e `X-ResenhaCast: 1`. Limite 25 MiB, um arquivo; cria mensagem e retorna `{message}`/201, emitindo `message:new` ou `dm:new`. Legenda opcional, até 4.000 caracteres. Mensagens incluem attachment_id/name/mime/size; mensagens antigas continuam válidas. GIFs enviados em canais de texto (não em DMs privadas) também são indexados automaticamente na biblioteca comunitária de GIFs.
 
 `GET /attachments/:id` valida membership e `GET /dm/attachments/:id` valida participação no thread de DM, servindo mídia com suporte a Range (`?download=1` força download). Sem sessão retorna 401; fora do servidor/DM, 403. Apagar mensagem/canal também apaga anexo. Legenda de mensagem com anexo pode ser vazia. Tipos não reconhecidos nunca renderizam inline.
+
+## Tag de servidor do usuário
+
+`PUT /api/auth/me/server-tag {server_id}` (ou `null` para remover) escolhe qual tag de servidor aparece ao lado do nome; exige membership e tag configurada. Respostas de usuário/membro/mensagem trazem `server_tag` ou `null`. Schema v7 (`users.server_tag_id`).
