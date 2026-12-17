@@ -12,6 +12,8 @@ vps/Caddyfile.local
 *.pem
 *.key
 *.tar.gz
+*.rar
+*.zip
 *.bundle
 data/
 *.sqlite*

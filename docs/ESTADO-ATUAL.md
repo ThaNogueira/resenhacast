@@ -1,4 +1,4 @@
-# Estado verificado — 19/09/2026
+# Estado verificado — 10/12/2026
 
 ## Produção atual — 10/12/2026 21:31 BRT
 
@@ -7,8 +7,6 @@ Publicado `6122f302c68fe5c35cd5dd3a767cea999795a4db` (áudio isolado da janela c
 Jogo ou aplicativo escolhido em uma janela pode transmitir somente sua própria faixa quando o navegador/Windows a disponibilizar. O áudio global do PC continua bloqueado: somente `displaySurface` `browser` ou `window` pode publicar áudio; tela inteira/monitor e origem desconhecida não podem. Havia seis peers antes da troca e seis foram registrados novamente após o restart. A imagem compilou com lockfiles e respondeu ao healthcheck isolado; após a publicação, container healthy e health público OK. LiveKit e Caddy permaneceram ativos. Build do cliente, build do servidor e smoke passaram; o teste sintético foi ampliado para a origem `window`, mas Playwright não estava disponível nesta sessão. Suporte final depende de navegador, sistema e do jogo. Os registros abaixo são históricos.
 
 ## Produção anterior — 10/12/2026 21:22 BRT
-
-## Produção atual — 10/12/2026 21:22 BRT
 
 Publicado `865b70c0cab22fa3af23cc6a54a6d9f9f192f37f` (menu flutuante e qualidade de stream). Imagem `resenhacast:865b70c0cab22fa3af23cc6a54a6d9f9f192f37f`; release `/opt/resenhacast-releases/865b70c0cab22fa3af23cc6a54a6d9f9f192f37f-20261210-call-menu-865b70c`. Backup privado `/opt/resenhacast-backups/20261210-call-menu-865b70c` contém imagem anterior, código/configuração e `data-consistent.tar.gz`. Rollback image `resenhacast:rollback-20261210-call-menu-865b70c`; preservar dados posteriores e confirmar compatibilidade de schema antes de voltar a uma imagem antiga.
 
