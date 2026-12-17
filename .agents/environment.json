@@ -1,0 +1,13 @@
+{
+  "install": "npm --prefix server ci && npm --prefix client ci && npm --prefix client run build && npm --prefix server run build",
+  "terminals": [
+    {
+      "name": "server",
+      "command": "npm --prefix server run dev"
+    },
+    {
+      "name": "client",
+      "command": "npm --prefix client run dev"
+    }
+  ]
+}
