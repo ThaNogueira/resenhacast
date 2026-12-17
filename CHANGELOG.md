@@ -1,5 +1,11 @@
 # Histórico
 
+## Revamp da aba Aparência com prévias por opção e painel ao vivo — 2026-12-17
+
+- Criado [`client/src/AppearanceStudio.tsx`](client/src/AppearanceStudio.tsx) e integrado em [`client/src/SettingsModal.tsx`](client/src/SettingsModal.tsx) e [`client/src/workspace.css`](client/src/workspace.css):
+  - Layout em duas colunas (`.rc-studio-split`) com abas de filtro (`Tudo`, `Temas & Cores`, `Vidro & Cantos`, `Layout & Chat`, `Fonte & Efeitos`) à esquerda e **Prévia ao vivo** fixa (`.rc-studio-preview-sticky`) à direita que reage em tempo real a cada ajuste.
+  - Todas as opções (desfoque, cantos, formato de avatar, contraste de borda, sombras, estilo de botão, disposição, largura lateral, densidade, estilo/espaçamento de mensagens, fonte e animações) agora usam cartões visuais compactos (`.rc-opt-card`) com miniatura própria demonstrando o efeito. Alteração local: ainda não publicada em produção.
+
 ## Deploy da correção de sintaxe CSS — 2026-12-17 16:30 BRT
 
 - Publicado `6397670` (`63976706401c5ef2c8d33e683e09361c36083afb`) somente no contêiner `resenhacast`; `rooms=0, peers=0` no momento da troca. LiveKit (`StartedAt=2026-10-23T20:49:52.163707511Z`) e Caddy do sistema permaneceram ativos.
