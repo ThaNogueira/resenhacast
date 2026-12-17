@@ -1,5 +1,13 @@
 # Histórico
 
+## Ajustes de chamada e players sociais — 2026-12-17
+
+- A lista de participantes agora é ordenada de forma determinística em toda renderização: transmissões no topo e, dentro de cada grupo, nome/ID. Eventos de fala continuam somente como indicador visual e não deslocam cards ou itens da barra lateral.
+- Clique com botão direito em um participante na barra lateral ou no card da chamada abre o menu contextual no mesmo visual dark/glass customizado do produto. Para outras pessoas: perfil, menção, mensagem direta, assistir transmissão, volume local e silenciamentos locais de voz/transmissão. Para a própria conta: perfil, microfone, ensurdecer e sair.
+- A tag `AO VIVO` foi reduzida para o padrão minimalista do produto. Ensurdecer agora silencia voz e Radinho, mas preserva o áudio da transmissão; o controle individual de transmissão continua disponível.
+- Prévia de Facebook (reel/vídeo), Instagram (post/reel) e TikTok (URL de vídeo completa) usa somente players iframe oficiais, carregados sob demanda e com link de abertura original. Não há extração/proxy de mídia dessas plataformas; conteúdo privado, com login, idade ou bloqueio do provedor pode não tocar no iframe.
+- Validação local pendente nesta máquina: `npm ci` do cliente não concluiu porque o registry não respondeu e o cache não contém todas as dependências. A imagem de release executará build e healthcheck isolado antes da troca; teste humano com dois navegadores/dispositivos continua necessário.
+
 ## Deploy do tema padrão escuro estilo Discord e layout encaixado contínuo — 2026-12-17 11:54 BRT
 
 - Publicado `a781efa` (`a781efafb453d884e78c287501f74a8c44b084d3`) somente no contêiner `resenhacast` (`{"ok":true,"rooms":0,"peers":0}` antes e depois da troca); `livekit` (`StartedAt=2026-10-23T20:49:52.163707511Z`) e o Caddy do sistema permaneceram ativos.

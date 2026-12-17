@@ -52,6 +52,7 @@ export function CallStage({
   onSetFocusedCamera,
   onSetPeerAudio,
   onOpenVolumeModal,
+  onOpenParticipantMenu,
   onToggleMic,
   onToggleCam,
   onToggleDeafen,
@@ -81,6 +82,7 @@ export function CallStage({
   onSetFocusedCamera: (id: string | null) => void;
   onSetPeerAudio: (id: string, patch: Partial<PeerAudioPrefs>) => void;
   onOpenVolumeModal: (id: string) => void;
+  onOpenParticipantMenu: (voice: Voice, point: { x: number; y: number }) => void;
   onToggleMic: () => void;
   onToggleCam: () => void;
   onToggleDeafen: () => void;
@@ -337,6 +339,7 @@ export function CallStage({
                         if (screen) { onSetWatching(v.userId); onSetLayout('focus-screen'); setTheaterMode(false); }
                         else if (v.cam) { onSetFocusedCamera(v.userId); onSetLayout('focus-camera'); setTheaterMode(false); }
                       }}
+                      onContextMenu={event => { event.preventDefault(); onOpenParticipantMenu(v, { x: event.clientX, y: event.clientY }); }}
                     >
                       {isSelfScreen && !showSelfPreview ? (
                         <div className="rc-self-screen-guard compact" onClick={e => e.stopPropagation()}>

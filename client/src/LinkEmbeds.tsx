@@ -80,6 +80,26 @@ function spotifyTarget(url: URL) {
   return ['track', 'album', 'playlist', 'episode', 'show'].includes(type) && /^[A-Za-z0-9]{10,40}$/.test(id) ? { type, id } : null;
 }
 
+type SocialPlayerTarget = { provider: 'facebook' | 'instagram' | 'tiktok'; src: string; label: string };
+
+function socialPlayerTarget(url: URL): SocialPlayerTarget | null {
+  const host = url.hostname.toLowerCase().replace(/^www\./, '');
+  const parts = url.pathname.split('/').filter(Boolean);
+  if (host === 'facebook.com') {
+    const isReel = parts[0] === 'reel' && /^\d{5,30}$/.test(parts[1] || '');
+    const videoId = url.searchParams.get('v');
+    const isVideo = (parts.includes('videos') && /^\d{5,30}$/.test(parts.at(-1) || '')) || /^\d{5,30}$/.test(videoId || '');
+    if (isReel || isVideo) return { provider: 'facebook', label: 'Facebook', src: `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(url.href)}&show_text=false&width=560` };
+  }
+  if (host === 'instagram.com' && ['p', 'reel', 'tv'].includes(parts[0]) && /^[A-Za-z0-9_-]{5,40}$/.test(parts[1] || '')) {
+    return { provider: 'instagram', label: 'Instagram', src: `https://www.instagram.com/${parts[0]}/${parts[1]}/embed/captioned/` };
+  }
+  if ((host === 'tiktok.com' || host === 'm.tiktok.com') && parts[0]?.startsWith('@') && parts[1] === 'video' && /^\d{15,25}$/.test(parts[2] || '')) {
+    return { provider: 'tiktok', label: 'TikTok', src: `https://www.tiktok.com/player/v1/${parts[2]}?controls=1&description=1&music_info=1` };
+  }
+  return null;
+}
+
 function useRemoteEmbed(provider: 'youtube' | 'fxtwitter', id: string) {
   const [state, setState] = useState<{ value?: RemoteEmbed; failed: boolean }>({ failed: false });
   useEffect(() => {
@@ -129,16 +149,24 @@ function SpotifyEmbed({ type, id }: { type: string; id: string }) {
   return <iframe className="rc-link-embed rc-spotify-embed" title="Player do Spotify" src={`https://open.spotify.com/embed/${type}/${id}?utm_source=resenhacast`} loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" />;
 }
 
+function SocialPlayerEmbed({ target, href }: { target: SocialPlayerTarget; href: string }) {
+  return <figure className={`rc-link-embed rc-social-player-embed rc-${target.provider}-embed`}>
+    <div className="rc-embed-heading"><span>{target.label}</span><ExternalLink href={href}>Abrir original</ExternalLink></div>
+    <iframe title={`Vídeo do ${target.label}`} src={target.src} loading="lazy" referrerPolicy="strict-origin-when-cross-origin" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture; web-share" allowFullScreen />
+  </figure>;
+}
+
 /** Known providers only: metadata is never fetched from arbitrary user supplied URLs. */
 export function LinkEmbeds({ text }: { text: string }) {
   const links = linksInMessage(text);
   if (!links.length) return null;
   return <div className="rc-link-embeds" aria-label="Prévias de links">{links.map(url => {
-    const videoId = youTubeVideoId(url), statusId = fxTwitterStatusId(url), media = directMediaType(url), spotify = spotifyTarget(url);
+    const videoId = youTubeVideoId(url), statusId = fxTwitterStatusId(url), media = directMediaType(url), spotify = spotifyTarget(url), socialPlayer = socialPlayerTarget(url);
     if (videoId) return <YouTubeEmbed key={url.href} id={videoId} href={url.href} />;
     if (statusId) return <FxTwitterEmbed key={url.href} id={statusId} fallbackHref={url.href} />;
     if (media) return <DirectMediaEmbed key={url.href} url={url} type={media} />;
     if (spotify) return <SpotifyEmbed key={url.href} {...spotify} />;
+    if (socialPlayer) return <SocialPlayerEmbed key={url.href} target={socialPlayer} href={url.href} />;
     return <GenericLinkEmbed key={url.href} url={url} />;
   })}</div>;
 }
