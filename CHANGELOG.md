@@ -1,5 +1,12 @@
 # Histórico
 
+## Deploy das expressões, soundboard, administração de servidores e perfil com GIF — 2026-12-17 17:32 BRT
+
+- Publicado `88c3926` (`88c3926ac03ebd9a2f317f3fe91ed895db1de6e5`) somente no contêiner `resenhacast`; `rooms=0, peers=0` no momento da troca. LiveKit (`StartedAt=2026-10-23T20:49:52.163707511Z`) e Caddy do sistema permaneceram ativos.
+- Imagem `resenhacast:88c3926ac03ebd9a2f317f3fe91ed895db1de6e5` (`sha256:9d98c1c0e0627521a636c5f7baed918b934cac9c08774c1ffc7b8195367fbc32`), release imutável em `/opt/resenhacast-releases/88c3926ac03ebd9a2f317f3fe91ed895db1de6e5-20261217T203120Z`.
+- Backup consistente (`resenhacast.sqlite`, `data-consistent.tar.gz`, `app-image.tar.gz` com tag `resenhacast:rollback-20261217T203120Z-expressions-admin-88c3926` e configurações) em `/opt/resenhacast-backups/20261217T203120Z-expressions-admin-88c3926`. Como o banco migrou para schema **v6**, eventual reversão para imagem anterior (v5) requer restaurar o snapshot `data-consistent.tar.gz` compatível com o app parado.
+- Healthcheck isolado, contêiner `running healthy`, SQLite `schema=6 quick_check=ok`, `https://app.resenhacast.online/health` (`{"ok":true}`), `HTTP/2 200` na raiz e `401` em `/api/expressions` sem sessão verificados. Validação de áudio do Soundboard entre dois dispositivos reais permanece com o usuário.
+
 ## Expressões (GIFs, figurinhas, emojis e efeitos sonoros), administração completa de servidores e perfil com GIF animado — 2026-12-17
 
 - **Migration 6 no SQLite (`PRAGMA user_version = 6` em [`server/src/database.ts`](server/src/database.ts))**: colunas aditivas em `servers` (`banner`, `description`, `traits`, `rules`, `tag_text`, `tag_icon`, `tag_color`, `allow_member_expressions`) e novas tabelas `server_emojis`, `server_stickers`, `server_sounds`, `gif_items`, `user_favorite_gifs`, `server_roles`, `member_roles`, `server_bans`, `server_audit_logs` e `user_media`.

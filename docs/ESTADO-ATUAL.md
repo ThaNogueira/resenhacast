@@ -1,6 +1,12 @@
 # Estado verificado — 17/12/2026
 
-## Produção atual — 17/12/2026 16:37 BRT
+## Produção atual — 17/12/2026 17:32 BRT
+
+Publicado `88c3926ac03ebd9a2f317f3fe91ed895db1de6e5` (expressões estilo Discord com GIFs multi-fonte + favoritos + biblioteca ResenhaCast, emojis personalizados, figurinhas grandes, painel de efeitos sonoros em chamadas, administração completa de servidores com cargos/permissões/banimentos/auditoria e avatares/banners em GIF animado; **Migration 6** no SQLite). Imagem `resenhacast:88c3926ac03ebd9a2f317f3fe91ed895db1de6e5` (`sha256:9d98c1c0e0627521a636c5f7baed918b934cac9c08774c1ffc7b8195367fbc32`); release `/opt/resenhacast-releases/88c3926ac03ebd9a2f317f3fe91ed895db1de6e5-20261217T203120Z`. Backup privado `/opt/resenhacast-backups/20261217T203120Z-expressions-admin-88c3926` contém imagem anterior (`resenhacast:rollback-20261217T203120Z-expressions-admin-88c3926`), código/configuração, backup online SQLite e `data-consistent.tar.gz` (com somente `resenhacast` parado; rollback para v5 requer restaurar snapshot compatível).
+
+Não havia salas nem peers conectados (`rooms=0, peers=0`) no momento da troca; `livekit` (`2026-10-23T20:49:52`) e `caddy` do sistema permaneceram ativos. Container `status=running health=healthy`, SQLite `PRAGMA user_version = 6` (`quick_check=ok`), health local/público `{"ok":true}`, `https://app.resenhacast.online/` `HTTP/2 200` e `/api/expressions` sem sessão `HTTP 401` verificados. Validação de áudio do Soundboard em chamada real entre dois dispositivos permanece com o usuário.
+
+## Produção anterior — 17/12/2026 16:37 BRT
 
 Publicado `f71bb20412dfe57d85a34b6d9a5ed50f8f84d4e0` (revamp da aba Aparência com `AppearanceStudio.tsx`, prévias visuais por opção, filtros por categoria e painel **Prévia ao vivo** fixo à direita). Imagem `resenhacast:f71bb20412dfe57d85a34b6d9a5ed50f8f84d4e0` (`sha256:a702cca90aad864b10a87e4be998f398a8e48b1ee7d912ba48152cecd7922d15`); release `/opt/resenhacast-releases/f71bb20412dfe57d85a34b6d9a5ed50f8f84d4e0-20261217T193652Z`. Backup privado `/opt/resenhacast-backups/20261217T193652Z-appearance-studio-f71bb20` contém imagem anterior (`resenhacast:rollback-20261217T193652Z-appearance-studio-f71bb20`), código/configuração, backup online SQLite e `data-consistent.tar.gz`.
 
