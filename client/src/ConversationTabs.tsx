@@ -35,6 +35,7 @@ export function ConversationTabs({
   activeTabId,
   unreadChannels,
   unreadDms,
+  mentionChannels,
   servers,
   serverDetails,
   dmThreads,
@@ -51,6 +52,7 @@ export function ConversationTabs({
   activeTabId: string;
   unreadChannels: Record<string, number>;
   unreadDms: Record<string, number>;
+  mentionChannels?: Record<string, { count: number; serverId: string }>;
   servers: Community[];
   serverDetails: Record<string, Detail>;
   dmThreads: DmThread[];
@@ -191,6 +193,9 @@ export function ConversationTabs({
         <div className="rc-tab-strip">
           {tabs.map(tab => {
             const active = tab.id === activeTabId;
+            const mentions = tab.target.kind === 'channel'
+              ? (mentionChannels?.[tab.target.channelId]?.count || 0)
+              : 0;
             const unread = tab.target.kind === 'channel'
               ? (unreadChannels[tab.target.channelId] || 0)
               : tab.target.kind === 'dm'
@@ -238,7 +243,9 @@ export function ConversationTabs({
                       <IcPin size={11} />
                     </span>
                   )}
-                  {!active && unread > 0 && (
+                  {!active && mentions > 0 ? (
+                    <span className="rc-tab-unread is-mention" title={`${mentions} ${mentions === 1 ? 'menção' : 'menções'}`}>{mentions > 99 ? '99+' : mentions}</span>
+                  ) : !active && unread > 0 && (
                     <span className="rc-tab-unread">{unread > 99 ? '99+' : unread}</span>
                   )}
                 </button>

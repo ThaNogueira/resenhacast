@@ -16,6 +16,7 @@ export type SoundCue =
   | 'screenStop'
   | 'message'
   | 'dm'
+  | 'mention'
   | 'reaction'
   | 'radio';
 
@@ -171,6 +172,11 @@ const CUES: Record<SoundCue, ToneSpec[]> = {
     { freq: 880.00, delay: 0.07, dur: 0.16, gain: 0.12, overtone: 2, lpf: 4400 },
     { freq: 1174.66, delay: 0.14, dur: 0.22, gain: 0.095, overtone: 1.5, lpf: 4800 },
   ],
+  // Bright attention ping for @mentions, @roles, @everyone and @here (A5 -> E6)
+  mention: [
+    { freq: 880.00, delay: 0.00, dur: 0.12, gain: 0.135, overtone: 2, lpf: 4600 },
+    { freq: 1318.51, delay: 0.075, dur: 0.24, gain: 0.125, overtone: 1.5, lpf: 5000 },
+  ],
   // Tiny sparkle chime for call reactions
   reaction: [
     { freq: 880.00, delay: 0.00, dur: 0.09, gain: 0.06, overtone: 2, lpf: 3800 },
@@ -186,6 +192,7 @@ const CUES: Record<SoundCue, ToneSpec[]> = {
 const COOLDOWN_MS: Partial<Record<SoundCue, number>> = {
   message: 1100,
   dm: 900,
+  mention: 700,
   reaction: 700,
   peerJoin: 400,
   peerLeave: 400,

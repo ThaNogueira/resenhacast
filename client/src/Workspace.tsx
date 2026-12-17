@@ -20,7 +20,7 @@ import { avatarFromFile } from './profile';
 import { SettingsModal, LedMeter, type SettingsSection, type VoicePrefs } from './SettingsModal';
 import { Signaling } from './signaling';
 import {
-  api, ApiError, hasPermMask, PERM, type User, type Community, type Detail, type Category, type Channel,
+  api, ApiError, hasPermMask, PERM, type User, type Community, type Detail, type Category, type Channel, type Member,
   type Voice, type Message, type Event, type RadioState, type FriendsState, type DmThread,
   type ExpressionsState,
 } from './community';
@@ -263,6 +263,15 @@ export default function Workspace() {
   const [hasMore, setHasMore] = useState(false);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [unreadChannels, setUnreadChannels] = useState<Record<string, number>>({});
+  const [mentionChannels, setMentionChannels] = useState<Record<string, { count: number; serverId: string }>>({});
+  const [mentionToast, setMentionToast] = useState<{
+    serverId: string;
+    channelId: string;
+    author: string;
+    channelName: string;
+    serverName: string;
+    preview: string;
+  } | null>(null);
   const [typingMap, setTypingMap] = useState<Record<string, Record<string, { name: string; until: number }>>>({});
   const lastTypingSent = useRef(0);
   const [draft, setDraft] = useState('');
@@ -604,6 +613,8 @@ export default function Workspace() {
     setWatching(null);
     setSidebarOpen(false);
     setChatSearchOpen(false);
+    setUnreadChannels(prev => { if (!prev[channel.id]) return prev; const n = { ...prev }; delete n[channel.id]; return n; });
+    setMentionChannels(prev => { if (!prev[channel.id]) return prev; const n = { ...prev }; delete n[channel.id]; return n; });
     if (isCompactViewport()) {
       setDmProfileOpen(false);
       setCallChatOpen(false);
@@ -814,11 +825,50 @@ export default function Workspace() {
     }
     else if (event.type === 'message:new' || event.type === 'message:update') {
       const message = event.message as Message;
-      const viewingChannel = !current.current.activeDmId && message.channel_id === current.current.selected?.id && (!current.current.callView || callChatOpen);
-      if (event.type === 'message:new' && message.user_id !== current.current.user?.id) {
-        if (!current.current.deafened) playSound('message');
+      const myId = current.current.user?.id;
+      const mentions = event.mentions as { everyone?: boolean; here?: boolean; roleIds?: string[]; userIds?: string[] } | undefined;
+      const mentionedMe = Boolean(
+        event.type === 'message:new' &&
+        myId &&
+        message.user_id !== myId &&
+        Array.isArray(mentions?.userIds) &&
+        mentions.userIds.includes(myId),
+      );
+      const docVisible = typeof document === 'undefined' || !document.hidden;
+      const viewingChannel = !current.current.activeDmId && message.channel_id === current.current.selected?.id && (!current.current.callView || callChatOpen) && docVisible;
+      if (event.type === 'message:new' && message.user_id !== myId) {
+        if (!current.current.deafened) playSound(mentionedMe ? 'mention' : 'message');
         if (!viewingChannel && message.channel_id) {
-          setUnreadChannels(prev => ({ ...prev, [message.channel_id!]: (prev[message.channel_id!] || 0) + 1 }));
+          const chId = message.channel_id;
+          const srvId = String(event.serverId || current.current.serverId || '');
+          setUnreadChannels(prev => ({ ...prev, [chId]: (prev[chId] || 0) + 1 }));
+          if (mentionedMe) {
+            setMentionChannels(prev => ({
+              ...prev,
+              [chId]: { count: (prev[chId]?.count || 0) + 1, serverId: srvId || prev[chId]?.serverId || '' },
+            }));
+            const chName = String(event.channelName || 'canal');
+            const srvName = String(event.serverName || '');
+            const preview = (message.content || (message.attachment_name ? `Anexo: ${message.attachment_name}` : ''))
+              .replace(/<@&[0-9a-f-]{36}>/gi, '@cargo')
+              .replace(/<:([A-Za-z0-9_]{2,32}):[0-9a-f-]{36}>/g, ':$1:')
+              .slice(0, 96);
+            setMentionToast({
+              serverId: srvId,
+              channelId: chId,
+              author: message.display_name,
+              channelName: chName,
+              serverName: srvName,
+              preview,
+            });
+            if (!docVisible && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+              try {
+                new Notification(`${message.display_name} marcou você em #${chName}`, {
+                  body: preview || 'Nova menção no ResenhaCast',
+                });
+              } catch {}
+            }
+          }
         }
       }
       if (!current.current.activeDmId && message.channel_id === current.current.selected?.id && message.channel_id) {
@@ -1180,6 +1230,7 @@ export default function Workspace() {
       setUnreadDms(prev => { if (!prev[targetId]) return prev; const n = { ...prev }; delete n[targetId]; return n; });
     } else {
       setUnreadChannels(prev => { if (!prev[targetId]) return prev; const n = { ...prev }; delete n[targetId]; return n; });
+      setMentionChannels(prev => { if (!prev[targetId]) return prev; const n = { ...prev }; delete n[targetId]; return n; });
     }
     setMessages([]); setHasMore(false); setHistoryBusy(true); setDraft(''); setAttachment(null); setEmojiOpen(false);
     const endpoint = isDm ? `/dms/${targetId}/messages` : `/channels/${targetId}/messages`;
@@ -1193,6 +1244,19 @@ export default function Workspace() {
   }, [activeConvoKey, markDmRead, notifyError]);
 
   useEffect(() => {
+    const onVisible = () => {
+      if (document.hidden) return;
+      const sel = current.current.selected;
+      if (!current.current.activeDmId && sel && (!current.current.callView || callChatOpen)) {
+        setUnreadChannels(prev => { if (!prev[sel.id]) return prev; const n = { ...prev }; delete n[sel.id]; return n; });
+        setMentionChannels(prev => { if (!prev[sel.id]) return prev; const n = { ...prev }; delete n[sel.id]; return n; });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [callChatOpen]);
+
+  useEffect(() => {
     if (!user || !inviteCode) return;
     let cancelled = false;
     api<{ invite: { name: string; icon: string } }>(`/invites/${encodeURIComponent(inviteCode)}`).then(result => { if (!cancelled) setInvitation(result.invite); }).catch(e => { if (!cancelled) { notifyError(e); setInviteCode(''); } });
@@ -1201,6 +1265,7 @@ export default function Workspace() {
 
   useEffect(() => { if (reaction) { const timer = setTimeout(() => setReaction(''), 1800); return () => clearTimeout(timer); } }, [reaction]);
   useEffect(() => { if (soundboardToast) { const timer = setTimeout(() => setSoundboardToast(''), 2600); return () => clearTimeout(timer); } }, [soundboardToast]);
+  useEffect(() => { if (mentionToast) { const timer = setTimeout(() => setMentionToast(null), 6500); return () => clearTimeout(timer); } }, [mentionToast]);
   useEffect(() => { if (notice) { const timer = setTimeout(() => setNotice(''), 6000); return () => clearTimeout(timer); } }, [notice]);
   const refreshDevices = useCallback(() => {
     return navigator.mediaDevices?.enumerateDevices()
@@ -1406,6 +1471,7 @@ export default function Workspace() {
     endLocalCall(); socket.current?.close(); setUser(null); setServers([]); setDetail(null);
     setFriendsState(EMPTY_FRIENDS); setDmThreads([]); setActiveDmId(''); setTabs(DEFAULT_TABS);
     setMiniProfile(null); setFullProfile(null); setSettings(false); setVoices([]);
+    setUnreadChannels({}); setMentionChannels({}); setMentionToast(null);
   }
 
   if (loading) return <div className="rc-loading"><span className="rc-mark"><RezenhexLogo size={28} /></span><p>Abrindo sua resenha…</p></div>;
@@ -1523,6 +1589,14 @@ export default function Workspace() {
     }
   }
 
+  const myServerRoleIds = activeDmThread ? undefined : detail?.members.find(m => m.id === user.id)?.role_ids;
+  const chatMembers: Member[] | undefined = activeDmThread
+    ? [
+        { ...activeDmThread.peer, role: 'member', online: Boolean(activeDmThread.peer.online) },
+        { ...user, role: 'member', online: true },
+      ]
+    : detail?.members;
+
   const renderChat = (compact = false) => (
     <ChatPanel
       channel={activeChatTarget}
@@ -1545,6 +1619,11 @@ export default function Workspace() {
       canManageExpressions={canManageExpr}
       canModerateMessages={canModerateMessages}
       memberColorMap={activeDmThread ? undefined : memberColorMap}
+      members={chatMembers}
+      roles={activeDmThread ? undefined : detail?.roles}
+      myUsername={user.username}
+      myRoleIds={myServerRoleIds}
+      isDm={Boolean(activeDmThread)}
       onOlder={() => safe(older)}
       onDraftChange={setDraft}
       onSend={(e, replyId) => safe(() => sendMessage(e, replyId))}
@@ -1582,6 +1661,7 @@ export default function Workspace() {
       activeTabId={activeTabId}
       unreadChannels={unreadChannels}
       unreadDms={unreadDms}
+      mentionChannels={mentionChannels}
       servers={servers}
       serverDetails={serverDetails}
       dmThreads={dmThreads}
@@ -1646,9 +1726,14 @@ export default function Workspace() {
         <div className="rc-rail-rule" />
         {servers.map(server => {
           const hasVoice = voices.some(v => v.serverId === server.id);
-          return <button key={server.id} className={`rc-server-icon ${server.id === serverId ? 'chosen' : ''} ${hasVoice ? 'in-voice' : ''}`} title={server.name} aria-label={server.name} data-tip={server.name} onClick={() => selectServer(server.id, { keepDrawer: isCompactViewport() && sidebarOpen })}>
+          const serverMentions = Object.values(mentionChannels).reduce(
+            (sum, entry) => (entry.serverId === server.id ? sum + entry.count : sum),
+            0,
+          );
+          return <button key={server.id} className={`rc-server-icon ${server.id === serverId ? 'chosen' : ''} ${hasVoice ? 'in-voice' : ''}`} title={serverMentions > 0 ? `${server.name} (${serverMentions} ${serverMentions === 1 ? 'menção' : 'menções'})` : server.name} aria-label={server.name} data-tip={server.name} onClick={() => selectServer(server.id, { keepDrawer: isCompactViewport() && sidebarOpen })}>
             {server.icon ? <img src={server.icon} alt="" /> : initials(server.name)}
-            {hasVoice && <span className="rc-rail-voice-dot" aria-hidden="true"><IcVolume size={10} /></span>}
+            {serverMentions > 0 && <span className="rc-rail-badge">{serverMentions > 99 ? '99+' : serverMentions}</span>}
+            {hasVoice && !serverMentions && <span className="rc-rail-voice-dot" aria-hidden="true"><IcVolume size={10} /></span>}
           </button>;
         })}
         <button className="rc-server-icon rc-add" title="Criar servidor" aria-label="Criar servidor" data-tip="Criar servidor" onClick={() => { openModal({ kind: 'server' }); setFormIcon(''); }}>+</button>
@@ -1764,8 +1849,9 @@ export default function Workspace() {
                 {!collapsed && channels.map(channel => {
                   const channelVoices = channel.type === 'voice' ? voices.filter(v => v.channelId === channel.id).sort(compareVoiceParticipants) : [];
                   const unread = unreadChannels[channel.id] || 0;
+                  const mentions = mentionChannels[channel.id]?.count || 0;
                   return <div key={channel.id}>
-                    <div className={`rc-channel-row ${selected?.id === channel.id && !showCall ? 'selected' : ''} ${call?.channelId === channel.id ? 'connected' : ''} ${unread ? 'unread' : ''}`}>
+                    <div className={`rc-channel-row ${selected?.id === channel.id && !showCall ? 'selected' : ''} ${call?.channelId === channel.id ? 'connected' : ''} ${unread ? 'unread' : ''} ${mentions > 0 ? 'has-mention' : ''}`}>
                       <button
                         className="rc-channel-link"
                         title={channel.type === 'text' ? `#${channel.name} (clique do meio abre em nova aba)` : channel.name}
@@ -1787,7 +1873,11 @@ export default function Workspace() {
                       >
                         <span className="rc-channel-symbol">{channel.type === 'text' ? '#' : <IcVolume size={17} />}</span>
                         <span>{channel.name}</span>
-                        {unread > 0 && <span className="rc-unread-badge">{unread > 99 ? '99+' : unread}</span>}
+                        {mentions > 0 ? (
+                          <span className="rc-unread-badge is-mention" title={`${mentions} ${mentions === 1 ? 'menção' : 'menções'}`}>{mentions > 99 ? '99+' : mentions}</span>
+                        ) : unread > 0 && (
+                          <span className="rc-unread-badge">{unread > 99 ? '99+' : unread}</span>
+                        )}
                         {channel.type === 'voice' && channelVoices.length > 0 && <span className="rc-voice-count">{channelVoices.length}</span>}
                         {call?.channelId === channel.id && <i className="rc-dot" />}
                       </button>
@@ -2551,6 +2641,28 @@ export default function Workspace() {
     <audio ref={radioAudioRef} hidden />
 
     {soundboardToast && <div className="rc-sb-toast" role="status">{soundboardToast}</div>}
+    {mentionToast && (
+      <div className="rc-mention-toast" role="status">
+        <button
+          type="button"
+          className="rc-mention-toast-body"
+          onClick={() => {
+            if (mentionToast.serverId) {
+              selectServer(mentionToast.serverId, { channelId: mentionToast.channelId });
+              setCallView(false);
+            }
+            setMentionToast(null);
+          }}
+        >
+          <span className="rc-mention-toast-at" aria-hidden="true">@</span>
+          <span className="rc-mention-toast-text">
+            <strong>{mentionToast.author} marcou você em #{mentionToast.channelName}</strong>
+            {mentionToast.preview && <small>{mentionToast.serverName ? `${mentionToast.serverName} · ` : ''}{mentionToast.preview}</small>}
+          </span>
+        </button>
+        <button type="button" className="rc-mention-toast-close" aria-label="Fechar notificação" onClick={() => setMentionToast(null)}>×</button>
+      </div>
+    )}
     {(error || notice) && <div className={`rc-toast ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}><span>{error || notice}</span><button aria-label="Fechar aviso" onClick={() => { setError(''); setNotice(''); }}>×</button></div>}
 
     {attachment && <Dialog title={attachment.type.startsWith('image/') ? 'Mandar essa imagem?' : 'Mandar esse arquivo?'} onClose={() => { if (!sending) setAttachment(null); }} className="rc-attach-dialog">
@@ -2688,7 +2800,13 @@ export default function Workspace() {
         if (voiceContextTarget.voice.userId === user.id) { setSettingsTab('profile'); setSettings(true); return; }
         openInspect(voiceContextTarget.voice.userId, { x: voiceContextTarget.x, y: voiceContextTarget.y });
       }}
-      onMention={() => { setCallChatOpen(true); setDraft(previous => `${previous}${previous && !/\s$/.test(previous) ? ' ' : ''}@${voiceContextTarget.voice.name} `); }}
+      onMention={() => {
+        const targetMember = detail?.members.find(m => m.id === voiceContextTarget.voice.userId);
+        const handle = targetMember?.username || voiceContextTarget.voice.name;
+        setCallChatOpen(true);
+        setDraft(previous => `${previous}${previous && !/\s$/.test(previous) ? ' ' : ''}@${handle} `);
+        requestAnimationFrame(() => composerInput.current?.focus());
+      }}
       onMessage={() => safe(() => openDmWithUser(voiceContextTarget.voice.userId))}
       onWatch={() => { const channel = detail?.channels.find(item => item.id === voiceContextTarget.voice.channelId); if (channel) safe(() => joinVoice(channel, voiceContextTarget.voice.userId)); }}
       onToggleMic={() => safe(toggleMicWithSound)}

@@ -278,6 +278,35 @@ try {
   await owner.request(`/servers/${server.id}`,'PATCH',{description:'Servidor da resenha',traits:['Jogos','Música'],rules:['Respeitar geral'],tag_text:'RSN',tag_icon:'⚡',tag_color:'#38bdf8',allow_member_expressions:true});
   const modRole=(await owner.request(`/servers/${server.id}/roles`,'POST',{name:'Moderador',color:'#22c55e',hoist:true,permissions:4|64},201)).role;
   await owner.request(`/servers/${server.id}/members/${memberUser.id}/roles`,'PUT',{roleIds:[modRole.id]});
+  // Mentions resolution over WebSocket (@user, <@&roleId>, @everyone, @here, ignoring code)
+  async function nextMessageEvent(ws, expectedId) {
+    for (let i = 0; i < 10; i++) {
+      const ev = await ws.next('message:new');
+      if (ev.message?.id === expectedId) return ev;
+    }
+    throw Error(`Missing message:new for id ${expectedId}`);
+  }
+  const mUser=(await owner.request(`/channels/${textChannel.id}/messages`,'POST',{content:'E aí @friend, bora jogar!'},201)).message;
+  const evUser=await nextMessageEvent(b,mUser.id);
+  assert.equal(evUser.mentions.everyone,false);
+  assert.ok(evUser.mentions.userIds.includes(memberUser.id));
+  assert.equal(evUser.mentions.userIds.includes(ownerUser.id),false);
+  const mRole=(await owner.request(`/channels/${textChannel.id}/messages`,'POST',{content:`Atenção <@&${modRole.id}>`},201)).message;
+  const evRole=await nextMessageEvent(b,mRole.id);
+  assert.ok(evRole.mentions.roleIds.includes(modRole.id));
+  assert.ok(evRole.mentions.userIds.includes(memberUser.id));
+  const mAll=(await owner.request(`/channels/${textChannel.id}/messages`,'POST',{content:'Chamando @everyone para a call'},201)).message;
+  const evAll=await nextMessageEvent(b,mAll.id);
+  assert.equal(evAll.mentions.everyone,true);
+  assert.ok(evAll.mentions.userIds.includes(memberUser.id));
+  const mHere=(await owner.request(`/channels/${textChannel.id}/messages`,'POST',{content:'Quem está @here agora?'},201)).message;
+  const evHere=await nextMessageEvent(b,mHere.id);
+  assert.equal(evHere.mentions.here,true);
+  assert.ok(evHere.mentions.userIds.includes(memberUser.id));
+  const mCode=(await owner.request(`/channels/${textChannel.id}/messages`,'POST',{content:'Exemplo em código: `@everyone` e `@friend`'},201)).message;
+  const evCode=await nextMessageEvent(b,mCode.id);
+  assert.equal(evCode.mentions.everyone,false);
+  assert.equal(evCode.mentions.userIds.length,0);
   // Now member has MANAGE_CHANNELS (4), so creating a channel succeeds!
   const modChan=await member.request(`/servers/${server.id}/channels`,'POST',{name:'canal-do-mod',type:'text'},201);
   await member.request(`/channels/${modChan.id}`,'DELETE');

@@ -80,3 +80,7 @@ Os layouts de chamada e a qualidade de próxima transmissão ficam no menu de tr
 - [SQLite do Node](https://nodejs.org/download/release/latest-jod/docs/api/sqlite.html): evita serviço/binding adicional para poucos amigos. Requer Node 22.16+ (ou 24); API ainda traz ressalvas de estabilidade conforme a linha do Node.
 
 Não foi copiado código de outro aplicativo de comunicação nem branding proprietário. A referência visual define organização/densidade, não reprodução pixel a pixel.
+
+## Menções e notificações
+
+`ChatPanel` oferece autocomplete `@`, pílulas e destaque de mensagens que mencionam o usuário; `sounds.ts` tem o cue `mention`; `Workspace` mantém selos de menção (canal, servidor, abas) e toast. O servidor resolve menções em `extractChannelMentions` (`community.ts`) e as anexa ao `message:new`. Sem migration (schema v6).

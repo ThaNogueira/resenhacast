@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { Avatar } from './components';
-import type { Channel, ExpressionsState, GifItem, Message, ServerSticker } from './community';
+import type { Channel, ExpressionsState, GifItem, Member, Message, ServerRole, ServerSticker } from './community';
 import { Attachment } from './ChatExtras';
 import { ExpressionPicker, parseCustomEmojiToken } from './ExpressionPicker';
 import { IcReaction, IcReply, IcSearch, IcSend } from './icons';
@@ -10,6 +10,64 @@ const time = (ts: number) => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2
 
 const STICKER_RE = /^\[sticker:([0-9a-f-]{36}):([^\]]{1,64})\]$/i;
 const CUSTOM_EMOJI_RE = /<:([A-Za-z0-9_]{2,32}):([0-9a-f-]{36})>/g;
+const ROLE_MENTION_RE = /^<@&([0-9a-f-]{36})>$/i;
+
+interface MentionContext {
+  members?: Member[];
+  roles?: ServerRole[];
+  myUsername?: string;
+  myRoleIds?: string[];
+  isDm?: boolean;
+  onInspectAuthor?: (userId: string, rect?: { x: number; y: number }) => void;
+}
+
+function stripCodeForMentions(text: string): string {
+  return (text || '').replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]+`/g, ' ');
+}
+
+function isMessageMentioningMe(
+  content: string,
+  myUsername?: string,
+  myRoleIds?: string[],
+  roles?: ServerRole[],
+  isDm?: boolean,
+): boolean {
+  if (!content) return false;
+  const clean = stripCodeForMentions(content);
+  if (!isDm && /(?:^|[\s([{\-.,!?;:])@(?:everyone|here)(?=$|[\s)\]}\-.,!?;:])/i.test(clean)) {
+    return true;
+  }
+  if (myUsername) {
+    const escaped = myUsername.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`(?:^|[\\s([{\\-.,!?;:])@${escaped}(?=$|[\\s)\\]}\\-.,!?;:])`, 'i').test(clean)) {
+      return true;
+    }
+  }
+  if (!isDm && myRoleIds && myRoleIds.length > 0) {
+    const mySet = new Set(myRoleIds.map(id => id.toLowerCase()));
+    for (const m of clean.matchAll(/<@&([0-9a-f-]{36})>/gi)) {
+      if (mySet.has(m[1].toLowerCase())) return true;
+    }
+    if (roles && roles.length > 0) {
+      const myRoleNames = new Set(
+        roles.filter(r => mySet.has(r.id.toLowerCase())).map(r => r.name.trim().toLowerCase()),
+      );
+      for (const m of clean.matchAll(/(?:^|[\s([{\-.,!?;:])@([A-Za-z0-9_]{2,32})(?=$|[\s)\]}\-.,!?;:])/g)) {
+        if (myRoleNames.has(m[1].toLowerCase())) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function formatSnippetText(content: string, roles?: ServerRole[]): string {
+  if (!content) return 'Anexo';
+  if (STICKER_RE.test(content.trim())) return 'Figurinha';
+  const roleMap = new Map((roles || []).map(r => [r.id.toLowerCase(), r.name]));
+  return content
+    .replace(/<@&([0-9a-f-]{36})>/gi, (_m, id) => `@${roleMap.get(String(id).toLowerCase()) || 'cargo'}`)
+    .replace(CUSTOM_EMOJI_RE, (_m, name) => `:${name}:`);
+}
 
 function isEmojiOnlyMessage(text: string): boolean {
   const trimmed = text.trim();
@@ -22,8 +80,8 @@ function isEmojiOnlyMessage(text: string): boolean {
   return false;
 }
 
-/** Safe React inline markdown formatter: **bold**, *italic*, ~~strike~~, `code`, ```block```, custom emojis, and https:// links. */
-function FormatText({ text }: { text: string }) {
+/** Safe React inline markdown formatter: **bold**, *italic*, ~~strike~~, `code`, ```block```, custom emojis, mentions, and https:// links. */
+function FormatText({ text, mentionCtx }: { text: string; mentionCtx?: MentionContext }) {
   const jumbo = isEmojiOnlyMessage(text);
   const parts = text.split(/(```[\s\S]*?```)/g);
   return (
@@ -33,18 +91,23 @@ function FormatText({ text }: { text: string }) {
           const code = part.slice(3, -3).replace(/^\n/, '');
           return <pre key={i} className="rc-code-block"><code>{code}</code></pre>;
         }
-        return <span key={i}>{formatInline(part, jumbo)}</span>;
+        return <span key={i}>{formatInline(part, jumbo, mentionCtx)}</span>;
       })}
     </span>
   );
 }
 
-function formatInline(input: string, jumbo = false): ReactNode[] {
-  const regex = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|<:[A-Za-z0-9_]{2,32}:[0-9a-f-]{36}>|https?:\/\/[^\s<>"']+)/gi;
+function formatInline(input: string, jumbo = false, mentionCtx?: MentionContext): ReactNode[] {
+  const regex = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|<:[A-Za-z0-9_]{2,32}:[0-9a-f-]{36}>|<@&[0-9a-f-]{36}>|https?:\/\/[^\s<>"']+|(?:^|[\s([{\-.,!?;:])@(?:everyone|here|[A-Za-z0-9_]{2,32})(?=$|[\s)\]}\-.,!?;:]))/gi;
   const nodes: ReactNode[] = [];
   let last = 0;
   let match: RegExpExecArray | null;
   let key = 0;
+  const members = mentionCtx?.members || [];
+  const roles = mentionCtx?.roles || [];
+  const myUsernameLower = mentionCtx?.myUsername?.toLowerCase();
+  const myRoleSet = new Set((mentionCtx?.myRoleIds || []).map(id => id.toLowerCase()));
+
   while ((match = regex.exec(input)) !== null) {
     if (match.index > last) nodes.push(input.slice(last, match.index));
     const token = match[0];
@@ -72,12 +135,80 @@ function formatInline(input: string, jumbo = false): ReactNode[] {
       } else {
         nodes.push(token);
       }
-    } else {
+    } else if (ROLE_MENTION_RE.test(token)) {
+      const roleId = token.slice(3, -1).toLowerCase();
+      const role = roles.find(r => r.id.toLowerCase() === roleId);
+      const isMe = myRoleSet.has(roleId);
+      const color = role?.color || '#5865f2';
+      nodes.push(
+        <span
+          key={key++}
+          className={`rc-mention-pill is-role ${isMe ? 'is-me' : ''}`}
+          style={{ '--mention-color': color } as CSSProperties}
+          title={role ? `Cargo @${role.name}` : 'Cargo removido'}
+        >
+          @{role?.name || 'cargo'}
+        </span>
+      );
+    } else if (/^https?:\/\//i.test(token)) {
       nodes.push(
         <a key={key++} className="rc-chat-link" href={token} target="_blank" rel="noopener noreferrer">
           {token}
         </a>
       );
+    } else {
+      const atIdx = token.indexOf('@');
+      if (atIdx > 0) nodes.push(token.slice(0, atIdx));
+      const mentionText = token.slice(atIdx);
+      const handle = mentionText.slice(1);
+      const handleLower = handle.toLowerCase();
+      if (!mentionCtx?.isDm && (handleLower === 'everyone' || handleLower === 'here')) {
+        nodes.push(
+          <span
+            key={key++}
+            className="rc-mention-pill is-everyone"
+            title={handleLower === 'everyone' ? 'Notifica todos os membros deste servidor' : 'Notifica membros online agora'}
+          >
+            @{handleLower}
+          </span>
+        );
+      } else {
+        const matchedMember = members.find(m => m.username.toLowerCase() === handleLower);
+        if (matchedMember) {
+          const isMe = !!myUsernameLower && matchedMember.username.toLowerCase() === myUsernameLower;
+          nodes.push(
+            <button
+              key={key++}
+              type="button"
+              className={`rc-mention-pill is-user ${isMe ? 'is-me' : ''}`}
+              title={`@${matchedMember.username}`}
+              onClick={e => {
+                e.stopPropagation();
+                mentionCtx?.onInspectAuthor?.(matchedMember.id, { x: e.clientX, y: e.clientY });
+              }}
+            >
+              @{matchedMember.display_name}
+            </button>
+          );
+        } else {
+          const matchedRole = !mentionCtx?.isDm ? roles.find(r => r.name.trim().toLowerCase() === handleLower) : undefined;
+          if (matchedRole) {
+            const isMe = myRoleSet.has(matchedRole.id.toLowerCase());
+            nodes.push(
+              <span
+                key={key++}
+                className={`rc-mention-pill is-role ${isMe ? 'is-me' : ''}`}
+                style={{ '--mention-color': matchedRole.color || '#5865f2' } as CSSProperties}
+                title={`Cargo @${matchedRole.name}`}
+              >
+                @{matchedRole.name}
+              </span>
+            );
+          } else {
+            nodes.push(mentionText);
+          }
+        }
+      }
     }
     last = match.index + token.length;
   }
@@ -105,6 +236,20 @@ const QUICK_REACTS = ['👍', '😂', '🔥', '❤️', '💀'];
 const DEEP_SCROLL_THRESHOLD = 320;
 const savedChatScroll = new Map<string, number>();
 
+type MentionCandidate =
+  | { kind: 'member'; key: string; member: Member; insert: string }
+  | { kind: 'role'; key: string; role: ServerRole; insert: string }
+  | { kind: 'special'; key: 'everyone' | 'here'; label: string; desc: string; insert: string };
+
+function findMentionTrigger(text: string, caret: number): { start: number; end: number; query: string } | null {
+  const before = text.slice(0, caret);
+  const match = /(?:^|\s)@([^\s@]{0,32})$/.exec(before);
+  if (!match) return null;
+  const query = match[1];
+  const start = caret - query.length - 1;
+  return { start, end: caret, query };
+}
+
 export function ChatPanel({
   channel,
   userId,
@@ -126,6 +271,11 @@ export function ChatPanel({
   canManageExpressions,
   canModerateMessages,
   memberColorMap,
+  members,
+  roles,
+  myUsername,
+  myRoleIds,
+  isDm = false,
   onOlder,
   onDraftChange,
   onSend,
@@ -161,6 +311,11 @@ export function ChatPanel({
   canManageExpressions?: boolean;
   canModerateMessages?: boolean;
   memberColorMap?: Map<string, string>;
+  members?: Member[];
+  roles?: ServerRole[];
+  myUsername?: string;
+  myRoleIds?: string[];
+  isDm?: boolean;
   onOlder: () => void;
   onDraftChange: (v: string) => void;
   onSend: (e: FormEvent, replyToId?: number | null) => void;
@@ -188,11 +343,77 @@ export function ChatPanel({
   const [stickerInfoMsg, setStickerInfoMsg] = useState<number | null>(null);
   const [selectedMsgId, setSelectedMsgId] = useState<number | null>(null);
   const [scrolledUp, setScrolledUp] = useState(false);
+  const [mentionTrigger, setMentionTrigger] = useState<{ start: number; end: number; query: string } | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [mentionDismissedAt, setMentionDismissedAt] = useState<number | null>(null);
   const initialSettledRef = useRef(false);
   const pinnedToBottomRef = useRef(true);
   const firstMsgIdRef = useRef<number | null>(null);
   const lastMsgIdRef = useRef<number | null>(null);
   const scrollSnapshotRef = useRef({ height: 0, top: 0 });
+
+  const mentionCandidates = useMemo<MentionCandidate[]>(() => {
+    if (!mentionTrigger) return [];
+    const q = mentionTrigger.query.toLowerCase();
+    const out: MentionCandidate[] = [];
+    const sortedMembers = [...(members || [])].sort((a, b) => {
+      if (a.online !== b.online) return a.online ? -1 : 1;
+      if ((a.id === userId) !== (b.id === userId)) return a.id === userId ? 1 : -1;
+      return a.display_name.localeCompare(b.display_name, 'pt-BR');
+    });
+    for (const m of sortedMembers) {
+      if (!q || m.display_name.toLowerCase().includes(q) || m.username.toLowerCase().includes(q)) {
+        out.push({ kind: 'member', key: `u:${m.id}`, member: m, insert: `@${m.username} ` });
+      }
+      if (out.length >= 8) break;
+    }
+    if (!isDm) {
+      const sortedRoles = [...(roles || [])].sort((a, b) => b.position - a.position);
+      for (const r of sortedRoles) {
+        if (!q || r.name.toLowerCase().includes(q)) {
+          out.push({ kind: 'role', key: `r:${r.id}`, role: r, insert: `<@&${r.id}> ` });
+        }
+        if (out.length >= 12) break;
+      }
+      if (!q || 'everyone'.includes(q) || 'todos'.includes(q)) {
+        out.push({
+          kind: 'special',
+          key: 'everyone',
+          label: '@everyone',
+          desc: 'Notifica todos os membros deste servidor',
+          insert: '@everyone ',
+        });
+      }
+      if (!q || 'here'.includes(q) || 'online'.includes(q) || 'aqui'.includes(q)) {
+        out.push({
+          kind: 'special',
+          key: 'here',
+          label: '@here',
+          desc: 'Notifica membros online agora',
+          insert: '@here ',
+        });
+      }
+    }
+    return out.slice(0, 14);
+  }, [mentionTrigger, members, roles, isDm, userId]);
+
+  const mentionMenuOpen = Boolean(
+    mentionTrigger &&
+    mentionDismissedAt !== mentionTrigger.start &&
+    mentionCandidates.length > 0 &&
+    !composerDisabledReason,
+  );
+
+  useEffect(() => {
+    setMentionIndex(0);
+  }, [mentionTrigger?.query, mentionTrigger?.start]);
+
+  useEffect(() => {
+    if (!draft) {
+      setMentionTrigger(null);
+      setMentionDismissedAt(null);
+    }
+  }, [draft]);
 
   useEffect(() => {
     setSearch('');
@@ -202,6 +423,8 @@ export function ChatPanel({
     setExprPickerTab(null);
     setStickerInfoMsg(null);
     setSelectedMsgId(null);
+    setMentionTrigger(null);
+    setMentionDismissedAt(null);
     initialSettledRef.current = false;
     firstMsgIdRef.current = null;
     lastMsgIdRef.current = null;
@@ -309,9 +532,33 @@ export function ChatPanel({
     });
   }
 
+  function applyMentionCandidate(candidate: MentionCandidate) {
+    if (!mentionTrigger) return;
+    const prefix = draft.slice(0, mentionTrigger.start);
+    const suffix = draft.slice(mentionTrigger.end);
+    const next = `${prefix}${candidate.insert}${suffix}`.slice(0, 4000);
+    const pos = Math.min(next.length, mentionTrigger.start + candidate.insert.length);
+    selectionRef.current = { start: pos, end: pos };
+    setMentionTrigger(null);
+    setMentionDismissedAt(null);
+    onDraftChange(next);
+    requestAnimationFrame(() => {
+      composerRef.current?.focus();
+      composerRef.current?.setSelectionRange(pos, pos);
+    });
+  }
+
+  function syncMentionFromCaret(value: string, caret: number) {
+    const trigger = findMentionTrigger(value, caret);
+    setMentionTrigger(trigger);
+    if (!trigger) setMentionDismissedAt(null);
+  }
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (composerDisabledReason) return;
+    setMentionTrigger(null);
+    setMentionDismissedAt(null);
     const replyId = replyTo?.id ?? null;
     onSend(e, replyId);
     setReplyTo(null);
@@ -325,6 +572,14 @@ export function ChatPanel({
   }
 
   const safeExpressions: ExpressionsState = expressions || { emojis: [], stickers: [], sounds: [] };
+  const mentionCtx: MentionContext = {
+    members,
+    roles,
+    myUsername,
+    myRoleIds,
+    isDm,
+    onInspectAuthor,
+  };
 
   return (
     <>
@@ -382,12 +637,13 @@ export function ChatPanel({
           const authorColor = memberColorMap?.get(message.user_id);
           const canDelete = message.user_id === userId || Boolean(canModerateMessages);
           const stickerMeta = stickerMatch ? safeExpressions.stickers.find((s) => s.id === stickerMatch[1]) : undefined;
+          const isMentioned = !stickerMatch && !pureGifUrl && isMessageMentioningMe(message.content || '', myUsername, myRoleIds, roles, isDm);
 
           return (
             <div key={message.id} data-msg-id={message.id}>
               {showDate && <div className="rc-date"><span>{msgDate}</span></div>}
               <article
-                className={`rc-message ${same && !showDate ? 'grouped' : ''} ${isSelected ? 'is-selected' : ''}`}
+                className={`rc-message ${same && !showDate ? 'grouped' : ''} ${isSelected ? 'is-selected' : ''} ${isMentioned ? 'is-mentioned' : ''}`}
                 onClick={e => {
                   const t = e.target as HTMLElement;
                   if (t.closest('button, a, input, textarea, video, audio, img, form, .rc-expr-popover')) return;
@@ -400,7 +656,7 @@ export function ChatPanel({
                   <button type="button" className="rc-reply-quote" onClick={() => jumpToMessage(message.reply_to!.id)}>
                     <IcReply size={12} />
                     <strong>@{message.reply_to.display_name}</strong>
-                    <span>{STICKER_RE.test(message.reply_to.content || '') ? 'Figurinha' : (message.reply_to.content || 'Anexo')}</span>
+                    <span>{formatSnippetText(message.reply_to.content || '', roles)}</span>
                   </button>
                 )}
                 <div className="rc-message-row">
@@ -460,7 +716,7 @@ export function ChatPanel({
                     ) : pureGifUrl ? (
                       <ChatGifCard url={pureGifUrl} />
                     ) : (
-                      message.content && <p><FormatText text={message.content} />{message.edited_at && <small className="rc-edited"> (editada)</small>}</p>
+                      message.content && <p><FormatText text={message.content} mentionCtx={mentionCtx} />{message.edited_at && <small className="rc-edited"> (editada)</small>}</p>
                     )}
                     {editingId !== message.id && message.content && !stickerMatch && !pureGifUrl && <LinkEmbeds text={message.content} />}
                     <Attachment message={message} />
@@ -553,12 +809,90 @@ export function ChatPanel({
 
       {replyTo && (
         <div className="rc-reply-banner">
-          <span><IcReply size={13} /> Respondendo a <strong>{replyTo.display_name}</strong>: <small>{STICKER_RE.test(replyTo.content || '') ? 'Figurinha' : (replyTo.content || 'Anexo')}</small></span>
+          <span><IcReply size={13} /> Respondendo a <strong>{replyTo.display_name}</strong>: <small>{formatSnippetText(replyTo.content || '', roles)}</small></span>
           <button type="button" aria-label="Cancelar resposta" onClick={() => setReplyTo(null)}>×</button>
         </div>
       )}
 
       <div className="rc-composer-shell">
+        {mentionMenuOpen && (
+          <div className="rc-mention-menu" role="listbox" aria-label="Sugestões de menção">
+            <div className="rc-mention-menu-head">
+              <span>{isDm ? 'MENCIONAR PESSOA' : 'MEMBROS, CARGOS E MENÇÕES'}</span>
+              <small>↑↓ navegar · Enter/Tab selecionar</small>
+            </div>
+            <div className="rc-mention-menu-list">
+              {mentionCandidates.map((cand, idx) => {
+                const active = idx === mentionIndex;
+                if (cand.kind === 'member') {
+                  const mColor = memberColorMap?.get(cand.member.id);
+                  return (
+                    <button
+                      key={cand.key}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      className={`rc-mention-opt ${active ? 'active' : ''}`}
+                      onMouseEnter={() => setMentionIndex(idx)}
+                      onMouseDown={e => { e.preventDefault(); applyMentionCandidate(cand); }}
+                    >
+                      <span className="rc-mention-opt-avatar">
+                        <Avatar avatar={avatarOf(cand.member.avatar, cand.member.display_name)} size={24} />
+                        <i className={`rc-mention-dot ${cand.member.online ? 'on' : ''}`} />
+                      </span>
+                      <span className="rc-mention-opt-main">
+                        <strong style={mColor ? { color: mColor } : undefined}>{cand.member.display_name}</strong>
+                      </span>
+                      <small className="rc-mention-opt-sub">@{cand.member.username}</small>
+                    </button>
+                  );
+                }
+                if (cand.kind === 'role') {
+                  return (
+                    <button
+                      key={cand.key}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      className={`rc-mention-opt ${active ? 'active' : ''}`}
+                      onMouseEnter={() => setMentionIndex(idx)}
+                      onMouseDown={e => { e.preventDefault(); applyMentionCandidate(cand); }}
+                    >
+                      <span className="rc-mention-opt-badge is-role" style={{ '--mention-color': cand.role.color || '#5865f2' } as CSSProperties}>@</span>
+                      <span className="rc-mention-opt-main">
+                        <strong style={cand.role.color ? { color: cand.role.color } : undefined}>@{cand.role.name}</strong>
+                        <em>Cargo</em>
+                      </span>
+                      <small className="rc-mention-opt-sub">
+                        {typeof cand.role.member_count === 'number'
+                          ? `${cand.role.member_count} ${cand.role.member_count === 1 ? 'membro' : 'membros'}`
+                          : 'Notifica o cargo'}
+                      </small>
+                    </button>
+                  );
+                }
+                return (
+                  <button
+                    key={cand.key}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    className={`rc-mention-opt ${active ? 'active' : ''}`}
+                    onMouseEnter={() => setMentionIndex(idx)}
+                    onMouseDown={e => { e.preventDefault(); applyMentionCandidate(cand); }}
+                  >
+                    <span className="rc-mention-opt-badge is-everyone">@</span>
+                    <span className="rc-mention-opt-main">
+                      <strong>{cand.label}</strong>
+                    </span>
+                    <small className="rc-mention-opt-sub">{cand.desc}</small>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {exprPickerTab && (
           <div className="rc-composer-expr-anchor">
             <ExpressionPicker
@@ -587,10 +921,48 @@ export function ChatPanel({
             disabled={sending || !!composerDisabledReason}
             maxLength={4000}
             rows={1}
-            onChange={e => { onDraftChange(e.target.value); if (e.target.value.trim()) onTyping(); }}
-            onSelect={e => { selectionRef.current = { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd }; }}
+            onChange={e => {
+              const val = e.target.value;
+              const caret = e.currentTarget.selectionStart ?? val.length;
+              selectionRef.current = { start: caret, end: e.currentTarget.selectionEnd ?? caret };
+              syncMentionFromCaret(val, caret);
+              onDraftChange(val);
+              if (val.trim()) onTyping();
+            }}
+            onSelect={e => {
+              const start = e.currentTarget.selectionStart;
+              const end = e.currentTarget.selectionEnd;
+              selectionRef.current = { start, end };
+              if (start === end) syncMentionFromCaret(e.currentTarget.value, start);
+              else setMentionTrigger(null);
+            }}
             onPaste={e => { if (e.clipboardData.files.length && !composerDisabledReason) { e.preventDefault(); onChooseFile(e.clipboardData.files); } }}
-            onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); handleSubmit(e); } }}
+            onKeyDown={e => {
+              if (mentionMenuOpen) {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setMentionIndex(i => (i + 1) % mentionCandidates.length);
+                  return;
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setMentionIndex(i => (i - 1 + mentionCandidates.length) % mentionCandidates.length);
+                  return;
+                }
+                if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+                  e.preventDefault();
+                  const chosen = mentionCandidates[mentionIndex] || mentionCandidates[0];
+                  if (chosen) applyMentionCandidate(chosen);
+                  return;
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  if (mentionTrigger) setMentionDismissedAt(mentionTrigger.start);
+                  return;
+                }
+              }
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); handleSubmit(e); }
+            }}
           />
           <button
             type="button"
@@ -630,7 +1002,7 @@ export function ChatPanel({
           <button aria-label={attachmentOpen ? undefined : 'Enviar mensagem'} title="Enviar mensagem" disabled={(!draft.trim() && !attachmentOpen) || sending || !!composerDisabledReason}>{sending ? '…' : <IcSend size={18} />}</button>
         </form>
       </div>
-      {!compact && <div className="rc-composer-hint">Enter envia · **negrito**, *itálico*, `código` · GIFs, figurinhas e emojis personalizados</div>}
+      {!compact && <div className="rc-composer-hint">Enter envia · @ para marcar pessoas, cargos, @everyone ou @here · **negrito**, *itálico*, `código`</div>}
     </>
   );
 }

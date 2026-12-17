@@ -1,5 +1,12 @@
 # Histórico
 
+## Menções e notificações — 2026-12-17
+
+- Menções `@usuario`, cargos (`<@&id>` / `@Cargo`), `@everyone` e `@here` em canais de servidor (DMs só aceitam `@usuario`). Autocomplete `@` no compositor, pílulas nas mensagens, destaque âmbar na mensagem que menciona você, som `mention`, selos vermelhos em canais/ícone do servidor/abas e toast clicável; Notification do navegador com a aba oculta.
+- Servidor: `extractChannelMentions` em [`server/src/community.ts`](server/src/community.ts); `message:new` agora traz `mentions`, `channelName` e `serverName`. Sem nova migration (schema segue v6).
+- Cliente: `ChatPanel.tsx`, `ConversationTabs.tsx`, `Workspace.tsx`, `sounds.ts`, `workspace.css`; asserts novos em `scripts/smoke-test.mjs`.
+- Validação: builds de cliente e servidor e smoke test aprovados. Teste com dois navegadores (som, selos, Notification) **não** realizado. Alteração local, não publicada.
+
 ## Deploy das expressões, soundboard, administração de servidores e perfil com GIF — 2026-12-17 17:32 BRT
 
 - Publicado `88c3926` (`88c3926ac03ebd9a2f317f3fe91ed895db1de6e5`) somente no contêiner `resenhacast`; `rooms=0, peers=0` no momento da troca. LiveKit (`StartedAt=2026-10-23T20:49:52.163707511Z`) e Caddy do sistema permaneceram ativos.

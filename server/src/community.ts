@@ -1154,9 +1154,66 @@ export function createCommunity(app: Express) {
         try { indexGifBytes(bytes, name, caption, me(res).user.id); } catch {}
       }
       const message = hydrateMessage(messageId);
-      broadcast(row.server_id, { type: 'message:new', message }); res.status(201).json({ message });
+      const mentions = extractChannelMentions(row.server_id, caption, me(res).user.id);
+      const serverName = one<{ name: string }>('SELECT name FROM servers WHERE id=?', row.server_id)?.name || '';
+      broadcast(row.server_id, { type: 'message:new', message, mentions, channelName: row.name, serverName }); res.status(201).json({ message });
     } finally { uploadsInFlight--; }
   }));
+
+  function extractChannelMentions(serverId: string, content: string, authorId: string) {
+    const clean = (content || '').replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]+`/g, ' ');
+    const everyone = /(?:^|[\s([{\-.,!?;:])@everyone(?=$|[\s)\]}\-.,!?;:])/i.test(clean);
+    const here = /(?:^|[\s([{\-.,!?;:])@here(?=$|[\s)\]}\-.,!?;:])/i.test(clean);
+    const roleTokenIds = new Set<string>();
+    for (const m of clean.matchAll(/<@&([0-9a-f-]{36})>/gi)) roleTokenIds.add(m[1].toLowerCase());
+    const atTokens = new Set<string>();
+    for (const m of clean.matchAll(/(?:^|[\s([{\-.,!?;:])@([A-Za-z0-9_]{2,32})(?=$|[\s)\]}\-.,!?;:])/g)) {
+      const tok = m[1].toLowerCase();
+      if (tok !== 'everyone' && tok !== 'here') atTokens.add(tok);
+    }
+    if (!everyone && !here && roleTokenIds.size === 0 && atTokens.size === 0) {
+      return { everyone: false, here: false, roleIds: [] as string[], userIds: [] as string[] };
+    }
+    const serverMembers = all<{ id: string; username: string }>(
+      'SELECT u.id, u.username FROM server_members m JOIN users u ON u.id=m.user_id WHERE m.server_id=?',
+      serverId,
+    );
+    const serverRoles = all<{ id: string; name: string }>(
+      'SELECT id, name FROM server_roles WHERE server_id=?',
+      serverId,
+    );
+    const matchedRoleIds = new Set<string>();
+    for (const role of serverRoles) {
+      if (roleTokenIds.has(role.id.toLowerCase()) || atTokens.has(role.name.trim().toLowerCase())) {
+        matchedRoleIds.add(role.id);
+      }
+    }
+    const userIds = new Set<string>();
+    for (const m of serverMembers) {
+      if (m.id === authorId) continue;
+      if (everyone || (here && isOnline(m.id)) || atTokens.has(m.username.toLowerCase())) {
+        userIds.add(m.id);
+      }
+    }
+    if (matchedRoleIds.size > 0) {
+      const roleIdList = [...matchedRoleIds];
+      const placeholders = roleIdList.map(() => '?').join(',');
+      const roleHolders = all<{ user_id: string }>(
+        `SELECT DISTINCT user_id FROM member_roles WHERE server_id=? AND role_id IN (${placeholders})`,
+        serverId,
+        ...roleIdList,
+      );
+      for (const holder of roleHolders) {
+        if (holder.user_id !== authorId) userIds.add(holder.user_id);
+      }
+    }
+    return {
+      everyone,
+      here,
+      roleIds: [...matchedRoleIds],
+      userIds: [...userIds],
+    };
+  }
 
   api.post('/channels/:id/messages', route((req, res) => {
     const row = channel(me(res).user.id, String(req.params.id));
@@ -1171,7 +1228,9 @@ export function createCommunity(app: Express) {
     }
     const result = run('INSERT INTO messages(channel_id,user_id,content,created_at,reply_to_id) VALUES (?,?,?,?,?)', row.id, me(res).user.id, content, Date.now(), replyToId);
     const message = hydrateMessage(Number(result.lastInsertRowid));
-    broadcast(row.server_id, { type: 'message:new', message }); res.status(201).json({ message });
+    const mentions = extractChannelMentions(row.server_id, content, me(res).user.id);
+    const serverName = one<{ name: string }>('SELECT name FROM servers WHERE id=?', row.server_id)?.name || '';
+    broadcast(row.server_id, { type: 'message:new', message, mentions, channelName: row.name, serverName }); res.status(201).json({ message });
   }));
 
   api.post('/messages/:id/reactions', route((req, res) => {

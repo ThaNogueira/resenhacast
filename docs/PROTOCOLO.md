@@ -59,7 +59,7 @@ Cliente → servidor: `voice:join {channelId}`, `voice:leave`, `voice:update {mi
 
 Servidor → cliente:
 
-- `message:new {message}`, `message:update {message}`, `message:delete {id,channelId}`, `message:react {serverId,channelId,messageId,reactions}`.
+- `message:new {message, mentions?, channelName?, serverName?}` (`mentions {everyone,here,roleIds,userIds}` resolvido no servidor; sintaxe de texto `@usuario`, `<@&roleId>`, `@everyone`, `@here`; código é ignorado e o autor é excluído), `message:update {message}`, `message:delete {id,channelId}`, `message:react {serverId,channelId,messageId,reactions}`.
 - `typing {serverId,channelId,userId,displayName}`.
 - `dm:new {threadId,message}`, `dm:update {threadId,message}`, `dm:delete {id,threadId}`, `dm:react {threadId,messageId,reactions}`, `dm:typing {threadId,userId,displayName}`.
 - `friend:update`, `user:update {user}`.
