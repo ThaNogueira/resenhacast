@@ -23,7 +23,8 @@ export function FilePreview({ file, large = false }: { file: File; large?: boole
 }
 export function Attachment({ message }: { message: Message }) {
   if (!message.attachment_id) return null;
-  const url=`/api/attachments/${message.attachment_id}`,mime=message.attachment_mime||'',name=message.attachment_name||'Arquivo';
+  const base = message.thread_id ? '/api/dm/attachments' : '/api/attachments';
+  const url=`${base}/${message.attachment_id}`,mime=message.attachment_mime||'',name=message.attachment_name||'Arquivo';
   return <div className="rc-attachment">
     {mime.startsWith('image/') ? <a href={url} target="_blank" rel="noopener noreferrer"><img src={url} alt={name} loading="lazy"/></a> : mime.startsWith('video/') ? <video src={url} controls preload="metadata" playsInline aria-label={name}/> : mime.startsWith('audio/') ? <audio src={url} controls preload="none" aria-label={name}/> : <span aria-hidden="true">📎 </span>}
     <a className="rc-attachment-download" href={`${url}?download=1`} download={name}>{name} · {((message.attachment_size||0)/1024/1024).toFixed(2)} MB ↓</a>

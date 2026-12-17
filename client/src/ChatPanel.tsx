@@ -68,6 +68,9 @@ export function ChatPanel({
   compact = false,
   searchOpen,
   avatarOf,
+  welcomeHeader,
+  composerPlaceholder,
+  composerDisabledReason,
   onOlder,
   onDraftChange,
   onSend,
@@ -81,7 +84,7 @@ export function ChatPanel({
   composerRef,
   selectionRef,
 }: {
-  channel: Channel | null;
+  channel: Channel | { id: string; name: string; type: 'text' } | null;
   userId: string;
   messages: Message[];
   hasMore: boolean;
@@ -93,6 +96,9 @@ export function ChatPanel({
   compact?: boolean;
   searchOpen: boolean;
   avatarOf: (value: string, name: string) => string;
+  welcomeHeader?: ReactNode;
+  composerPlaceholder?: string;
+  composerDisabledReason?: string;
   onOlder: () => void;
   onDraftChange: (v: string) => void;
   onSend: (e: FormEvent, replyToId?: number | null) => void;
@@ -102,7 +108,7 @@ export function ChatPanel({
   onChooseFile: (files: FileList | null) => void;
   onOpenEmoji: () => void;
   onTyping: () => void;
-  onInspectAuthor: (userId: string) => void;
+  onInspectAuthor: (userId: string, rect?: { x: number; y: number }) => void;
   composerRef: React.RefObject<HTMLTextAreaElement>;
   selectionRef: React.MutableRefObject<{ start: number; end: number }>;
 }) {
@@ -163,6 +169,7 @@ export function ChatPanel({
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (composerDisabledReason) return;
     const replyId = replyTo?.id ?? null;
     onSend(e, replyId);
     setReplyTo(null);
@@ -173,7 +180,7 @@ export function ChatPanel({
       {searchOpen && (
         <div className="rc-chat-search-bar">
           <IcSearch size={14} />
-          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar mensagens neste canal…" aria-label="Buscar mensagens" autoFocus />
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar mensagens nesta conversa…" aria-label="Buscar mensagens" autoFocus />
           {search && <button type="button" onClick={() => setSearch('')}>×</button>}
         </div>
       )}
@@ -193,11 +200,13 @@ export function ChatPanel({
             {historyBusy ? 'Carregando…' : 'Carregar mensagens anteriores'}
           </button>
         ) : (
-          <div className={`rc-chat-start ${compact ? 'compact' : ''}`}>
-            <div>#</div>
-            <h1>Bem-vindo a #{channel.name}</h1>
-            <p>O começo de uma boa resenha. Manda a primeira mensagem.</p>
-          </div>
+          welcomeHeader || (
+            <div className={`rc-chat-start ${compact ? 'compact' : ''}`}>
+              <div>#</div>
+              <h1>Bem-vindo a #{channel.name}</h1>
+              <p>O começo de uma boa resenha. Manda a primeira mensagem.</p>
+            </div>
+          )
         )}
 
         {visibleMessages.map((message, index) => {
@@ -219,7 +228,12 @@ export function ChatPanel({
                 <div className="rc-message-row">
                   <div className="rc-message-avatar">
                     {!same || showDate ? (
-                      <button type="button" className="rc-avatar-btn" onClick={() => onInspectAuthor(message.user_id)} title={`Ver perfil de ${message.display_name}`}>
+                      <button
+                        type="button"
+                        className="rc-avatar-btn"
+                        onClick={e => onInspectAuthor(message.user_id, { x: e.clientX, y: e.clientY })}
+                        title={`Ver perfil de ${message.display_name}`}
+                      >
                         <Avatar avatar={avatarOf(message.avatar, message.display_name)} size={compact ? 30 : 36} />
                       </button>
                     ) : <time>{time(message.created_at)}</time>}
@@ -227,9 +241,15 @@ export function ChatPanel({
                   <div className="rc-message-body">
                     {(!same || showDate) && (
                       <header>
-                        <button type="button" className="rc-author-name" title={`@${message.username}`} onClick={() => onInspectAuthor(message.user_id)}>
+                        <button
+                          type="button"
+                          className="rc-author-name"
+                          title={`@${message.username}`}
+                          onClick={e => onInspectAuthor(message.user_id, { x: e.clientX, y: e.clientY })}
+                        >
                           {message.display_name}
                         </button>
+                        {message.profile_tag && <span className="rc-msg-user-tag">{message.profile_tag}</span>}
                         <time dateTime={new Date(message.created_at).toISOString()}>{time(message.created_at)}</time>
                       </header>
                     )}
@@ -320,24 +340,24 @@ export function ChatPanel({
         </div>
       )}
 
-      <form className="rc-composer" onSubmit={handleSubmit} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); onChooseFile(e.dataTransfer.files); }}>
+      <form className="rc-composer" onSubmit={handleSubmit} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); if (!composerDisabledReason) onChooseFile(e.dataTransfer.files); }}>
         <input hidden ref={fileInputRef} type="file" aria-label="Arquivo para enviar" onChange={e => { onChooseFile(e.target.files); e.target.value = ''; }} />
-        <button type="button" aria-label="Anexar arquivo" title="Foto, GIF, vídeo ou arquivo (até 25 MB)" disabled={sending} onClick={() => fileInputRef.current?.click()}>＋</button>
+        <button type="button" aria-label="Anexar arquivo" title="Foto, GIF, vídeo ou arquivo (até 25 MB)" disabled={sending || !!composerDisabledReason} onClick={() => fileInputRef.current?.click()}>＋</button>
         <textarea
           ref={composerRef}
           aria-label={`Conversar em ${channel.name}`}
-          placeholder={`Conversar em #${channel.name}`}
+          placeholder={composerDisabledReason || composerPlaceholder || `Conversar em #${channel.name}`}
           value={draft}
-          disabled={sending}
+          disabled={sending || !!composerDisabledReason}
           maxLength={4000}
           rows={1}
           onChange={e => { onDraftChange(e.target.value); if (e.target.value.trim()) onTyping(); }}
           onSelect={e => { selectionRef.current = { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd }; }}
-          onPaste={e => { if (e.clipboardData.files.length) { e.preventDefault(); onChooseFile(e.clipboardData.files); } }}
+          onPaste={e => { if (e.clipboardData.files.length && !composerDisabledReason) { e.preventDefault(); onChooseFile(e.clipboardData.files); } }}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); handleSubmit(e); } }}
         />
-        <button type="button" aria-label="Escolher emoji" title="Emojis" disabled={sending} onClick={() => { const input = composerRef.current; selectionRef.current = { start: input?.selectionStart ?? draft.length, end: input?.selectionEnd ?? draft.length }; onOpenEmoji(); }}>☺</button>
-        <button aria-label={attachmentOpen ? undefined : 'Enviar mensagem'} title="Enviar mensagem" disabled={(!draft.trim() && !attachmentOpen) || sending}>{sending ? '…' : <IcSend size={18} />}</button>
+        <button type="button" aria-label="Escolher emoji" title="Emojis" disabled={sending || !!composerDisabledReason} onClick={() => { const input = composerRef.current; selectionRef.current = { start: input?.selectionStart ?? draft.length, end: input?.selectionEnd ?? draft.length }; onOpenEmoji(); }}>☺</button>
+        <button aria-label={attachmentOpen ? undefined : 'Enviar mensagem'} title="Enviar mensagem" disabled={(!draft.trim() && !attachmentOpen) || sending || !!composerDisabledReason}>{sending ? '…' : <IcSend size={18} />}</button>
       </form>
       {!compact && <div className="rc-composer-hint">Enter envia · **negrito**, *itálico*, `código` · Arraste ou cole um arquivo</div>}
     </>

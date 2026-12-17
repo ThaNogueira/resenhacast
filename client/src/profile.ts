@@ -81,3 +81,140 @@ export function avatarFromFile(file: File): Promise<string> {
     img.src = url;
   });
 }
+
+/**
+ * Converte uma imagem enviada pelo usuário num banner compacto (600×210, JPEG,
+ * recorte central) como dataURL para o mini perfil e modal completo.
+ */
+export function bannerFromFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith("image/")) {
+      reject(new Error("Escolhe um arquivo de imagem (jpg, png, webp…)"));
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const W = 600;
+      const H = 210;
+      const canvas = document.createElement("canvas");
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext("2d")!;
+      const targetRatio = W / H;
+      const srcRatio = img.width / img.height;
+      let sx = 0, sy = 0, sw = img.width, sh = img.height;
+      if (srcRatio > targetRatio) {
+        sw = img.height * targetRatio;
+        sx = (img.width - sw) / 2;
+      } else {
+        sh = img.width / targetRatio;
+        sy = (img.height - sh) / 2;
+      }
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, W, H);
+      let dataUrl = canvas.toDataURL("image/jpeg", 0.84);
+      if (dataUrl.length > 180_000) dataUrl = canvas.toDataURL("image/jpeg", 0.68);
+      if (dataUrl.length > 180_000) reject(new Error("Banner complexo demais — tente outra imagem."));
+      else resolve(dataUrl);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("Não consegui ler esse banner."));
+    };
+    img.src = url;
+  });
+}
+
+export const BANNER_PRESETS: { id: string; label: string; css: string; accent: string }[] = [
+  { id: "preset:aurora", label: "Aurora Ice", css: "linear-gradient(135deg, #0b1d33 0%, #0ea5e9 52%, #22d38a 100%)", accent: "#38bdf8" },
+  { id: "preset:crimson", label: "Brasa", css: "linear-gradient(135deg, #2b0909 0%, #b91c1c 52%, #f97316 100%)", accent: "#ef4444" },
+  { id: "preset:violet", label: "Nebula", css: "linear-gradient(135deg, #160c2e 0%, #7c3aed 55%, #ec4899 100%)", accent: "#a855f7" },
+  { id: "preset:toxic", label: "Toxic 2K", css: "linear-gradient(135deg, #061308 0%, #15803d 55%, #39ff14 100%)", accent: "#39ff14" },
+  { id: "preset:sunset", label: "Crepúsculo", css: "linear-gradient(135deg, #1e1b4b 0%, #be185d 52%, #f59e0b 100%)", accent: "#f59e0b" },
+  { id: "preset:obsidian", label: "Obsidiana", css: "linear-gradient(135deg, #0f172a 0%, #334155 58%, #64748b 100%)", accent: "#94a3b8" },
+];
+
+export const PROFILE_COLOR_PRESETS = [
+  { hex: "", label: "Tema" },
+  { hex: "#38bdf8", label: "Ice" },
+  { hex: "#ef4444", label: "Brasa" },
+  { hex: "#a855f7", label: "Violeta" },
+  { hex: "#22d38a", label: "Esmeralda" },
+  { hex: "#f59e0b", label: "Âmbar" },
+  { hex: "#ec4899", label: "Rosa" },
+  { hex: "#94a3b8", label: "Cromo" },
+];
+
+export function bannerBackground(banner?: string, profileColor?: string): string {
+  if (banner && banner.startsWith("data:")) return `url("${banner}") center / cover no-repeat`;
+  const preset = banner ? BANNER_PRESETS.find((p) => p.id === banner) : undefined;
+  if (preset) return preset.css;
+  if (profileColor && /^#[0-9a-f]{6}$/i.test(profileColor)) {
+    return `linear-gradient(135deg, ${profileColor}55 0%, ${profileColor}dd 65%, #090c14 100%)`;
+  }
+  return "linear-gradient(135deg, rgba(var(--accent-rgb), 0.38) 0%, rgba(var(--accent-rgb), 0.14) 60%, rgba(0, 0, 0, 0.38) 100%)";
+}
+
+function hexToRgbTuple(hex: string): string | null {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  if (!m) return null;
+  return `${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}`;
+}
+
+export function profileThemeStyle(profileColor?: string): Record<string, string> | undefined {
+  if (!profileColor) return undefined;
+  const rgb = hexToRgbTuple(profileColor);
+  if (!rgb) return undefined;
+  return {
+    "--rc-p-accent": profileColor,
+    "--rc-p-rgb": rgb,
+    "--rc-p-bg": `linear-gradient(168deg, rgba(${rgb}, 0.24) 0%, rgba(${rgb}, 0.08) 42%, var(--bg-raise) 100%)`,
+    "--rc-p-border": `rgba(${rgb}, 0.52)`,
+  };
+}
+
+export interface ProfileBadge {
+  id: string;
+  label: string;
+  title: string;
+  tone: "tag" | "owner" | "creator" | "voice" | "member";
+}
+
+export function computeProfileBadges({
+  profileTag,
+  role,
+  ownedServerCount = 0,
+  inVoice = false,
+  createdAt,
+}: {
+  profileTag?: string;
+  role?: "owner" | "member";
+  ownedServerCount?: number;
+  inVoice?: boolean;
+  createdAt?: number;
+}): ProfileBadge[] {
+  const list: ProfileBadge[] = [];
+  if (profileTag?.trim()) {
+    list.push({ id: "custom-tag", label: profileTag.trim(), title: "Tag do perfil", tone: "tag" });
+  }
+  if (role === "owner") {
+    list.push({ id: "server-owner", label: "♛ Owner", title: "Dono deste servidor", tone: "owner" });
+  } else if (ownedServerCount > 0) {
+    list.push({ id: "creator", label: "◈ Criador", title: `Criador de ${ownedServerCount} servidor(es)`, tone: "creator" });
+  }
+  if (inVoice) {
+    list.push({ id: "in-voice", label: "● Em call", title: "Participando de uma chamada agora", tone: "voice" });
+  }
+  if (createdAt && createdAt > 0) {
+    const year = new Date(createdAt).getFullYear();
+    list.push({ id: "member-badge", label: `✦ ${year}`, title: "Ano de entrada no ResenhaCast", tone: "member" });
+  }
+  return list;
+}
+
+export function formatPtDate(ts?: number | null): string {
+  if (!ts || ts <= 0) return "—";
+  return new Date(ts).toLocaleDateString("pt-BR", { day: "numeric", month: "short", year: "numeric" });
+}
+

@@ -7,9 +7,18 @@ Fonte: `server/src/community.ts`. API JSON em `/api`, autenticação por cookie 
 | `POST /auth/register` | Público: username, email, password; cria conta e sessão |
 | `POST /auth/login` | Público: login (username/email), password |
 | `GET /auth/me`, `POST /auth/logout` | Usuário autenticado; lê conta/revoga sessão |
-| `PATCH /auth/me` | `display_name`, avatar dataURL JPG/PNG/WebP (até 60.000 chars), `bio` (160) e `custom_status` (60) |
+| `PATCH /auth/me` | `display_name`, avatar/banner dataURL JPG/PNG/WebP ou preset de banner (payload JSON até 350 KB), `bio` (300), `custom_status` (60), `pronouns`, `profile_color` e `profile_tag` |
+| `GET /users/:id/profile` | Autenticado (exige vínculo prévio: próprio usuário, amigo ou servidor em comum); perfil completo, relação/datas, amigos e servidores mútuos e nota privada do leitor |
+| `PUT /users/:id/note` | Salva/limpa nota privada (até 250 chars) visível apenas ao usuário autenticado |
+| `GET /friends` | Lista amigos aceitos, solicitações recebidas/enviadas e bloqueios ativos |
+| `POST /friends/request` | Envia pedido por `userId` ou `username`; aceita automaticamente se já houver solicitação inversa |
+| `POST /friends/:userId/accept`, `DELETE /friends/:userId` | Aceita solicitação recebida ou cancela/recusa/desfaz amizade |
+| `POST /users/:userId/block`, `DELETE /users/:userId/block` | Bloqueia (remove amizade/pendências) ou desbloqueia usuário |
+| `GET /dms`, `POST /dms`, `DELETE /dms/:id` | Lista DMs visíveis, abre/cria thread 1:1 com `{userId}` (requer amizade ou servidor em comum e ausência de bloqueio) ou oculta thread da barra lateral |
+| `GET /dms/:id/messages?before=<id>`, `POST /dms/:id/messages` | Participante; histórico paginado (50) e envio de DM com `reply_to_id` opcional e verificação de bloqueio |
+| `PATCH /dm/messages/:id`, `DELETE /dm/messages/:id`, `POST /dm/messages/:id/reactions` | Edição/exclusão pelo autor ou toggle de reação emoji em DM |
 | `GET /servers`, `POST /servers` | Lista somente memberships/cria servidor privado; aceita name e icon opcional |
-| `GET /servers/:id` | Membro; retorna server, categories, channels, members (com `bio` e `custom_status`), voices |
+| `GET /servers/:id` | Membro; retorna server, categories, channels, members (com campos de perfil estendidos), voices |
 | `PATCH /servers/:id` | Owner; renomear/ícone |
 | `POST /servers/:id/categories` | Owner; name |
 | `PATCH /categories/:id`, `DELETE /categories/:id` | Owner; renomear ou remover categoria (desvincula canais sem apagar histórico) |
@@ -24,18 +33,20 @@ Fonte: `server/src/community.ts`. API JSON em `/api`, autenticação por cookie 
 | `PATCH /messages/:id`, `DELETE /messages/:id` | Autor, ainda membro; edição/exclusão |
 | `POST /messages/:id/reactions` | Membro; toggle de reação emoji Unicode (1–16 chars) na mensagem |
 
-Cadastro: username único case-insensitive, 3–24 letras/números/underscore; email único e formato válido; senha 8–128 caracteres. Sem verificação de email. Senhas/cookies/tokens nunca devem ser registrados. Avatares só aceitam imagens raster dataURL; texto de chat é renderizado como texto por React.
+Cadastro: username único case-insensitive, 3–24 letras/números/underscore; email único e formato válido; senha 8–128 caracteres. Sem verificação de email. Senhas/cookies/tokens nunca devem ser registrados. Avatares e banners personalizados só aceitam imagens raster dataURL; texto de chat é renderizado como texto por React.
 
 ## WebSocket `/ws`
 
 Upgrade autenticado por sessão e origem. Reutiliza a biblioteca `ws`; não há polling. `ready {userId}` indica conexão pronta, após a qual o cliente sincroniza a estrutura uma vez. Após perda de conexão, reconecta e sincroniza novamente; chamada interrompida precisa ser reaberta explicitamente.
 
-Cliente → servidor: `voice:join {channelId}`, `voice:leave`, `voice:update {mic?,cam?,screen?,deafened?,speaking?}`, `typing:start {channelId}`, `radio:set {stationName,streamUrl,favicon?}`, `reaction {emoji}`. Campos booleanos são validados; `radio:set` aceita apenas URLs `https://` (ou string vazia para parar) e mensagens JSON inválidas retornam erro e não derrubam o processo. Payload máximo 16 KiB, máximo 20 mensagens/segundo por socket.
+Cliente → servidor: `voice:join {channelId}`, `voice:leave`, `voice:update {mic?,cam?,screen?,deafened?,speaking?}`, `typing:start {channelId?, threadId?}`, `radio:set {stationName,streamUrl,favicon?}`, `reaction {emoji}`. Campos booleanos são validados; `radio:set` aceita apenas URLs `https://` (ou string vazia para parar) e mensagens JSON inválidas retornam erro e não derrubam o processo. Payload máximo 16 KiB, máximo 20 mensagens/segundo por socket.
 
 Servidor → cliente:
 
 - `message:new {message}`, `message:update {message}`, `message:delete {id,channelId}`, `message:react {serverId,channelId,messageId,reactions}`.
 - `typing {serverId,channelId,userId,displayName}`.
+- `dm:new {threadId,message}`, `dm:update {threadId,message}`, `dm:delete {id,threadId}`, `dm:react {threadId,messageId,reactions}`, `dm:typing {threadId,userId,displayName}`.
+- `friend:update`, `user:update {user}`.
 - `server:update`, `member:join`, `member:leave`, `member:update`, `presence:update {userId,online}`.
 - `category:create`, `category:update`, `category:delete {categoryId}`.
 - `channel:create`, `channel:update`, `channel:delete {channelId}`.
@@ -48,8 +59,8 @@ Eventos de comunidade incluem serverId e são enviados apenas a membros. `voice`
 
 HTTP `/health` permanece público e retorna ok, contagem de canais de voz ocupados/peers e uptime; não comprova funcionamento audiovisual. O protocolo antigo create/join/browse de salas anônimas não aceita conexões nesta versão.
 
-## Anexos (migration 2)
+## Anexos (migrations 2 e 4)
 
-`POST /channels/:id/attachments?name=<nome>&caption=<legenda>` usa corpo binário `application/octet-stream`, Content-Length, cookie, mesma origem e `X-ResenhaCast: 1`. Limite 25 MiB, um arquivo; cria mensagem e retorna `{message}`/201, emitindo `message:new`. Legenda opcional, até 4.000 caracteres. Mensagens incluem attachment_id/name/mime/size; mensagens antigas continuam válidas.
+`POST /channels/:id/attachments?name=<nome>&caption=<legenda>` e `POST /dms/:id/attachments?name=<nome>&caption=<legenda>` usam corpo binário `application/octet-stream`, Content-Length, cookie, mesma origem e `X-ResenhaCast: 1`. Limite 25 MiB, um arquivo; cria mensagem e retorna `{message}`/201, emitindo `message:new` ou `dm:new`. Legenda opcional, até 4.000 caracteres. Mensagens incluem attachment_id/name/mime/size; mensagens antigas continuam válidas.
 
-`GET /attachments/:id` valida membership e serve mídia com suporte a Range; `?download=1` força download. Sem sessão retorna 401; fora do servidor, 403. Apagar mensagem/canal também apaga anexo. Legenda de mensagem com anexo pode ser vazia. Tipos não reconhecidos nunca renderizam inline.
+`GET /attachments/:id` valida membership e `GET /dm/attachments/:id` valida participação no thread de DM, servindo mídia com suporte a Range (`?download=1` força download). Sem sessão retorna 401; fora do servidor/DM, 403. Apagar mensagem/canal também apaga anexo. Legenda de mensagem com anexo pode ser vazia. Tipos não reconhecidos nunca renderizam inline.

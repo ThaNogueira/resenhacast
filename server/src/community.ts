@@ -7,7 +7,10 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
 import { all, one, run, transaction } from './database.js';
 
-type User = { id: string; username: string; display_name: string; email: string; avatar: string; bio: string; custom_status: string };
+type User = {
+  id: string; username: string; display_name: string; email: string; avatar: string; bio: string; custom_status: string;
+  banner: string; pronouns: string; profile_color: string; profile_tag: string; created_at: number;
+};
 type Session = { user: User; hash: string; expires: number };
 type Voice = { userId: string; channelId: string; serverId: string; name: string; avatar: string;
   mic: boolean; cam: boolean; screen: boolean; deafened: boolean; speaking: boolean; joinedAt: number };
@@ -24,7 +27,12 @@ const rtc = LK_URL && LK_KEY && LK_SECRET
   ? new RoomServiceClient(LK_URL.replace(/^ws/, 'http'), LK_KEY, LK_SECRET) : null;
 const digest = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
 const id = () => crypto.randomUUID();
-const publicUser = (u: User) => ({ id: u.id, username: u.username, display_name: u.display_name, avatar: u.avatar, bio: u.bio || '', custom_status: u.custom_status || '' });
+const publicUser = (u: User) => ({
+  id: u.id, username: u.username, display_name: u.display_name, avatar: u.avatar || '',
+  bio: u.bio || '', custom_status: u.custom_status || '', banner: u.banner || '',
+  pronouns: u.pronouns || '', profile_color: u.profile_color || '', profile_tag: u.profile_tag || '',
+  created_at: Number(u.created_at || 0),
+});
 
 class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
 function fail(status: number, message: string): never { throw new ApiError(status, message); }
@@ -32,10 +40,28 @@ function text(value: unknown, min: number, max: number, field: string): string {
   if (typeof value !== 'string' || value.trim().length < min || value.trim().length > max) fail(400, `${field}: use de ${min} a ${max} caracteres.`);
   return value.trim();
 }
+function singleLineText(value: unknown, min: number, max: number, field: string): string {
+  const clean = text(value, min, max, field);
+  if (/[\r\n\x00-\x1f\x7f]/.test(clean)) fail(400, `${field}: use apenas uma linha.`);
+  return clean;
+}
 function image(value: unknown): string {
   if (value === '' || value == null) return '';
   if (typeof value === 'string' && value.length <= 60_000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(value)) return value;
   return fail(400, 'Use uma imagem JPG, PNG ou WebP de até 45 KB.');
+}
+function bannerValue(value: unknown): string {
+  if (value === '' || value == null) return '';
+  if (typeof value === 'string') {
+    if (/^preset:[a-z0-9-]{1,24}$/.test(value)) return value;
+    if (value.length <= 180_000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(value)) return value;
+  }
+  return fail(400, 'Banner inválido: use uma imagem JPG, PNG ou WebP de até 130 KB ou um modelo.');
+}
+function hexColor(value: unknown): string {
+  if (value === '' || value == null) return '';
+  if (typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value.trim())) return value.trim().toLowerCase();
+  return fail(400, 'Cor do perfil inválida.');
 }
 function derive(password: string, salt: string): Promise<Buffer> {
   return new Promise((resolve, reject) => crypto.scrypt(password, salt, 64,
@@ -56,7 +82,7 @@ function sessionOf(req: IncomingMessage): Session | undefined {
   const token = req.headers.cookie?.split(';').map(v => v.trim()).find(v => v.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
   if (!token || !/^[a-f0-9]{64}$/.test(token)) return;
   const hash = digest(token);
-  const row = one('SELECT u.id,u.username,u.email,u.display_name,u.avatar,u.bio,u.custom_status,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?', hash, Date.now());
+  const row = one('SELECT u.id,u.username,u.email,u.display_name,u.avatar,u.bio,u.custom_status,u.banner,u.pronouns,u.profile_color,u.profile_tag,u.created_at,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?', hash, Date.now());
   if (row) return { user: row as User, hash, expires: row.expires_at };
 }
 function originAllowed(req: IncomingMessage): boolean {
@@ -79,9 +105,35 @@ function channel(userId: string, channelId: string, owner = false) {
   member(userId, row.server_id, owner);
   return row;
 }
+function dmParticipant(userId: string, threadId: string) {
+  const row = one('SELECT * FROM dm_threads WHERE id=?', threadId);
+  if (!row) fail(404, 'Conversa não encontrada.');
+  if (row.user1_id !== userId && row.user2_id !== userId) fail(403, 'Sem permissão para esta conversa.');
+  return row;
+}
+function isBlockedEitherWay(a: string, b: string) {
+  return !!one("SELECT 1 FROM friendships WHERE ((user_id=? AND friend_id=?) OR (user_id=? AND friend_id=?)) AND status='blocked'", a, b, b, a);
+}
+function canInteractWithUser(viewerId: string, targetId: string) {
+  if (viewerId === targetId) return true;
+  if (one('SELECT 1 FROM server_members m1 JOIN server_members m2 ON m1.server_id=m2.server_id WHERE m1.user_id=? AND m2.user_id=? LIMIT 1', viewerId, targetId)) return true;
+  if (one('SELECT 1 FROM friendships WHERE (user_id=? AND friend_id=?) OR (user_id=? AND friend_id=?) LIMIT 1', viewerId, targetId, targetId, viewerId)) return true;
+  const [u1, u2] = viewerId < targetId ? [viewerId, targetId] : [targetId, viewerId];
+  return !!one('SELECT 1 FROM dm_threads WHERE user1_id=? AND user2_id=? LIMIT 1', u1, u2);
+}
+function relationshipBetween(viewerId: string, targetId: string) {
+  if (viewerId === targetId) return { status: 'self' as const, friends_since: null as number | null };
+  if (one("SELECT 1 FROM friendships WHERE user_id=? AND friend_id=? AND status='blocked'", viewerId, targetId)) return { status: 'blocked_by_me' as const, friends_since: null };
+  if (one("SELECT 1 FROM friendships WHERE user_id=? AND friend_id=? AND status='blocked'", targetId, viewerId)) return { status: 'blocked_me' as const, friends_since: null };
+  const accepted = one("SELECT accepted_at FROM friendships WHERE user_id=? AND friend_id=? AND status='accepted'", viewerId, targetId);
+  if (accepted) return { status: 'friends' as const, friends_since: accepted.accepted_at ? Number(accepted.accepted_at) : null };
+  if (one("SELECT 1 FROM friendships WHERE user_id=? AND friend_id=? AND status='pending'", viewerId, targetId)) return { status: 'pending_outgoing' as const, friends_since: null };
+  if (one("SELECT 1 FROM friendships WHERE user_id=? AND friend_id=? AND status='pending'", targetId, viewerId)) return { status: 'pending_incoming' as const, friends_since: null };
+  return { status: 'none' as const, friends_since: null };
+}
 
 const messageSQL = `
-  SELECT m.*, u.username, u.display_name, u.avatar,
+  SELECT m.*, u.username, u.display_name, u.avatar, u.profile_tag,
     a.id AS attachment_id, a.name AS attachment_name, a.mime AS attachment_mime, a.size AS attachment_size,
     rm.id AS reply_id, rm.user_id AS reply_user_id, rm.content AS reply_content,
     ru.display_name AS reply_display_name, ru.username AS reply_username
@@ -91,12 +143,23 @@ const messageSQL = `
   LEFT JOIN messages rm ON rm.id = m.reply_to_id
   LEFT JOIN users ru ON ru.id = rm.user_id
 `;
+const dmMessageSQL = `
+  SELECT m.*, u.username, u.display_name, u.avatar, u.profile_tag,
+    a.id AS attachment_id, a.name AS attachment_name, a.mime AS attachment_mime, a.size AS attachment_size,
+    rm.id AS reply_id, rm.user_id AS reply_user_id, rm.content AS reply_content,
+    ru.display_name AS reply_display_name, ru.username AS reply_username
+  FROM dm_messages m
+  JOIN users u ON u.id = m.user_id
+  LEFT JOIN dm_attachments a ON a.message_id = m.id
+  LEFT JOIN dm_messages rm ON rm.id = m.reply_to_id
+  LEFT JOIN users ru ON ru.id = rm.user_id
+`;
 
-function reactionsFor(messageIds: number[]) {
+function reactionsFromTable(table: 'message_reactions' | 'dm_reactions', messageIds: number[]) {
   if (!messageIds.length) return new Map<number, { emoji: string; count: number; users: string[] }[]>();
   const placeholders = messageIds.map(() => '?').join(',');
   const rows = all<{ message_id: number; emoji: string; user_id: string }>(
-    `SELECT message_id, emoji, user_id FROM message_reactions WHERE message_id IN (${placeholders}) ORDER BY created_at`,
+    `SELECT message_id, emoji, user_id FROM ${table} WHERE message_id IN (${placeholders}) ORDER BY created_at`,
     ...messageIds
   );
   const byMsg = new Map<number, Map<string, string[]>>();
@@ -113,9 +176,10 @@ function reactionsFor(messageIds: number[]) {
   }
   return out;
 }
+const reactionsFor = (messageIds: number[]) => reactionsFromTable('message_reactions', messageIds);
+const dmReactionsFor = (messageIds: number[]) => reactionsFromTable('dm_reactions', messageIds);
 
-function hydrateMessages(rows: Record<string, any>[]) {
-  const rxMap = reactionsFor(rows.map(r => Number(r.id)));
+function hydrateRows(rows: Record<string, any>[], rxMap: Map<number, { emoji: string; count: number; users: string[] }[]>) {
   return rows.map(r => {
     const reply_to = r.reply_id ? {
       id: r.reply_id,
@@ -128,10 +192,19 @@ function hydrateMessages(rows: Record<string, any>[]) {
     return { ...rest, reply_to, reactions: rxMap.get(Number(r.id)) || [] };
   });
 }
-
+function hydrateMessages(rows: Record<string, any>[]) {
+  return hydrateRows(rows, reactionsFor(rows.map(r => Number(r.id))));
+}
+function hydrateDmMessages(rows: Record<string, any>[]) {
+  return hydrateRows(rows, dmReactionsFor(rows.map(r => Number(r.id))));
+}
 function hydrateMessage(idVal: number) {
   const row = one(`${messageSQL} WHERE m.id=?`, idVal);
   return row ? hydrateMessages([row])[0] : undefined;
+}
+function hydrateDmMessage(idVal: number) {
+  const row = one(`${dmMessageSQL} WHERE m.id=?`, idVal);
+  return row ? hydrateDmMessages([row])[0] : undefined;
 }
 
 export function createCommunity(app: Express) {
@@ -151,13 +224,31 @@ export function createCommunity(app: Express) {
       client.ws.send(JSON.stringify(value));
     }
   }
+  function sendToUser(userId: string, value: Record<string, unknown>) {
+    for (const client of clients) if (client.session.user.id === userId) send(client, value);
+  }
   function broadcast(serverId: string, value: Record<string, unknown>) {
     for (const client of clients) if (membership(client.session.user.id, serverId)) send(client, { ...value, serverId });
   }
+  function relatedPeerIds(userId: string): Set<string> {
+    const peers = new Set<string>();
+    for (const r of all<{ user_id: string }>("SELECT friend_id AS user_id FROM friendships WHERE user_id=? AND status='accepted'", userId)) peers.add(r.user_id);
+    for (const r of all<{ user_id: string }>('SELECT CASE WHEN user1_id=? THEN user2_id ELSE user1_id END AS user_id FROM dm_threads WHERE user1_id=? OR user2_id=?', userId, userId, userId)) peers.add(r.user_id);
+    return peers;
+  }
+  function isOnline(userId: string) {
+    return [...clients].some(c => c.session.user.id === userId && c.ws.readyState === WebSocket.OPEN);
+  }
   function notifyPresence(userId: string) {
-    const online = [...clients].some(c => c.session.user.id === userId && c.ws.readyState === WebSocket.OPEN);
-    for (const row of all('SELECT server_id FROM server_members WHERE user_id=?', userId))
+    const online = isOnline(userId);
+    const serverUsers = new Set<string>();
+    for (const row of all('SELECT server_id FROM server_members WHERE user_id=?', userId)) {
       broadcast(row.server_id, { type: 'presence:update', userId, online });
+      for (const m of all<{ user_id: string }>('SELECT user_id FROM server_members WHERE server_id=?', row.server_id)) serverUsers.add(m.user_id);
+    }
+    for (const peerId of relatedPeerIds(userId)) {
+      if (!serverUsers.has(peerId)) sendToUser(peerId, { type: 'presence:update', userId, online });
+    }
   }
   async function leaveVoice(client: Client) {
     const voice = client.voice;
@@ -176,7 +267,7 @@ export function createCommunity(app: Express) {
   const api = express.Router();
   app.disable('x-powered-by');
   app.use('/api', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
-  api.use(express.json({ limit: '100kb' }));
+  api.use(express.json({ limit: '350kb' }));
   api.use((req, _res, next) => {
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && (!originAllowed(req) || req.get('X-ResenhaCast') !== '1')) return next(new ApiError(403, 'Origem da solicitação inválida.'));
     next();
@@ -207,9 +298,15 @@ export function createCommunity(app: Express) {
     const hash = await hashPassword(password);
     if (one('SELECT id FROM users WHERE username=? OR email=?', username, email)) fail(409, 'Username ou email já cadastrado.');
     const userId = id();
-    run('INSERT INTO users(id,username,email,display_name,password_hash,avatar,created_at) VALUES (?,?,?,?,?,?,?)', userId, username, email, username, hash, '', Date.now());
+    const now = Date.now();
+    run('INSERT INTO users(id,username,email,display_name,password_hash,avatar,created_at) VALUES (?,?,?,?,?,?,?)', userId, username, email, username, hash, '', now);
     newSession(req, res, userId);
-    res.status(201).json({ user: { id: userId, username, email, display_name: username, avatar: '', bio: '', custom_status: '' } });
+    res.status(201).json({
+      user: {
+        id: userId, username, email, display_name: username, avatar: '', bio: '', custom_status: '',
+        banner: '', pronouns: '', profile_color: '', profile_tag: '', created_at: now,
+      },
+    });
   }));
 
   api.post('/auth/login', route(async (req, res) => {
@@ -242,18 +339,36 @@ export function createCommunity(app: Express) {
   }));
   api.patch('/auth/me', route((req, res) => {
     const user = me(res).user;
-    const name = text(req.body?.display_name, 1, 32, 'Nome');
+    const name = singleLineText(req.body?.display_name, 1, 32, 'Nome');
     const avatar = req.body?.avatar === undefined ? user.avatar : image(req.body?.avatar);
-    const bio = req.body?.bio === undefined ? user.bio : text(req.body?.bio, 0, 160, 'Bio');
-    const customStatus = req.body?.custom_status === undefined ? user.custom_status : text(req.body?.custom_status, 0, 60, 'Status');
-    run('UPDATE users SET display_name=?,avatar=?,bio=?,custom_status=? WHERE id=?', name, avatar, bio, customStatus, user.id);
+    const bio = req.body?.bio === undefined ? user.bio : text(req.body?.bio, 0, 300, 'Bio');
+    const customStatus = req.body?.custom_status === undefined ? user.custom_status : singleLineText(req.body?.custom_status, 0, 60, 'Status');
+    const banner = req.body?.banner === undefined ? (user.banner || '') : bannerValue(req.body?.banner);
+    const pronouns = req.body?.pronouns === undefined ? (user.pronouns || '') : singleLineText(req.body?.pronouns, 0, 24, 'Pronomes');
+    const profileColor = req.body?.profile_color === undefined ? (user.profile_color || '') : hexColor(req.body?.profile_color);
+    const profileTag = req.body?.profile_tag === undefined ? (user.profile_tag || '') : singleLineText(req.body?.profile_tag, 0, 10, 'Tag');
+    run(
+      'UPDATE users SET display_name=?,avatar=?,bio=?,custom_status=?,banner=?,pronouns=?,profile_color=?,profile_tag=? WHERE id=?',
+      name, avatar, bio, customStatus, banner, pronouns, profileColor, profileTag, user.id
+    );
+    const updatedUser: User = {
+      ...user, display_name: name, avatar, bio, custom_status: customStatus,
+      banner, pronouns, profile_color: profileColor, profile_tag: profileTag,
+    };
+    const publicUpdate = publicUser(updatedUser);
     for (const c of clients) if (c.session.user.id === user.id) {
-      c.session.user = { ...c.session.user, display_name: name, avatar, bio, custom_status: customStatus };
+      c.session.user = updatedUser;
       if (c.voice) { c.voice.name = name; c.voice.avatar = avatar; broadcast(c.voice.serverId, { type: 'voice:update', voice: c.voice }); }
     }
-    for (const row of all('SELECT server_id FROM server_members WHERE user_id=?', user.id))
-      broadcast(row.server_id, { type: 'member:update', userId: user.id, member: { id: user.id, display_name: name, avatar, bio, custom_status: customStatus } });
-    res.json({ user: { ...user, display_name: name, avatar, bio, custom_status: customStatus } });
+    const serverUsers = new Set<string>();
+    for (const row of all('SELECT server_id FROM server_members WHERE user_id=?', user.id)) {
+      broadcast(row.server_id, { type: 'member:update', userId: user.id, member: publicUpdate });
+      for (const m of all<{ user_id: string }>('SELECT user_id FROM server_members WHERE server_id=?', row.server_id)) serverUsers.add(m.user_id);
+    }
+    for (const peerId of relatedPeerIds(user.id)) {
+      if (!serverUsers.has(peerId)) sendToUser(peerId, { type: 'user:update', user: publicUpdate });
+    }
+    res.json({ user: updatedUser });
   }));
 
   api.get('/servers', route((_req, res) => res.json({ servers: all('SELECT s.*,m.role FROM servers s JOIN server_members m ON m.server_id=s.id WHERE m.user_id=? ORDER BY m.joined_at,s.id', me(res).user.id) })));
@@ -281,7 +396,7 @@ export function createCommunity(app: Express) {
     res.json({ server: { ...one('SELECT * FROM servers WHERE id=?', serverId), role },
       categories: all('SELECT * FROM categories WHERE server_id=? ORDER BY position,rowid', serverId),
       channels: all('SELECT * FROM channels WHERE server_id=? ORDER BY position,rowid', serverId),
-      members: all('SELECT u.id,u.username,u.display_name,u.avatar,u.bio,u.custom_status,m.role FROM server_members m JOIN users u ON u.id=m.user_id WHERE m.server_id=? ORDER BY m.role DESC,u.display_name', serverId).map(u => ({ ...u, online: online.has(u.id) })),
+      members: all('SELECT u.id,u.username,u.display_name,u.avatar,u.bio,u.custom_status,u.banner,u.pronouns,u.profile_color,u.profile_tag,u.created_at,m.role FROM server_members m JOIN users u ON u.id=m.user_id WHERE m.server_id=? ORDER BY m.role DESC,u.display_name', serverId).map(u => ({ ...u, online: online.has(u.id) })),
       voices: [...clients].flatMap(c => c.voice?.serverId === serverId ? [c.voice] : []) });
   }));
   api.patch('/servers/:id', route((req, res) => {
@@ -447,8 +562,8 @@ export function createCommunity(app: Express) {
       if (received !== size) fail(400, 'Envio incompleto.');
       if (!sessionOf(req)) fail(401, 'Entre novamente para enviar.');
       channel(me(res).user.id, row.id);
-      const total = one('SELECT coalesce(sum(size),0) AS size FROM attachments')!.size;
-      const own = one('SELECT coalesce(sum(a.size),0) AS size FROM attachments a JOIN messages m ON m.id=a.message_id WHERE m.user_id=?', me(res).user.id)!.size;
+      const total = one('SELECT coalesce((SELECT sum(size) FROM attachments),0) + coalesce((SELECT sum(size) FROM dm_attachments),0) AS size')!.size;
+      const own = one('SELECT coalesce((SELECT sum(a.size) FROM attachments a JOIN messages m ON m.id=a.message_id WHERE m.user_id=?),0) + coalesce((SELECT sum(a.size) FROM dm_attachments a JOIN dm_messages m ON m.id=a.message_id WHERE m.user_id=?),0) AS size', me(res).user.id, me(res).user.id)!.size;
       if (total + size > 2 * 1024 ** 3 || own + size > 250 * 1024 ** 2) fail(413, 'Limite de armazenamento atingido. Apague anexos antigos.');
       const bytes = Buffer.concat(chunks), fileId = id();
       fs.writeFileSync(uploadPath(fileId), bytes, { flag: 'wx', mode: 0o600 });
@@ -516,6 +631,362 @@ export function createCommunity(app: Express) {
     res.json({ ok: true });
   }));
 
+  // ---------- Perfis completos, notas privadas, amizades e bloqueios ----------
+  api.get('/users/:id/profile', route((req, res) => {
+    const myId = me(res).user.id;
+    const targetId = String(req.params.id);
+    const target = one('SELECT id,username,display_name,email,avatar,bio,custom_status,banner,pronouns,profile_color,profile_tag,created_at FROM users WHERE id=?', targetId) as User | undefined;
+    if (!target) fail(404, 'Usuário não encontrado.');
+    if (!canInteractWithUser(myId, targetId)) fail(403, 'Sem permissão para ver este perfil.');
+    const mutualFriends = myId === targetId ? [] : all(
+      `SELECT u.id,u.username,u.display_name,u.avatar,u.custom_status,u.profile_tag
+       FROM friendships f1
+       JOIN friendships f2 ON f1.friend_id=f2.friend_id
+       JOIN users u ON u.id=f1.friend_id
+       WHERE f1.user_id=? AND f1.status='accepted' AND f2.user_id=? AND f2.status='accepted'
+       ORDER BY u.display_name`,
+      myId, targetId
+    ).map(u => ({ ...u, online: isOnline(u.id) }));
+    const mutualServers = myId === targetId ? [] : all(
+      `SELECT s.id,s.name,s.icon,m2.role AS role
+       FROM server_members m1
+       JOIN server_members m2 ON m1.server_id=m2.server_id
+       JOIN servers s ON s.id=m1.server_id
+       WHERE m1.user_id=? AND m2.user_id=?
+       ORDER BY s.name`,
+      myId, targetId
+    );
+    const ownedCount = Number(one('SELECT count(*) AS n FROM servers WHERE owner_id=?', targetId)?.n || 0);
+    const noteRow = one('SELECT note FROM user_notes WHERE owner_id=? AND target_id=?', myId, targetId);
+    res.json({
+      user: { ...publicUser(target), online: isOnline(targetId) },
+      relationship: relationshipBetween(myId, targetId),
+      mutual_friends: mutualFriends,
+      mutual_servers: mutualServers,
+      owned_server_count: ownedCount,
+      note: noteRow?.note || '',
+    });
+  }));
+
+  api.put('/users/:id/note', route((req, res) => {
+    const myId = me(res).user.id;
+    const targetId = String(req.params.id);
+    if (!one('SELECT id FROM users WHERE id=?', targetId)) fail(404, 'Usuário não encontrado.');
+    if (!canInteractWithUser(myId, targetId)) fail(403, 'Sem permissão para anotar neste perfil.');
+    const note = text(req.body?.note ?? '', 0, 250, 'Nota');
+    if (!note) run('DELETE FROM user_notes WHERE owner_id=? AND target_id=?', myId, targetId);
+    else run(
+      'INSERT INTO user_notes(owner_id,target_id,note,updated_at) VALUES (?,?,?,?) ON CONFLICT(owner_id,target_id) DO UPDATE SET note=excluded.note, updated_at=excluded.updated_at',
+      myId, targetId, note, Date.now()
+    );
+    res.json({ ok: true, note });
+  }));
+
+  api.get('/friends', route((_req, res) => {
+    const myId = me(res).user.id;
+    const friends = all(
+      `SELECT u.id,u.username,u.display_name,u.avatar,u.bio,u.custom_status,u.banner,u.pronouns,u.profile_color,u.profile_tag,u.created_at,f.accepted_at AS friends_since
+       FROM friendships f JOIN users u ON u.id=f.friend_id
+       WHERE f.user_id=? AND f.status='accepted'
+       ORDER BY u.display_name`,
+      myId
+    ).map(u => ({ ...u, online: isOnline(u.id) }));
+    const incoming = all(
+      `SELECT u.id,u.username,u.display_name,u.avatar,u.custom_status,u.profile_tag,f.created_at
+       FROM friendships f JOIN users u ON u.id=f.user_id
+       WHERE f.friend_id=? AND f.status='pending'
+       ORDER BY f.created_at DESC`,
+      myId
+    ).map(u => ({ ...u, online: isOnline(u.id) }));
+    const outgoing = all(
+      `SELECT u.id,u.username,u.display_name,u.avatar,u.custom_status,u.profile_tag,f.created_at
+       FROM friendships f JOIN users u ON u.id=f.friend_id
+       WHERE f.user_id=? AND f.status='pending'
+       ORDER BY f.created_at DESC`,
+      myId
+    ).map(u => ({ ...u, online: isOnline(u.id) }));
+    const blocked = all(
+      `SELECT u.id,u.username,u.display_name,u.avatar,f.created_at
+       FROM friendships f JOIN users u ON u.id=f.friend_id
+       WHERE f.user_id=? AND f.status='blocked'
+       ORDER BY f.created_at DESC`,
+      myId
+    );
+    res.json({ friends, incoming, outgoing, blocked });
+  }));
+
+  api.post('/friends/request', route((req, res) => {
+    const myId = me(res).user.id;
+    const target = req.body?.userId
+      ? one('SELECT id,username FROM users WHERE id=?', String(req.body.userId))
+      : one('SELECT id,username FROM users WHERE username=?', text(req.body?.username, 1, 32, 'Username').replace(/^@/, '').toLowerCase());
+    if (!target) fail(404, 'Usuário não encontrado.');
+    if (target.id === myId) fail(400, 'Você não pode adicionar a si mesmo.');
+    if (isBlockedEitherWay(myId, target.id)) fail(403, 'Não foi possível enviar solicitação para este usuário.');
+    const rel = relationshipBetween(myId, target.id);
+    if (rel.status === 'friends') fail(409, 'Vocês já são amigos.');
+    if (rel.status === 'pending_outgoing') fail(409, 'Solicitação de amizade já enviada.');
+    const now = Date.now();
+    if (rel.status === 'pending_incoming') {
+      transaction(() => {
+        run("UPDATE friendships SET status='accepted', accepted_at=? WHERE user_id=? AND friend_id=? AND status='pending'", now, target.id, myId);
+        run("INSERT OR REPLACE INTO friendships(user_id,friend_id,status,created_at,accepted_at) VALUES (?,?,'accepted',?,?)", myId, target.id, now, now);
+      });
+      sendToUser(myId, { type: 'friend:update' });
+      sendToUser(target.id, { type: 'friend:update' });
+      res.json({ status: 'friends' });
+      return;
+    }
+    limit(`friendreq:${myId}`, 30, 3600_000);
+    run("INSERT INTO friendships(user_id,friend_id,status,created_at,accepted_at) VALUES (?,?,'pending',?,NULL)", myId, target.id, now);
+    sendToUser(myId, { type: 'friend:update' });
+    sendToUser(target.id, { type: 'friend:update' });
+    res.status(201).json({ status: 'pending_outgoing' });
+  }));
+
+  api.post('/friends/:userId/accept', route((req, res) => {
+    const myId = me(res).user.id;
+    const targetId = String(req.params.userId);
+    const pending = one("SELECT 1 FROM friendships WHERE user_id=? AND friend_id=? AND status='pending'", targetId, myId);
+    if (!pending) fail(404, 'Solicitação de amizade não encontrada.');
+    if (isBlockedEitherWay(myId, targetId)) fail(403, 'Não foi possível aceitar esta solicitação.');
+    const now = Date.now();
+    transaction(() => {
+      run("UPDATE friendships SET status='accepted', accepted_at=? WHERE user_id=? AND friend_id=? AND status='pending'", now, targetId, myId);
+      run("INSERT OR REPLACE INTO friendships(user_id,friend_id,status,created_at,accepted_at) VALUES (?,?,'accepted',?,?)", myId, targetId, now, now);
+    });
+    sendToUser(myId, { type: 'friend:update' });
+    sendToUser(targetId, { type: 'friend:update' });
+    res.json({ ok: true });
+  }));
+
+  api.delete('/friends/:userId', route((req, res) => {
+    const myId = me(res).user.id;
+    const targetId = String(req.params.userId);
+    run("DELETE FROM friendships WHERE ((user_id=? AND friend_id=?) OR (user_id=? AND friend_id=?)) AND status!='blocked'", myId, targetId, targetId, myId);
+    sendToUser(myId, { type: 'friend:update' });
+    sendToUser(targetId, { type: 'friend:update' });
+    res.json({ ok: true });
+  }));
+
+  api.post('/users/:userId/block', route((req, res) => {
+    const myId = me(res).user.id;
+    const targetId = String(req.params.userId);
+    if (targetId === myId) fail(400, 'Você não pode bloquear a si mesmo.');
+    if (!one('SELECT id FROM users WHERE id=?', targetId)) fail(404, 'Usuário não encontrado.');
+    transaction(() => {
+      run("DELETE FROM friendships WHERE ((user_id=? AND friend_id=?) OR (user_id=? AND friend_id=?)) AND status!='blocked'", myId, targetId, targetId, myId);
+      run("INSERT OR REPLACE INTO friendships(user_id,friend_id,status,created_at,accepted_at) VALUES (?,?,'blocked',?,NULL)", myId, targetId, Date.now());
+    });
+    sendToUser(myId, { type: 'friend:update' });
+    sendToUser(targetId, { type: 'friend:update' });
+    res.json({ ok: true });
+  }));
+
+  api.delete('/users/:userId/block', route((req, res) => {
+    const myId = me(res).user.id;
+    const targetId = String(req.params.userId);
+    run("DELETE FROM friendships WHERE user_id=? AND friend_id=? AND status='blocked'", myId, targetId);
+    sendToUser(myId, { type: 'friend:update' });
+    sendToUser(targetId, { type: 'friend:update' });
+    res.json({ ok: true });
+  }));
+
+  // ---------- Mensagens Diretas (DMs) ----------
+  function formatDmThread(row: Record<string, any>, myId: string) {
+    const peerId = row.user1_id === myId ? row.user2_id : row.user1_id;
+    const peer = one('SELECT id,username,display_name,email,avatar,bio,custom_status,banner,pronouns,profile_color,profile_tag,created_at FROM users WHERE id=?', peerId) as User;
+    const lastMsg = one(
+      `SELECT m.id,m.user_id,m.content,m.created_at,a.name AS attachment_name
+       FROM dm_messages m LEFT JOIN dm_attachments a ON a.message_id=m.id
+       WHERE m.thread_id=? ORDER BY m.id DESC LIMIT 1`,
+      row.id
+    );
+    return {
+      id: row.id,
+      last_message_at: Number(row.last_message_at),
+      peer: { ...publicUser(peer), online: isOnline(peerId) },
+      relationship: relationshipBetween(myId, peerId),
+      last_message: lastMsg ? {
+        id: lastMsg.id,
+        user_id: lastMsg.user_id,
+        content: lastMsg.content,
+        attachment_name: lastMsg.attachment_name || null,
+        created_at: Number(lastMsg.created_at),
+      } : null,
+    };
+  }
+
+  api.get('/dms', route((_req, res) => {
+    const myId = me(res).user.id;
+    const rows = all(
+      `SELECT * FROM dm_threads
+       WHERE (user1_id=? AND user1_hidden=0) OR (user2_id=? AND user2_hidden=0)
+       ORDER BY last_message_at DESC, created_at DESC`,
+      myId, myId
+    );
+    res.json({ threads: rows.map(r => formatDmThread(r, myId)) });
+  }));
+
+  api.post('/dms', route((req, res) => {
+    const myId = me(res).user.id;
+    const targetId = text(req.body?.userId, 1, 64, 'Usuário');
+    if (targetId === myId) fail(400, 'Escolha outra pessoa para conversar.');
+    if (!one('SELECT id FROM users WHERE id=?', targetId)) fail(404, 'Usuário não encontrado.');
+    const [u1, u2] = myId < targetId ? [myId, targetId] : [targetId, myId];
+    let thread = one('SELECT * FROM dm_threads WHERE user1_id=? AND user2_id=?', u1, u2);
+    if (!thread) {
+      if (isBlockedEitherWay(myId, targetId)) fail(403, 'Não foi possível abrir conversa com este usuário.');
+      if (!canInteractWithUser(myId, targetId)) fail(403, 'Adicione como amigo ou compartilhe um servidor para conversar.');
+      const threadId = id();
+      const now = Date.now();
+      run('INSERT INTO dm_threads(id,user1_id,user2_id,created_at,last_message_at,user1_hidden,user2_hidden) VALUES (?,?,?,?,?,0,0)', threadId, u1, u2, now, now);
+      thread = one('SELECT * FROM dm_threads WHERE id=?', threadId)!;
+    } else {
+      const col = thread.user1_id === myId ? 'user1_hidden' : 'user2_hidden';
+      if (thread[col]) run(`UPDATE dm_threads SET ${col}=0 WHERE id=?`, thread.id);
+    }
+    res.json({ thread: formatDmThread(thread, myId) });
+  }));
+
+  api.delete('/dms/:id', route((req, res) => {
+    const myId = me(res).user.id;
+    const thread = dmParticipant(myId, String(req.params.id));
+    const col = thread.user1_id === myId ? 'user1_hidden' : 'user2_hidden';
+    run(`UPDATE dm_threads SET ${col}=1 WHERE id=?`, thread.id);
+    res.json({ ok: true });
+  }));
+
+  api.get('/dms/:id/messages', route((req, res) => {
+    const thread = dmParticipant(me(res).user.id, String(req.params.id));
+    const before = req.query.before === undefined ? Number.MAX_SAFE_INTEGER : Number(req.query.before);
+    if (!Number.isSafeInteger(before) || before < 1) fail(400, 'Cursor inválido.');
+    const rows = all(`${dmMessageSQL} WHERE m.thread_id=? AND m.id<? ORDER BY m.id DESC LIMIT 51`, thread.id, before);
+    const hasMore = rows.length > 50;
+    res.json({ messages: hydrateDmMessages(rows.slice(0, 50).reverse()), hasMore });
+  }));
+
+  api.post('/dms/:id/messages', route((req, res) => {
+    const myId = me(res).user.id;
+    const thread = dmParticipant(myId, String(req.params.id));
+    if (isBlockedEitherWay(thread.user1_id, thread.user2_id)) fail(403, 'Você não pode enviar mensagens para este usuário.');
+    limit(`chat:${myId}`, 8, 3000);
+    const content = text(req.body?.content, 1, 4000, 'Mensagem');
+    const replyRaw = req.body?.reply_to_id == null ? null : Number(req.body.reply_to_id);
+    let replyToId: number | null = null;
+    if (replyRaw !== null) {
+      if (!Number.isSafeInteger(replyRaw) || !one('SELECT id FROM dm_messages WHERE id=? AND thread_id=?', replyRaw, thread.id)) fail(400, 'Mensagem respondida inválida.');
+      replyToId = replyRaw;
+    }
+    const now = Date.now();
+    const messageId = transaction(() => {
+      const result = run('INSERT INTO dm_messages(thread_id,user_id,content,created_at,reply_to_id) VALUES (?,?,?,?,?)', thread.id, myId, content, now, replyToId);
+      run('UPDATE dm_threads SET last_message_at=?, user1_hidden=0, user2_hidden=0 WHERE id=?', now, thread.id);
+      return Number(result.lastInsertRowid);
+    });
+    const message = hydrateDmMessage(messageId);
+    sendToUser(thread.user1_id, { type: 'dm:new', threadId: thread.id, message });
+    sendToUser(thread.user2_id, { type: 'dm:new', threadId: thread.id, message });
+    res.status(201).json({ message });
+  }));
+
+  api.post('/dms/:id/attachments', route(async (req, res) => {
+    const myId = me(res).user.id;
+    const thread = dmParticipant(myId, String(req.params.id));
+    if (isBlockedEitherWay(thread.user1_id, thread.user2_id)) fail(403, 'Você não pode enviar arquivos para este usuário.');
+    if (req.get('Content-Type') !== 'application/octet-stream') fail(415, 'Envie o arquivo binário.');
+    limit(`upload:${myId}`, 12, 60_000);
+    if (uploadsInFlight >= 4) fail(429, 'Há muitos envios. Tente novamente em instantes.');
+    const name = text(req.query.name, 1, 180, 'Nome do arquivo').replace(/[\\/\x00-\x1f\x7f]/g, '_');
+    const caption = req.query.caption === undefined ? '' : text(req.query.caption, 0, 4000, 'Legenda');
+    const replyToRaw = req.query.reply_to_id ? Number(req.query.reply_to_id) : null;
+    const replyToId = replyToRaw && Number.isSafeInteger(replyToRaw) && one('SELECT id FROM dm_messages WHERE id=? AND thread_id=?', replyToRaw, thread.id) ? replyToRaw : null;
+    const size = Number(req.get('Content-Length'));
+    if (!Number.isSafeInteger(size) || size < 1 || size > MAX_UPLOAD) fail(413, 'O arquivo deve ter até 25 MB.');
+    uploadsInFlight++;
+    try {
+      const chunks: Buffer[] = []; let received = 0;
+      for await (const chunk of req) {
+        received += chunk.length;
+        if (received > MAX_UPLOAD) fail(413, 'O arquivo deve ter até 25 MB.');
+        chunks.push(Buffer.from(chunk));
+      }
+      if (received !== size) fail(400, 'Envio incompleto.');
+      if (!sessionOf(req)) fail(401, 'Entre novamente para enviar.');
+      dmParticipant(myId, thread.id);
+      const total = one('SELECT coalesce((SELECT sum(size) FROM attachments),0) + coalesce((SELECT sum(size) FROM dm_attachments),0) AS size')!.size;
+      const own = one('SELECT coalesce((SELECT sum(a.size) FROM attachments a JOIN messages m ON m.id=a.message_id WHERE m.user_id=?),0) + coalesce((SELECT sum(a.size) FROM dm_attachments a JOIN dm_messages m ON m.id=a.message_id WHERE m.user_id=?),0) AS size', myId, myId)!.size;
+      if (total + size > 2 * 1024 ** 3 || own + size > 250 * 1024 ** 2) fail(413, 'Limite de armazenamento atingido. Apague anexos antigos.');
+      const bytes = Buffer.concat(chunks), fileId = id();
+      fs.writeFileSync(uploadPath(fileId), bytes, { flag: 'wx', mode: 0o600 });
+      let messageId: number;
+      const now = Date.now();
+      try {
+        messageId = transaction(() => {
+          const result = run('INSERT INTO dm_messages(thread_id,user_id,content,created_at,reply_to_id) VALUES (?,?,?,?,?)', thread.id, myId, caption, now, replyToId);
+          const value = Number(result.lastInsertRowid);
+          run('INSERT INTO dm_attachments VALUES (?,?,?,?,?)', fileId, value, name, mediaType(bytes), size);
+          run('UPDATE dm_threads SET last_message_at=?, user1_hidden=0, user2_hidden=0 WHERE id=?', now, thread.id);
+          return value;
+        });
+      } catch (error) { removeUploads([fileId]); throw error; }
+      const message = hydrateDmMessage(messageId);
+      sendToUser(thread.user1_id, { type: 'dm:new', threadId: thread.id, message });
+      sendToUser(thread.user2_id, { type: 'dm:new', threadId: thread.id, message });
+      res.status(201).json({ message });
+    } finally { uploadsInFlight--; }
+  }));
+
+  api.get('/dm/attachments/:id', route((req, res) => {
+    const file = one('SELECT a.*,m.thread_id FROM dm_attachments a JOIN dm_messages m ON m.id=a.message_id WHERE a.id=?', String(req.params.id));
+    if (!file) fail(404, 'Arquivo não encontrado.');
+    dmParticipant(me(res).user.id, file.thread_id);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.type(file.mime);
+    res.setHeader('Content-Disposition', `${file.mime==='application/octet-stream'||req.query.download==='1'?'attachment':'inline'}; filename*=UTF-8''${encodeURIComponent(file.name)}`);
+    res.sendFile(uploadPath(file.id), { dotfiles: 'allow', cacheControl: false }, error => { if (error && !res.headersSent) res.status(404).end(); });
+  }));
+
+  api.post('/dm/messages/:id/reactions', route((req, res) => {
+    const msgId = Number(req.params.id);
+    if (!Number.isSafeInteger(msgId)) fail(400, 'Mensagem inválida.');
+    const message = one('SELECT * FROM dm_messages WHERE id=?', msgId);
+    if (!message) fail(404, 'Mensagem não encontrada.');
+    const thread = dmParticipant(me(res).user.id, message.thread_id);
+    const emoji = text(req.body?.emoji, 1, 16, 'Emoji');
+    limit(`msgreact:${me(res).user.id}`, 12, 5000);
+    const existing = one('SELECT 1 FROM dm_reactions WHERE message_id=? AND user_id=? AND emoji=?', msgId, me(res).user.id, emoji);
+    if (existing) run('DELETE FROM dm_reactions WHERE message_id=? AND user_id=? AND emoji=?', msgId, me(res).user.id, emoji);
+    else run('INSERT INTO dm_reactions VALUES (?,?,?,?)', msgId, me(res).user.id, emoji, Date.now());
+    const reactions = dmReactionsFor([msgId]).get(msgId) || [];
+    sendToUser(thread.user1_id, { type: 'dm:react', threadId: thread.id, messageId: msgId, reactions });
+    sendToUser(thread.user2_id, { type: 'dm:react', threadId: thread.id, messageId: msgId, reactions });
+    res.json({ reactions });
+  }));
+
+  for (const method of ['patch', 'delete'] as const) api[method]('/dm/messages/:id', route((req, res) => {
+    const message = one('SELECT * FROM dm_messages WHERE id=?', String(req.params.id));
+    if (!message) fail(404, 'Mensagem não encontrada.');
+    const thread = dmParticipant(me(res).user.id, message.thread_id);
+    if (message.user_id !== me(res).user.id) fail(403, 'Você só pode alterar suas mensagens.');
+    if (method === 'patch') {
+      const hasAttachment = !!one('SELECT id FROM dm_attachments WHERE message_id=?', message.id);
+      run('UPDATE dm_messages SET content=?,edited_at=? WHERE id=?', text(req.body?.content, hasAttachment ? 0 : 1, 4000, 'Mensagem'), Date.now(), message.id);
+      const updated = hydrateDmMessage(Number(message.id));
+      sendToUser(thread.user1_id, { type: 'dm:update', threadId: thread.id, message: updated });
+      sendToUser(thread.user2_id, { type: 'dm:update', threadId: thread.id, message: updated });
+    } else {
+      const file = one('SELECT id FROM dm_attachments WHERE message_id=?', message.id);
+      run('DELETE FROM dm_messages WHERE id=?', message.id);
+      if (file) removeUploads([file.id]);
+      sendToUser(thread.user1_id, { type: 'dm:delete', threadId: thread.id, id: message.id });
+      sendToUser(thread.user2_id, { type: 'dm:delete', threadId: thread.id, id: message.id });
+    }
+    res.json({ ok: true });
+  }));
+
   api.use((_req, _res, next) => next(new ApiError(404, 'Rota não encontrada.')));
   api.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     const status = err instanceof ApiError ? err.status : err.type === 'entity.too.large' ? 413 : err instanceof SyntaxError ? 400 : 500;
@@ -553,10 +1024,19 @@ export function createCommunity(app: Express) {
             try { msg = JSON.parse(raw.toString()); } catch { fail(400, 'Mensagem inválida.'); }
             if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') fail(400, 'Mensagem inválida.');
             if (msg.type === 'typing:start') {
-              const row = channel(session.user.id, text(msg.channelId, 1, 64, 'Canal'));
-              if (row.type === 'text') {
-                limit(`typing:${session.user.id}`, 6, 3000);
-                broadcast(row.server_id, { type: 'typing', channelId: row.id, userId: session.user.id, displayName: session.user.display_name });
+              if (msg.dmThreadId) {
+                const thread = dmParticipant(session.user.id, text(msg.dmThreadId, 1, 64, 'Conversa'));
+                if (!isBlockedEitherWay(thread.user1_id, thread.user2_id)) {
+                  limit(`typing:${session.user.id}`, 6, 3000);
+                  const peerId = thread.user1_id === session.user.id ? thread.user2_id : thread.user1_id;
+                  sendToUser(peerId, { type: 'dm:typing', threadId: thread.id, userId: session.user.id, displayName: session.user.display_name });
+                }
+              } else {
+                const row = channel(session.user.id, text(msg.channelId, 1, 64, 'Canal'));
+                if (row.type === 'text') {
+                  limit(`typing:${session.user.id}`, 6, 3000);
+                  broadcast(row.server_id, { type: 'typing', channelId: row.id, userId: session.user.id, displayName: session.user.display_name });
+                }
               }
             } else if (msg.type === 'voice:join') {
               const row = channel(session.user.id, text(msg.channelId, 1, 64, 'Canal'));

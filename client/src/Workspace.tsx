@@ -1,21 +1,27 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Avatar, RemoteAudio, ThemeSelector, THEME_OPTIONS, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs, type Theme } from './components';
 import {
-  IcCam, IcChat, IcChevronDown, IcClose, IcLeave, IcLink,
-  IcMic, IcMicOff, IcRadio, IcSearch, IcSettings, IcSparkles, IcStop,
-  IcUsers, IcVolume, IcVolumeOff,
+  IcBan, IcCam, IcChat, IcChevronDown, IcClose, IcLeave, IcLink,
+  IcMic, IcMicOff, IcPlus, IcRadio, IcSearch, IcSettings, IcSparkles, IcStop,
+  IcUser, IcUserCheck, IcUserPlus, IcUsers, IcVolume, IcVolumeOff,
 } from './icons';
 import { RezenhexLogo, RezenhexMascot } from './Rezenhex';
 import { MediaRoom, type AudioPreferences, type Quality } from './livekit';
 import { avatarFromFile } from './profile';
 import { Signaling } from './signaling';
-import { api, ApiError, type User, type Community, type Detail, type Category, type Channel, type Member, type Voice, type Message, type Event, type RadioState } from './community';
+import {
+  api, ApiError, type User, type Community, type Detail, type Category, type Channel,
+  type Voice, type Message, type Event, type RadioState, type FriendsState, type DmThread,
+} from './community';
 import './workspace.css';
 import { EmojiPicker, FilePreview } from './ChatExtras';
 import { TransmitMenu } from './TransmitMenu';
 import { RadinhoModal } from './RadinhoModal';
 import { CallStage, type CallLayout } from './CallStage';
 import { ChatPanel } from './ChatPanel';
+import { ConversationTabs, targetKey, type ConversationTab, type TabTarget } from './ConversationTabs';
+import { FriendsView } from './FriendsView';
+import { DmProfileSidebar, FullProfileModal, MiniProfilePopover, ProfileEditor } from './ProfileViews';
 import { playSound, setSoundPreferences } from './sounds';
 
 type Call = { channelId: string; serverId: string; name: string; startedAt: number };
@@ -34,6 +40,22 @@ const formatDuration = (ms: number) => {
   const sec = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 };
+const EMPTY_FRIENDS: FriendsState = { friends: [], incoming: [], outgoing: [], blocked: [] };
+const DEFAULT_TABS: ConversationTab[] = [{ id: 'pinned', pinned: true, target: { kind: 'home' } }];
+
+function loadStoredTabs(userId: string): ConversationTab[] {
+  try {
+    const raw = localStorage.getItem(`resenhacast:tabs:${userId}`);
+    if (!raw) return DEFAULT_TABS;
+    const parsed = JSON.parse(raw) as ConversationTab[];
+    if (!Array.isArray(parsed) || !parsed.length) return DEFAULT_TABS;
+    const pinned = parsed[0]?.id === 'pinned' ? { ...parsed[0], pinned: true } : DEFAULT_TABS[0];
+    const extras = parsed.slice(1).filter(t => t && t.id && t.id !== 'pinned' && t.target).map(t => ({ ...t, pinned: false }));
+    return [pinned, ...extras.slice(0, 11)];
+  } catch {
+    return DEFAULT_TABS;
+  }
+}
 
 function IconButton({ title, children, onClick, active = false, disabled = false, danger = false, className = '' }: {
   title: string; children: ReactNode; onClick: () => void; active?: boolean; disabled?: boolean; danger?: boolean; className?: string;
@@ -106,6 +128,17 @@ export default function Workspace() {
   const [serverId, setServerId] = useState('');
   const [detail, setDetail] = useState<Detail | null>(null);
   const [selected, setSelected] = useState<Channel | null>(null);
+  const [homeView, setHomeView] = useState<'hub' | 'friends' | 'dm'>('hub');
+  const [friendsState, setFriendsState] = useState<FriendsState>(EMPTY_FRIENDS);
+  const [dmThreads, setDmThreads] = useState<DmThread[]>([]);
+  const [activeDmId, setActiveDmId] = useState('');
+  const [dmProfileOpen, setDmProfileOpen] = useState(true);
+  const [unreadDms, setUnreadDms] = useState<Record<string, number>>({});
+  const [dmTypingMap, setDmTypingMap] = useState<Record<string, Record<string, { name: string; until: number }>>>({});
+  const [tabs, setTabs] = useState<ConversationTab[]>(DEFAULT_TABS);
+  const [activeTabId, setActiveTabId] = useState('pinned');
+  const [tabSwitcherOpen, setTabSwitcherOpen] = useState(false);
+
   const [messages, setMessages] = useState<Message[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [historyBusy, setHistoryBusy] = useState(false);
@@ -148,12 +181,19 @@ export default function Workspace() {
   const [prefs, setPrefs] = useState(storedPrefs);
   const [audioPrefs, setAudioPrefs] = useState<Record<string, PeerAudioPrefs>>({});
   const [volumeUser, setVolumeUser] = useState<string | null>(null);
-  const [profileMember, setProfileMember] = useState<Member | null>(null);
+  const [miniProfile, setMiniProfile] = useState<{
+    userId: string;
+    x: number;
+    y: number;
+    serverRole?: 'owner' | 'member';
+    seed?: Partial<User> & { online?: boolean };
+  } | null>(null);
+  const [fullProfile, setFullProfile] = useState<{
+    userId: string;
+    tab: 'activity' | 'friends' | 'servers';
+    serverRole?: 'owner' | 'member';
+  } | null>(null);
   const [devices, setDevices] = useState<{ mics: MediaDeviceInfo[]; cams: MediaDeviceInfo[]; outputs: MediaDeviceInfo[] }>({ mics: [], cams: [], outputs: [] });
-  const [displayName, setDisplayName] = useState('');
-  const [profileAvatar, setProfileAvatar] = useState('');
-  const [profileBio, setProfileBio] = useState('');
-  const [profileStatus, setProfileStatus] = useState('');
   const [modal, setModal] = useState<Modal>(null);
   const [formName, setFormName] = useState('');
   const [formType, setFormType] = useState<'text' | 'voice'>('text');
@@ -174,8 +214,9 @@ export default function Workspace() {
   if (!media.current) media.current = new MediaRoom();
   const local = media.current;
   const socket = useRef<Signaling<Event> | null>(null);
-  const current = useRef({ user, serverId, selected, call, callView, prefs, deafened });
-  current.current = { user, serverId, selected, call, callView, prefs, deafened };
+  const pendingChannelRef = useRef<{ serverId: string; channelId: string } | null>(null);
+  const current = useRef({ user, serverId, selected, activeDmId, call, callView, prefs, deafened, activeTabId });
+  current.current = { user, serverId, selected, activeDmId, call, callView, prefs, deafened, activeTabId };
   const eventHandler = useRef<(event: Event) => void>(() => {});
   const speakingSent = useRef(false);
   const micTest = useRef<{ stream: MediaStream; context: AudioContext; frame: number }>();
@@ -192,6 +233,18 @@ export default function Workspace() {
     return result.servers;
   }, []);
 
+  const loadFriends = useCallback(async () => {
+    const result = await api<FriendsState>('/friends');
+    setFriendsState(result);
+    return result;
+  }, []);
+
+  const loadDms = useCallback(async () => {
+    const result = await api<{ threads: DmThread[] }>('/dms');
+    setDmThreads(result.threads);
+    return result.threads;
+  }, []);
+
   const loadDetail = useCallback(async (target: string) => {
     if (!target) return;
     const result = await api<Detail>(`/servers/${target}`);
@@ -199,9 +252,28 @@ export default function Workspace() {
     setVoices(previous => [...previous.filter(v => v.serverId !== target), ...result.voices]);
     if (current.current.serverId !== target) return;
     setDetail(result);
-    setSelected(previous => previous?.server_id === target
-      ? result.channels.find(c => c.id === previous.id) || result.channels.find(c => c.type === 'text') || null
-      : result.channels.find(c => c.type === 'text') || null);
+    const wanted = pendingChannelRef.current?.serverId === target ? pendingChannelRef.current.channelId : null;
+    if (wanted) pendingChannelRef.current = null;
+    setSelected(previous => {
+      if (wanted) {
+        const match = result.channels.find(c => c.id === wanted);
+        if (match) return match;
+      }
+      return previous?.server_id === target
+        ? result.channels.find(c => c.id === previous.id) || result.channels.find(c => c.type === 'text') || null
+        : result.channels.find(c => c.type === 'text') || null;
+    });
+  }, []);
+
+  const syncActiveTab = useCallback((target: TabTarget) => {
+    const tabId = current.current.activeTabId;
+    setTabs(prev => {
+      const idx = prev.findIndex(t => t.id === tabId);
+      if (idx === -1) return [{ id: 'pinned', pinned: true, target }, ...prev.filter(t => t.id !== 'pinned')];
+      const next = [...prev];
+      next[idx] = { ...next[idx], target };
+      return next;
+    });
   }, []);
 
   function publishState() {
@@ -218,20 +290,179 @@ export default function Workspace() {
   async function toggleMicWithSound() { await local.toggleMic(); playSound(local.micOn ? 'unmute' : 'mute'); publishState(); }
   async function toggleCamWithSound() { await local.toggleCam(); playSound(local.camOn ? 'camOn' : 'camOff'); publishState(); }
 
-  function selectServer(target: string) {
-    setServerId(target); setDetail(target ? serverDetails[target] || null : null);
-    setSelected(null); setMessages([]); setCallView(false); setSidebarOpen(false);
+  function selectServer(target: string, opts?: { channelId?: string; homeMode?: 'hub' | 'friends'; skipTabSync?: boolean }) {
+    setServerId(target);
+    const cached = target ? serverDetails[target] || null : null;
+    setDetail(cached);
+    setActiveDmId('');
+    current.current.activeDmId = '';
+    setCallView(false);
+    setSidebarOpen(false);
     setChatSearchOpen(false);
     current.current.serverId = target;
     localStorage.setItem('resenhacast:selected-server', target);
+
     if (!target) {
-      servers.slice(0, 8).forEach(s => {
+      const hv = opts?.homeMode || 'hub';
+      setHomeView(hv);
+      setSelected(null);
+      setMessages([]);
+      if (!opts?.skipTabSync) syncActiveTab({ kind: hv === 'friends' ? 'friends' : 'home' });
+      servers.slice(0, 12).forEach(s => {
         api<Detail>(`/servers/${s.id}`).then(res => {
           setServerDetails(prev => ({ ...prev, [s.id]: res }));
           setVoices(previous => [...previous.filter(v => v.serverId !== s.id), ...res.voices]);
         }).catch(() => {});
       });
+      return;
     }
+
+    setHomeView('hub');
+    if (opts?.channelId) pendingChannelRef.current = { serverId: target, channelId: opts.channelId };
+    if (cached) {
+      const ch = (opts?.channelId ? cached.channels.find(c => c.id === opts.channelId) : null)
+        || cached.channels.find(c => c.type === 'text')
+        || null;
+      setSelected(ch);
+      if (!opts?.skipTabSync && ch) {
+        syncActiveTab({
+          kind: 'channel',
+          serverId: target,
+          channelId: ch.id,
+          label: ch.name,
+          channelType: ch.type,
+          serverName: cached.server.name,
+          icon: cached.server.icon,
+        });
+      }
+    } else {
+      setSelected(null);
+      setMessages([]);
+    }
+  }
+
+  function openChannel(channel: Channel, srv?: Community) {
+    if (channel.type === 'voice') {
+      safe(() => joinVoice(channel));
+      return;
+    }
+    setSelected(channel);
+    setActiveDmId('');
+    current.current.activeDmId = '';
+    setCallView(false);
+    setWatching(null);
+    setSidebarOpen(false);
+    setChatSearchOpen(false);
+    syncActiveTab({
+      kind: 'channel',
+      serverId: channel.server_id,
+      channelId: channel.id,
+      label: channel.name,
+      channelType: channel.type,
+      serverName: srv?.name || detail?.server.name || '',
+      icon: srv?.icon || detail?.server.icon,
+    });
+  }
+
+  function activateDmThread(thread: DmThread, skipTabSync = false) {
+    setServerId('');
+    current.current.serverId = '';
+    setDetail(null);
+    setSelected(null);
+    setHomeView('dm');
+    setActiveDmId(thread.id);
+    current.current.activeDmId = thread.id;
+    setCallView(false);
+    setSidebarOpen(false);
+    setChatSearchOpen(false);
+    if (!skipTabSync) {
+      syncActiveTab({
+        kind: 'dm',
+        threadId: thread.id,
+        userId: thread.peer.id,
+        label: thread.peer.display_name,
+        avatar: thread.peer.avatar,
+      });
+    }
+  }
+
+  async function openDmWithUser(targetUserId: string, opts?: { newTab?: boolean }) {
+    const res = await api<{ thread: DmThread }>('/dms', 'POST', { userId: targetUserId });
+    setDmThreads(prev => [res.thread, ...prev.filter(t => t.id !== res.thread.id)]);
+    const target: TabTarget = {
+      kind: 'dm',
+      threadId: res.thread.id,
+      userId: res.thread.peer.id,
+      label: res.thread.peer.display_name,
+      avatar: res.thread.peer.avatar,
+    };
+    if (opts?.newTab) {
+      openTabForTarget(target);
+    } else {
+      activateDmThread(res.thread);
+    }
+    return res.thread;
+  }
+
+  function applyTabTarget(target: TabTarget) {
+    if (target.kind === 'home') {
+      selectServer('', { homeMode: 'hub', skipTabSync: true });
+    } else if (target.kind === 'friends') {
+      selectServer('', { homeMode: 'friends', skipTabSync: true });
+    } else if (target.kind === 'dm') {
+      const found = dmThreads.find(t => t.id === target.threadId);
+      if (found) activateDmThread(found, true);
+      else {
+        setServerId(''); current.current.serverId = ''; setDetail(null); setSelected(null);
+        setHomeView('dm'); setActiveDmId(target.threadId); current.current.activeDmId = target.threadId;
+        setCallView(false);
+        void loadDms();
+      }
+    } else if (target.kind === 'channel') {
+      if (target.channelType === 'voice') {
+        const ch = serverDetails[target.serverId]?.channels.find(c => c.id === target.channelId);
+        selectServer(target.serverId, { channelId: target.channelId, skipTabSync: true });
+        if (ch) safe(() => joinVoice(ch));
+      } else {
+        selectServer(target.serverId, { channelId: target.channelId, skipTabSync: true });
+      }
+    }
+  }
+
+  function activateTab(tabId: string) {
+    const tab = tabs.find(t => t.id === tabId);
+    if (!tab) return;
+    setActiveTabId(tab.id);
+    current.current.activeTabId = tab.id;
+    applyTabTarget(tab.target);
+  }
+
+  function closeTab(tabId: string) {
+    if (tabId === 'pinned') return;
+    const idx = tabs.findIndex(t => t.id === tabId);
+    if (idx === -1) return;
+    const nextTabs = tabs.filter(t => t.id !== tabId);
+    setTabs(nextTabs);
+    if (activeTabId === tabId) {
+      const fallback = nextTabs[Math.max(0, idx - 1)] || nextTabs[0];
+      setActiveTabId(fallback.id);
+      current.current.activeTabId = fallback.id;
+      applyTabTarget(fallback.target);
+    }
+  }
+
+  function openTabForTarget(target: TabTarget) {
+    const key = targetKey(target);
+    const existingExtra = tabs.find(t => !t.pinned && targetKey(t.target) === key);
+    if (existingExtra) {
+      activateTab(existingExtra.id);
+      return;
+    }
+    const newId = `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    setTabs(prev => [...prev.slice(0, 11), { id: newId, pinned: false, target }]);
+    setActiveTabId(newId);
+    current.current.activeTabId = newId;
+    applyTabTarget(target);
   }
 
   function openModal(value: NonNullable<Modal>) {
@@ -277,44 +508,129 @@ export default function Workspace() {
     publishState();
   }
 
+  async function handleFriendAction(action: 'add' | 'accept' | 'remove', targetUserId: string) {
+    if (action === 'add') {
+      const res = await api<{ status: string }>('/friends/request', 'POST', { userId: targetUserId });
+      setNotice(res.status === 'friends' ? 'Agora vocês são amigos!' : 'Pedido de amizade enviado.');
+    } else if (action === 'accept') {
+      await api(`/friends/${targetUserId}/accept`, 'POST', {});
+      setNotice('Solicitação de amizade aceita!');
+    } else {
+      await api(`/friends/${targetUserId}`, 'DELETE');
+      setNotice('Amizade/solicitação removida.');
+    }
+    await Promise.all([loadFriends(), loadDms()]);
+  }
+
+  async function handleBlockToggle(targetUserId: string, currentlyBlocked: boolean) {
+    if (currentlyBlocked) {
+      await api(`/users/${targetUserId}/block`, 'DELETE');
+      setNotice('Usuário desbloqueado.');
+    } else {
+      await api(`/users/${targetUserId}/block`, 'POST', {});
+      setNotice('Usuário bloqueado.');
+    }
+    await Promise.all([loadFriends(), loadDms()]);
+  }
+
   // Granular real-time WebSocket event handler (no full-page reload flicker)
   eventHandler.current = event => {
     if (event.type === 'ready') {
       setRealtime(true);
       safe(loadServers);
+      safe(loadFriends);
+      safe(loadDms);
       if (current.current.serverId) safe(() => loadDetail(current.current.serverId));
     }
     else if (event.type === 'message:new' || event.type === 'message:update') {
       const message = event.message as Message;
-      const viewingChannel = message.channel_id === current.current.selected?.id && (!current.current.callView || callChatOpen);
+      const viewingChannel = !current.current.activeDmId && message.channel_id === current.current.selected?.id && (!current.current.callView || callChatOpen);
       if (event.type === 'message:new' && message.user_id !== current.current.user?.id) {
         if (!current.current.deafened) playSound('message');
-        if (!viewingChannel) {
-          setUnreadChannels(prev => ({ ...prev, [message.channel_id]: (prev[message.channel_id] || 0) + 1 }));
+        if (!viewingChannel && message.channel_id) {
+          setUnreadChannels(prev => ({ ...prev, [message.channel_id!]: (prev[message.channel_id!] || 0) + 1 }));
         }
       }
-      if (message.channel_id === current.current.selected?.id) {
+      if (!current.current.activeDmId && message.channel_id === current.current.selected?.id && message.channel_id) {
         setMessages(previous => [...previous.filter(m => m.id !== message.id), message].sort((a, b) => a.id - b.id));
-        // Clear typing indicator for sender
         setTypingMap(prev => {
-          const ch = prev[message.channel_id];
+          const ch = prev[message.channel_id!];
           if (!ch || !ch[message.user_id]) return prev;
           const nextCh = { ...ch }; delete nextCh[message.user_id];
-          return { ...prev, [message.channel_id]: nextCh };
+          return { ...prev, [message.channel_id!]: nextCh };
         });
       }
     }
     else if (event.type === 'message:delete') {
-      setMessages(previous => previous.filter(m => m.id !== event.id));
+      if (!current.current.activeDmId) setMessages(previous => previous.filter(m => m.id !== event.id));
     }
     else if (event.type === 'message:react') {
-      setMessages(previous => previous.map(m => m.id === event.messageId ? { ...m, reactions: event.reactions } : m));
+      if (!current.current.activeDmId) {
+        setMessages(previous => previous.map(m => m.id === event.messageId ? { ...m, reactions: event.reactions } : m));
+      }
     }
     else if (event.type === 'typing' && event.userId !== current.current.user?.id) {
       const until = Date.now() + 3800;
       setTypingMap(prev => ({
         ...prev,
         [event.channelId]: { ...(prev[event.channelId] || {}), [event.userId]: { name: event.displayName, until } },
+      }));
+    }
+    else if (event.type === 'dm:new' || event.type === 'dm:update') {
+      const message = event.message as Message;
+      const threadId = String(event.threadId);
+      const viewingDm = current.current.activeDmId === threadId && !current.current.callView;
+      if (event.type === 'dm:new' && message.user_id !== current.current.user?.id) {
+        if (!current.current.deafened) playSound('message');
+        if (!viewingDm) setUnreadDms(prev => ({ ...prev, [threadId]: (prev[threadId] || 0) + 1 }));
+      }
+      if (viewingDm) {
+        setMessages(previous => [...previous.filter(m => m.id !== message.id), message].sort((a, b) => a.id - b.id));
+        setDmTypingMap(prev => {
+          const t = prev[threadId];
+          if (!t || !t[message.user_id]) return prev;
+          const nextT = { ...t }; delete nextT[message.user_id];
+          return { ...prev, [threadId]: nextT };
+        });
+      }
+      setDmThreads(prev => {
+        const exists = prev.some(t => t.id === threadId);
+        if (!exists) { safe(loadDms); return prev; }
+        const updated = prev.map(t => t.id === threadId ? {
+          ...t,
+          last_message_at: Math.max(t.last_message_at, message.created_at),
+          last_message: { id: message.id, user_id: message.user_id, content: message.content, attachment_name: message.attachment_name || null, created_at: message.created_at },
+        } : t);
+        return updated.sort((a, b) => b.last_message_at - a.last_message_at);
+      });
+    }
+    else if (event.type === 'dm:delete') {
+      if (current.current.activeDmId === event.threadId) {
+        setMessages(previous => previous.filter(m => m.id !== event.id));
+      }
+    }
+    else if (event.type === 'dm:react') {
+      if (current.current.activeDmId === event.threadId) {
+        setMessages(previous => previous.map(m => m.id === event.messageId ? { ...m, reactions: event.reactions } : m));
+      }
+    }
+    else if (event.type === 'dm:typing' && event.userId !== current.current.user?.id) {
+      const until = Date.now() + 3800;
+      setDmTypingMap(prev => ({
+        ...prev,
+        [event.threadId]: { ...(prev[event.threadId] || {}), [event.userId]: { name: event.displayName, until } },
+      }));
+    }
+    else if (event.type === 'friend:update') {
+      safe(loadFriends);
+      safe(loadDms);
+    }
+    else if (event.type === 'user:update' && event.user) {
+      const u = event.user as User;
+      setDmThreads(prev => prev.map(t => t.peer.id === u.id ? { ...t, peer: { ...t.peer, ...u } } : t));
+      setFriendsState(prev => ({
+        ...prev,
+        friends: prev.friends.map(f => f.id === u.id ? { ...f, ...u } : f),
       }));
     }
     else if (
@@ -328,7 +644,14 @@ export default function Workspace() {
         setServerDetails(prev => (prev[event.serverId] ? { ...prev, [event.serverId]: fn(prev[event.serverId]) } : prev));
       };
       if (event.type === 'presence:update') {
-        updateDetail(d => ({ ...d, members: d.members.map(m => m.id === event.userId ? { ...m, online: event.online } : m) }));
+        if (event.serverId) updateDetail(d => ({ ...d, members: d.members.map(m => m.id === event.userId ? { ...m, online: event.online } : m) }));
+        setDmThreads(prev => prev.map(t => t.peer.id === event.userId ? { ...t, peer: { ...t.peer, online: event.online } } : t));
+        setFriendsState(prev => ({
+          ...prev,
+          friends: prev.friends.map(f => f.id === event.userId ? { ...f, online: event.online } : f),
+          incoming: prev.incoming.map(f => f.id === event.userId ? { ...f, online: event.online } : f),
+          outgoing: prev.outgoing.map(f => f.id === event.userId ? { ...f, online: event.online } : f),
+        }));
       } else if (event.type === 'server:update' && event.server) {
         setServers(prev => prev.map(s => s.id === event.serverId ? { ...s, ...event.server } : s));
         updateDetail(d => ({ ...d, server: { ...d.server, ...event.server } }));
@@ -361,6 +684,11 @@ export default function Workspace() {
         }
       } else if (event.type === 'member:update' && event.member) {
         updateDetail(d => ({ ...d, members: d.members.map(m => m.id === event.userId ? { ...m, ...event.member } : m) }));
+        setDmThreads(prev => prev.map(t => t.peer.id === event.userId ? { ...t, peer: { ...t.peer, ...event.member } } : t));
+        setFriendsState(prev => ({
+          ...prev,
+          friends: prev.friends.map(f => f.id === event.userId ? { ...f, ...event.member } : f),
+        }));
       }
     }
     else if (event.type === 'voice:join' || event.type === 'voice:update') {
@@ -409,6 +737,10 @@ export default function Workspace() {
   useEffect(() => { applyTheme(theme); }, [theme]);
   useEffect(() => { setSoundPreferences(prefs.soundsEnabled, prefs.soundVolume); }, [prefs.soundsEnabled, prefs.soundVolume]);
   useEffect(() => {
+    if (!user?.id) return;
+    try { localStorage.setItem(`resenhacast:tabs:${user.id}`, JSON.stringify(tabs)); } catch {}
+  }, [tabs, user?.id]);
+  useEffect(() => {
     if (!call) { setCallElapsed('0:00'); return; }
     const tick = () => setCallElapsed(formatDuration(Date.now() - call.startedAt));
     tick();
@@ -418,20 +750,22 @@ export default function Workspace() {
 
   // Prune expired typing indicators every 1.2s
   useEffect(() => {
+    const prune = (prev: Record<string, Record<string, { name: string; until: number }>>, now: number) => {
+      let changed = false;
+      const next: typeof prev = {};
+      for (const [chId, users] of Object.entries(prev)) {
+        const kept: Record<string, { name: string; until: number }> = {};
+        for (const [uid, info] of Object.entries(users)) {
+          if (info.until > now) kept[uid] = info; else changed = true;
+        }
+        if (Object.keys(kept).length) next[chId] = kept;
+      }
+      return changed ? next : prev;
+    };
     const id = window.setInterval(() => {
       const now = Date.now();
-      setTypingMap(prev => {
-        let changed = false;
-        const next: typeof prev = {};
-        for (const [chId, users] of Object.entries(prev)) {
-          const kept: Record<string, { name: string; until: number }> = {};
-          for (const [uid, info] of Object.entries(users)) {
-            if (info.until > now) kept[uid] = info; else changed = true;
-          }
-          if (Object.keys(kept).length) next[chId] = kept;
-        }
-        return changed ? next : prev;
-      });
+      setTypingMap(prev => prune(prev, now));
+      setDmTypingMap(prev => prune(prev, now));
     }, 1200);
     return () => window.clearInterval(id);
   }, []);
@@ -451,17 +785,46 @@ export default function Workspace() {
     api<{ user: User }>('/auth/me').then(result => { if (!cancelled) setUser(result.user); }).catch(e => { if (!cancelled && !(e instanceof ApiError && e.status === 401)) notifyError(e); }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [notifyError]);
+
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
-    void loadServers().then(list => {
+    setTabs(loadStoredTabs(user.id));
+    setActiveTabId('pinned');
+    current.current.activeTabId = 'pinned';
+    void Promise.all([loadServers(), loadFriends().catch(() => EMPTY_FRIENDS), loadDms().catch(() => [])]).then(([list]) => {
       if (cancelled) return;
       const stored = localStorage.getItem('resenhacast:selected-server');
-      selectServer(list.find(s => s.id === stored)?.id || list[0]?.id || '');
+      const initialSrv = list.find(s => s.id === stored)?.id || list[0]?.id || '';
+      selectServer(initialSrv);
+      list.slice(0, 12).forEach(s => {
+        if (s.id === initialSrv) return;
+        api<Detail>(`/servers/${s.id}`).then(res => {
+          if (cancelled) return;
+          setServerDetails(prev => ({ ...prev, [s.id]: res }));
+          setVoices(previous => [...previous.filter(v => v.serverId !== s.id), ...res.voices]);
+        }).catch(() => {});
+      });
     }).catch(notifyError);
     return () => { cancelled = true; };
-  }, [user?.id, loadServers, notifyError]);
-  useEffect(() => { if (user && serverId) safe(() => loadDetail(serverId)); }, [serverId, user?.id]);
+  }, [user?.id, loadServers, loadFriends, loadDms, notifyError]);
+
+  useEffect(() => { if (user && serverId) safe(() => loadDetail(serverId)); }, [serverId, user?.id, loadDetail]);
+
+  // Keep selected channel label/tab synced once loadDetail populates it
+  useEffect(() => {
+    if (!selected || !detail || selected.server_id !== detail.server.id || activeDmId) return;
+    syncActiveTab({
+      kind: 'channel',
+      serverId: detail.server.id,
+      channelId: selected.id,
+      label: selected.name,
+      channelType: selected.type,
+      serverName: detail.server.name,
+      icon: detail.server.icon,
+    });
+  }, [selected?.id, detail?.server.id, detail?.server.name, detail?.server.icon, activeDmId, syncActiveTab]);
+
   useEffect(() => {
     if (!user) return;
     let closed = false, retry: number | undefined;
@@ -483,6 +846,7 @@ export default function Workspace() {
     connect();
     return () => { closed = true; window.clearTimeout(retry); socket.current?.close(); socket.current = null; local.stopAll(); };
   }, [user?.id]);
+
   useEffect(() => {
     local.onchange = () => renderMedia(n => n + 1);
     local.onconnection = state => { setConnection(state); if (state === 'disconnected' && current.current.call) { socket.current?.send({ type: 'voice:leave' }); endLocalCall(); } };
@@ -494,46 +858,62 @@ export default function Workspace() {
     };
     return () => { local.onchange = () => {}; local.onconnection = () => {}; local.onspeakers = () => {}; local.stopAll(); };
   }, []);
+
+  // Load channel or DM messages whenever active conversation changes
+  const activeConvoKey = activeDmId ? `dm:${activeDmId}` : selected?.type === 'text' ? `ch:${selected.id}` : '';
   useEffect(() => {
-    if (!selected || selected.type !== 'text') return;
+    if (!activeConvoKey) return;
     let cancelled = false;
-    setUnreadChannels(prev => { if (!prev[selected.id]) return prev; const n = { ...prev }; delete n[selected.id]; return n; });
+    const isDm = activeConvoKey.startsWith('dm:');
+    const targetId = activeConvoKey.slice(3);
+    if (isDm) {
+      setUnreadDms(prev => { if (!prev[targetId]) return prev; const n = { ...prev }; delete n[targetId]; return n; });
+    } else {
+      setUnreadChannels(prev => { if (!prev[targetId]) return prev; const n = { ...prev }; delete n[targetId]; return n; });
+    }
     setMessages([]); setHasMore(false); setHistoryBusy(true); setDraft(''); setAttachment(null); setEmojiOpen(false);
-    api<{ messages: Message[]; hasMore: boolean }>(`/channels/${selected.id}/messages`).then(result => {
+    const endpoint = isDm ? `/dms/${targetId}/messages` : `/channels/${targetId}/messages`;
+    api<{ messages: Message[]; hasMore: boolean }>(endpoint).then(result => {
       if (cancelled) return;
-      setMessages(previous => [...new Map([...result.messages, ...previous.filter(m => m.channel_id === selected.id)].map(m => [m.id, m])).values()].sort((a, b) => a.id - b.id));
+      setMessages(previous => [...new Map([...result.messages, ...previous.filter(m => (isDm ? m.thread_id : m.channel_id) === targetId)].map(m => [m.id, m])).values()].sort((a, b) => a.id - b.id));
       setHasMore(result.hasMore);
     }).catch(e => { if (!cancelled) notifyError(e); }).finally(() => { if (!cancelled) setHistoryBusy(false); });
     return () => { cancelled = true; };
-  }, [selected?.id]);
+  }, [activeConvoKey, notifyError]);
+
   useEffect(() => {
     if (!user || !inviteCode) return;
     let cancelled = false;
     api<{ invite: { name: string; icon: string } }>(`/invites/${encodeURIComponent(inviteCode)}`).then(result => { if (!cancelled) setInvitation(result.invite); }).catch(e => { if (!cancelled) { notifyError(e); setInviteCode(''); } });
     return () => { cancelled = true; };
-  }, [user?.id, inviteCode]);
+  }, [user?.id, inviteCode, notifyError]);
+
   useEffect(() => { if (reaction) { const timer = setTimeout(() => setReaction(''), 1800); return () => clearTimeout(timer); } }, [reaction]);
   useEffect(() => { if (notice) { const timer = setTimeout(() => setNotice(''), 6000); return () => clearTimeout(timer); } }, [notice]);
   useEffect(() => {
     if (!settings) return;
-    setDisplayName(user?.display_name || ''); setProfileAvatar(user?.avatar || '');
-    setProfileBio(user?.bio || ''); setProfileStatus(user?.custom_status || '');
     const enumerate = () => navigator.mediaDevices?.enumerateDevices().then(list => setDevices({ mics: list.filter(d => d.kind === 'audioinput'), cams: list.filter(d => d.kind === 'videoinput'), outputs: list.filter(d => d.kind === 'audiooutput') })).catch(notifyError);
     enumerate(); navigator.mediaDevices?.addEventListener('devicechange', enumerate);
     return () => { navigator.mediaDevices?.removeEventListener('devicechange', enumerate); stopMicTest(); };
-  }, [settings]);
+  }, [settings, notifyError]);
   useEffect(() => () => { stopMicTest(); }, []);
 
   async function older() {
-    if (!hasMore || historyBusy || !selected || !messages.length) return;
-    const target = selected.id;
+    if (!hasMore || historyBusy || !messages.length || !activeConvoKey) return;
+    const isDm = activeConvoKey.startsWith('dm:');
+    const target = activeConvoKey.slice(3);
     setHistoryBusy(true);
     try {
-      const result = await api<{ messages: Message[]; hasMore: boolean }>(`/channels/${target}/messages?before=${messages[0].id}`);
-      if (current.current.selected?.id !== target) return;
+      const endpoint = isDm ? `/dms/${target}/messages?before=${messages[0].id}` : `/channels/${target}/messages?before=${messages[0].id}`;
+      const result = await api<{ messages: Message[]; hasMore: boolean }>(endpoint);
+      const stillSame = isDm ? current.current.activeDmId === target : current.current.selected?.id === target;
+      if (!stillSame) return;
       setMessages(previous => [...new Map([...result.messages, ...previous].map(m => [m.id, m])).values()].sort((a, b) => a.id - b.id));
       setHasMore(result.hasMore);
-    } finally { if (current.current.selected?.id === target) setHistoryBusy(false); }
+    } finally {
+      const stillSame = isDm ? current.current.activeDmId === target : current.current.selected?.id === target;
+      if (stillSame) setHistoryBusy(false);
+    }
   }
   function chooseFile(files: FileList | null) {
     if (sending || !files?.length) return;
@@ -543,19 +923,28 @@ export default function Workspace() {
     setAttachment(file);
   }
   async function sendMessage(event: FormEvent, replyToId?: number | null) {
-    event.preventDefault(); if ((!draft.trim() && !attachment) || !selected || sending) return;
-    setSending(true); const target = selected.id, content = draft;
+    event.preventDefault();
+    const isDm = !!activeDmId;
+    const target = isDm ? activeDmId : selected?.id;
+    if ((!draft.trim() && !attachment) || !target || sending) return;
+    setSending(true);
+    const content = draft;
     try {
       let result: { message: Message };
       if (attachment) {
         const query = new URLSearchParams({ name: attachment.name, caption: content });
         if (replyToId) query.set('reply_to_id', String(replyToId));
-        const response = await fetch(`/api/channels/${target}/attachments?${query}`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/octet-stream', 'X-ResenhaCast': '1' }, body: attachment });
+        const uploadEndpoint = isDm ? `/api/dms/${target}/attachments?${query}` : `/api/channels/${target}/attachments?${query}`;
+        const response = await fetch(uploadEndpoint, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/octet-stream', 'X-ResenhaCast': '1' }, body: attachment });
         const value = await response.json();
         if (!response.ok) throw new ApiError(value.error || 'Falha ao enviar arquivo.', response.status);
         result = value;
-      } else result = await api<{ message: Message }>(`/channels/${target}/messages`, 'POST', { content, ...(replyToId ? { reply_to_id: replyToId } : {}) });
-      if (current.current.selected?.id === target) {
+      } else {
+        const msgEndpoint = isDm ? `/dms/${target}/messages` : `/channels/${target}/messages`;
+        result = await api<{ message: Message }>(msgEndpoint, 'POST', { content, ...(replyToId ? { reply_to_id: replyToId } : {}) });
+      }
+      const stillSame = isDm ? current.current.activeDmId === target : current.current.selected?.id === target;
+      if (stillSame) {
         setAttachment(null);
         setDraft('');
         setMessages(previous => [...previous.filter(m => m.id !== result.message.id), result.message].sort((a, b) => a.id - b.id));
@@ -575,7 +964,11 @@ export default function Workspace() {
       else if (modal.kind === 'rename-server') await api(`/servers/${serverId}`, 'PATCH', { name: formName, icon: formIcon });
       else if (modal.kind === 'rename-channel') await api(`/channels/${modal.channel!.id}`, 'PATCH', { name: formName });
       else if (modal.kind === 'delete-channel') await api(`/channels/${modal.channel!.id}`, 'DELETE');
-      else if (modal.kind === 'delete-message') { await api(`/messages/${modal.message!.id}`, 'DELETE'); setMessages(previous => previous.filter(m => m.id !== modal.message!.id)); }
+      else if (modal.kind === 'delete-message') {
+        const delEndpoint = modal.message!.thread_id ? `/dm/messages/${modal.message!.id}` : `/messages/${modal.message!.id}`;
+        await api(delEndpoint, 'DELETE');
+        setMessages(previous => previous.filter(m => m.id !== modal.message!.id));
+      }
       else if (modal.kind === 'join') { const code = formName.trim().split('/').filter(Boolean).at(-1) || ''; setInviteCode(code); }
       setModal(null);
     } catch (e) { notifyError(e); } finally { setFormBusy(false); }
@@ -612,12 +1005,18 @@ export default function Workspace() {
     const samples = new Uint8Array(analyser.frequencyBinCount); const test = { stream, context, frame: 0 }; micTest.current = test; setTestingMic(true);
     function frame() { analyser.getByteTimeDomainData(samples); let sum = 0; for (const value of samples) sum += ((value - 128) / 128) ** 2; setMicLevel(Math.min(100, Math.sqrt(sum / samples.length) * 400 * prefs.inputVolume / 100)); test.frame = requestAnimationFrame(frame); } frame();
   }
-  async function logout() { await api('/auth/logout', 'POST', {}); endLocalCall(); socket.current?.close(); setUser(null); setServers([]); setDetail(null); setSettings(false); setVoices([]); }
+  async function logout() {
+    await api('/auth/logout', 'POST', {});
+    endLocalCall(); socket.current?.close(); setUser(null); setServers([]); setDetail(null);
+    setFriendsState(EMPTY_FRIENDS); setDmThreads([]); setActiveDmId(''); setTabs(DEFAULT_TABS);
+    setMiniProfile(null); setFullProfile(null); setSettings(false); setVoices([]);
+  }
 
   if (loading) return <div className="rc-loading"><span className="rc-mark"><RezenhexLogo size={28} /></span><p>Abrindo sua resenha…</p></div>;
   if (!user) return <Auth onLogin={setUser} />;
 
   const owner = detail?.server.owner_id === user.id;
+  const ownedServers = servers.filter(s => s.owner_id === user.id);
   const callPeers = voices.filter(v => v.channelId === call?.channelId).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }) || a.userId.localeCompare(b.userId));
   const personPrefs = (id: string) => audioPrefs[id] || DEFAULT_PREFS;
   const showCall = callView && !!call;
@@ -630,6 +1029,8 @@ export default function Workspace() {
   const radioPlaying = !!(localRadio || roomRadio);
   const callServerName = servers.find(s => s.id === call?.serverId)?.name || detail?.server.name || '';
   const textChannels = detail?.channels.filter(c => c.type === 'text') || [];
+  const activeDmThread = activeDmId ? dmThreads.find(t => t.id === activeDmId) || null : null;
+  const pendingFriendsCount = friendsState.incoming.length;
 
   const onlinePeersMap = new Map<string, { id: string; display_name: string; avatar: string; username: string; serverId: string; serverName: string }>();
   Object.values(serverDetails).forEach(d => {
@@ -640,11 +1041,79 @@ export default function Workspace() {
     });
   });
   const onlineFriends = [...onlinePeersMap.values()];
-  const activeTypingUsers = selected ? Object.values(typingMap[selected.id] || {}).map(x => x.name) : [];
+  const activeTypingUsers = activeDmId
+    ? Object.values(dmTypingMap[activeDmId] || {}).map(x => x.name)
+    : selected ? Object.values(typingMap[selected.id] || {}).map(x => x.name) : [];
+
+  const openInspect = (uid: string, rect?: { x: number; y: number }) => {
+    const srvMember = detail?.members.find(x => x.id === uid);
+    const friendPeer = friendsState.friends.find(x => x.id === uid) || dmThreads.find(t => t.peer.id === uid)?.peer;
+    const seed = uid === user.id ? { ...user, online: true } : (srvMember || friendPeer);
+    if (!rect) {
+      setFullProfile({ userId: uid, tab: 'activity', serverRole: srvMember?.role });
+      return;
+    }
+    setMiniProfile({
+      userId: uid,
+      x: rect.x,
+      y: rect.y,
+      serverRole: srvMember?.role,
+      seed,
+    });
+  };
+
+  const dmBlockedReason = activeDmThread?.relationship.status === 'blocked_by_me'
+    ? 'Você bloqueou este usuário. Desbloqueie para enviar mensagens.'
+    : activeDmThread?.relationship.status === 'blocked_me'
+    ? 'Você não pode enviar mensagens para este usuário.'
+    : undefined;
+
+  const dmWelcomeHeader = activeDmThread ? (
+    <div className="rc-dm-welcome">
+      <Avatar avatar={avatar(activeDmThread.peer.avatar, activeDmThread.peer.display_name)} size={72} />
+      <h1>{activeDmThread.peer.display_name}</h1>
+      <span className="rc-dm-welcome-handle">@{activeDmThread.peer.username}</span>
+      <p>Este é o começo do seu histórico de mensagens diretas com <strong>{activeDmThread.peer.display_name}</strong>.</p>
+      <div className="rc-dm-welcome-actions">
+        {activeDmThread.relationship.status === 'friends' ? (
+          <button type="button" className="rc-secondary" onClick={() => safe(() => handleFriendAction('remove', activeDmThread.peer.id))}>
+            <IcUserCheck size={14} /> Desfazer amizade
+          </button>
+        ) : activeDmThread.relationship.status === 'pending_incoming' ? (
+          <button type="button" className="rc-primary" onClick={() => safe(() => handleFriendAction('accept', activeDmThread.peer.id))}>
+            <IcUserCheck size={14} /> Aceitar amizade
+          </button>
+        ) : activeDmThread.relationship.status === 'pending_outgoing' ? (
+          <button type="button" className="rc-secondary" onClick={() => safe(() => handleFriendAction('remove', activeDmThread.peer.id))}>
+            Cancelar solicitação
+          </button>
+        ) : activeDmThread.relationship.status === 'none' ? (
+          <button type="button" className="rc-primary" onClick={() => safe(() => handleFriendAction('add', activeDmThread.peer.id))}>
+            <IcUserPlus size={14} /> Adicionar amigo
+          </button>
+        ) : null}
+        <button type="button" className="rc-secondary" onClick={() => safe(() => handleBlockToggle(activeDmThread.peer.id, activeDmThread.relationship.status === 'blocked_by_me'))}>
+          <IcBan size={14} /> {activeDmThread.relationship.status === 'blocked_by_me' ? 'Desbloquear' : 'Bloquear'}
+        </button>
+        {!dmBlockedReason && (
+          <button type="button" className="rc-secondary" onClick={() => safe(async () => {
+            const msgRes = await api<{ message: Message }>(`/dms/${activeDmThread.id}/messages`, 'POST', { content: '👋' });
+            setMessages(prev => [...prev.filter(m => m.id !== msgRes.message.id), msgRes.message].sort((a, b) => a.id - b.id));
+          })}>
+            👋 Acenar para {activeDmThread.peer.display_name}
+          </button>
+        )}
+      </div>
+    </div>
+  ) : undefined;
+
+  const activeChatTarget = activeDmThread
+    ? { id: activeDmThread.id, name: activeDmThread.peer.display_name, type: 'text' as const }
+    : selected;
 
   const renderChat = (compact = false) => (
     <ChatPanel
-      channel={selected}
+      channel={activeChatTarget}
       userId={user.id}
       messages={messages}
       hasMore={hasMore}
@@ -656,373 +1125,552 @@ export default function Workspace() {
       compact={compact}
       searchOpen={chatSearchOpen}
       avatarOf={avatar}
+      welcomeHeader={activeDmThread ? dmWelcomeHeader : undefined}
+      composerPlaceholder={activeDmThread ? `Conversar em @${activeDmThread.peer.display_name}` : undefined}
+      composerDisabledReason={activeDmThread ? dmBlockedReason : undefined}
       onOlder={() => safe(older)}
       onDraftChange={setDraft}
       onSend={(e, replyId) => safe(() => sendMessage(e, replyId))}
       onEdit={async (id, content) => {
-        await api(`/messages/${id}`, 'PATCH', { content });
+        const editEndpoint = activeDmThread ? `/dm/messages/${id}` : `/messages/${id}`;
+        await api(editEndpoint, 'PATCH', { content });
         setMessages(previous => previous.map(m => m.id === id ? { ...m, content, edited_at: Date.now() } : m));
       }}
       onRequestDelete={(message) => openModal({ kind: 'delete-message', message })}
-      onToggleReaction={(id, emoji) => safe(() => api(`/messages/${id}/reactions`, 'POST', { emoji }))}
+      onToggleReaction={(id, emoji) => safe(() => api(activeDmThread ? `/dm/messages/${id}/reactions` : `/messages/${id}/reactions`, 'POST', { emoji }))}
       onChooseFile={chooseFile}
       onOpenEmoji={() => setEmojiOpen(true)}
       onTyping={() => {
         const now = Date.now();
-        if (selected && now - lastTypingSent.current > 2400) {
-          lastTypingSent.current = now;
-          socket.current?.send({ type: 'typing:start', channelId: selected.id });
-        }
+        if (now - lastTypingSent.current <= 2400) return;
+        lastTypingSent.current = now;
+        if (activeDmThread) socket.current?.send({ type: 'typing:start', dmThreadId: activeDmThread.id });
+        else if (selected) socket.current?.send({ type: 'typing:start', channelId: selected.id });
       }}
-      onInspectAuthor={(uid) => {
-        const m = detail?.members.find(x => x.id === uid);
-        if (m) setProfileMember(m);
-      }}
+      onInspectAuthor={(uid, rect) => openInspect(uid, rect)}
       composerRef={composerInput}
       selectionRef={selection}
     />
   );
 
-  const rightOpen = (showCall && callChatOpen) || membersOpen;
+  const rightPanelVisible = (showCall && callChatOpen)
+    || (!!activeDmThread && dmProfileOpen && !showCall)
+    || (!activeDmThread && membersOpen);
 
-  return <div className={`rc-workspace ${rightOpen ? '' : 'without-members'} ${sidebarOpen ? 'sidebar-open' : ''}`}>
-    <nav className="rc-servers" aria-label="Servidores">
-      <button className={`rc-server-icon rc-home ${!serverId ? 'chosen' : ''}`} title="ResenhaCast — início" aria-label="Início" data-tip="Início" onClick={() => selectServer('')}><RezenhexLogo size={25} /></button>
-      <div className="rc-rail-rule" />
-      {servers.map(server => {
-        const hasVoice = voices.some(v => v.serverId === server.id);
-        return <button key={server.id} className={`rc-server-icon ${server.id === serverId ? 'chosen' : ''} ${hasVoice ? 'in-voice' : ''}`} title={server.name} aria-label={server.name} data-tip={server.name} onClick={() => selectServer(server.id)}>
-          {server.icon ? <img src={server.icon} alt="" /> : initials(server.name)}
-          {hasVoice && <span className="rc-rail-voice-dot" aria-hidden="true"><IcVolume size={10} /></span>}
-        </button>;
-      })}
-      <button className="rc-server-icon rc-add" title="Criar servidor" aria-label="Criar servidor" data-tip="Criar servidor" onClick={() => { openModal({ kind: 'server' }); setFormIcon(''); }}>+</button>
-      <button className="rc-server-icon rc-add-link" title="Entrar com convite" aria-label="Entrar com convite" data-tip="Entrar com convite" onClick={() => openModal({ kind: 'join' })}><IcLink size={18} /></button>
-      <div className="rc-rail-spacer" />
-      <button className={`rc-server-icon rc-rail-util ${radioPlaying ? 'radio-live' : ''}`} title="Radinho" aria-label="Abrir Radinho" data-tip="Radinho" onClick={() => setRadinhoOpen(true)}>
-        <IcRadio size={18} />
-      </button>
-    </nav>
+  return <div className="rc-app-shell">
+    <ConversationTabs
+      tabs={tabs}
+      activeTabId={activeTabId}
+      unreadChannels={unreadChannels}
+      unreadDms={unreadDms}
+      servers={servers}
+      serverDetails={serverDetails}
+      dmThreads={dmThreads}
+      friends={friendsState.friends}
+      switcherOpen={tabSwitcherOpen}
+      onSetSwitcherOpen={setTabSwitcherOpen}
+      onActivateTab={activateTab}
+      onCloseTab={closeTab}
+      onOpenNewTab={(picked) => {
+        if (picked.kind === 'dm-user') {
+          safe(() => openDmWithUser(picked.userId, { newTab: true }));
+        } else {
+          openTabForTarget(picked);
+        }
+      }}
+      avatarOf={avatar}
+      initials={initials}
+    />
 
-    <aside className="rc-channels" aria-label="Canais">
-      <header className="rc-sidebar-header">
-        <strong>{detail?.server.name || 'Início'}</strong>
-        {owner && <IconButton title="Editar servidor" onClick={() => openModal({ kind: 'rename-server' })}><IcSettings size={16} /></IconButton>}
-      </header>
-      <div className="rc-channel-scroll">
-        {detail ? <>
-          <div className="rc-server-actions"><span>◈ Servidor privado</span>{owner && <button onClick={() => safe(async () => { const result = await api<{ code: string }>(`/servers/${serverId}/invites`, 'POST', {}); setInviteLink(`${location.origin}/invite/${result.code}`); })}>Convidar <IcLink size={13} /></button>}</div>
-          {owner && <div className="rc-manage"><button onClick={() => openModal({ kind: 'category' })}>+ Categoria</button><button onClick={() => openModal({ kind: 'channel' })}>+ Canal</button></div>}
-          {[...detail.categories, { id: '', server_id: serverId, name: 'SEM CATEGORIA' }].map(category => {
-            const channels = detail.channels.filter(c => (c.category_id || '') === category.id);
-            if (!channels.length && !category.id) return null;
-            const collapsed = !!collapsedCategories[category.id || 'none'];
-            return <section className={`rc-category ${collapsed ? 'collapsed' : ''}`} key={category.id}>
-              <div className="rc-cat-row">
-                <button type="button" className="rc-cat-toggle" onClick={() => setCollapsedCategories(p => ({ ...p, [category.id || 'none']: !collapsed }))}>
-                  <IcChevronDown size={11} />
-                  <h3>{category.name}</h3>
-                </button>
-                {owner && category.id && (
-                  <button type="button" className="rc-cat-edit" title={`Editar ${category.name}`} onClick={() => openModal({ kind: 'rename-category', category })}>···</button>
-                )}
-              </div>
-              {!collapsed && channels.map(channel => {
-                const channelVoices = channel.type === 'voice' ? voices.filter(v => v.channelId === channel.id) : [];
-                const unread = unreadChannels[channel.id] || 0;
-                return <div key={channel.id}>
-                  <div className={`rc-channel-row ${selected?.id === channel.id && !showCall ? 'selected' : ''} ${call?.channelId === channel.id ? 'connected' : ''} ${unread ? 'unread' : ''}`}>
-                    <button className="rc-channel-link" onClick={() => { if (channel.type === 'voice') safe(() => joinVoice(channel)); else { setSelected(channel); setCallView(false); setWatching(null); setSidebarOpen(false); } }}>
-                      <span className="rc-channel-symbol">{channel.type === 'text' ? '#' : <IcVolume size={17} />}</span>
-                      <span>{channel.name}</span>
-                      {unread > 0 && <span className="rc-unread-badge">{unread > 99 ? '99+' : unread}</span>}
-                      {channel.type === 'voice' && channelVoices.length > 0 && <span className="rc-voice-count">{channelVoices.length}</span>}
-                      {call?.channelId === channel.id && <i className="rc-dot" />}
-                    </button>
-                    {owner && <button className="rc-channel-edit" title={`Editar ${channel.name}`} aria-label={`Editar ${channel.name}`} onClick={() => openModal({ kind: 'rename-channel', channel })}>···</button>}
-                  </div>
-                  {channel.type === 'voice' && channelVoices.map(v => <div className="rc-voice-person" key={v.userId}>
-                    <button onClick={() => { if (v.userId !== user.id && call?.channelId === v.channelId) setVolumeUser(v.userId); else safe(() => joinVoice(channel)); }} title={v.name}>
-                      <Avatar avatar={avatar(v.avatar, v.name)} size={24} speaking={v.speaking} />
-                      <span>{v.name}{v.userId === user.id ? ' (você)' : ''}</span>
-                      {v.deafened ? <IcVolumeOff size={12} /> : !v.mic ? <IcMicOff size={12} /> : null}{v.cam && <IcCam size={12} />}
-                    </button>
-                    {v.screen && <button className="rc-live" title={`Assistir transmissão de ${v.name}`} onClick={() => safe(() => joinVoice(channel, v.userId))}>AO VIVO</button>}
-                  </div>)}
-                </div>;
-              })}
-            </section>;
-          })}
-        </> : <div className="rc-side-home">
-          <button type="button" className="rc-home-pill active" onClick={() => selectServer('')}>
-            <RezenhexLogo size={18} /> <span>Início</span>
-          </button>
-          <div className="rc-side-section-title">ONLINE AGORA · {onlineFriends.length}</div>
-          {onlineFriends.length ? onlineFriends.map(f => (
-            <button key={f.id} type="button" className="rc-home-friend" onClick={() => selectServer(f.serverId)}>
-              <Avatar avatar={avatar(f.avatar, f.display_name)} size={26} />
-              <span><strong>{f.display_name}</strong><small>{f.serverName}</small></span>
-            </button>
-          )) : <p className="rc-side-empty-note">Nenhum membro online nos servidores carregados.</p>}
-          <button type="button" className="rc-side-invite-btn" onClick={() => openModal({ kind: 'join' })}>
-            <IcLink size={14} /> Entrar com convite
-          </button>
-        </div>}
-      </div>
+    <div className={`rc-workspace ${rightPanelVisible ? '' : 'without-members'} ${sidebarOpen ? 'sidebar-open' : ''}`}>
+      <nav className="rc-servers" aria-label="Servidores">
+        <button className={`rc-server-icon rc-home ${!serverId ? 'chosen' : ''}`} title="ResenhaCast — início" aria-label="Início" data-tip="Início" onClick={() => selectServer('')}>
+          <RezenhexLogo size={25} />
+          {pendingFriendsCount > 0 && <span className="rc-rail-badge">{pendingFriendsCount > 9 ? '9+' : pendingFriendsCount}</span>}
+        </button>
+        <div className="rc-rail-rule" />
+        {servers.map(server => {
+          const hasVoice = voices.some(v => v.serverId === server.id);
+          return <button key={server.id} className={`rc-server-icon ${server.id === serverId ? 'chosen' : ''} ${hasVoice ? 'in-voice' : ''}`} title={server.name} aria-label={server.name} data-tip={server.name} onClick={() => selectServer(server.id)}>
+            {server.icon ? <img src={server.icon} alt="" /> : initials(server.name)}
+            {hasVoice && <span className="rc-rail-voice-dot" aria-hidden="true"><IcVolume size={10} /></span>}
+          </button>;
+        })}
+        <button className="rc-server-icon rc-add" title="Criar servidor" aria-label="Criar servidor" data-tip="Criar servidor" onClick={() => { openModal({ kind: 'server' }); setFormIcon(''); }}>+</button>
+        <button className="rc-server-icon rc-add-link" title="Entrar com convite" aria-label="Entrar com convite" data-tip="Entrar com convite" onClick={() => openModal({ kind: 'join' })}><IcLink size={18} /></button>
+        <div className="rc-rail-spacer" />
+        <button className={`rc-server-icon rc-rail-util ${radioPlaying ? 'radio-live' : ''}`} title="Radinho" aria-label="Abrir Radinho" data-tip="Radinho" onClick={() => setRadinhoOpen(true)}>
+          <IcRadio size={18} />
+        </button>
+      </nav>
 
-      {/* Bottom-left Dock: compact when on Stage (no duplicate bars!), full voice mini-bar when browsing chat */}
-      <div className="rc-user-dock">
-        {radioPlaying && (
-          <div className="rc-dock-radio-bar">
-            <button type="button" className="rc-dock-radio-info" onClick={() => setRadinhoOpen(true)}>
-              <span className="rc-eq-mini" aria-hidden="true"><i /><i /><i /></span>
-              <span>{roomRadio?.stationName || localRadio?.name}</span>
-            </button>
-            <button type="button" className="rc-dock-radio-stop" title="Parar Radinho" aria-label="Parar Radinho" onClick={() => {
-              setLocalRadio(null);
-              if (roomRadio && call) socket.current?.send({ type: 'radio:set', streamUrl: '' });
-            }}><IcStop size={12} /></button>
-          </div>
-        )}
-        {(call || joining) && !showCall && (
-          <>
-            {transmitOpen && call && (
-              <TransmitMenu
-                quality={local.quality}
-                focus={local.screenFocus}
-                screenOn={local.screenOn}
-                screenAudio={screenAudioDesired}
-                onChangeQuality={(q: Quality) => { local.setQuality(q); renderMedia(n => n + 1); }}
-                onChangeFocus={(f) => { local.setScreenFocus(f); renderMedia(n => n + 1); }}
-                onChangeScreenAudio={(on: boolean) => { setScreenAudioDesired(on); if (local.screenOn) { local.setScreenAudio(on); renderMedia(n => n + 1); } }}
-                onStart={(opts) => safe(() => startScreenShare(opts))}
-                onStop={() => { local.stopScreen(); playSound('screenStop'); publishState(); }}
-                onClose={() => setTransmitOpen(false)}
-              />
-            )}
-            <div className="rc-call-dock">
-              <div>
-                <button className="rc-call-status" onClick={() => setCallView(true)}>
-                  {connection === 'connected' ? '● Voz conectada' : connection === 'reconnecting' ? 'Reconectando…' : 'Conectando…'}
-                </button>
-                <span className="rc-call-timer">{callElapsed}</span>
-                <small>{call?.name || 'Canal de voz'}{callServerName ? ` · ${callServerName}` : ''}</small>
-              </div>
-              <IconButton title="Desconectar" onClick={disconnect} danger><IcLeave size={17} /></IconButton>
-            </div>
-          </>
-        )}
-        <div className="rc-self">
-          <button className="rc-self-profile" onClick={() => { setSettingsTab('profile'); setSettings(true); }}>
-            <Avatar avatar={avatar(user.avatar, user.display_name)} size={32} />
-            <span><strong>{user.display_name}</strong><small>{call ? `Em voz · ${callElapsed}` : (user.custom_status || 'Online')}</small></span>
-          </button>
-          <IconButton title={local.micOn ? 'Mutar microfone' : 'Ativar microfone'} active={!!call && !local.micOn} disabled={!call || deafened} onClick={() => safe(toggleMicWithSound)}>{local.micOn ? <IcMic size={16} /> : <IcMicOff size={16} />}</IconButton>
-          <IconButton title={deafened ? 'Reativar áudio' : 'Ensurdecer'} active={deafened} disabled={!call} onClick={() => safe(toggleDeafen)}>{deafened ? <IcVolumeOff size={16} /> : <IcVolume size={16} />}</IconButton>
-          <IconButton title="Configurações" onClick={() => setSettings(true)}><IcSettings size={16} /></IconButton>
-        </div>
-      </div>
-    </aside>
-
-    <main className="rc-main">
-      <header className="rc-main-header">
-        <button className="rc-mobile-menu" aria-label="Mostrar canais" onClick={() => setSidebarOpen(!sidebarOpen)}>☰</button>
-        {showCall ? (
-          <div className="rc-stage-pill">
-            <IcVolume size={16} />
-            <strong>{call.name}</strong>
-            <span>{callServerName} · {callPeers.length} na sala</span>
-            <b>{callElapsed}</b>
-          </div>
-        ) : (
-          <>
-            <span className="rc-header-symbol">{selected ? '#' : <RezenhexLogo size={22} />}</span>
-            <strong>{selected?.name || 'Início'}</strong>
-            <span className="rc-header-description">{detail ? 'Um lugar para a sua galera.' : 'Sua resenha, do seu jeito.'}</span>
-          </>
-        )}
-        <div className="rc-header-tools">
-          {call && !showCall && (
-            <button className="rc-call-switch" onClick={() => setCallView(true)}>
-              <IcVolume size={15} /> Voltar pra sala
-            </button>
-          )}
-          {showCall && (
-            <button className="rc-call-switch" title="Chat da chamada" aria-label="Chat da chamada" onClick={() => setCallChatOpen(o => !o)}>
-              <IcChat size={15} /> {callChatOpen ? 'Fechar chat' : 'Chat'}
-            </button>
-          )}
-          {!showCall && selected?.type === 'text' && (
-            <IconButton title="Buscar mensagens" active={chatSearchOpen} onClick={() => setChatSearchOpen(o => !o)}>
-              <IcSearch size={17} />
-            </IconButton>
-          )}
-          <div className="rc-skin-wrap">
-            <IconButton title="Skin e aparência" active={skinMenuOpen} onClick={() => setSkinMenuOpen(o => !o)}>
-              <IcSparkles size={17} />
-            </IconButton>
-            {skinMenuOpen && (
-              <div className="rc-skin-pop" role="dialog" aria-label="Escolher skin">
-                <strong>Aparência</strong>
-                {THEME_OPTIONS.map(opt => (
-                  <button
-                    key={opt.t}
-                    type="button"
-                    className={theme === opt.t ? 'selected' : ''}
-                    onClick={() => { setTheme(opt.t as Theme); setSkinMenuOpen(false); }}
-                  >
-                    <span className="theme-swatch" style={{ background: opt.swatch }} />
-                    <span>{opt.label}</span>
+      <aside className="rc-channels" aria-label="Canais">
+        <header className="rc-sidebar-header">
+          <strong>{detail?.server.name || 'Início'}</strong>
+          {owner && <IconButton title="Editar servidor" onClick={() => openModal({ kind: 'rename-server' })}><IcSettings size={16} /></IconButton>}
+        </header>
+        <div className="rc-channel-scroll">
+          {detail ? <>
+            <div className="rc-server-actions"><span>◈ Servidor privado</span>{owner && <button onClick={() => safe(async () => { const result = await api<{ code: string }>(`/servers/${serverId}/invites`, 'POST', {}); setInviteLink(`${location.origin}/invite/${result.code}`); })}>Convidar <IcLink size={13} /></button>}</div>
+            {owner && <div className="rc-manage"><button onClick={() => openModal({ kind: 'category' })}>+ Categoria</button><button onClick={() => openModal({ kind: 'channel' })}>+ Canal</button></div>}
+            {[...detail.categories, { id: '', server_id: serverId, name: 'SEM CATEGORIA' }].map(category => {
+              const channels = detail.channels.filter(c => (c.category_id || '') === category.id);
+              if (!channels.length && !category.id) return null;
+              const collapsed = !!collapsedCategories[category.id || 'none'];
+              return <section className={`rc-category ${collapsed ? 'collapsed' : ''}`} key={category.id}>
+                <div className="rc-cat-row">
+                  <button type="button" className="rc-cat-toggle" onClick={() => setCollapsedCategories(p => ({ ...p, [category.id || 'none']: !collapsed }))}>
+                    <IcChevronDown size={11} />
+                    <h3>{category.name}</h3>
                   </button>
-                ))}
-              </div>
-            )}
-          </div>
-          <IconButton title="Mostrar membros" active={membersOpen && !(showCall && callChatOpen)} onClick={() => { if (showCall && callChatOpen) setCallChatOpen(false); setMembersOpen(m => !m); }}>
-            <IcUsers size={19} />
-          </IconButton>
-        </div>
-      </header>
-
-      {!realtime && <div className="rc-connection-banner" role="status">Conectando à resenha…</div>}
-
-      {showCall ? (
-        <CallStage
-          callPeers={callPeers}
-          userId={user.id}
-          local={local}
-          avatarOf={avatar}
-          deafened={deafened}
-          radioPlaying={radioPlaying}
-          roomRadio={roomRadio}
-          callLayout={callLayout}
-          watching={watching}
-          focusedCamera={focusedCamera}
-          audioPrefs={audioPrefs}
-          reaction={reaction}
-          screenAudioDesired={screenAudioDesired}
-          onSetLayout={setCallLayout}
-          onSetWatching={setWatching}
-          onSetFocusedCamera={setFocusedCamera}
-          onSetPeerAudio={(id, patch) => setAudioPrefs(prev => ({ ...prev, [id]: { ...personPrefs(id), ...patch } }))}
-          onOpenVolumeModal={(id) => setVolumeUser(id)}
-          onToggleMic={() => safe(toggleMicWithSound)}
-          onToggleCam={() => safe(toggleCamWithSound)}
-          onToggleDeafen={() => safe(toggleDeafen)}
-          onDisconnect={disconnect}
-          onStartScreen={(opts) => safe(() => startScreenShare(opts))}
-          onStopScreen={() => { local.stopScreen(); playSound('screenStop'); publishState(); }}
-          onChangeScreenAudio={(on) => { setScreenAudioDesired(on); if (local.screenOn) { local.setScreenAudio(on); renderMedia(n => n + 1); } }}
-          onOpenRadinho={() => setRadinhoOpen(true)}
-          onSendReaction={(emoji) => socket.current?.send({ type: 'reaction', emoji })}
-          onRenderMedia={() => renderMedia(n => n + 1)}
-        />
-      ) : selected?.type === 'text' ? renderChat(false) : (
-        <div className="rc-home-hub">
-          <div className="rc-home-banner">
-            <div className="rc-home-hero">
-              <span className="rc-eyebrow">RESENHACAST</span>
-              <h1>Só mais uma resenha, <span>{user.display_name}</span>?</h1>
-              <p>Um espaço privado para conversar, ouvir música no Radinho e transmitir em alta definição.</p>
-              <div className="rc-home-cta-row">
-                <button className="rc-primary" onClick={() => { openModal({ kind: 'server' }); setFormIcon(''); }}>Criar um servidor</button>
-                <button className="rc-secondary" onClick={() => openModal({ kind: 'join' })}>Tenho um convite</button>
-                <button className="rc-secondary" onClick={() => setRadinhoOpen(true)}><IcRadio size={15} /> Abrir Radinho</button>
-              </div>
-            </div>
-            <RezenhexMascot userName={user.display_name} />
-          </div>
-
-          <section className="rc-home-section">
-            <header><h2><i className="rc-led" /> Online agora</h2><span>{onlineFriends.length}</span></header>
-            {onlineFriends.length ? (
-              <div className="rc-online-chips">
-                {onlineFriends.map(f => (
-                  <button key={f.id} type="button" className="rc-online-chip" onClick={() => selectServer(f.serverId)}>
-                    <Avatar avatar={avatar(f.avatar, f.display_name)} size={28} />
-                    <span><strong>{f.display_name}</strong><small>{f.serverName}</small></span>
-                  </button>
-                ))}
-              </div>
-            ) : <p className="rc-muted-inline">Ainda sem galera online por aqui — convide alguém pelo botão ao lado.</p>}
-          </section>
-
-          <section className="rc-home-section">
-            <header><h2>Seus servidores</h2><span>{servers.length}</span></header>
-            <div className="rc-server-cards">
-              {servers.map(s => {
-                const sVoices = voices.filter(v => v.serverId === s.id);
-                const sMembers = serverDetails[s.id]?.members.length;
-                return (
-                  <button key={s.id} type="button" className="rc-server-card" onClick={() => selectServer(s.id)}>
-                    <div className="rc-server-card-icon">
-                      {s.icon ? <img src={s.icon} alt="" /> : initials(s.name)}
-                    </div>
-                    <div className="rc-server-card-info">
-                      <strong>{s.name}</strong>
-                      <small>{sVoices.length ? `● ${sVoices.length} na voz` : 'Servidor privado'}{sMembers ? ` · ${sMembers} membros` : ''}</small>
-                    </div>
-                    {sVoices.length > 0 && (
-                      <div className="rc-server-card-avatars">
-                        {sVoices.slice(0, 3).map(v => <Avatar key={v.userId} avatar={avatar(v.avatar, v.name)} size={24} speaking={v.speaking} />)}
-                      </div>
-                    )}
-                  </button>
-                );
-              })}
-              <button type="button" className="rc-server-card add" onClick={() => { openModal({ kind: 'server' }); setFormIcon(''); }}>
-                <div className="rc-server-card-icon">+</div>
-                <div className="rc-server-card-info">
-                  <strong>Novo servidor</strong>
-                  <small>pro squad, jogos, resenha…</small>
+                  {owner && category.id && (
+                    <button type="button" className="rc-cat-edit" title={`Editar ${category.name}`} onClick={() => openModal({ kind: 'rename-category', category })}>···</button>
+                  )}
                 </div>
+                {!collapsed && channels.map(channel => {
+                  const channelVoices = channel.type === 'voice' ? voices.filter(v => v.channelId === channel.id) : [];
+                  const unread = unreadChannels[channel.id] || 0;
+                  return <div key={channel.id}>
+                    <div className={`rc-channel-row ${selected?.id === channel.id && !showCall ? 'selected' : ''} ${call?.channelId === channel.id ? 'connected' : ''} ${unread ? 'unread' : ''}`}>
+                      <button
+                        className="rc-channel-link"
+                        title={channel.type === 'text' ? `#${channel.name} (clique do meio abre em nova aba)` : channel.name}
+                        onClick={() => openChannel(channel)}
+                        onAuxClick={e => {
+                          if (e.button === 1 && channel.type === 'text') {
+                            e.preventDefault();
+                            openTabForTarget({
+                              kind: 'channel',
+                              serverId: channel.server_id,
+                              channelId: channel.id,
+                              label: channel.name,
+                              channelType: channel.type,
+                              serverName: detail.server.name,
+                              icon: detail.server.icon,
+                            });
+                          }
+                        }}
+                      >
+                        <span className="rc-channel-symbol">{channel.type === 'text' ? '#' : <IcVolume size={17} />}</span>
+                        <span>{channel.name}</span>
+                        {unread > 0 && <span className="rc-unread-badge">{unread > 99 ? '99+' : unread}</span>}
+                        {channel.type === 'voice' && channelVoices.length > 0 && <span className="rc-voice-count">{channelVoices.length}</span>}
+                        {call?.channelId === channel.id && <i className="rc-dot" />}
+                      </button>
+                      {owner && <button className="rc-channel-edit" title={`Editar ${channel.name}`} aria-label={`Editar ${channel.name}`} onClick={() => openModal({ kind: 'rename-channel', channel })}>···</button>}
+                    </div>
+                    {channel.type === 'voice' && channelVoices.map(v => <div className="rc-voice-person" key={v.userId}>
+                      <button onClick={() => { if (v.userId !== user.id && call?.channelId === v.channelId) setVolumeUser(v.userId); else safe(() => joinVoice(channel)); }} title={v.name}>
+                        <Avatar avatar={avatar(v.avatar, v.name)} size={24} speaking={v.speaking} />
+                        <span>{v.name}{v.userId === user.id ? ' (você)' : ''}</span>
+                        {v.deafened ? <IcVolumeOff size={12} /> : !v.mic ? <IcMicOff size={12} /> : null}{v.cam && <IcCam size={12} />}
+                      </button>
+                      {v.screen && <button className="rc-live" title={`Assistir transmissão de ${v.name}`} onClick={() => safe(() => joinVoice(channel, v.userId))}>AO VIVO</button>}
+                    </div>)}
+                  </div>;
+                })}
+              </section>;
+            })}
+          </> : <div className="rc-side-home">
+            <button type="button" className="rc-side-jump-btn" onClick={() => setTabSwitcherOpen(true)}>
+              <IcSearch size={13} /> Encontre ou comece uma conversa
+            </button>
+
+            <button type="button" className={`rc-home-pill ${homeView === 'hub' ? 'active' : ''}`} onClick={() => selectServer('', { homeMode: 'hub' })}>
+              <RezenhexLogo size={18} /> <span>Início</span>
+            </button>
+
+            <button type="button" className={`rc-home-pill ${homeView === 'friends' ? 'active' : ''}`} onClick={() => selectServer('', { homeMode: 'friends' })}>
+              <IcUsers size={17} /> <span>Amigos</span>
+              {pendingFriendsCount > 0 && <span className="rc-unread-badge">{pendingFriendsCount}</span>}
+            </button>
+
+            <div className="rc-side-dm-head">
+              <span>MENSAGENS DIRETAS</span>
+              <button type="button" title="Nova conversa / aba" aria-label="Nova conversa" onClick={() => setTabSwitcherOpen(true)}>
+                <IcPlus size={13} />
               </button>
             </div>
-          </section>
-          {!servers.length && <h2 className="rc-sr-only">Junta a galera.</h2>}
-        </div>
-      )}
-    </main>
 
-    {showCall && callChatOpen ? (
-      <aside className="rc-call-chat-drawer" aria-label="Chat da chamada">
-        <header>
-          <div className="rc-drawer-title">
-            <IcChat size={15} />
-            <strong>{selected ? `Chat · #${selected.name}` : `Chat de ${call.name}`}</strong>
-          </div>
-          <div className="rc-drawer-tools">
-            {textChannels.length > 1 && (
-              <select aria-label="Canal do chat" value={selected?.id || ''} onChange={e => setSelected(textChannels.find(c => c.id === e.target.value) || null)}>
-                {textChannels.map(c => <option key={c.id} value={c.id}>#{c.name}</option>)}
-              </select>
+            {dmThreads.length ? dmThreads.map(thread => {
+              const unread = unreadDms[thread.id] || 0;
+              const isSelected = homeView === 'dm' && activeDmId === thread.id && !showCall;
+              return (
+                <div className={`rc-dm-row ${isSelected ? 'active' : ''} ${unread > 0 ? 'unread' : ''}`} key={thread.id}>
+                  <button
+                    type="button"
+                    className="rc-dm-link"
+                    title={`${thread.peer.display_name} (@${thread.peer.username})`}
+                    onClick={() => activateDmThread(thread)}
+                    onAuxClick={e => {
+                      if (e.button === 1) {
+                        e.preventDefault();
+                        openTabForTarget({
+                          kind: 'dm',
+                          threadId: thread.id,
+                          userId: thread.peer.id,
+                          label: thread.peer.display_name,
+                          avatar: thread.peer.avatar,
+                        });
+                      }
+                    }}
+                  >
+                    <span className="rc-member-avatar">
+                      <Avatar avatar={avatar(thread.peer.avatar, thread.peer.display_name)} size={28} />
+                      <i className={`rc-presence ${thread.peer.online ? 'online' : ''}`} />
+                    </span>
+                    <span className="rc-dm-link-copy">
+                      <strong>{thread.peer.display_name}</strong>
+                      <small>{thread.peer.custom_status || (thread.peer.online ? 'Disponível' : `@${thread.peer.username}`)}</small>
+                    </span>
+                    {unread > 0 && <span className="rc-unread-badge">{unread > 99 ? '99+' : unread}</span>}
+                  </button>
+                  <button
+                    type="button"
+                    className="rc-dm-hide"
+                    title="Fechar conversa da lista"
+                    aria-label={`Fechar conversa com ${thread.peer.display_name}`}
+                    onClick={() => safe(async () => {
+                      await api(`/dms/${thread.id}`, 'DELETE');
+                      setDmThreads(prev => prev.filter(t => t.id !== thread.id));
+                      if (activeDmId === thread.id) selectServer('', { homeMode: 'hub' });
+                    })}
+                  >
+                    <IcClose size={12} />
+                  </button>
+                </div>
+              );
+            }) : (
+              <p className="rc-side-empty-note">Sem DMs abertas. Adicione amigos ou clique no perfil de um membro.</p>
             )}
-            <IconButton title="Buscar mensagens" active={chatSearchOpen} onClick={() => setChatSearchOpen(o => !o)}><IcSearch size={15} /></IconButton>
-            <IconButton title="Fechar chat" onClick={() => setCallChatOpen(false)}><IcClose size={15} /></IconButton>
+
+            <button type="button" className="rc-side-invite-btn" onClick={() => openModal({ kind: 'join' })}>
+              <IcLink size={14} /> Entrar com convite
+            </button>
+          </div>}
+        </div>
+
+        {/* Bottom-left Dock */}
+        <div className="rc-user-dock">
+          {radioPlaying && (
+            <div className="rc-dock-radio-bar">
+              <button type="button" className="rc-dock-radio-info" onClick={() => setRadinhoOpen(true)}>
+                <span className="rc-eq-mini" aria-hidden="true"><i /><i /><i /></span>
+                <span>{roomRadio?.stationName || localRadio?.name}</span>
+              </button>
+              <button type="button" className="rc-dock-radio-stop" title="Parar Radinho" aria-label="Parar Radinho" onClick={() => {
+                setLocalRadio(null);
+                if (roomRadio && call) socket.current?.send({ type: 'radio:set', streamUrl: '' });
+              }}><IcStop size={12} /></button>
+            </div>
+          )}
+          {(call || joining) && !showCall && (
+            <>
+              {transmitOpen && call && (
+                <TransmitMenu
+                  quality={local.quality}
+                  focus={local.screenFocus}
+                  screenOn={local.screenOn}
+                  screenAudio={screenAudioDesired}
+                  onChangeQuality={(q: Quality) => { local.setQuality(q); renderMedia(n => n + 1); }}
+                  onChangeFocus={(f) => { local.setScreenFocus(f); renderMedia(n => n + 1); }}
+                  onChangeScreenAudio={(on: boolean) => { setScreenAudioDesired(on); if (local.screenOn) { local.setScreenAudio(on); renderMedia(n => n + 1); } }}
+                  onStart={(opts) => safe(() => startScreenShare(opts))}
+                  onStop={() => { local.stopScreen(); playSound('screenStop'); publishState(); }}
+                  onClose={() => setTransmitOpen(false)}
+                />
+              )}
+              <div className="rc-call-dock">
+                <div>
+                  <button className="rc-call-status" onClick={() => setCallView(true)}>
+                    {connection === 'connected' ? '● Voz conectada' : connection === 'reconnecting' ? 'Reconectando…' : 'Conectando…'}
+                  </button>
+                  <span className="rc-call-timer">{callElapsed}</span>
+                  <small>{call?.name || 'Canal de voz'}{callServerName ? ` · ${callServerName}` : ''}</small>
+                </div>
+                <IconButton title="Desconectar" onClick={disconnect} danger><IcLeave size={17} /></IconButton>
+              </div>
+            </>
+          )}
+          <div className="rc-self">
+            <button className="rc-self-profile" onClick={e => openInspect(user.id, { x: e.clientX, y: e.clientY })}>
+              <Avatar avatar={avatar(user.avatar, user.display_name)} size={32} />
+              <span><strong>{user.display_name}</strong><small>{call ? `Em voz · ${callElapsed}` : (user.custom_status || 'Online')}</small></span>
+            </button>
+            <IconButton title={local.micOn ? 'Mutar microfone' : 'Ativar microfone'} active={!!call && !local.micOn} disabled={!call || deafened} onClick={() => safe(toggleMicWithSound)}>{local.micOn ? <IcMic size={16} /> : <IcMicOff size={16} />}</IconButton>
+            <IconButton title={deafened ? 'Reativar áudio' : 'Ensurdecer'} active={deafened} disabled={!call} onClick={() => safe(toggleDeafen)}>{deafened ? <IcVolumeOff size={16} /> : <IcVolume size={16} />}</IconButton>
+            <IconButton title="Configurações" onClick={() => setSettings(true)}><IcSettings size={16} /></IconButton>
+          </div>
+        </div>
+      </aside>
+
+      <main className="rc-main">
+        <header className="rc-main-header">
+          <button className="rc-mobile-menu" aria-label="Mostrar canais" onClick={() => setSidebarOpen(!sidebarOpen)}>☰</button>
+          {showCall ? (
+            <div className="rc-stage-pill">
+              <IcVolume size={16} />
+              <strong>{call.name}</strong>
+              <span>{callServerName} · {callPeers.length} na sala</span>
+              <b>{callElapsed}</b>
+            </div>
+          ) : activeDmThread ? (
+            <>
+              <span className="rc-member-avatar">
+                <Avatar avatar={avatar(activeDmThread.peer.avatar, activeDmThread.peer.display_name)} size={26} />
+                <i className={`rc-presence ${activeDmThread.peer.online ? 'online' : ''}`} />
+              </span>
+              <strong>{activeDmThread.peer.display_name}</strong>
+              <span className="rc-header-description">
+                {activeDmThread.peer.custom_status || `@${activeDmThread.peer.username}`}
+              </span>
+            </>
+          ) : homeView === 'friends' && !detail ? (
+            <>
+              <span className="rc-header-symbol"><IcUsers size={19} /></span>
+              <strong>Amigos</strong>
+              <span className="rc-header-description">Adicione amigos e comece conversas privadas.</span>
+            </>
+          ) : (
+            <>
+              <span className="rc-header-symbol">{selected ? '#' : <RezenhexLogo size={22} />}</span>
+              <strong>{selected?.name || 'Início'}</strong>
+              <span className="rc-header-description">{detail ? 'Um lugar para a sua galera.' : 'Sua resenha, do seu jeito.'}</span>
+            </>
+          )}
+          <div className="rc-header-tools">
+            {call && !showCall && (
+              <button className="rc-call-switch" onClick={() => setCallView(true)}>
+                <IcVolume size={15} /> Voltar pra sala
+              </button>
+            )}
+            {showCall && (
+              <button className="rc-call-switch" title="Chat da chamada" aria-label="Chat da chamada" onClick={() => setCallChatOpen(o => !o)}>
+                <IcChat size={15} /> {callChatOpen ? 'Fechar chat' : 'Chat'}
+              </button>
+            )}
+            {!showCall && (selected?.type === 'text' || activeDmThread) && (
+              <IconButton title="Buscar mensagens" active={chatSearchOpen} onClick={() => setChatSearchOpen(o => !o)}>
+                <IcSearch size={17} />
+              </IconButton>
+            )}
+            <div className="rc-skin-wrap">
+              <IconButton title="Skin e aparência" active={skinMenuOpen} onClick={() => setSkinMenuOpen(o => !o)}>
+                <IcSparkles size={17} />
+              </IconButton>
+              {skinMenuOpen && (
+                <div className="rc-skin-pop" role="dialog" aria-label="Escolher skin">
+                  <strong>Aparência</strong>
+                  {THEME_OPTIONS.map(opt => (
+                    <button
+                      key={opt.t}
+                      type="button"
+                      className={theme === opt.t ? 'selected' : ''}
+                      onClick={() => { setTheme(opt.t as Theme); setSkinMenuOpen(false); }}
+                    >
+                      <span className="theme-swatch" style={{ background: opt.swatch }} />
+                      <span>{opt.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            {activeDmThread && !showCall ? (
+              <IconButton
+                className="rc-mobile-profile-btn"
+                title={dmProfileOpen ? 'Ocultar perfil' : 'Mostrar perfil'}
+                active={dmProfileOpen}
+                onClick={() => {
+                  if (window.matchMedia('(max-width: 800px)').matches) {
+                    setFullProfile({ userId: activeDmThread.peer.id, tab: 'activity' });
+                  } else {
+                    setDmProfileOpen(v => !v);
+                  }
+                }}
+              >
+                <IcUser size={18} />
+              </IconButton>
+            ) : (
+              <IconButton title="Mostrar membros" active={membersOpen && !(showCall && callChatOpen)} onClick={() => { if (showCall && callChatOpen) setCallChatOpen(false); setMembersOpen(m => !m); }}>
+                <IcUsers size={19} />
+              </IconButton>
+            )}
           </div>
         </header>
-        {renderChat(true)}
-      </aside>
-    ) : membersOpen && (
-      <aside className="rc-members" aria-label="Membros">
-        <header>MEMBROS — {detail?.members.length || 0}</header>
-        {[true, false].map(online => {
-          const list = detail?.members.filter(m => m.online === online) || [];
-          if (!list.length) return null;
-          return <section key={String(online)}><h3>{online ? 'ONLINE' : 'OFFLINE'} — {list.length}</h3>{list.map(member => {
-            const v = voices.find(v => v.userId === member.id);
-            return <div className={`rc-member ${online ? '' : 'offline'}`} key={member.id}>
-              <button onClick={() => setProfileMember(member)}>
-                <span className="rc-member-avatar"><Avatar avatar={avatar(member.avatar, member.display_name)} size={32} speaking={!!v?.speaking} /><i className={`rc-presence ${online ? 'online' : ''}`} /></span>
-                <span><strong>{member.display_name} {member.role === 'owner' && <b title="Owner">♛</b>}</strong><small>{v ? 'Em voz' : (member.custom_status || (online ? 'Disponível' : 'Offline'))}</small></span>
-              </button>
-              {v?.screen && <button className="rc-live" onClick={() => { const channel = detail?.channels.find(c => c.id === v.channelId); if (channel) safe(() => joinVoice(channel, v.userId)); }}>AO VIVO</button>}
-            </div>;
-          })}</section>;
-        })}
-        {!detail && <p className="rc-muted">Os membros do servidor aparecem aqui.</p>}
-      </aside>
-    )}
+
+        {!realtime && <div className="rc-connection-banner" role="status">Conectando à resenha…</div>}
+
+        {showCall ? (
+          <CallStage
+            callPeers={callPeers}
+            userId={user.id}
+            local={local}
+            avatarOf={avatar}
+            deafened={deafened}
+            radioPlaying={radioPlaying}
+            roomRadio={roomRadio}
+            callLayout={callLayout}
+            watching={watching}
+            focusedCamera={focusedCamera}
+            audioPrefs={audioPrefs}
+            reaction={reaction}
+            screenAudioDesired={screenAudioDesired}
+            onSetLayout={setCallLayout}
+            onSetWatching={setWatching}
+            onSetFocusedCamera={setFocusedCamera}
+            onSetPeerAudio={(id, patch) => setAudioPrefs(prev => ({ ...prev, [id]: { ...personPrefs(id), ...patch } }))}
+            onOpenVolumeModal={(id) => setVolumeUser(id)}
+            onToggleMic={() => safe(toggleMicWithSound)}
+            onToggleCam={() => safe(toggleCamWithSound)}
+            onToggleDeafen={() => safe(toggleDeafen)}
+            onDisconnect={disconnect}
+            onStartScreen={(opts) => safe(() => startScreenShare(opts))}
+            onStopScreen={() => { local.stopScreen(); playSound('screenStop'); publishState(); }}
+            onChangeScreenAudio={(on) => { setScreenAudioDesired(on); if (local.screenOn) { local.setScreenAudio(on); renderMedia(n => n + 1); } }}
+            onOpenRadinho={() => setRadinhoOpen(true)}
+            onSendReaction={(emoji) => socket.current?.send({ type: 'reaction', emoji })}
+            onRenderMedia={() => renderMedia(n => n + 1)}
+          />
+        ) : activeDmThread ? renderChat(false) : selected?.type === 'text' ? renderChat(false) : homeView === 'friends' && !detail ? (
+          <FriendsView
+            friendsState={friendsState}
+            avatarOf={avatar}
+            onSendRequest={async username => {
+              await api('/friends/request', 'POST', { username });
+              await loadFriends();
+            }}
+            onAcceptRequest={async uid => handleFriendAction('accept', uid)}
+            onRemoveFriend={async uid => handleFriendAction('remove', uid)}
+            onBlockUser={async uid => handleBlockToggle(uid, false)}
+            onUnblockUser={async uid => handleBlockToggle(uid, true)}
+            onOpenDm={(uid) => safe(() => openDmWithUser(uid))}
+            onOpenDmNewTab={(uid) => safe(() => openDmWithUser(uid, { newTab: true }))}
+            onOpenProfile={(uid) => setFullProfile({ userId: uid, tab: 'activity' })}
+          />
+        ) : (
+          <div className="rc-home-hub">
+            <div className="rc-home-banner">
+              <div className="rc-home-hero">
+                <span className="rc-eyebrow">RESENHACAST</span>
+                <h1>Só mais uma resenha, <span>{user.display_name}</span>?</h1>
+                <p>Um espaço privado para conversar, ouvir música no Radinho e transmitir em alta definição.</p>
+                <div className="rc-home-cta-row">
+                  <button className="rc-primary" onClick={() => { openModal({ kind: 'server' }); setFormIcon(''); }}>Criar um servidor</button>
+                  <button className="rc-secondary" onClick={() => openModal({ kind: 'join' })}>Tenho um convite</button>
+                  <button className="rc-secondary" onClick={() => selectServer('', { homeMode: 'friends' })}><IcUsers size={15} /> Amigos</button>
+                  <button className="rc-secondary" onClick={() => setRadinhoOpen(true)}><IcRadio size={15} /> Abrir Radinho</button>
+                </div>
+              </div>
+              <RezenhexMascot userName={user.display_name} />
+            </div>
+
+            <section className="rc-home-section">
+              <header><h2><i className="rc-led" /> Online agora</h2><span>{onlineFriends.length}</span></header>
+              {onlineFriends.length ? (
+                <div className="rc-online-chips">
+                  {onlineFriends.map(f => (
+                    <button key={f.id} type="button" className="rc-online-chip" onClick={e => openInspect(f.id, { x: e.clientX, y: e.clientY })}>
+                      <Avatar avatar={avatar(f.avatar, f.display_name)} size={28} />
+                      <span><strong>{f.display_name}</strong><small>{f.serverName}</small></span>
+                    </button>
+                  ))}
+                </div>
+              ) : <p className="rc-muted-inline">Ainda sem galera online por aqui — convide alguém pelo botão ao lado.</p>}
+            </section>
+
+            <section className="rc-home-section">
+              <header><h2>Seus servidores</h2><span>{servers.length}</span></header>
+              <div className="rc-server-cards">
+                {servers.map(s => {
+                  const sVoices = voices.filter(v => v.serverId === s.id);
+                  const sMembers = serverDetails[s.id]?.members.length;
+                  return (
+                    <button key={s.id} type="button" className="rc-server-card" onClick={() => selectServer(s.id)}>
+                      <div className="rc-server-card-icon">
+                        {s.icon ? <img src={s.icon} alt="" /> : initials(s.name)}
+                      </div>
+                      <div className="rc-server-card-info">
+                        <strong>{s.name}</strong>
+                        <small>{sVoices.length ? `● ${sVoices.length} na voz` : 'Servidor privado'}{sMembers ? ` · ${sMembers} membros` : ''}</small>
+                      </div>
+                      {sVoices.length > 0 && (
+                        <div className="rc-server-card-avatars">
+                          {sVoices.slice(0, 3).map(v => <Avatar key={v.userId} avatar={avatar(v.avatar, v.name)} size={24} speaking={v.speaking} />)}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+                <button type="button" className="rc-server-card add" onClick={() => { openModal({ kind: 'server' }); setFormIcon(''); }}>
+                  <div className="rc-server-card-icon">+</div>
+                  <div className="rc-server-card-info">
+                    <strong>Novo servidor</strong>
+                    <small>pro squad, jogos, resenha…</small>
+                  </div>
+                </button>
+              </div>
+            </section>
+            {!servers.length && <h2 className="rc-sr-only">Junta a galera.</h2>}
+          </div>
+        )}
+      </main>
+
+      {showCall && callChatOpen ? (
+        <aside className="rc-call-chat-drawer" aria-label="Chat da chamada">
+          <header>
+            <div className="rc-drawer-title">
+              <IcChat size={15} />
+              <strong>{selected ? `Chat · #${selected.name}` : `Chat de ${call.name}`}</strong>
+            </div>
+            <div className="rc-drawer-tools">
+              {textChannels.length > 1 && (
+                <select aria-label="Canal do chat" value={selected?.id || ''} onChange={e => setSelected(textChannels.find(c => c.id === e.target.value) || null)}>
+                  {textChannels.map(c => <option key={c.id} value={c.id}>#{c.name}</option>)}
+                </select>
+              )}
+              <IconButton title="Buscar mensagens" active={chatSearchOpen} onClick={() => setChatSearchOpen(o => !o)}><IcSearch size={15} /></IconButton>
+              <IconButton title="Fechar chat" onClick={() => setCallChatOpen(false)}><IcClose size={15} /></IconButton>
+            </div>
+          </header>
+          {renderChat(true)}
+        </aside>
+      ) : activeDmThread && dmProfileOpen && !showCall ? (
+        <DmProfileSidebar
+          userId={activeDmThread.peer.id}
+          peerSeed={activeDmThread.peer}
+          avatarOf={avatar}
+          onOpenFullProfile={(uid, tab) => setFullProfile({ userId: uid, tab: tab || 'activity' })}
+          onFriendAction={handleFriendAction}
+          onBlockToggle={handleBlockToggle}
+        />
+      ) : membersOpen && !activeDmThread && (
+        <aside className="rc-members" aria-label="Membros">
+          <header>MEMBROS — {detail?.members.length || 0}</header>
+          {[true, false].map(online => {
+            const list = detail?.members.filter(m => m.online === online) || [];
+            if (!list.length) return null;
+            return <section key={String(online)}><h3>{online ? 'ONLINE' : 'OFFLINE'} — {list.length}</h3>{list.map(member => {
+              const v = voices.find(v => v.userId === member.id);
+              return <div className={`rc-member ${online ? '' : 'offline'}`} key={member.id}>
+                <button onClick={e => openInspect(member.id, { x: e.clientX, y: e.clientY })}>
+                  <span className="rc-member-avatar"><Avatar avatar={avatar(member.avatar, member.display_name)} size={32} speaking={!!v?.speaking} /><i className={`rc-presence ${online ? 'online' : ''}`} /></span>
+                  <span>
+                    <strong>
+                      {member.display_name}
+                      {member.profile_tag && <span className="rc-msg-user-tag">{member.profile_tag}</span>}
+                      {member.role === 'owner' && <b title="Owner"> ♛</b>}
+                    </strong>
+                    <small>{v ? 'Em voz' : (member.custom_status || (online ? 'Disponível' : 'Offline'))}</small>
+                  </span>
+                </button>
+                {v?.screen && <button className="rc-live" onClick={() => { const channel = detail?.channels.find(c => c.id === v.channelId); if (channel) safe(() => joinVoice(channel, v.userId)); }}>AO VIVO</button>}
+              </div>;
+            })}</section>;
+          })}
+          {!detail && <p className="rc-muted">Os membros do servidor aparecem aqui.</p>}
+        </aside>
+      )}
+    </div>
 
     {callPeers.filter(v => v.userId !== user.id).map(v => <div key={v.userId} className="rc-audio-only">{local.getMicStream(v.userId) && <RemoteAudio stream={local.getMicStream(v.userId)!} volume={prefs.outputVolume * personPrefs(v.userId).voiceVol / 100} muted={deafened || personPrefs(v.userId).voiceMuted} onBlocked={blocked} outputDevice={prefs.outputDevice} />} {local.getScreenAudioStream(v.userId) && <RemoteAudio stream={local.getScreenAudioStream(v.userId)!} volume={prefs.outputVolume * personPrefs(v.userId).screenVol / 100} muted={deafened || personPrefs(v.userId).screenMuted} onBlocked={blocked} outputDevice={prefs.outputDevice} />}</div>)}
     <audio ref={radioAudioRef} hidden />
@@ -1064,34 +1712,67 @@ export default function Workspace() {
       onClose={() => setRadinhoOpen(false)}
     />}
 
-    {/* Member Profile Popover Card */}
-    {profileMember && <Dialog title={profileMember.display_name} onClose={() => setProfileMember(null)}>
-      <div className="rc-profile-card">
-        <Avatar avatar={avatar(profileMember.avatar, profileMember.display_name)} size={64} />
-        <div>
-          <strong>@{profileMember.username} {profileMember.role === 'owner' && <span className="rc-owner-tag">Owner</span>}</strong>
-          {profileMember.custom_status && <p className="rc-profile-status">{profileMember.custom_status}</p>}
-          <p className="rc-profile-bio">{profileMember.bio || 'Sem bio definida.'}</p>
-        </div>
-      </div>
-      {(() => {
-        const v = voices.find(x => x.userId === profileMember.id && x.channelId === call?.channelId);
-        if (!v || profileMember.id === user.id) return null;
-        return <div className="rc-profile-vol">
-          <strong>Volume na chamada</strong>
-          <VolumeDuo prefs={personPrefs(profileMember.id)} hasScreenAudio={!!local.getScreenAudioStream(profileMember.id)} onChange={patch => setAudioPrefs(prev => ({ ...prev, [profileMember.id]: { ...personPrefs(profileMember.id), ...patch } }))} />
-        </div>;
-      })()}
-      {owner && profileMember.id !== user.id && (
-        <footer>
-          <button type="button" className="rc-danger-btn" onClick={() => safe(async () => {
-            await api(`/servers/${serverId}/members/${profileMember.id}`, 'DELETE');
-            setProfileMember(null);
-            setNotice('Membro removido do servidor.');
-          })}>Expulsar do servidor</button>
-        </footer>
-      )}
-    </Dialog>}
+    {miniProfile && (
+      <MiniProfilePopover
+        targetUserId={miniProfile.userId}
+        seedUser={miniProfile.seed}
+        anchor={{ x: miniProfile.x, y: miniProfile.y }}
+        meId={user.id}
+        serverRole={miniProfile.serverRole}
+        voicePeer={voices.find(x => x.userId === miniProfile.userId && x.channelId === call?.channelId)}
+        personPrefs={personPrefs(miniProfile.userId)}
+        hasScreenAudio={!!local.getScreenAudioStream(miniProfile.userId)}
+        avatarOf={avatar}
+        onChangePeerAudio={patch => setAudioPrefs(prev => ({ ...prev, [miniProfile.userId]: { ...personPrefs(miniProfile.userId), ...patch } }))}
+        onOpenFullProfile={(uid, tab) => setFullProfile({ userId: uid, tab: tab || 'activity', serverRole: miniProfile.serverRole })}
+        onOpenEditProfile={() => { setSettingsTab('profile'); setSettings(true); }}
+        onQuickMessage={async (uid, text) => {
+          const thread = await openDmWithUser(uid);
+          const msgRes = await api<{ message: Message }>(`/dms/${thread.id}/messages`, 'POST', { content: text });
+          setMessages(prev => [...prev.filter(m => m.id !== msgRes.message.id), msgRes.message].sort((a, b) => a.id - b.id));
+        }}
+        onFriendAction={handleFriendAction}
+        onClose={() => setMiniProfile(null)}
+      />
+    )}
+
+    {fullProfile && (
+      <FullProfileModal
+        userId={fullProfile.userId}
+        initialTab={fullProfile.tab}
+        meId={user.id}
+        ownedServers={ownedServers}
+        currentServerId={serverId || undefined}
+        currentServerOwner={owner}
+        currentServerRole={fullProfile.serverRole || detail?.members.find(m => m.id === fullProfile.userId)?.role}
+        voices={voices}
+        personPrefs={personPrefs(fullProfile.userId)}
+        hasScreenAudio={!!local.getScreenAudioStream(fullProfile.userId)}
+        avatarOf={avatar}
+        initials={initials}
+        onChangePeerAudio={patch => setAudioPrefs(prev => ({ ...prev, [fullProfile.userId]: { ...personPrefs(fullProfile.userId), ...patch } }))}
+        onOpenDm={(uid) => safe(() => openDmWithUser(uid))}
+        onSelectServer={(sid) => selectServer(sid)}
+        onOpenEditProfile={() => { setSettingsTab('profile'); setSettings(true); }}
+        onFriendAction={handleFriendAction}
+        onBlockToggle={handleBlockToggle}
+        onInviteToServer={async (srv, targetUid, targetName) => {
+          const res = await api<{ code: string }>(`/servers/${srv.id}/invites`, 'POST', {});
+          const url = `${location.origin}/invite/${res.code}`;
+          const thread = await openDmWithUser(targetUid);
+          await api(`/dms/${thread.id}/messages`, 'POST', { content: `Convite para ${srv.name}: ${url}` });
+          setNotice(`Convite para ${srv.name} enviado na DM de ${targetName}!`);
+          setFullProfile(null);
+        }}
+        onKickFromServer={owner && serverId ? async (targetUid) => {
+          await api(`/servers/${serverId}/members/${targetUid}`, 'DELETE');
+          setNotice('Membro removido do servidor.');
+        } : undefined}
+        onSwitchProfile={(uid) => setFullProfile({ userId: uid, tab: 'activity' })}
+        onNotice={setNotice}
+        onClose={() => setFullProfile(null)}
+      />
+    )}
 
     {modal && <Dialog title={modalTitle} onClose={() => setModal(null)}><form onSubmit={submitModal}>
       {modal.kind === 'delete-channel' || modal.kind === 'delete-message' || modal.kind === 'delete-category' ? (
@@ -1112,8 +1793,20 @@ export default function Workspace() {
     {invitation && <Dialog title="Você recebeu um convite" onClose={() => { setInvitation(null); setInviteCode(''); history.replaceState(null, '', '/'); }}><div className="rc-invitation"><Avatar avatar={avatar(invitation.icon, invitation.name)} size={64} /><p>Você foi convidado para</p><h2>{invitation.name}</h2><small>Servidor privado · ResenhaCast</small></div><button className="rc-primary" disabled={formBusy} onClick={() => safe(acceptInvite)}>Entrar no servidor</button></Dialog>}
     {selectedVoice && <Dialog title={selectedVoice.name} onClose={() => setVolumeUser(null)}><p>Estes volumes mudam apenas o que você ouve.</p><VolumeDuo prefs={personPrefs(selectedVoice.userId)} hasScreenAudio={!!local.getScreenAudioStream(selectedVoice.userId)} onChange={patch => setAudioPrefs(previous => ({ ...previous, [selectedVoice.userId]: { ...personPrefs(selectedVoice.userId), ...patch } }))} /></Dialog>}
 
-    {settings && <Dialog title="Configurações" onClose={() => setSettings(false)}><div className="rc-settings-tabs">{[['profile', 'Perfil'], ['voice', 'Voz e vídeo'], ['appearance', 'Aparência']].map(([key, label]) => <button className={settingsTab === key ? 'selected' : ''} key={key} onClick={() => { setSettingsTab(key); stopMicTest(); }}>{label}</button>)}</div>
-      {settingsTab === 'profile' && <form onSubmit={e => { e.preventDefault(); safe(async () => { const result = await api<{ user: User }>('/auth/me', 'PATCH', { display_name: displayName, avatar: profileAvatar, bio: profileBio, custom_status: profileStatus }); setUser(result.user); setNotice('Perfil atualizado.'); }); }}><div className="rc-profile-preview"><Avatar avatar={avatar(profileAvatar, displayName || user.username)} size={64} /><div><strong>@{user.username}</strong><small>{user.email}</small></div></div><label>Nome de exibição<input value={displayName} required maxLength={32} onChange={e => setDisplayName(e.target.value)} /></label><label>Status rápido<input value={profileStatus} maxLength={60} placeholder="Jogando, ouvindo rádio, de boa…" onChange={e => setProfileStatus(e.target.value)} /></label><label>Bio<input value={profileBio} maxLength={160} placeholder="Conte um pouco sobre você" onChange={e => setProfileBio(e.target.value)} /></label><label>Avatar<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => { const file = e.target.files?.[0]; if (file) safe(async () => setProfileAvatar(await avatarFromFile(file))); }} /></label>{profileAvatar && <button type="button" className="rc-quiet" onClick={() => setProfileAvatar('')}>Remover avatar</button>}<footer><button className="rc-primary">Salvar perfil</button><button type="button" className="rc-danger-text" onClick={() => safe(logout)}>Sair da conta</button></footer></form>}
+    {settings && <Dialog title="Configurações" className={settingsTab === 'profile' ? 'rc-dialog-wide' : ''} onClose={() => setSettings(false)}><div className="rc-settings-tabs">{[['profile', 'Perfil'], ['voice', 'Voz e vídeo'], ['appearance', 'Aparência']].map(([key, label]) => <button className={settingsTab === key ? 'selected' : ''} key={key} onClick={() => { setSettingsTab(key); stopMicTest(); }}>{label}</button>)}</div>
+      {settingsTab === 'profile' && (
+        <ProfileEditor
+          user={user}
+          avatarOf={avatar}
+          onSave={async patch => {
+            const result = await api<{ user: User }>('/auth/me', 'PATCH', patch);
+            setUser(result.user);
+            setNotice('Perfil atualizado.');
+          }}
+          onLogout={logout}
+          onError={notifyError}
+        />
+      )}
       {settingsTab === 'appearance' && <><h3>Tema</h3><p>A mesma resenha, do seu jeito.</p><ThemeSelector theme={theme} onChange={setTheme} /></>}
       {settingsTab === 'voice' && <div className="rc-voice-settings">
         {[['micDevice', 'Microfone', devices.mics], ['outputDevice', 'Saída de áudio', devices.outputs], ['camDevice', 'Câmera', devices.cams]].map(([key, label, list]) => <label key={key as string}>{label as string}<select value={prefs[key as 'micDevice']} disabled={key === 'outputDevice' && !('setSinkId' in HTMLMediaElement.prototype)} onChange={e => safe(() => changePrefs({ [key as string]: e.target.value }))}><option value="">Padrão do sistema</option>{(list as MediaDeviceInfo[]).map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{d.label || `${label} ${i + 1}`}</option>)}</select></label>)}

@@ -385,3 +385,54 @@ export const IcAlienCore = (p: IconProps) => (
     <path d="M9.5 15.5h5" />
   </I>
 );
+
+export const IcUser = (p: IconProps) => (
+  <I {...p}>
+    <circle cx="12" cy="8" r="3.6" />
+    <path d="M5 20v-1.2a5.5 5.5 0 0 1 5.5-5.5h3A5.5 5.5 0 0 1 19 18.8V20" />
+  </I>
+);
+
+export const IcUserPlus = (p: IconProps) => (
+  <I {...p}>
+    <circle cx="9.5" cy="7.5" r="3.4" />
+    <path d="M3 20v-1.2a5.2 5.2 0 0 1 5.2-5.2h2.6a5.2 5.2 0 0 1 5.2 5.2V20" />
+    <path d="M19 8v6M16 11h6" />
+  </I>
+);
+
+export const IcUserCheck = (p: IconProps) => (
+  <I {...p}>
+    <circle cx="9.5" cy="7.5" r="3.4" />
+    <path d="M3 20v-1.2a5.2 5.2 0 0 1 5.2-5.2h2.6a5.2 5.2 0 0 1 5.2 5.2V20" />
+    <path d="m16.5 11.5 2 2 3.5-4" />
+  </I>
+);
+
+export const IcPlus = (p: IconProps) => (
+  <I {...p}>
+    <path d="M12 5v14M5 12h14" />
+  </I>
+);
+
+export const IcEdit = (p: IconProps) => (
+  <I {...p}>
+    <path d="M4 20h4.2L19.5 8.7a2 2 0 0 0 0-2.8l-1.4-1.4a2 2 0 0 0-2.8 0L4 15.8V20z" />
+    <path d="m13.5 6.5 4 4" />
+  </I>
+);
+
+export const IcBan = (p: IconProps) => (
+  <I {...p}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="m6.2 6.2 11.6 11.6" />
+  </I>
+);
+
+export const IcAt = (p: IconProps) => (
+  <I {...p}>
+    <circle cx="12" cy="12" r="3.5" />
+    <path d="M15.5 12v1a2.5 2.5 0 0 0 5 0v-1a8.5 8.5 0 1 0-3.4 6.8" />
+  </I>
+);
+

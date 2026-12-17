@@ -65,7 +65,64 @@ const migrations = [
     created_at INTEGER NOT NULL,
     PRIMARY KEY(message_id, user_id, emoji)
   );
-  CREATE INDEX message_reactions_msg ON message_reactions(message_id);`
+  CREATE INDEX message_reactions_msg ON message_reactions(message_id);`,
+  `ALTER TABLE users ADD COLUMN banner TEXT NOT NULL DEFAULT '';
+  ALTER TABLE users ADD COLUMN pronouns TEXT NOT NULL DEFAULT '';
+  ALTER TABLE users ADD COLUMN profile_color TEXT NOT NULL DEFAULT '';
+  ALTER TABLE users ADD COLUMN profile_tag TEXT NOT NULL DEFAULT '';
+  CREATE TABLE friendships (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    friend_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status TEXT NOT NULL CHECK(status IN ('pending','accepted','blocked')),
+    created_at INTEGER NOT NULL,
+    accepted_at INTEGER,
+    PRIMARY KEY(user_id, friend_id)
+  );
+  CREATE INDEX friendships_friend ON friendships(friend_id, status);
+  CREATE TABLE user_notes (
+    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    target_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    note TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY(owner_id, target_id)
+  );
+  CREATE TABLE dm_threads (
+    id TEXT PRIMARY KEY,
+    user1_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user2_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    last_message_at INTEGER NOT NULL,
+    user1_hidden INTEGER NOT NULL DEFAULT 0,
+    user2_hidden INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(user1_id, user2_id)
+  );
+  CREATE INDEX dm_threads_u1 ON dm_threads(user1_id, last_message_at);
+  CREATE INDEX dm_threads_u2 ON dm_threads(user2_id, last_message_at);
+  CREATE TABLE dm_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id TEXT NOT NULL REFERENCES dm_threads(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id),
+    content TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    edited_at INTEGER,
+    reply_to_id INTEGER REFERENCES dm_messages(id) ON DELETE SET NULL
+  );
+  CREATE INDEX dm_messages_thread_cursor ON dm_messages(thread_id, id);
+  CREATE TABLE dm_attachments (
+    id TEXT PRIMARY KEY,
+    message_id INTEGER NOT NULL UNIQUE REFERENCES dm_messages(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL
+  );
+  CREATE TABLE dm_reactions (
+    message_id INTEGER NOT NULL REFERENCES dm_messages(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    emoji TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY(message_id, user_id, emoji)
+  );
+  CREATE INDEX dm_reactions_msg ON dm_reactions(message_id);`
 ];
 const version = Number((db.prepare('PRAGMA user_version').get() as {user_version: number}).user_version);
 if (version > migrations.length) throw new Error('Database newer than this application. Restore a compatible release.');

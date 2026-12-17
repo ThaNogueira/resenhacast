@@ -6,21 +6,24 @@ Atualizada em 17/12/2026. A implementação evolui a v7 sem trocar React/Vite, E
 
 | Arquivo | Responsabilidade |
 | --- | --- |
-| `client/src/main.tsx` → `Workspace.tsx` | Autenticação, hub Início, servidores/canais, contadores de não lidos, cartão de perfil de membro, estado granular via WS, convites e configurações |
+| `client/src/main.tsx` → `Workspace.tsx` | Autenticação, hub Início, servidores/canais, abas de conversas, DMs, amigos, contadores de não lidos, perfis de usuário, estado granular via WS, convites e configurações |
+| `client/src/ConversationTabs.tsx` | Barra superior de abas com primeira aba fixa para a conversa atual, abas extras fecháveis, seletor rápido (`+`) e contadores de não lidas |
+| `client/src/FriendsView.tsx` | Central de amigos no Início (`Disponível`, `Todos`, `Pendente`, `Bloqueados` e `Adicionar amigo` por `@username`) |
+| `client/src/ProfileViews.tsx` + `profile.ts` | Mini Perfil popover, barra lateral de perfil em DMs, Modal de Perfil Completo (mútuos e nota privada), Editor de Perfil com prévia ao vivo, banners e badges |
 | `client/src/CallStage.tsx` | Palco de chamada responsivo com grade adaptativa, destaque (Focus), Modo Teatro, Picture-in-Picture (PiP), tela cheia nativa com fallback in-app e dock único de controles |
-| `client/src/ChatPanel.tsx` + `LinkEmbeds.tsx` | Chat modular reutilizado no canal principal e no drawer da chamada, com Markdown-lite, respostas (`reply_to`), reações, indicador de digitação, busca e prévias de links |
+| `client/src/ChatPanel.tsx` + `LinkEmbeds.tsx` | Chat modular reutilizado no canal principal, no drawer da chamada e nas DMs, com Markdown-lite, respostas (`reply_to`), reações, indicador de digitação, busca e prévias de links |
 | `client/src/CyberLounge.tsx` | Lounge cibernético Y2K interativo para chamadas sem câmera/tela ativa e atalho para o Radinho |
 | `client/src/Rezenhex.tsx` | Logo vetorizado (`RezenhexLogo`) e mascote animado interativo (`RezenhexMascot`) na tela Início |
 | `client/src/TransmitMenu.tsx` | Popover de transmissão (Só o som, 720p, 1080p, Personalizado 480p–Nativa/30–60 fps, Foco e Som da tela) |
 | `client/src/RadinhoModal.tsx` | Player de rádio online (HTTPS via Radio Browser / estações curadas / arquivo local) com modo individual ou sincronizado na sala |
 | `client/src/sounds.ts` | Sintetizador Web Audio próprio para feedback sonoro suave (entrada/saída, mute/deafen, câmera, transmissão, chat, reações e Radinho) |
 | `client/src/community.ts` | Tipos e cliente HTTP com credenciais same-origin |
-| `client/src/signaling.ts` | Transporte WebSocket existente, agora genérico para eventos de comunidades |
+| `client/src/signaling.ts` | Transporte WebSocket existente, agora genérico para eventos de comunidades, amizades e DMs |
 | `client/src/livekit.ts` | Transporte SFU preservado, captura, dispositivos, processamento nativo, ganho local e limpeza |
 | `client/src/components.tsx` | Avatares, temas, vídeo, áudio, volumes separados; vídeos remotos usam attach/detach do SDK e IntersectionObserver |
-| `client/src/workspace.css` | Layout compacto em quatro colunas, reutilizando tokens de tema existentes |
+| `client/src/workspace.css` | Layout compacto responsivo com suporte a barra de abas, amigos, DMs e cartões de perfil, reutilizando tokens de tema existentes |
 | `server/src/index.ts` | Express/HTTP/HTTPS, estáticos e health; anexa módulo de comunidades |
-| `server/src/community.ts` | API, autenticação, autorização, mensagens, presença e signaling de voz |
+| `server/src/community.ts` | API, autenticação, autorização, mensagens de canal/DM, amizades/bloqueios, perfis, presença e signaling de voz |
 | `server/src/database.ts` | SQLite, helpers parametrizados e migrations incrementais em transação |
 | `server/src/backup.ts` | Backup consistente online de SQLite, sem executar migrations |
 
@@ -28,15 +31,15 @@ Atualizada em 17/12/2026. A implementação evolui a v7 sem trocar React/Vite, E
 
 ## Persistência e privacidade
 
-SQLite em WAL com foreign keys. Tabelas: users, sessions, servers, server_members, categories, channels, messages (`reply_to_id` na migration 3), message_reactions (migration 3) e invites. `PRAGMA user_version` (atualmente 3) identifica a migration aplicada. Nenhum banco dos outros aplicativos da VPS é utilizado. Não há tabela de sessão de voz: presença e chamada são transitórias.
+SQLite em WAL com foreign keys. Tabelas: `users` (inclui `banner`, `pronouns`, `profile_color`, `profile_tag` na migration 4), `sessions`, `servers`, `server_members`, `categories`, `channels`, `messages` (`reply_to_id` na migration 3), `message_reactions` (migration 3), `invites`, além de `friendships`, `user_notes`, `dm_threads`, `dm_messages`, `dm_attachments` e `dm_reactions` na migration 4. `PRAGMA user_version` (atualmente 4) identifica a migration aplicada. Nenhum banco dos outros aplicativos da VPS é utilizado. Não há tabela de sessão de voz: presença e chamada são transitórias.
 
 Senhas usam scrypt assíncrono com salt aleatório (`N=32768,r=8,p=3`); tokens de sessão de 32 bytes são guardados como SHA256 no banco. Cookie HttpOnly, SameSite=Lax, Secure em produção, duração de 30 dias. Mutações HTTP exigem `X-ResenhaCast: 1` e origem permitida. WebSocket exige cookie válido e origem permitida; logout revoga sessão e fecha sockets. Cadastro/login têm limitação em memória. Atrás do proxy, o limite por conexão pode ser compartilhado entre usuários; não habilitar trust-proxy global sem revisar os hops.
 
-Todos os servidores são privados. Criação concede owner, convite aleatório de 18 bytes concede member. Convites duram sete dias e podem ser reutilizados nesse período. Cada consulta/mutação valida membership; gestão de servidor/canais/convites exige owner. Mensagens só podem ser editadas/apagadas pelo próprio autor. Realtime é distribuído apenas a membros do servidor. Sem confirmação de email, recuperação de senha, DMs ou permissões avançadas nesta versão.
+Todos os servidores são privados. Criação concede owner, convite aleatório de 18 bytes concede member. Convites duram sete dias e podem ser reutilizados nesse período. Cada consulta/mutação valida membership; gestão de servidor/canais/convites exige owner. Mensagens de canal ou DM só podem ser editadas/apagadas pelo próprio autor. Realtime é distribuído apenas a membros do servidor ou participantes autorizados da amizade/DM. DMs entre dois usuários exigem amizade ativa ou servidor em comum, são bloqueadas quando há bloqueio entre os dois lados e só expõem threads/anexos aos dois participantes; notas em `user_notes` são privadas por autor (`owner_id`). Sem confirmação de email, recuperação de senha ou permissões por cargo customizado nesta versão.
 
 ## Anexos e emojis (publicado em 21/09/2026, commit 91239e3)
 
-Migration 2 adiciona metadados de anexos; arquivos ficam em `uploads/` ao lado do SQLite, dentro do volume persistente. Um arquivo por mensagem, até 25 MiB; quota de 250 MiB por autor e 2 GiB total, 12 envios/minuto/usuário e quatro uploads simultâneos. Download exige sessão e membership; nunca servir uploads como diretório estático público. Tipos binários reconhecidos renderizam imagem/GIF/vídeo/áudio; demais tipos, incluindo SVG/HTML, são download com nosniff/sandbox. Não há antivírus ou transcodificação; codecs dependem do navegador. Exclusão de mensagem/canal remove os arquivos associados; falha abrupta pode deixar arquivo órfão, sem rotina automática de limpeza.
+Migrations 2 e 4 adicionam metadados de anexos em canais (`attachments`) e DMs (`dm_attachments`); arquivos ficam em `uploads/` ao lado do SQLite, dentro do volume persistente. Um arquivo por mensagem, até 25 MiB; quota compartilhada de 250 MiB por autor (`attachments + dm_attachments`) e 2 GiB total, 12 envios/minuto/usuário e quatro uploads simultâneos. Download exige sessão e membership do servidor (ou participação no thread de DM); nunca servir uploads como diretório estático público. Tipos binários reconhecidos renderizam imagem/GIF/vídeo/áudio; demais tipos, incluindo SVG/HTML, são download com nosniff/sandbox. Não há antivírus ou transcodificação; codecs dependem do navegador. Exclusão de mensagem/canal remove os arquivos associados; falha abrupta pode deixar arquivo órfão, sem rotina automática de limpeza.
 
 `ChatExtras.tsx` implementa seletor de emojis Unicode com aparência nativa do sistema, prévia e mídia no chat. Seleção, colagem e arraste de arquivo são suportados. Sem busca externa de GIFs, por escolha do usuário: a API Tenor foi encerrada em 30/06/2026 ([comunicado](https://support.google.com/tenor/answer/10455265?hl=en)).
 
