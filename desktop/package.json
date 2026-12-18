@@ -1,6 +1,6 @@
 {
   "name": "resenhacast-desktop",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "ResenhaCast Desktop para Windows — Voz, vídeo, telas e comunidades em baixa latência.",
   "main": "src/main.js",
   "author": "ResenhaCast",
@@ -26,7 +26,8 @@
       "buildResources": "build"
     },
     "files": [
-      "src/**/*"
+      "src/**/*",
+      "!src/resenha-audio-capture.exe"
     ],
     "publish": {
       "provider": "generic",
@@ -56,6 +57,12 @@
       "installerSidebar": "build/installerSidebar.bmp",
       "include": "build/installer.nsh",
       "deleteAppDataOnUninstall": false
-    }
+    },
+    "extraResources": [
+      {
+        "from": "src/resenha-audio-capture.exe",
+        "to": "resenha-audio-capture.exe"
+      }
+    ]
   }
 }

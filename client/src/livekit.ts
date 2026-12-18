@@ -100,6 +100,7 @@ export class MediaRoom {
   private screenAudioTrackLK: LocalAudioTrack | null = null;
   private screenAudioCtx: AudioContext | null = null;
   private screenAudioGain: GainNode | null = null;
+  private screenLoopbackUnsub: (() => void) | null = null;
   private streamCache = new Map<string, MediaStream>();
   private qualityMap = new Map<string, ConnectionQuality>();
   private generation = 0;
@@ -391,7 +392,7 @@ export class MediaRoom {
     let capture: MediaStream;
     try {
       capture = isDesktopCapture
-        ? await navigator.mediaDevices.getDisplayMedia({ video: videoConstraints, audio: withAudio })
+        ? await navigator.mediaDevices.getDisplayMedia({ video: videoConstraints, audio: false })
         : await navigator.mediaDevices.getDisplayMedia(primaryOpts);
     } catch (firstErr) {
       const errName = (firstErr as { name?: string })?.name || '';
@@ -447,24 +448,62 @@ export class MediaRoom {
     const surface =
       (rawVideo.getSettings() as (MediaTrackSettings & { displaySurface?: string }) | undefined)
         ?.displaySurface ?? "";
-    const rawAudio = withAudio && (isDesktopCapture || surface === 'browser' || surface === 'window') ? capture.getAudioTracks()[0] : undefined;
+    let rawAudio = withAudio && (surface === 'browser' || surface === 'window') ? capture.getAudioTracks()[0] : undefined;
     for (const track of capture.getAudioTracks()) if (track !== rawAudio) track.stop();
-    if (audioOnly && !rawAudio) {
-      capture.getTracks().forEach(track => track.stop());
-      throw new Error('Para transmitir só o som, escolha uma aba ou janela e habilite o áudio dela.');
-    }
-    const video = audioOnly ? null : new LocalVideoTrack(rawVideo, undefined, false);
-    if (video) video.source = Track.Source.ScreenShare;
-    if (audioOnly) rawVideo.stop();
+
     let finalAudioTrack = rawAudio;
-    if (rawAudio && typeof options?.audioVolume === 'number') {
+    if (isDesktopCapture && withAudio && options?.sourceId && window.resenhaDesktop?.loopback) {
+      const lb = window.resenhaDesktop.loopback;
+      const started = await lb.start(options.sourceId);
+      if (started.ok) {
+        try {
+          const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+          if (!AC) throw new Error('AudioContext indisponível');
+          const ctx = new AC({ sampleRate: 48000 });
+          await ctx.audioWorklet.addModule('/pcm-capture-worklet.js');
+          if (ctx.state === 'suspended') await ctx.resume();
+          const node = new AudioWorkletNode(ctx, 'rc-pcm-capture', {
+            numberOfInputs: 0,
+            numberOfOutputs: 1,
+            outputChannelCount: [2],
+          });
+          const gain = ctx.createGain();
+          const vol = typeof options.audioVolume === 'number' ? options.audioVolume : 100;
+          gain.gain.value = Math.max(0, Math.min(2.2, (vol / 100) * 1.4));
+          const limiter = ctx.createDynamicsCompressor();
+          limiter.threshold.value = -3.5;
+          limiter.knee.value = 5;
+          limiter.ratio.value = 14;
+          limiter.attack.value = 0.002;
+          limiter.release.value = 0.08;
+          const dest = ctx.createMediaStreamDestination();
+          node.connect(gain);
+          gain.connect(limiter);
+          limiter.connect(dest);
+
+          this.screenAudioCtx = ctx;
+          this.screenAudioGain = gain;
+          this.screenLoopbackUnsub = lb.onData((chunk) => {
+            const copy = new Uint8Array(chunk.byteLength);
+            copy.set(chunk);
+            node.port.postMessage(copy.buffer, [copy.buffer]);
+          });
+          finalAudioTrack = dest.stream.getAudioTracks()[0];
+        } catch (err) {
+          log('Falha ao iniciar AudioWorklet do loopback:', err);
+          void lb.stop();
+        }
+      } else {
+        log('Captura isolada indisponível:', started.reason);
+      }
+    } else if (rawAudio && typeof options?.audioVolume === 'number') {
       try {
         const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
         if (!AC) throw new Error('no AudioContext');
         const ctx = new AC();
         const src = ctx.createMediaStreamSource(new MediaStream([rawAudio]));
         const gain = ctx.createGain();
-        gain.gain.value = Math.max(0, Math.min(1, options.audioVolume / 100));
+        gain.gain.value = Math.max(0, Math.min(2.0, options.audioVolume / 100));
         const dest = ctx.createMediaStreamDestination();
         src.connect(gain);
         gain.connect(dest);
@@ -473,6 +512,14 @@ export class MediaRoom {
         finalAudioTrack = dest.stream.getAudioTracks()[0] || rawAudio;
       } catch {}
     }
+
+    if (audioOnly && !finalAudioTrack) {
+      capture.getTracks().forEach(track => track.stop());
+      throw new Error('Para transmitir só o som, escolha uma aba ou janela e habilite o áudio dela.');
+    }
+    const video = audioOnly ? null : new LocalVideoTrack(rawVideo, undefined, false);
+    if (video) video.source = Track.Source.ScreenShare;
+    if (audioOnly) rawVideo.stop();
     const audio = finalAudioTrack ? new LocalAudioTrack(finalAudioTrack, undefined, false) : null;
     if (audio) audio.source = Track.Source.ScreenShareAudio;
     try {
@@ -506,6 +553,8 @@ export class MediaRoom {
     this.screenStream = null;
     if (video) { void this.room?.localParticipant.unpublishTrack(video.mediaStreamTrack); video.stop(); }
     if (audio) { void this.room?.localParticipant.unpublishTrack(audio.mediaStreamTrack); audio.stop(); }
+    if (this.screenLoopbackUnsub) { this.screenLoopbackUnsub(); this.screenLoopbackUnsub = null; }
+    void window.resenhaDesktop?.loopback?.stop?.().catch?.(() => {});
     if (this.screenAudioCtx) { void this.screenAudioCtx.close().catch(() => {}); this.screenAudioCtx = null; this.screenAudioGain = null; }
     this.onchange();
   }
@@ -518,7 +567,7 @@ export class MediaRoom {
 
   setScreenAudioVolume(volume: number) {
     if (this.screenAudioGain) {
-      this.screenAudioGain.gain.value = Math.max(0, Math.min(1, volume / 100));
+      this.screenAudioGain.gain.value = Math.max(0, Math.min(2.2, (volume / 100) * 1.4));
     }
   }
 

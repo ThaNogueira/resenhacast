@@ -24,6 +24,11 @@ export interface ResenhaDesktopBridge {
   setBadge?: (count: number, dataUrl: string) => void;
   getScreenSources: () => Promise<DesktopScreenSource[]>;
   selectScreenSource: (sourceId: string, withAudio: boolean) => Promise<boolean>;
+  loopback?: {
+    start: (sourceId: string) => Promise<{ ok: boolean; reason?: string }>;
+    stop: () => Promise<boolean>;
+    onData: (cb: (chunk: Uint8Array) => void) => () => void;
+  };
   windowControls: {
     minimize: () => void;
     maximize: () => void;

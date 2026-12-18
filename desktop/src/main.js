@@ -1,4 +1,6 @@
 const path = require('node:path');
+const fs = require('node:fs');
+const { spawn } = require('node:child_process');
 const {
   app,
   BrowserWindow,
@@ -30,7 +32,15 @@ let splashWindow = null;
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
-let pendingScreenSelection = { sourceId: '', withAudio: true };
+let pendingScreenSelection = { sourceId: '', withAudio: false };
+let audioCaptureProc = null;
+
+function stopAudioCaptureProc() {
+  if (audioCaptureProc) {
+    try { audioCaptureProc.kill(); } catch {}
+    audioCaptureProc = null;
+  }
+}
 let updaterState = { state: 'idle', version: app.getVersion(), availableVersion: '', percent: 0 };
 
 function sendUpdaterState(patch) {
@@ -186,9 +196,10 @@ function setupPermissionsAndScreenCapture() {
         sources.find((s) => s.id.startsWith('screen:')) ||
         sources[0];
       if (!chosen) return callback({});
+      // Audio is handled exclusively via isolated WASAPI process loopback helper
       callback({
         video: chosen,
-        audio: pendingScreenSelection.withAudio ? 'loopback' : undefined,
+        audio: undefined,
       });
     } catch {
       callback({});
@@ -235,6 +246,89 @@ function setupIpc() {
       withAudio: Boolean(withAudio),
     };
     return true;
+  });
+
+  ipcMain.handle('desktop:stop-loopback', () => {
+    stopAudioCaptureProc();
+    return true;
+  });
+
+  ipcMain.handle('desktop:start-loopback', (_ev, { sourceId }) => {
+    stopAudioCaptureProc();
+    if (process.platform !== 'win32') {
+      return { ok: false, reason: 'Captura isolada disponível apenas no Windows.' };
+    }
+    const exePath = app.isPackaged
+      ? path.join(process.resourcesPath, 'resenha-audio-capture.exe')
+      : path.join(__dirname, 'resenha-audio-capture.exe');
+    if (!fs.existsSync(exePath)) {
+      return { ok: false, reason: 'Utilitário de captura de áudio não encontrado.' };
+    }
+    const src = String(sourceId || '');
+    const args = [];
+    if (src.startsWith('window:')) {
+      const hwnd = src.split(':')[1] || '';
+      if (!/^\d+$/.test(hwnd)) {
+        return { ok: false, reason: 'Janela selecionada inválida para áudio isolado.' };
+      }
+      args.push('--include-hwnd', hwnd);
+    } else {
+      args.push('--exclude-pid', String(process.pid));
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let leftover = Buffer.alloc(0);
+      let errMsg = '';
+      const proc = spawn(exePath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      audioCaptureProc = proc;
+
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          resolve({ ok: true });
+        }
+      }, 1500);
+
+      proc.stderr.on('data', (d) => {
+        errMsg += d.toString();
+        if (!settled && errMsg.includes('READY')) {
+          settled = true;
+          clearTimeout(timer);
+          resolve({ ok: true });
+        }
+      });
+
+      proc.stdout.on('data', (chunk) => {
+        const merged = leftover.length ? Buffer.concat([leftover, chunk]) : chunk;
+        const aligned = merged.length - (merged.length % 8);
+        if (aligned > 0 && mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('desktop:loopback-pcm', merged.subarray(0, aligned));
+        }
+        leftover = aligned < merged.length ? Buffer.from(merged.subarray(aligned)) : Buffer.alloc(0);
+      });
+
+      proc.on('exit', (code) => {
+        if (audioCaptureProc === proc) audioCaptureProc = null;
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve({
+            ok: false,
+            reason: `Áudio isolado indisponível neste sistema (${errMsg.trim() || 'código ' + code}). Requer Windows 10 21H2+ ou Windows 11.`,
+          });
+        }
+      });
+
+      proc.on('error', (err) => {
+        if (audioCaptureProc === proc) audioCaptureProc = null;
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve({ ok: false, reason: err.message });
+        }
+      });
+    });
   });
 
   ipcMain.on('window:minimize', () => mainWindow?.minimize());
@@ -375,6 +469,7 @@ app.on('second-instance', () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  stopAudioCaptureProc();
 });
 
 app.whenReady().then(() => {

@@ -10,6 +10,15 @@ contextBridge.exposeInMainWorld('resenhaDesktop', {
   getScreenSources: () => ipcRenderer.invoke('desktop:get-sources'),
   selectScreenSource: (sourceId, withAudio) =>
     ipcRenderer.invoke('desktop:select-source', { sourceId, withAudio }),
+  loopback: {
+    start: (sourceId) => ipcRenderer.invoke('desktop:start-loopback', { sourceId }),
+    stop: () => ipcRenderer.invoke('desktop:stop-loopback'),
+    onData: (cb) => {
+      const handler = (_ev, chunk) => cb(chunk);
+      ipcRenderer.on('desktop:loopback-pcm', handler);
+      return () => ipcRenderer.removeListener('desktop:loopback-pcm', handler);
+    },
+  },
   windowControls: {
     minimize: () => ipcRenderer.send('window:minimize'),
     maximize: () => ipcRenderer.send('window:maximize'),

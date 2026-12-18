@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { DesktopScreenSource } from './vite-env';
 import type { Quality, ScreenFocus } from './livekit';
-import { IcClose, IcRefresh, IcScreen, IcVolume } from './icons';
+import { IcCheck, IcClose, IcRefresh, IcScreen, IcVolume } from './icons';
 
 type ResKey = '720' | '1080' | '1440' | 'native';
 
@@ -15,31 +15,39 @@ function parseQuality(q: Quality): { res: ResKey; fps: 30 | 60 } {
 export function DesktopScreenPicker({
   quality,
   focus,
-  screenAudio,
   screenVolume,
   onChangeQuality,
   onChangeFocus,
-  onChangeScreenAudio,
   onChangeScreenVolume,
   onShare,
   onClose,
 }: {
   quality: Quality;
   focus: ScreenFocus;
-  screenAudio: boolean;
+  screenAudio?: boolean;
   screenVolume: number;
   onChangeQuality: (q: Quality) => void;
   onChangeFocus: (f: ScreenFocus) => void;
-  onChangeScreenAudio: (on: boolean) => void;
+  onChangeScreenAudio?: (on: boolean) => void;
   onChangeScreenVolume: (vol: number) => void;
   onShare: (opts: { sourceId: string; withAudio: boolean; audioVolume: number }) => void;
   onClose: () => void;
 }) {
   const [sources, setSources] = useState<DesktopScreenSource[]>([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'screen' | 'window'>('screen');
+  const [tab, setTab] = useState<'window' | 'screen'>('window');
   const [selectedId, setSelectedId] = useState('');
+  // Window defaults to isolated window audio ON; full screen defaults to audio OFF.
+  const [windowAudioOn, setWindowAudioOn] = useState(true);
+  const [screenAudioOn, setScreenAudioOn] = useState(false);
+
   const parsed = parseQuality(quality);
+  const audioEnabled = tab === 'window' ? windowAudioOn : screenAudioOn;
+
+  function toggleAudio(next: boolean) {
+    if (tab === 'window') setWindowAudioOn(next);
+    else setScreenAudioOn(next);
+  }
 
   async function loadSources() {
     if (!window.resenhaDesktop) return;
@@ -47,7 +55,14 @@ export function DesktopScreenPicker({
     try {
       const list = await window.resenhaDesktop.getScreenSources();
       setSources(list);
-      setSelectedId(prev => (prev && list.some(s => s.id === prev) ? prev : list[0]?.id || ''));
+      const windows = list.filter(s => s.kind === 'window');
+      const screens = list.filter(s => s.kind === 'screen');
+      if (tab === 'window' && windows.length === 0 && screens.length > 0) {
+        setTab('screen');
+        setSelectedId(screens[0].id);
+      } else {
+        setSelectedId(prev => (prev && list.some(s => s.id === prev) ? prev : (windows[0] || screens[0])?.id || ''));
+      }
     } finally {
       setLoading(false);
     }
@@ -76,29 +91,32 @@ export function DesktopScreenPicker({
     }
   }, [filtered, selectedId]);
 
+  const volPct = Math.max(0, Math.min(200, screenVolume));
+  const sliderFill = Math.round((volPct / 200) * 100);
+
   return createPortal(
     <div className="rc-overlay rc-desktop-picker-backdrop" onClick={onClose}>
       <section
-        className="rc-desktop-picker"
+        className="rc-dialog rc-desktop-picker"
         role="dialog"
         aria-modal="true"
-        aria-label="Compartilhar tela ou aplicativo"
+        aria-label="Transmitir tela ou janela"
         onClick={e => e.stopPropagation()}
       >
         <header className="rc-dp-head">
           <div className="rc-dp-title">
-            <IcScreen size={18} />
+            <span className="rc-dp-badge-ico"><IcScreen size={20} /></span>
             <div>
-              <strong>Compartilhar tela (App Desktop)</strong>
-              <small>Escolha uma tela ou janela para transmitir com aceleração de hardware</small>
+              <h2>Compartilhar tela</h2>
+              <small>Escolha um aplicativo para áudio isolado ou uma tela inteira</small>
             </div>
           </div>
           <div className="rc-dp-head-actions">
-            <button type="button" className="rc-icon-sm" title="Atualizar fontes" onClick={() => void loadSources()}>
-              <IcRefresh size={15} />
+            <button type="button" className="rc-dp-icon-btn" title="Atualizar lista" aria-label="Atualizar lista" onClick={() => void loadSources()}>
+              <IcRefresh size={16} />
             </button>
-            <button type="button" className="rc-icon-sm" title="Fechar" onClick={onClose}>
-              <IcClose size={16} />
+            <button type="button" className="rc-dp-icon-btn" title="Fechar" aria-label="Fechar" onClick={onClose}>
+              <IcClose size={17} />
             </button>
           </div>
         </header>
@@ -107,53 +125,63 @@ export function DesktopScreenPicker({
           <button
             type="button"
             role="tab"
-            aria-selected={tab === 'screen'}
-            className={tab === 'screen' ? 'active' : ''}
-            onClick={() => setTab('screen')}
-          >
-            Telas ({sources.filter(s => s.kind === 'screen').length})
-          </button>
-          <button
-            type="button"
-            role="tab"
             aria-selected={tab === 'window'}
             className={tab === 'window' ? 'active' : ''}
             onClick={() => setTab('window')}
           >
-            Janelas ({sources.filter(s => s.kind === 'window').length})
+            <span>Janelas</span>
+            <b>{sources.filter(s => s.kind === 'window').length}</b>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'screen'}
+            className={tab === 'screen' ? 'active' : ''}
+            onClick={() => setTab('screen')}
+          >
+            <span>Telas inteiras</span>
+            <b>{sources.filter(s => s.kind === 'screen').length}</b>
           </button>
         </div>
 
         <div className="rc-dp-grid">
           {loading ? (
-            <div className="rc-dp-empty">Carregando telas e janelas…</div>
+            <div className="rc-dp-empty">Carregando janelas e telas disponíveis…</div>
           ) : filtered.length === 0 ? (
-            <div className="rc-dp-empty">Nenhuma fonte encontrada nesta aba.</div>
+            <div className="rc-dp-empty">Nenhuma fonte disponível nesta aba.</div>
           ) : (
-            filtered.map(src => (
-              <button
-                key={src.id}
-                type="button"
-                className={`rc-dp-card ${selectedId === src.id ? 'selected' : ''}`}
-                onClick={() => setSelectedId(src.id)}
-                onDoubleClick={() => onShare({ sourceId: src.id, withAudio: screenAudio, audioVolume: screenVolume })}
-              >
-                <div className="rc-dp-thumb">
-                  <img src={src.thumbnail} alt={src.name} />
-                </div>
-                <span className="rc-dp-label">
-                  {src.appIcon && <img src={src.appIcon} alt="" className="rc-dp-appicon" />}
-                  <span>{src.name}</span>
-                </span>
-              </button>
-            ))
+            filtered.map(src => {
+              const isSelected = selectedId === src.id;
+              return (
+                <button
+                  key={src.id}
+                  type="button"
+                  className={`rc-dp-card ${isSelected ? 'selected' : ''}`}
+                  onClick={() => setSelectedId(src.id)}
+                  onDoubleClick={() => onShare({ sourceId: src.id, withAudio: audioEnabled, audioVolume: volPct })}
+                >
+                  <div className="rc-dp-thumb">
+                    <img src={src.thumbnail} alt={src.name} />
+                    {isSelected && (
+                      <span className="rc-dp-check" aria-hidden="true">
+                        <IcCheck size={14} />
+                      </span>
+                    )}
+                  </div>
+                  <span className="rc-dp-label">
+                    {src.appIcon && <img src={src.appIcon} alt="" className="rc-dp-appicon" />}
+                    <span>{src.name}</span>
+                  </span>
+                </button>
+              );
+            })
           )}
         </div>
 
         <div className="rc-dp-options">
           <div className="rc-dp-opt-group">
             <span>Resolução</span>
-            <div className="rc-dp-pills">
+            <div className="rc-pill-row four rc-dp-seg">
               {(['720', '1080', '1440', 'native'] as ResKey[]).map(r => (
                 <button
                   key={r}
@@ -169,7 +197,7 @@ export function DesktopScreenPicker({
 
           <div className="rc-dp-opt-group">
             <span>Taxa de quadros</span>
-            <div className="rc-dp-pills">
+            <div className="rc-pill-row two rc-dp-seg">
               {([30, 60] as const).map(fps => (
                 <button
                   key={fps}
@@ -184,8 +212,8 @@ export function DesktopScreenPicker({
           </div>
 
           <div className="rc-dp-opt-group">
-            <span>Foco</span>
-            <div className="rc-dp-pills">
+            <span>Prioridade</span>
+            <div className="rc-pill-row two rc-dp-seg">
               <button
                 type="button"
                 className={focus === 'detail' ? 'active' : ''}
@@ -205,41 +233,58 @@ export function DesktopScreenPicker({
         </div>
 
         <footer className="rc-dp-foot">
-          <div className="rc-dp-audio">
-            <label className="rc-dp-audio-toggle">
+          <div className="rc-dp-audio-panel">
+            <label className="rc-toggle rc-dp-switch">
+              <span>
+                <strong>
+                  {tab === 'window'
+                    ? 'Compartilhar áudio desta janela'
+                    : 'Compartilhar áudio do PC (sem o Resenha Cast)'}
+                </strong>
+                <small className="rc-toggle-sub">
+                  {tab === 'window'
+                    ? 'Isolado: transmite somente o som do aplicativo escolhido.'
+                    : 'Desligado por padrão na tela inteira. Se ativar, exclui a call para não dar eco.'}
+                </small>
+              </span>
               <input
                 type="checkbox"
-                checked={screenAudio}
-                onChange={e => onChangeScreenAudio(e.target.checked)}
+                checked={audioEnabled}
+                onChange={e => toggleAudio(e.target.checked)}
               />
-              <span>Compartilhar áudio do sistema</span>
             </label>
-            {screenAudio && (
-              <label className="rc-dp-vol">
-                <IcVolume size={14} />
+
+            {audioEnabled && (
+              <div className="rc-dp-vol-wrap">
+                <IcVolume size={16} />
+                <span className="rc-dp-vol-label">Volume do áudio</span>
                 <input
                   type="range"
+                  className="rc-dp-slider"
                   min={0}
-                  max={100}
-                  value={screenVolume}
+                  max={200}
+                  value={volPct}
+                  style={{ '--fill': `${sliderFill}%` } as React.CSSProperties}
                   onChange={e => onChangeScreenVolume(Number(e.target.value))}
                   aria-label="Volume do áudio compartilhado"
                 />
-                <span>{screenVolume}%</span>
-              </label>
+                <output className="rc-dp-vol-pct">{volPct}%</output>
+              </div>
             )}
           </div>
+
           <div className="rc-dp-actions">
-            <button type="button" className="rc-secondary" onClick={onClose}>
+            <button type="button" className="rc-secondary rc-dp-btn-cancel" onClick={onClose}>
               Cancelar
             </button>
             <button
               type="button"
-              className="rc-primary"
+              className="rc-primary rc-dp-btn-go"
               disabled={!selectedId}
-              onClick={() => onShare({ sourceId: selectedId, withAudio: screenAudio, audioVolume: screenVolume })}
+              onClick={() => onShare({ sourceId: selectedId, withAudio: audioEnabled, audioVolume: volPct })}
             >
-              Transmitir agora
+              <IcScreen size={16} />
+              <span>Transmitir agora</span>
             </button>
           </div>
         </footer>

@@ -1,5 +1,14 @@
 # Histórico
 
+## Áudio isolado por janela/tela sem eco e revamp do modal de compartilhamento (Desktop v1.0.6) — 2026-12-17
+
+- **Captura WASAPI isolada por processo ([`resenha-audio-capture.cpp`](desktop/native/resenha-audio-capture.cpp), [`main.js`](desktop/src/main.js), [`pcm-capture-worklet.js`](client/public/pcm-capture-worklet.js), [`livekit.ts`](client/src/livekit.ts)):**
+  - Compilado utilitário nativo Windows (`resenha-audio-capture.exe`, `extraResources`) usando `VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK`.
+  - Ao compartilhar **uma janela específica**, captura exclusivamente o tree de processos dessa janela (`--include-hwnd`), sem vazar o áudio de outros apps ou da call.
+  - Ao compartilhar **tela inteira**, o áudio começa desligado por padrão; se o usuário ativar, captura o áudio do PC inteiro **excluindo o próprio Resenha Cast** (`--exclude-pid`), evitando eco na chamada.
+- **Revamp visual do [`DesktopScreenPicker.tsx`](client/src/DesktopScreenPicker.tsx) ([`workspace.css`](client/src/workspace.css)):** alinhado ao tema e controles do app (`.rc-dialog`), com switch slide animado no toggle de áudio, slider customizado preenchido até 200%, botões segmentados e CTAs maiores com transições suaves e check de seleção.
+- **Desktop v1.0.6:** gerado `ResenhaCast-Setup-1.0.6.exe` + `latest.yml`.
+
 ## Ícones compactos, ícone da bandeja + badge numérico na taskbar e boost real de áudio (Desktop v1.0.5) — 2026-12-17
 
 - **Cabeçalhos compactos ([`Workspace.tsx`](client/src/Workspace.tsx)):** removida a logo horizontal com texto pequeno na barra superior do PC, cabeçalho lateral e cabeçalho da Home; mantido apenas o ícone do mascote oficial (`variant="mark"`) com texto nítido (`Resenha Cast` / `Início`).
