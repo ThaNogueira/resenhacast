@@ -1,5 +1,14 @@
 # Histórico
 
+## Correção do instalador NSIS, atalhos e reinício do auto-updater • Desktop 1.0.11 e iOS 1.0.3 (4) — 2026-12-18
+
+- **Instalador Windows / NSIS ([`installer.nsh`](desktop/build/installer.nsh), [`desktop/package.json`](desktop/package.json)):**
+  - Adicionado `customCheckAppRunning` para encerrar também o helper `resenha-audio-capture.exe` durante atualizações, evitando bloqueio de arquivos (`File is busy`) na substituição de `$INSTDIR`.
+  - Configurado `createDesktopShortcut: "always"` e adicionado `customInstall` para garantir que os atalhos da Área de Trabalho e do Menu Iniciar apontando para `ResenhaCast.exe` (com `AppUserModelID`) sejam sempre preservados ou recriados mesmo em atualizações silenciosas (`--updated`), forçando `$launchLink` direto para `$INSTDIR\ResenhaCast.exe` no relançamento pós-update.
+- **Auto-updater e reinicialização limpa ([`desktop/src/main.js`](desktop/src/main.js), [`splash.html`](desktop/src/splash.html), [`vite-env.d.ts`](client/src/vite-env.d.ts), [`Workspace.tsx`](client/src/Workspace.tsx)):**
+  - Adicionado retry do `requestSingleInstanceLock()` quando iniciado com `--updated` (aguardando até 3s pelo encerramento da instância anterior) e saída imediata (`app.exit(0)`) quando outra instância comum já estiver aberta.
+  - Removida a criação de uma nova `splashWindow` durante `quitAndInstall`, destruído `tray` e janelas antes do reinício, desabilitado `autoInstallOnAppQuit` para evitar conflitos ao sair/reabrir rapidamente, adicionado log persistente em `updater.log` e estado visual `Reiniciando e atualizando…` na barra superior.
+
 ## iPhone, aparência e chamadas • Desktop 1.0.10 e iOS 1.0.2 (3) — 2026-12-18
 
 - Ajustes nativos em Você com conta, editor de perfil, cores e banners, aparência com prévia, desempenho, notificações e sons, voz e vídeo. Fotos usam a URL devolvida pelo upload e a alteração é salva no perfil com PATCH.

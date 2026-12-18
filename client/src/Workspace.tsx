@@ -2006,6 +2006,12 @@ export default function Workspace() {
               <span>Atualizando… {desktopUpdater.percent || 0}%</span>
             </span>
           )}
+          {desktopUpdater.state === 'installing' && (
+            <span className="rc-dt-progress is-updating" title="Reiniciando para aplicar a atualização…">
+              <i className="rc-upd-dot is-ready" aria-hidden="true" />
+              <span>Reiniciando e atualizando…</span>
+            </span>
+          )}
           {desktopUpdater.state === 'ready' ? (
             <button
               type="button"

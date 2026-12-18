@@ -9,7 +9,7 @@ export interface DesktopScreenSource {
 }
 
 export interface DesktopUpdaterState {
-  state: 'idle' | 'checking' | 'downloading' | 'ready';
+  state: 'idle' | 'checking' | 'downloading' | 'ready' | 'installing';
   version: string;
   availableVersion?: string;
   percent?: number;

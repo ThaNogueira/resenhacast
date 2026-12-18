@@ -23,17 +23,31 @@ app.commandLine.appendSwitch('enable-gpu-rasterization');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 
-const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) {
-  app.quit();
+const isUpdatedRelaunch = process.argv.includes('--updated');
+if (!isUpdatedRelaunch && !app.requestSingleInstanceLock()) {
+  app.exit(0);
+  process.exit(0);
 }
 
 let splashWindow = null;
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
+let installingUpdate = false;
 let pendingScreenSelection = { sourceId: '', withAudio: false };
 let audioCaptureProc = null;
+
+function appendUpdaterLog(level, message) {
+  try {
+    const logPath = path.join(app.getPath('userData'), 'updater.log');
+    try {
+      const st = fs.statSync(logPath);
+      if (st.size > 262144) fs.truncateSync(logPath, 0);
+    } catch {}
+    const line = `[${new Date().toISOString()}] [${level}] ${String(message || '')}\n`;
+    fs.appendFileSync(logPath, line);
+  } catch {}
+}
 
 function stopAudioCaptureProc() {
   if (audioCaptureProc) {
@@ -379,35 +393,75 @@ function setupIpc() {
   ipcMain.handle('updater:check', async () => {
     try {
       await autoUpdater.checkForUpdates();
-    } catch {}
+    } catch (err) {
+      appendUpdaterLog('WARN', `Manual check failed: ${err?.message || err}`);
+    }
     return updaterState;
   });
   ipcMain.handle('updater:install', () => {
-    if (!splashWindow || splashWindow.isDestroyed()) createSplashWindow();
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
-    const verLabel = updaterState.availableVersion ? ` v${updaterState.availableVersion}` : '';
-    sendSplashState({
-      text: `Instalando atualização${verLabel}… Reiniciando Resenha Cast`,
-      percent: 100,
-      installing: true,
-    });
-    splashWindow?.webContents.once('did-finish-load', () => {
-      sendSplashState({
-        text: `Instalando atualização${verLabel}… Reiniciando Resenha Cast`,
-        percent: 100,
-        installing: true,
-      });
-    });
-    setTimeout(() => {
-      isQuitting = true;
-      autoUpdater.quitAndInstall(true, true);
-    }, 1100);
+    if (installingUpdate) return true;
+    if (updaterState.state !== 'ready') {
+      void autoUpdater.checkForUpdates().catch(() => {});
+      return false;
+    }
+    triggerQuitAndInstall('user-click');
+    return true;
   });
+}
+
+function triggerQuitAndInstall(contextLabel) {
+  if (installingUpdate) return;
+  installingUpdate = true;
+  isQuitting = true;
+  appendUpdaterLog('INFO', `Triggering quitAndInstall (${contextLabel})`);
+  sendUpdaterState({ state: 'installing' });
+
+  setTimeout(() => {
+    stopAudioCaptureProc();
+    if (tray) {
+      try { tray.destroy(); } catch {}
+      tray = null;
+    }
+    if (splashWindow && !splashWindow.isDestroyed()) {
+      try { splashWindow.destroy(); } catch {}
+      splashWindow = null;
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        mainWindow.removeAllListeners('close');
+        mainWindow.hide();
+      } catch {}
+    }
+    try {
+      autoUpdater.quitAndInstall(true, true);
+    } catch (err) {
+      installingUpdate = false;
+      isQuitting = false;
+      appendUpdaterLog('ERROR', `quitAndInstall failed: ${err?.message || err}`);
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.show();
+      }
+      sendUpdaterState({ state: 'ready' });
+      return;
+    }
+    setTimeout(() => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        try { win.destroy(); } catch {}
+      }
+      app.exit(0);
+    }, 700);
+  }, 160);
 }
 
 async function runStartupUpdaterThenLaunch() {
   autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.autoInstallOnAppQuit = false;
+  autoUpdater.logger = {
+    info: (m) => appendUpdaterLog('INFO', m),
+    warn: (m) => appendUpdaterLog('WARN', m),
+    error: (m) => appendUpdaterLog('ERROR', m),
+    debug: () => {},
+  };
 
   let launched = false;
   const launch = () => {
@@ -418,11 +472,14 @@ async function runStartupUpdaterThenLaunch() {
   };
 
   autoUpdater.on('checking-for-update', () => {
-    sendUpdaterState({ state: 'checking' });
+    if (updaterState.state !== 'ready' && updaterState.state !== 'installing') {
+      sendUpdaterState({ state: 'checking' });
+    }
     sendSplashState({ text: 'Verificando atualizações…' });
   });
 
   autoUpdater.on('update-available', (info) => {
+    appendUpdaterLog('INFO', `Update available: v${info.version}`);
     sendUpdaterState({ state: 'downloading', availableVersion: info.version, percent: 0 });
     sendSplashState({ text: `Baixando atualização v${info.version}…`, percent: 4 });
   });
@@ -434,6 +491,7 @@ async function runStartupUpdaterThenLaunch() {
   });
 
   autoUpdater.on('update-downloaded', (info) => {
+    appendUpdaterLog('INFO', `Update downloaded: v${info.version}`);
     sendUpdaterState({ state: 'ready', availableVersion: info.version, percent: 100 });
     if (!launched) {
       sendSplashState({
@@ -441,20 +499,22 @@ async function runStartupUpdaterThenLaunch() {
         percent: 100,
         installing: true,
       });
-      setTimeout(() => {
-        isQuitting = true;
-        autoUpdater.quitAndInstall(true, true);
-      }, 1100);
+      setTimeout(() => triggerQuitAndInstall('startup'), 500);
     }
   });
 
   autoUpdater.on('update-not-available', () => {
-    sendUpdaterState({ state: 'idle', percent: 0 });
+    if (updaterState.state !== 'ready' && updaterState.state !== 'installing') {
+      sendUpdaterState({ state: 'idle', percent: 0 });
+    }
     launch();
   });
 
-  autoUpdater.on('error', () => {
-    sendUpdaterState({ state: 'idle' });
+  autoUpdater.on('error', (err) => {
+    appendUpdaterLog('ERROR', `autoUpdater error: ${err?.message || err}`);
+    if (updaterState.state !== 'ready' && updaterState.state !== 'installing') {
+      sendUpdaterState({ state: 'idle', percent: 0 });
+    }
     launch();
   });
 
@@ -465,25 +525,56 @@ async function runStartupUpdaterThenLaunch() {
 
   // Start loading the main window in parallel with background update check
   launch();
-  autoUpdater.checkForUpdates().catch(() => {
-    sendUpdaterState({ state: 'idle' });
+  autoUpdater.checkForUpdates().catch((err) => {
+    appendUpdaterLog('WARN', `Startup check failed: ${err?.message || err}`);
+    if (updaterState.state !== 'ready' && updaterState.state !== 'installing') {
+      sendUpdaterState({ state: 'idle', percent: 0 });
+    }
   });
 }
 
+async function acquireUpdatedInstanceLock() {
+  if (!isUpdatedRelaunch) return true;
+  for (let i = 0; i < 12; i++) {
+    if (app.requestSingleInstanceLock()) return true;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return false;
+}
+
 app.on('second-instance', () => {
-  if (mainWindow) {
+  if (installingUpdate || isQuitting) return;
+  if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     mainWindow.focus();
   }
 });
 
+app.on('window-all-closed', () => {
+  if (isQuitting || process.platform !== 'darwin') {
+    app.quit();
+  }
+});
+
 app.on('before-quit', () => {
   isQuitting = true;
   stopAudioCaptureProc();
+  if (tray) {
+    try { tray.destroy(); } catch {}
+    tray = null;
+  }
+  for (const win of BrowserWindow.getAllWindows()) {
+    try { win.removeAllListeners('close'); } catch {}
+  }
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  const locked = await acquireUpdatedInstanceLock();
+  if (!locked) {
+    app.exit(0);
+    process.exit(0);
+  }
   setupPermissionsAndScreenCapture();
   setupIpc();
   createSplashWindow();
@@ -491,6 +582,8 @@ app.whenReady().then(() => {
   void runStartupUpdaterThenLaunch();
 
   setInterval(() => {
-    if (app.isPackaged) autoUpdater.checkForUpdates().catch(() => {});
+    if (app.isPackaged && !installingUpdate && updaterState.state === 'idle') {
+      autoUpdater.checkForUpdates().catch(() => {});
+    }
   }, 5 * 60 * 1000);
 });
