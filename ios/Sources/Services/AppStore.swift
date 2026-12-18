@@ -761,7 +761,7 @@ final class AppStore: ObservableObject {
                 }
                 let mentioned = isUserMentioned(event: event, message: message)
                 if voicePrefs.uiSoundsEnabled && !voiceManager.deafened && (mentioned ? options.mentions : options.messages) {
-                    options.tone(mentioned ? 2 : 0)
+                    options.tone(mentioned ? .mention : .message)
                 }
                 if mentioned {
                     let chName = (event["channelName"] as? String) ?? chId
@@ -827,7 +827,7 @@ final class AppStore: ObservableObject {
 
             let viewing = activeTab == .messages && activeDmThreadId == threadId
             if type == "dm:new", message.user_id != user?.id, !viewing {
-                if options.direct && voicePrefs.uiSoundsEnabled && !voiceManager.deafened { options.tone(1) }
+                if options.direct && voicePrefs.uiSoundsEnabled && !voiceManager.deafened { options.tone(.dm) }
                 unreadDms[threadId, default: 0] += 1
                 Haptics.impact(.light)
             }
@@ -905,12 +905,12 @@ final class AppStore: ObservableObject {
             guard let vObj = event["voice"],
                   let data = try? JSONSerialization.data(withJSONObject: vObj),
                   let voice = try? JSONDecoder().decode(Voice.self, from: data) else { return }
-            if type == "voice:join", voice.channelId == activeCall?.channelId, options.calls, voicePrefs.uiSoundsEnabled, !voiceManager.deafened { options.tone(3) }
+            if type == "voice:join", voice.channelId == activeCall?.channelId, options.calls, voicePrefs.uiSoundsEnabled, !voiceManager.deafened { options.tone(.peerJoin) }
             voices = voices.filter { $0.userId != voice.userId } + [voice]
 
         case "voice:leave":
             if let uid = event["userId"] as? String, let chId = event["channelId"] as? String {
-                if chId == activeCall?.channelId, options.calls, voicePrefs.uiSoundsEnabled, !voiceManager.deafened { options.tone(4) }
+                if chId == activeCall?.channelId, options.calls, voicePrefs.uiSoundsEnabled, !voiceManager.deafened { options.tone(.peerLeave) }
                 voices.removeAll { $0.userId == uid && $0.channelId == chId }
             }
 
@@ -943,6 +943,7 @@ final class AppStore: ObservableObject {
             if let chId = event["channelId"] as? String, chId == activeCall?.channelId,
                let emoji = event["emoji"] as? String {
                 callReactionEmoji = emoji
+                if options.reactions && voicePrefs.uiSoundsEnabled && !voiceManager.deafened { options.tone(.reaction) }
                 Task {
                     try? await Task.sleep(nanoseconds: 1_800_000_000)
                     if callReactionEmoji == emoji { callReactionEmoji = nil }

@@ -1,5 +1,5 @@
 import SwiftUI
-import AudioToolbox
+import AVFoundation
 
 struct DisplayPrefs: Codable, Equatable {
     var theme = "Slate"
@@ -50,6 +50,11 @@ struct LocalOptions: Codable, Equatable {
     var calls = true
     var haptics = true
     var soundSet = 0
+    var soundVolume = 0.65
+    var controls = true
+    var reactions = true
+    var automaticSensitivity = true
+    var sensitivityDb = -48.0
     var autoGain = true
     var software = false
     var highpass = false
@@ -63,9 +68,8 @@ struct LocalOptions: Codable, Equatable {
     var shareHeight = 1080
     var shareFPS = 30
     var inApp = false
-    func tone(_ index: Int) {
-        let sounds: [[SystemSoundID]] = [[1003,1004,1007,1113,1114],[1104,1103,1057,1110,1111]]
-        AudioServicesPlaySystemSound(sounds[soundSet == 1 ? 1 : 0][index])
+    @MainActor func tone(_ cue: SoundCue) {
+        InterfacePlayer.shared.play(cue, short: soundSet == 1, volume: soundVolume)
     }
 }
 

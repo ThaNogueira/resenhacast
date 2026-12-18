@@ -278,7 +278,7 @@ struct VoiceStageView: View {
                 VStack(spacing: 6) {
                     Text(error).font(.footnote).foregroundColor(RCTheme.textPrimary)
                     HStack {
-                        if !voice.screenOn && !voice.sharingPending {
+                        if voice.offerAppCapture && !voice.screenOn && !voice.sharingPending {
                             Button("Só ResenhaCast") { Task { await voice.setScreenShare(enabled: true, onlyApp: true) } }
                         }
                         Button("Fechar") { voice.lastError = nil }
@@ -314,7 +314,7 @@ struct VoiceStageView: View {
                 callControlBtn(
                     icon: voice.micOn ? "mic.fill" : "mic.slash.fill",
                     active: !voice.micOn,
-                    activeColor: .white,
+                    activeColor: .black,
                     bg: voice.micOn ? RCTheme.bgElevated : .white
                 ) {
                     Task { await voice.toggleMic() }

@@ -5,6 +5,7 @@
 - Ajustes nativos em Você com conta, editor de perfil, cores e banners, aparência com prévia, desempenho, notificações e sons, voz e vídeo. Fotos usam a URL devolvida pelo upload e a alteração é salva no perfil com PATCH.
 - Mensagens com links tocáveis, menções destacadas, cartões de mídia e convites. Reprodução sob demanda e prévias opcionais no modo econômico.
 - LiveKit recebe as preferências de microfone e câmera. A tela usa um único gerenciador de voz e aguarda o primeiro quadro. A transmissão entre apps exige a extensão e o mesmo App Group na assinatura. Há captura alternativa apenas do ResenhaCast.
+- Sensibilidade manual do microfone, teste local de quatro segundos fora da chamada e volume independente para os avisos. O filtro manual fica desativado durante a transmissão entre apps para preservar o áudio da extensão.
 - A validação de captura entre apps, som, câmera e reprodução no aparelho exige um iPhone com o IPA assinado.
 
 ## Posição do chat ao alternar conversas — 2026-12-18

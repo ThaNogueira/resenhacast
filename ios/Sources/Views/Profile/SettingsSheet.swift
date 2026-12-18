@@ -116,6 +116,9 @@ struct SettingsSheet: View {
     @ViewBuilder private var sounds: some View {
         Section("Durante o uso do aplicativo") {
             Toggle("Sons da interface", isOn: $store.voicePrefs.uiSoundsEnabled)
+            LevelControl(title: "Volume dos avisos", value: $store.options.soundVolume)
+            Toggle("Microfone, fones, câmera e tela", isOn: $store.options.controls)
+            Toggle("Reações da chamada", isOn: $store.options.reactions)
             Toggle("Vibração", isOn: $store.options.haptics)
             Toggle("Mensagens de canais", isOn: $store.options.messages)
             Toggle("Mensagens diretas", isOn: $store.options.direct)
@@ -127,9 +130,9 @@ struct SettingsSheet: View {
             }
         }
         Section("Testar toques") {
-            ForEach(0..<5, id: \.self) { index in
-                Button { store.options.tone(index) } label: {
-                    Label(["Canal","Mensagem direta","Menção","Entrada","Saída"][index], systemImage: "play.circle")
+            ForEach(SoundCue.allCases, id: \.rawValue) { cue in
+                Button { store.options.tone(cue) } label: {
+                    Label(cue.rawValue, systemImage: "play.circle")
                 }
             }
         }
@@ -186,6 +189,12 @@ struct VoiceSettings: View {
             Section("Perfil de entrada") {
                 Button("Isolamento de voz") { preset(true) }
                 Button("Estúdio") { preset(false) }
+                Toggle("Sensibilidade automática", isOn: $store.options.automaticSensitivity)
+                if !store.options.automaticSensitivity {
+                    LabeledContent("Limiar de voz", value: "\(Int(store.options.sensitivityDb)) dB")
+                    Slider(value: $store.options.sensitivityDb, in: -80 ... -5, step: 1)
+                    Text("Sons abaixo do limiar são silenciados. O filtro manual pausa na transmissão da tela inteira.").font(.caption)
+                }
                 Toggle("Supressão de ruído", isOn: $store.voicePrefs.noiseSuppression)
                 Picker("Processamento", selection: $store.options.software) {
                     Text("Automático").tag(false)
@@ -211,6 +220,15 @@ struct VoiceSettings: View {
             Section("Diagnóstico") {
                 LabeledContent("Microfone", value: voice.micOn ? "Ativo" : "Desligado")
                 LabeledContent("Extensão e grupo", value: voice.canBroadcast ? "Disponíveis" : "Indisponíveis")
+                if voice.room == nil {
+                    if voice.micTestStatus.isEmpty {
+                        Button("Gravar e ouvir teste de 4 segundos") { voice.testMicrophone() }
+                        Text("O teste fica apenas na memória do iPhone e é descartado ao terminar.").font(.caption)
+                    } else {
+                        Text(voice.micTestStatus)
+                        Button("Cancelar teste") { voice.stopMicrophoneTest() }
+                    }
+                }
                 if voice.micOn {
                     TimelineView(.periodic(from: .now, by: 0.2)) { _ in
                         ProgressView(value: Double(voice.room?.localParticipant.audioLevel ?? 0)).accessibilityLabel("Nível do microfone")
@@ -222,6 +240,10 @@ struct VoiceSettings: View {
                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }
             }
+        }
+        .onDisappear { voice.stopMicrophoneTest() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            voice.stopMicrophoneTest()
         }
         .onAppear {
             inputs = AVAudioSession.sharedInstance().availableInputs ?? []

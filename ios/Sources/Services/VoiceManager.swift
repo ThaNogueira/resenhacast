@@ -16,7 +16,8 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
     @Published var isSpeaking: Bool = false
     @Published var speakingUsers: Set<String> = []
     @Published var videoVersion: Int = 0
-    @Published var lastError: String?
+    @Published var lastError: String? { didSet { offerAppCapture = false } }
+    private(set) var offerAppCapture = false
     @Published var sharingPending = false
     @Published var appOnly = false
     private var shareAttempt = UUID()
@@ -26,6 +27,76 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
     private var audioPrefs = IOSVoicePrefs()
     private var options = LocalOptions()
     private var usingExtension = false
+    @Published private(set) var micTestStatus = ""
+    private var micTest: Task<Void, Never>?
+    private var testPlayer: AVAudioPlayer?
+    private var testRecording = false
+    private var activeThreshold: Double?
+
+    private func updateGate() {
+        // A extensão pode misturar o áudio do app na mesma trilha. Nunca filtrar essa mistura.
+        let threshold: Double? = (room == nil || usingExtension || options.automaticSensitivity) ? nil : options.sensitivityDb
+        guard threshold != activeThreshold else { return }
+        activeThreshold = threshold
+        AudioManager.shared.capturePostProcessingDelegate = threshold.map { MicrophoneGate(decibels: $0) }
+    }
+
+    func stopMicrophoneTest() {
+        micTest?.cancel()
+        micTest = nil
+        if testRecording {
+            try? AudioManager.shared.stopLocalRecording()
+            AudioManager.shared.capturePostProcessingDelegate = nil
+            testRecording = false
+        }
+        testPlayer?.stop()
+        testPlayer = nil
+        micTestStatus = ""
+    }
+
+    func testMicrophone() {
+        guard room == nil, micTest == nil else { return }
+        micTestStatus = "Preparando microfone…"
+        micTest = Task { [weak self] in
+            guard let self else { return }
+            let granted = await AVCaptureDevice.requestAccess(for: .audio)
+            guard !Task.isCancelled, self.room == nil else { return }
+            guard granted else {
+                self.stopMicrophoneTest()
+                self.lastError = "Permita o microfone nos Ajustes do iOS."
+                return
+            }
+            self.lastError = nil
+            let recorder = MicrophoneGate(decibels: self.options.automaticSensitivity ? nil : self.options.sensitivityDb, test: true)
+            let config = self.microphoneOptions
+            do {
+                self.testRecording = true
+                AudioManager.shared.capturePostProcessingDelegate = recorder
+                AudioManager.shared.mixer.micVolume = Float(self.options.input)
+                try AudioManager.shared.startLocalRecording(audioProcessingOptions: AudioProcessingOptions(
+                    echoCancellation: config.echoCancellation, autoGainControl: config.autoGainControl,
+                    noiseSuppression: config.noiseSuppression, highpassFilter: config.highpassFilter,
+                    echoCancellationMode: config.echoCancellationMode, noiseSuppressionMode: config.noiseSuppressionMode))
+                self.micTestStatus = "Fale agora • gravando por 4 segundos"
+                try await Task.sleep(nanoseconds: 4_000_000_000)
+                try AudioManager.shared.stopLocalRecording()
+                AudioManager.shared.capturePostProcessingDelegate = nil
+                self.testRecording = false
+                guard let clip = recorder.recording() else { throw CocoaError(.fileReadCorruptFile) }
+                let player = try AVAudioPlayer(data: clip)
+                player.volume = Float(self.options.output)
+                self.testPlayer = player
+                self.micTestStatus = "Reproduzindo teste"
+                player.play()
+                try await Task.sleep(nanoseconds: 4_100_000_000)
+                self.stopMicrophoneTest()
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.stopMicrophoneTest()
+                self.lastError = "Não foi possível testar a entrada de áudio."
+            }
+        }
+    }
 
     var canBroadcast: Bool {
         guard let bundle = Bundle.main.bundleIdentifier,
@@ -40,10 +111,11 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
     }
 
     private var microphoneOptions: AudioCaptureOptions {
-        AudioCaptureOptions(echoCancellation: audioPrefs.echoCancellation, autoGainControl: options.autoGain,
+        let useSoftware = options.software || audioPrefs.echoCancellation != audioPrefs.noiseSuppression
+        return AudioCaptureOptions(echoCancellation: audioPrefs.echoCancellation, autoGainControl: options.autoGain,
             noiseSuppression: audioPrefs.noiseSuppression, highpassFilter: options.highpass,
-            echoCancellationMode: options.software ? .software : .automatic,
-            noiseSuppressionMode: options.software ? .software : .automatic)
+            echoCancellationMode: useSoftware ? .software : .automatic,
+            noiseSuppressionMode: useSoftware ? .software : .automatic)
     }
 
     func applyPreferences(_ prefs: IOSVoicePrefs, _ settings: LocalOptions) {
@@ -52,6 +124,7 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
         options = settings
         audioPrefs = prefs
         guard let room else { return }
+        updateGate()
         let mixer = AudioManager.shared.mixer
         mixer.micVolume = Float(settings.input)
         mixer.outputVolume = Float(settings.output)
@@ -87,6 +160,7 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
     }
 
     func connect(lkUrl: String, token: String, prefs: IOSVoicePrefs) async throws {
+        stopMicrophoneTest()
         await disconnect()
 
         AudioManager.shared.isSpeakerOutputPreferred = prefs.speakerphoneByDefault
@@ -126,15 +200,18 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
 
         screenOn = false
         camOn = hasLocalCamera(in: newRoom)
+        if options.calls && audioPrefs.uiSoundsEnabled { options.tone(.join) }
         publishCurrentState()
     }
 
     func disconnect() async {
         if sharingPending || screenOn || screenTrack != nil { await stopSharing() }
         if let room {
+            if options.calls && audioPrefs.uiSoundsEnabled { options.tone(.leave) }
             await room.disconnect()
         }
         self.room = nil
+        updateGate()
         self.connectionState = .disconnected
         self.micOn = false
         self.camOn = false
@@ -143,6 +220,10 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
         self.isSpeaking = false
         self.speakingUsers = []
         self.videoVersion &+= 1
+    }
+
+    private func controlCue(_ cue: SoundCue) {
+        if options.controls && audioPrefs.uiSoundsEnabled { options.tone(cue) }
     }
 
     func toggleMic() async {
@@ -154,6 +235,7 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
         do {
             try await room.localParticipant.setMicrophone(enabled: target, captureOptions: microphoneOptions)
             micOn = target
+            controlCue(target ? .unmute : .mute)
             Haptics.impact(.light)
             publishCurrentState()
         } catch {
@@ -165,6 +247,7 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
         guard let room else { return }
         let next = !deafened
         deafened = next
+        controlCue(next ? .deafen : .undeafen)
         if next && micOn {
             try? await room.localParticipant.setMicrophone(enabled: false)
             micOn = false
@@ -186,6 +269,7 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
         do {
             try await room.localParticipant.setCamera(enabled: target, captureOptions: cameraOptions)
             camOn = target
+            controlCue(target ? .camOn : .camOff)
             videoVersion &+= 1
             Haptics.impact(.light)
             publishCurrentState()
@@ -214,9 +298,11 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
         appOnly = onlyApp || options.inApp
         if !appOnly && !canBroadcast {
             lastError = "A extensão ou o App Group não está disponível nesta assinatura. Use Só ResenhaCast ou reinstale com os dois alvos no mesmo grupo."
+            offerAppCapture = true
             return
         }
         usingExtension = !appOnly
+        updateGate()
         let attempt = UUID()
         shareAttempt = attempt
         sharingPending = true
@@ -224,6 +310,7 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
             try? await Task.sleep(nanoseconds: 35_000_000_000)
             guard !Task.isCancelled, let self, self.shareAttempt == attempt, self.sharingPending else { return }
             self.lastError = "Nenhum quadro de tela recebido. Confirme a transmissão no iOS ou use Só ResenhaCast."
+            self.offerAppCapture = !self.appOnly
             await self.stopSharing()
         }
         if usingExtension && !BroadcastManager.shared.isBroadcasting {
@@ -264,20 +351,24 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
             timeout?.cancel()
             sharingPending = false
             screenOn = true
+            controlCue(.screenStart)
             videoVersion &+= 1
             publishCurrentState()
         } catch {
             guard shareAttempt == attempt else { return }
             lastError = "Não foi possível iniciar a captura. Confira a permissão de gravação e tente de novo."
+            offerAppCapture = !appOnly
             await stopSharing()
         }
     }
 
     private func stopSharing() async {
+        if screenOn { controlCue(.screenStop) }
         shareAttempt = UUID()
         timeout?.cancel()
         if usingExtension && BroadcastManager.shared.isBroadcasting { BroadcastManager.shared.requestStop() }
         usingExtension = false
+        updateGate()
         if let probe { screenTrack?.remove(videoRenderer: probe) }
         probe = nil
         let old = screenTrack
@@ -311,7 +402,7 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
             await MainActor.run {
                 do {
                     let player = try AVAudioPlayer(data: data)
-                    player.volume = Float(min(1.0, max(0.05, volume)))
+                    player.volume = Float(min(1.0, max(0, volume)))
                     player.prepareToPlay()
                     player.play()
                     self.soundPlayer = player
@@ -361,7 +452,7 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
     private func applyRemoteAudioMute(deafened: Bool, in room: Room) {
         for participant in room.remoteParticipants.values {
             for pub in participant.trackPublications.values {
-                if let remotePub = pub as? RemoteTrackPublication, pub.kind == .audio {
+                if let remotePub = pub as? RemoteTrackPublication, pub.kind == .audio, pub.source != .screenShareAudio {
                     Task {
                         try? await remotePub.set(subscribed: !deafened)
                     }
@@ -414,7 +505,7 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
 
     nonisolated func room(_ room: Room, participant: RemoteParticipant, didSubscribeTrack publication: RemoteTrackPublication) {
         Task { @MainActor in
-            if publication.kind == .audio && self.deafened {
+            if publication.kind == .audio && publication.source != .screenShareAudio && self.deafened {
                 try? await publication.set(subscribed: false)
             }
             self.videoVersion &+= 1
