@@ -1,6 +1,6 @@
 {
   "name": "resenhacast-desktop",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "ResenhaCast Desktop para Windows — Voz, vídeo, telas e comunidades em baixa latência.",
   "main": "src/main.js",
   "author": "ResenhaCast",
@@ -41,8 +41,7 @@
           ]
         }
       ],
-      "icon": "build/icon.ico",
-      "publisherName": "ResenhaCast"
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": false,

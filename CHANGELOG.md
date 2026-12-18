@@ -1,5 +1,10 @@
 # Histórico
 
+## Desktop v1.0.3 (auto-updater sem exigência de assinatura) — 2026-12-17
+
+- Removido `publisherName` de [`desktop/package.json`](desktop/package.json) para que `app-update.yml` não exija certificado Authenticode pago no `electron-updater`, permitindo updates automáticos validados por SHA-512.
+- Publicado `ResenhaCast-Setup-1.0.3.exe` + `latest.yml` em `/opt/resenhacast/data/desktop-releases/`.
+
 ## Correção de createMediaStreamSource na mídia e Desktop v1.0.2 (check a cada 5 min) — 2026-12-17
 
 - **Correção de áudio/mídia ([`audioProcessing.ts`](client/src/audioProcessing.ts), [`livekit.ts`](client/src/livekit.ts)):** protegido `InputAudioProcessor.init` contra `options.audioContext` indefinido (`createMediaStreamSource`) e adicionado fallback de `AudioContext` na captura de áudio de tela.
