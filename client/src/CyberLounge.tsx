@@ -1,10 +1,12 @@
+import { memo } from 'react';
 import { Avatar } from './components';
 import { RezenhexLogo } from './Rezenhex';
 import type { RadioState, Voice } from './community';
 import { IcHeadphonesOff, IcMicOff, IcRadio } from './icons';
+import { usePerformancePrefs } from './performance';
 
 /** Floating 3D smoked-glass Y2K Lounge & Holographic CD Radinho Deck. */
-export function CyberLounge({
+export const CyberLounge = memo(function CyberLounge({
   peers,
   meId,
   avatarOf,
@@ -21,10 +23,15 @@ export function CyberLounge({
   onSelectPeer: (userId: string) => void;
   onOpenRadinho: () => void;
 }) {
+  const perf = usePerformancePrefs();
   return (
     <div className="rc-lounge">
-      <div className="rc-lounge-orb orb-a" aria-hidden="true" />
-      <div className="rc-lounge-orb orb-b" aria-hidden="true" />
+      {perf.ambientEffects && (
+        <>
+          <div className="rc-lounge-orb orb-a" aria-hidden="true" />
+          <div className="rc-lounge-orb orb-b" aria-hidden="true" />
+        </>
+      )}
 
       <div className="rc-lounge-stage">
         {/* Smoked-glass 3D Lounge Pod with seated participants */}
@@ -91,4 +98,4 @@ export function CyberLounge({
       </div>
     </div>
   );
-}
+});

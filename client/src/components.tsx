@@ -1,5 +1,6 @@
 // Componentes reutilizáveis do ResenhaCast.
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -28,7 +29,7 @@ export function isMobile(): boolean {
 }
 
 // ---------------------------------------------------------------- Avatar
-export function Avatar({
+export const Avatar = memo(function Avatar({
   avatar,
   size = 34,
   speaking = false,
@@ -41,13 +42,13 @@ export function Avatar({
   const cls = speaking ? "speak-ring" : "";
   const isImg = avatar.startsWith("data:") || avatar.startsWith("/api/") || avatar.startsWith("https://");
   return isImg ? (
-    <img className={`avatar-img ${cls}`} style={style} src={avatar} alt="" />
+    <img className={`avatar-img ${cls}`} style={style} src={avatar} alt="" loading="lazy" decoding="async" />
   ) : (
     <span className={`avatar-emoji ${cls}`} style={style}>
       {avatar}
     </span>
   );
-}
+});
 
 // ---------------------------------------------------------------- RoleBadge
 export function RoleBadge({ role }: { role: Role }) {
@@ -67,7 +68,7 @@ export function RoleBadge({ role }: { role: Role }) {
 }
 
 // ---------------------------------------------------------------- MediaVideo
-export function MediaVideo({
+export const MediaVideo = memo(function MediaVideo({
   stream,
   mirror = false,
   fit = "cover",
@@ -101,7 +102,7 @@ export function MediaVideo({
       style={{ objectFit: fit }}
     />
   );
-}
+});
 
 // ---------------------------------------------------------------- RemoteAudio
 let sharedRemoteAudioCtx: AudioContext | null = null;
@@ -125,7 +126,7 @@ function remoteGainValue(volume: number): number {
   return Math.min(5.0, 1.85 + ((v - 100) / 100) * 2.35);
 }
 
-export function RemoteAudio({
+export const RemoteAudio = memo(function RemoteAudio({
   stream,
   volume,
   muted,
@@ -247,7 +248,7 @@ export function RemoteAudio({
       <audio ref={elRef} autoPlay playsInline onPlaying={() => { if (!muted) onPlaying?.(); }} />
     </>
   );
-}
+});
 
 // ---------------------------------------------------------------- VolumeDuo
 export interface PeerAudioPrefs {
@@ -518,12 +519,53 @@ export function UserPopup({
   );
 }
 
-export function ServerTagBadge({ tag }: { tag?: { text: string; icon?: string; color?: string; server_name?: string } | null }) {
+export const ServerTagBadge = memo(function ServerTagBadge({ tag }: { tag?: { text: string; icon?: string; color?: string; server_name?: string } | null }) {
   if (!tag || !tag.text) return null;
   const color = /^#[0-9a-fA-F]{6}$/.test(tag.color || '') ? tag.color! : '#39B9EB';
   return (
     <span className="rc-server-tag-badge" title={tag.server_name ? `Tag do servidor ${tag.server_name}` : 'Tag de servidor'} style={{ '--tag-color': color } as import('react').CSSProperties}>
       {tag.icon ? <i>{tag.icon}</i> : null}{tag.text}
     </span>
+  );
+});
+
+export function LedMeter({
+  level,
+  db,
+  thresholdDb,
+  bars = 32,
+  compact = false,
+}: {
+  level: number;
+  db?: number;
+  thresholdDb?: number;
+  bars?: number;
+  compact?: boolean;
+}) {
+  const lit = Math.round((Math.max(0, Math.min(100, level)) / 100) * bars);
+  const thresholdIdx =
+    thresholdDb !== undefined ? Math.round(((thresholdDb + 72) / 72) * bars) : -1;
+  return (
+    <div
+      className={`rc-led-meter ${compact ? 'compact' : ''}`}
+      role="meter"
+      aria-label="Nível do microfone"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(level)}
+    >
+      {Array.from({ length: bars }, (_, idx) => {
+        const active = idx < lit;
+        const zone = idx >= bars * 0.82 ? 'hot' : idx >= bars * 0.62 ? 'warm' : 'ok';
+        const isGateMark = thresholdIdx >= 0 && idx === thresholdIdx;
+        return (
+          <i
+            key={idx}
+            data-db={db}
+            className={`${active ? `on ${zone}` : ''} ${isGateMark ? 'gate-mark' : ''}`}
+          />
+        );
+      })}
+    </div>
   );
 }

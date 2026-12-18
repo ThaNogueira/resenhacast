@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { applyAppearance, DEFAULT_APPEARANCE, loadAppearance, type AppearancePrefs } from './appearance';
-import { Avatar, ServerTagBadge, RemoteAudio, THEME_OPTIONS, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs, type Theme } from './components';
+import { Avatar, LedMeter, ServerTagBadge, RemoteAudio, THEME_OPTIONS, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs, type Theme } from './components';
 import {
   IcBan, IcCam, IcCamOff, IcChat, IcChevronDown, IcClose, IcDesktop, IcDownloadArrow, IcHeadphones, IcHeadphonesOff,
   IcLink, IcMic, IcMicOff, IcNoiseWave, IcPhoneOff, IcPlus, IcRadio,
@@ -18,7 +18,7 @@ import {
 } from './audioProcessing';
 import { MediaRoom, type Quality } from './livekit';
 import { avatarFromFile } from './profile';
-import { SettingsModal, LedMeter, type SettingsSection, type VoicePrefs } from './SettingsModal';
+import { type SettingsSection, type VoicePrefs } from './SettingsModal';
 import { Signaling } from './signaling';
 import {
   api, ApiError, hasPermMask, PERM, type User, type Community, type Detail, type Category, type Channel, type Member,
@@ -26,19 +26,27 @@ import {
   type ExpressionsState,
 } from './community';
 import './workspace.css';
-import { EmojiPicker, FilePreview } from './ChatExtras';
-import { TransmitMenu } from './TransmitMenu';
-import { DesktopScreenPicker } from './DesktopScreenPicker';
+import { FilePreview } from './ChatExtras';
 import type { DesktopUpdaterState } from './vite-env';
-import { RadinhoModal } from './RadinhoModal';
-import { CallStage, type CallLayout } from './CallStage';
+import type { CallLayout } from './CallStage';
 import { ChatPanel } from './ChatPanel';
 import { ConversationTabs, targetKey, type ConversationTab, type TabTarget } from './ConversationTabs';
-import { FriendsView } from './FriendsView';
-import { DmProfileSidebar, FullProfileModal, MiniProfilePopover } from './ProfileViews';
 import { playSound, setSoundPreferences } from './sounds';
-import { ServerSettingsModal, type ServerSettingsTab } from './ServerSettingsModal';
-import { playSoundboardAudio, SoundboardPopover } from './SoundboardPopover';
+import type { ServerSettingsTab } from './ServerSettingsModal';
+import { applyPerformance, loadPerformance, type PerformancePrefs } from './performance';
+
+const SettingsModal = lazy(() => import('./SettingsModal').then(m => ({ default: m.SettingsModal })));
+const ServerSettingsModal = lazy(() => import('./ServerSettingsModal').then(m => ({ default: m.ServerSettingsModal })));
+const TransmitMenu = lazy(() => import('./TransmitMenu').then(m => ({ default: m.TransmitMenu })));
+const DesktopScreenPicker = lazy(() => import('./DesktopScreenPicker').then(m => ({ default: m.DesktopScreenPicker })));
+const RadinhoModal = lazy(() => import('./RadinhoModal').then(m => ({ default: m.RadinhoModal })));
+const CallStage = lazy(() => import('./CallStage').then(m => ({ default: m.CallStage })));
+const FriendsView = lazy(() => import('./FriendsView').then(m => ({ default: m.FriendsView })));
+const SoundboardPopover = lazy(() => import('./SoundboardPopover').then(m => ({ default: m.SoundboardPopover })));
+const EmojiPicker = lazy(() => import('./ChatExtras').then(m => ({ default: m.EmojiPicker })));
+const MiniProfilePopover = lazy(() => import('./ProfileViews').then(m => ({ default: m.MiniProfilePopover })));
+const DmProfileSidebar = lazy(() => import('./ProfileViews').then(m => ({ default: m.DmProfileSidebar })));
+const FullProfileModal = lazy(() => import('./ProfileViews').then(m => ({ default: m.FullProfileModal })));
 
 type Call = { channelId: string; serverId: string; name: string; startedAt: number };
 type VoiceContextTarget = { voice: Voice; x: number; y: number };
@@ -78,6 +86,15 @@ const formatDuration = (ms: number) => {
   const sec = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 };
+const CallDuration = memo(function CallDuration({ startedAt, prefix = '' }: { startedAt: number; prefix?: string }) {
+  const [text, setText] = useState(() => formatDuration(Date.now() - startedAt));
+  useEffect(() => {
+    setText(formatDuration(Date.now() - startedAt));
+    const id = window.setInterval(() => setText(formatDuration(Date.now() - startedAt)), 1000);
+    return () => window.clearInterval(id);
+  }, [startedAt]);
+  return <>{prefix}{text}</>;
+});
 const EMPTY_FRIENDS: FriendsState = { friends: [], incoming: [], outgoing: [], blocked: [] };
 const DEFAULT_TABS: ConversationTab[] = [{ id: 'pinned', pinned: true, target: { kind: 'home' } }];
 const isCompactViewport = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches;
@@ -362,7 +379,6 @@ export default function Workspace() {
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [call, setCall] = useState<Call | null>(null);
-  const [callElapsed, setCallElapsed] = useState('0:00');
   const [voices, setVoices] = useState<Voice[]>([]);
   const [callView, setCallView] = useState(false);
   const [callChatOpen, setCallChatOpen] = useState(false);
@@ -378,6 +394,8 @@ export default function Workspace() {
   const [desktopMaximized, setDesktopMaximized] = useState(false);
   const [webUpdateReady, setWebUpdateReady] = useState(false);
   const initialBuildIdRef = useRef('');
+  const lastPrefetchRef = useRef<Record<string, number>>({});
+  const lastBadgeLabelRef = useRef('');
   const [radinhoOpen, setRadinhoOpen] = useState(false);
   const [roomRadio, setRoomRadio] = useState<RadioState | null>(null);
   const [localRadio, setLocalRadio] = useState<{ name: string; url: string } | null>(null);
@@ -411,6 +429,9 @@ export default function Workspace() {
   const [settingsTab, setSettingsTab] = useState<SettingsSection>('profile');
   const [theme, setTheme] = useState(loadTheme);
   const [appearance, setAppearance] = useState<AppearancePrefs>(loadAppearance);
+  const [performancePrefs, setPerformancePrefs] = useState<PerformancePrefs>(loadPerformance);
+  const performancePrefsRef = useRef(performancePrefs);
+  performancePrefsRef.current = performancePrefs;
   const [skinMenuOpen, setSkinMenuOpen] = useState(false);
   const [noiseOpen, setNoiseOpen] = useState(false);
   const [micMenuOpen, setMicMenuOpen] = useState(false);
@@ -642,7 +663,10 @@ export default function Workspace() {
       setSelected(null);
       setMessages([]);
       if (!opts?.skipTabSync) syncActiveTab({ kind: hv === 'friends' ? 'friends' : 'home' });
-      servers.slice(0, 12).forEach(s => {
+      const now = Date.now();
+      servers.slice(0, 8).forEach(s => {
+        if (now - (lastPrefetchRef.current[s.id] || 0) < 45_000) return;
+        lastPrefetchRef.current[s.id] = now;
         api<Detail>(`/servers/${s.id}`).then(res => {
           setServerDetails(prev => ({ ...prev, [s.id]: res }));
           setVoices(previous => [...previous.filter(v => v.serverId !== s.id), ...res.voices]);
@@ -959,7 +983,15 @@ export default function Workspace() {
         }
       }
       if (!current.current.activeDmId && message.channel_id === current.current.selected?.id && message.channel_id) {
-        setMessages(previous => [...previous.filter(m => m.id !== message.id), message].sort((a, b) => a.id - b.id));
+        setMessages(previous => {
+          const next = [...previous.filter(m => m.id !== message.id), message].sort((a, b) => a.id - b.id);
+          const limit = performancePrefsRef.current.messageLimit;
+          if (next.length > limit + 15) {
+            setHasMore(true);
+            return next.slice(-limit);
+          }
+          return next;
+        });
         setTypingMap(prev => {
           const ch = prev[message.channel_id!];
           if (!ch || !ch[message.user_id]) return prev;
@@ -997,7 +1029,15 @@ export default function Workspace() {
         }
       }
       if (isActiveDm) {
-        setMessages(previous => [...previous.filter(m => m.id !== message.id), message].sort((a, b) => a.id - b.id));
+        setMessages(previous => {
+          const next = [...previous.filter(m => m.id !== message.id), message].sort((a, b) => a.id - b.id);
+          const limit = performancePrefsRef.current.messageLimit;
+          if (next.length > limit + 15) {
+            setHasMore(true);
+            return next.slice(-limit);
+          }
+          return next;
+        });
         setDmTypingMap(prev => {
           const t = prev[threadId];
           if (!t || !t[message.user_id]) return prev;
@@ -1115,7 +1155,7 @@ export default function Workspace() {
     }
     else if (event.type === 'soundboard:play' && event.channelId === current.current.call?.channelId) {
       if (!current.current.deafened) {
-        playSoundboardAudio(String(event.url || ''), String(event.soundId || ''), Number(event.volume || 1));
+        void import('./SoundboardPopover').then(m => m.playSoundboardAudio(String(event.url || ''), String(event.soundId || ''), Number(event.volume || 1)));
       }
       setSoundboardToast(`${event.emoji || '🔊'} ${event.displayName} tocou ${event.soundName}`);
     }
@@ -1166,6 +1206,9 @@ export default function Workspace() {
     applyTheme(theme);
     applyAppearance(appearance, theme);
   }, [theme, appearance]);
+  useEffect(() => {
+    applyPerformance(performancePrefs);
+  }, [performancePrefs]);
   useEffect(() => { setSoundPreferences(prefs.soundsEnabled, prefs.soundVolume); }, [prefs.soundsEnabled, prefs.soundVolume]);
   const totalUnreadCount = useMemo(() => {
     const chIds = new Set([...Object.keys(unreadChannels), ...Object.keys(mentionChannels)]);
@@ -1182,10 +1225,15 @@ export default function Workspace() {
     const desk = window.resenhaDesktop;
     if (!desk?.setBadge) return;
     if (totalUnreadCount <= 0) {
-      desk.setBadge(0, '');
+      if (lastBadgeLabelRef.current !== '') {
+        lastBadgeLabelRef.current = '';
+        desk.setBadge(0, '');
+      }
       return;
     }
     const label = totalUnreadCount > 999 ? '999+' : String(totalUnreadCount);
+    if (lastBadgeLabelRef.current === label) return;
+    lastBadgeLabelRef.current = label;
     const size = 48;
     const canvas = document.createElement('canvas');
     canvas.width = size;
@@ -1252,17 +1300,10 @@ export default function Workspace() {
     if (!user?.id) return;
     try { localStorage.setItem(`resenhacast:tabs:${user.id}`, JSON.stringify(tabs)); } catch {}
   }, [tabs, user?.id]);
-  useEffect(() => {
-    if (!call) { setCallElapsed('0:00'); return; }
-    const tick = () => setCallElapsed(formatDuration(Date.now() - call.startedAt));
-    tick();
-    const id = window.setInterval(tick, 1000);
-    return () => window.clearInterval(id);
-  }, [call?.channelId, call?.startedAt]);
-
-  // Prune expired typing indicators every 1.2s
+  // Prune expired typing indicators only when maps are non-empty
   useEffect(() => {
     const prune = (prev: Record<string, Record<string, { name: string; until: number }>>, now: number) => {
+      if (!Object.keys(prev).length) return prev;
       let changed = false;
       const next: typeof prev = {};
       for (const [chId, users] of Object.entries(prev)) {
@@ -1278,7 +1319,7 @@ export default function Workspace() {
       const now = Date.now();
       setTypingMap(prev => prune(prev, now));
       setDmTypingMap(prev => prune(prev, now));
-    }, 1200);
+    }, 1500);
     return () => window.clearInterval(id);
   }, []);
 
@@ -1310,8 +1351,10 @@ export default function Workspace() {
       const stored = localStorage.getItem('resenhacast:selected-server');
       const initialSrv = list.find(s => s.id === stored)?.id || list[0]?.id || '';
       selectServer(initialSrv);
-      list.slice(0, 12).forEach(s => {
-        if (s.id === initialSrv) return;
+      const now = Date.now();
+      list.slice(0, 8).forEach(s => {
+        if (s.id === initialSrv) { lastPrefetchRef.current[s.id] = now; return; }
+        lastPrefetchRef.current[s.id] = now;
         api<Detail>(`/servers/${s.id}`).then(res => {
           if (cancelled) return;
           setServerDetails(prev => ({ ...prev, [s.id]: res }));
@@ -1507,7 +1550,15 @@ export default function Workspace() {
       if (stillSame) {
         setAttachment(null);
         setDraft('');
-        setMessages(previous => [...previous.filter(m => m.id !== result.message.id), result.message].sort((a, b) => a.id - b.id));
+        setMessages(previous => {
+          const next = [...previous.filter(m => m.id !== result.message.id), result.message].sort((a, b) => a.id - b.id);
+          const limit = performancePrefsRef.current.messageLimit;
+          if (next.length > limit + 15) {
+            setHasMore(true);
+            return next.slice(-limit);
+          }
+          return next;
+        });
       }
     } catch (e) { notifyError(e); } finally { setSending(false); }
   }
@@ -1521,7 +1572,15 @@ export default function Workspace() {
       const result = await api<{ message: Message }>(msgEndpoint, 'POST', { content, ...(replyToId ? { reply_to_id: replyToId } : {}) });
       const stillSame = isDm ? current.current.activeDmId === target : current.current.selected?.id === target;
       if (stillSame) {
-        setMessages(previous => [...previous.filter(m => m.id !== result.message.id), result.message].sort((a, b) => a.id - b.id));
+        setMessages(previous => {
+          const next = [...previous.filter(m => m.id !== result.message.id), result.message].sort((a, b) => a.id - b.id);
+          const limit = performancePrefsRef.current.messageLimit;
+          if (next.length > limit + 15) {
+            setHasMore(true);
+            return next.slice(-limit);
+          }
+          return next;
+        });
       }
     } catch (e) { notifyError(e); } finally { setSending(false); }
   }
@@ -1629,6 +1688,28 @@ export default function Workspace() {
     setUnreadChannels({}); setMentionChannels({}); setMentionToast(null);
   }
 
+  async function clearMemoryCache(): Promise<string> {
+    const keepIds = new Set<string>([serverId, call?.serverId || ''].filter(Boolean));
+    const beforeServers = Object.keys(serverDetails).length;
+    setServerDetails(prev => {
+      const next: Record<string, Detail> = {};
+      for (const id of keepIds) {
+        if (prev[id]) next[id] = prev[id];
+      }
+      return next;
+    });
+    lastPrefetchRef.current = {};
+    const limit = performancePrefsRef.current.messageLimit;
+    const trimmedMessages = Math.max(0, messages.length - limit);
+    if (trimmedMessages > 0) {
+      setMessages(prev => prev.slice(-limit));
+      setHasMore(true);
+    }
+    const clearedDisk = await window.resenhaDesktop?.clearCache?.().catch(() => false);
+    const removedServers = Math.max(0, beforeServers - keepIds.size);
+    return `Cache limpo (${removedServers} servidor(es) em espera, ${trimmedMessages} mensagem(ns) arquivada(s)${clearedDisk ? ' e cache desktop' : ''}).`;
+  }
+
   if (loading) return <div className="rc-loading"><RezenhexLogo size={76} variant="mascot" alt="Resenha Cast" /><p>Abrindo sua resenha…</p></div>;
   if (!user) return <Auth onLogin={setUser} />;
 
@@ -1638,18 +1719,20 @@ export default function Workspace() {
   const personPrefs = (id: string) => audioPrefs[id] || DEFAULT_PREFS;
   const showCall = callView && !!call;
   const soundboardNode = call ? (
-    <SoundboardPopover
-      sounds={expressions.sounds}
-      currentServerId={call.serverId}
-      canManageCurrentServer={Boolean(serverDetails[call.serverId]?.server.can_manage_expressions || detail?.server.can_manage_expressions)}
-      onPlaySound={(soundId) => socket.current?.send({ type: 'soundboard:play', soundId })}
-      onOpenManageSounds={() => {
-        setSoundboardOpen(false);
-        if (call.serverId && call.serverId !== serverId) selectServer(call.serverId);
-        setServerSettingsTab('sounds');
-      }}
-      onClose={() => setSoundboardOpen(false)}
-    />
+    <Suspense fallback={null}>
+      <SoundboardPopover
+        sounds={expressions.sounds}
+        currentServerId={call.serverId}
+        canManageCurrentServer={Boolean(serverDetails[call.serverId]?.server.can_manage_expressions || detail?.server.can_manage_expressions)}
+        onPlaySound={(soundId) => socket.current?.send({ type: 'soundboard:play', soundId })}
+        onOpenManageSounds={() => {
+          setSoundboardOpen(false);
+          if (call.serverId && call.serverId !== serverId) selectServer(call.serverId);
+          setServerSettingsTab('sounds');
+        }}
+        onClose={() => setSoundboardOpen(false)}
+      />
+    </Suspense>
   ) : null;
   const selectedVoice = volumeUser ? callPeers.find(v => v.userId === volumeUser) : undefined;
   const modalTitle = modal ? {
@@ -2228,18 +2311,20 @@ export default function Workspace() {
         {/* Bottom-left Dock */}
         <div className="rc-user-dock" ref={userDockRef}>
           {transmitOpen && call && (
-            <TransmitMenu
-              quality={local.quality}
-              focus={local.screenFocus}
-              screenOn={local.screenOn}
-              screenAudio={screenAudioDesired}
-              onChangeQuality={(q: Quality) => { local.setQuality(q); renderMedia(n => n + 1); }}
-              onChangeFocus={(f) => { local.setScreenFocus(f); renderMedia(n => n + 1); }}
-              onChangeScreenAudio={(on: boolean) => { setScreenAudioDesired(on); if (local.screenOn) { local.setScreenAudio(on); renderMedia(n => n + 1); } }}
-              onStart={(opts) => safe(() => startScreenShare(opts))}
-              onStop={() => { local.stopScreen(); playSound('screenStop'); publishState(); }}
-              onClose={() => setTransmitOpen(false)}
-            />
+            <Suspense fallback={null}>
+              <TransmitMenu
+                quality={local.quality}
+                focus={local.screenFocus}
+                screenOn={local.screenOn}
+                screenAudio={screenAudioDesired}
+                onChangeQuality={(q: Quality) => { local.setQuality(q); renderMedia(n => n + 1); }}
+                onChangeFocus={(f) => { local.setScreenFocus(f); renderMedia(n => n + 1); }}
+                onChangeScreenAudio={(on: boolean) => { setScreenAudioDesired(on); if (local.screenOn) { local.setScreenAudio(on); renderMedia(n => n + 1); } }}
+                onStart={(opts) => safe(() => startScreenShare(opts))}
+                onStop={() => { local.stopScreen(); playSound('screenStop'); publishState(); }}
+                onClose={() => setTransmitOpen(false)}
+              />
+            </Suspense>
           )}
 
           {noiseOpen && (
@@ -2367,7 +2452,7 @@ export default function Workspace() {
                   <button type="button" className="rc-call-status" aria-label="● Voz conectada" onClick={() => setCallView(true)}>
                     <IcSignal size={14} />
                     <span>{connection === 'connected' ? 'Voz conectada' : connection === 'reconnecting' ? 'Reconectando…' : 'Conectando…'}</span>
-                    <span className="rc-call-timer">{callElapsed}</span>
+                    <span className="rc-call-timer">{call ? <CallDuration startedAt={call.startedAt} /> : '0:00'}</span>
                   </button>
                   <small>{callServerName ? `${callServerName} / ` : ''}{call?.name || 'Canal de voz'}</small>
                 </div>
@@ -2506,7 +2591,7 @@ export default function Workspace() {
               <IcVolume size={16} />
               <strong>{call.name}</strong>
               <span>{callServerName} · {callPeers.length} na sala</span>
-              <b>{callElapsed}</b>
+              <b><CallDuration startedAt={call.startedAt} /></b>
             </div>
           ) : activeDmThread ? (
             <>
@@ -2615,7 +2700,7 @@ export default function Workspace() {
               <span className="rc-pod-dot" />
               <span>
                 <strong>{call.name}</strong>
-                <small>{connection === 'connected' ? `Em chamada · ${callElapsed}` : 'Conectando…'}</small>
+                <small>{connection === 'connected' ? <CallDuration startedAt={call.startedAt} prefix="Em chamada · " /> : 'Conectando…'}</small>
               </span>
             </button>
             <div className="rc-mobile-call-actions">
@@ -2631,56 +2716,60 @@ export default function Workspace() {
         {!realtime && <div className="rc-connection-banner" role="status">Conectando à resenha…</div>}
 
         {showCall ? (
-          <CallStage
-            callPeers={callPeers}
-            userId={user.id}
-            local={local}
-            avatarOf={avatar}
-            deafened={deafened}
-            radioPlaying={radioPlaying}
-            roomRadio={roomRadio}
-            onOpenRadinho={() => setRadinhoOpen(true)}
-            soundboardOpen={soundboardOpen}
-            soundboardNode={soundboardNode}
-            onToggleSoundboard={() => { closeDockPopovers('soundboard'); setSoundboardOpen(o => !o); }}
-            callLayout={callLayout}
-            watching={watching}
-            focusedCamera={focusedCamera}
-            audioPrefs={audioPrefs}
-            reaction={reaction}
-            screenAudioDesired={screenAudioDesired}
-            onSetLayout={setCallLayout}
-            onSetWatching={setWatching}
-            onSetFocusedCamera={setFocusedCamera}
-            onSetPeerAudio={(id, patch) => setAudioPrefs(prev => ({ ...prev, [id]: { ...personPrefs(id), ...patch } }))}
-            onOpenVolumeModal={(id) => setVolumeUser(id)}
-            onOpenParticipantMenu={(voice, point) => setVoiceContextTarget({ voice, ...point })}
-            onToggleMic={() => safe(toggleMicWithSound)}
-            onToggleCam={() => safe(toggleCamWithSound)}
-            onToggleDeafen={() => safe(toggleDeafen)}
-            onDisconnect={disconnect}
-            onStartScreen={(opts) => safe(() => startScreenShare(opts))}
-            onOpenDesktopPicker={() => setDesktopPickerOpen(true)}
-            onStopScreen={() => { local.stopScreen(); playSound('screenStop'); publishState(); }}
-            onChangeScreenAudio={(on) => { setScreenAudioDesired(on); if (local.screenOn) { local.setScreenAudio(on); renderMedia(n => n + 1); } }}
-            onRenderMedia={() => renderMedia(n => n + 1)}
-          />
+          <Suspense fallback={<div className="rc-loading"><p>Carregando chamada…</p></div>}>
+            <CallStage
+              callPeers={callPeers}
+              userId={user.id}
+              local={local}
+              avatarOf={avatar}
+              deafened={deafened}
+              radioPlaying={radioPlaying}
+              roomRadio={roomRadio}
+              onOpenRadinho={() => setRadinhoOpen(true)}
+              soundboardOpen={soundboardOpen}
+              soundboardNode={soundboardNode}
+              onToggleSoundboard={() => { closeDockPopovers('soundboard'); setSoundboardOpen(o => !o); }}
+              callLayout={callLayout}
+              watching={watching}
+              focusedCamera={focusedCamera}
+              audioPrefs={audioPrefs}
+              reaction={reaction}
+              screenAudioDesired={screenAudioDesired}
+              onSetLayout={setCallLayout}
+              onSetWatching={setWatching}
+              onSetFocusedCamera={setFocusedCamera}
+              onSetPeerAudio={(id, patch) => setAudioPrefs(prev => ({ ...prev, [id]: { ...personPrefs(id), ...patch } }))}
+              onOpenVolumeModal={(id) => setVolumeUser(id)}
+              onOpenParticipantMenu={(voice, point) => setVoiceContextTarget({ voice, ...point })}
+              onToggleMic={() => safe(toggleMicWithSound)}
+              onToggleCam={() => safe(toggleCamWithSound)}
+              onToggleDeafen={() => safe(toggleDeafen)}
+              onDisconnect={disconnect}
+              onStartScreen={(opts) => safe(() => startScreenShare(opts))}
+              onOpenDesktopPicker={() => setDesktopPickerOpen(true)}
+              onStopScreen={() => { local.stopScreen(); playSound('screenStop'); publishState(); }}
+              onChangeScreenAudio={(on) => { setScreenAudioDesired(on); if (local.screenOn) { local.setScreenAudio(on); renderMedia(n => n + 1); } }}
+              onRenderMedia={() => renderMedia(n => n + 1)}
+            />
+          </Suspense>
         ) : activeDmThread ? renderChat(false) : selected?.type === 'text' ? renderChat(false) : homeView === 'friends' && !detail ? (
-          <FriendsView
-            friendsState={friendsState}
-            avatarOf={avatar}
-            onSendRequest={async username => {
-              await api('/friends/request', 'POST', { username });
-              await loadFriends();
-            }}
-            onAcceptRequest={async uid => handleFriendAction('accept', uid)}
-            onRemoveFriend={async uid => handleFriendAction('remove', uid)}
-            onBlockUser={async uid => handleBlockToggle(uid, false)}
-            onUnblockUser={async uid => handleBlockToggle(uid, true)}
-            onOpenDm={(uid) => safe(() => openDmWithUser(uid))}
-            onOpenDmNewTab={(uid) => safe(() => openDmWithUser(uid, { newTab: true }))}
-            onOpenProfile={(uid) => setFullProfile({ userId: uid, tab: 'activity' })}
-          />
+          <Suspense fallback={<div className="rc-loading"><p>Carregando amigos…</p></div>}>
+            <FriendsView
+              friendsState={friendsState}
+              avatarOf={avatar}
+              onSendRequest={async username => {
+                await api('/friends/request', 'POST', { username });
+                await loadFriends();
+              }}
+              onAcceptRequest={async uid => handleFriendAction('accept', uid)}
+              onRemoveFriend={async uid => handleFriendAction('remove', uid)}
+              onBlockUser={async uid => handleBlockToggle(uid, false)}
+              onUnblockUser={async uid => handleBlockToggle(uid, true)}
+              onOpenDm={(uid) => safe(() => openDmWithUser(uid))}
+              onOpenDmNewTab={(uid) => safe(() => openDmWithUser(uid, { newTab: true }))}
+              onOpenProfile={(uid) => setFullProfile({ userId: uid, tab: 'activity' })}
+            />
+          </Suspense>
         ) : (
           <div className="rc-home-hub">
             <div className="rc-home-banner">
@@ -2769,18 +2858,20 @@ export default function Workspace() {
           {renderChat(true)}
         </aside>
       ) : activeDmThread && dmProfileOpen && !showCall ? (
-        <DmProfileSidebar
-          userId={activeDmThread.peer.id}
-          peerSeed={activeDmThread.peer}
-          avatarOf={avatar}
-          onOpenFullProfile={(uid, tab) => {
-            if (isCompactViewport()) { setMembersOpen(false); setDmProfileOpen(false); setCallChatOpen(false); setSidebarOpen(false); }
-            setFullProfile({ userId: uid, tab: tab || 'activity' });
-          }}
-          onFriendAction={handleFriendAction}
-          onBlockToggle={handleBlockToggle}
-          onClose={() => setDmProfileOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <DmProfileSidebar
+            userId={activeDmThread.peer.id}
+            peerSeed={activeDmThread.peer}
+            avatarOf={avatar}
+            onOpenFullProfile={(uid, tab) => {
+              if (isCompactViewport()) { setMembersOpen(false); setDmProfileOpen(false); setCallChatOpen(false); setSidebarOpen(false); }
+              setFullProfile({ userId: uid, tab: tab || 'activity' });
+            }}
+            onFriendAction={handleFriendAction}
+            onBlockToggle={handleBlockToggle}
+            onClose={() => setDmProfileOpen(false)}
+          />
+        </Suspense>
       ) : membersOpen && !activeDmThread && (
         <aside className="rc-members" aria-label="Membros">
           <header>
@@ -2838,23 +2929,25 @@ export default function Workspace() {
     <audio ref={radioAudioRef} hidden />
 
     {desktopPickerOpen && call && (
-      <DesktopScreenPicker
-        quality={local.quality}
-        focus={local.screenFocus}
-        screenAudio={screenAudioDesired}
-        screenVolume={screenShareVolume}
-        onChangeQuality={(q) => { local.setQuality(q); renderMedia(n => n + 1); }}
-        onChangeFocus={(f) => { local.setScreenFocus(f); renderMedia(n => n + 1); }}
-        onChangeScreenAudio={(on) => setScreenAudioDesired(on)}
-        onChangeScreenVolume={(v) => { setScreenShareVolume(v); local.setScreenAudioVolume(v); }}
-        onShare={(opts) => {
-          setDesktopPickerOpen(false);
-          setScreenAudioDesired(opts.withAudio);
-          setScreenShareVolume(opts.audioVolume);
-          safe(() => startScreenShare(opts));
-        }}
-        onClose={() => setDesktopPickerOpen(false)}
-      />
+      <Suspense fallback={null}>
+        <DesktopScreenPicker
+          quality={local.quality}
+          focus={local.screenFocus}
+          screenAudio={screenAudioDesired}
+          screenVolume={screenShareVolume}
+          onChangeQuality={(q) => { local.setQuality(q); renderMedia(n => n + 1); }}
+          onChangeFocus={(f) => { local.setScreenFocus(f); renderMedia(n => n + 1); }}
+          onChangeScreenAudio={(on) => setScreenAudioDesired(on)}
+          onChangeScreenVolume={(v) => { setScreenShareVolume(v); local.setScreenAudioVolume(v); }}
+          onShare={(opts) => {
+            setDesktopPickerOpen(false);
+            setScreenAudioDesired(opts.withAudio);
+            setScreenShareVolume(opts.audioVolume);
+            safe(() => startScreenShare(opts));
+          }}
+          onClose={() => setDesktopPickerOpen(false)}
+        />
+      </Suspense>
     )}
     {soundboardToast && <div className="rc-sb-toast" role="status">{soundboardToast}</div>}
     {mentionToast && (
@@ -2894,98 +2987,112 @@ export default function Workspace() {
       </form>
     </Dialog>}
 
-    {emojiOpen && <Dialog title="Emojis" onClose={() => setEmojiOpen(false)}><EmojiPicker onPick={emoji => { const { start, end } = selection.current; const value = draft.slice(0, start) + emoji + draft.slice(end); if (value.length > 4000) return; setDraft(value); setEmojiOpen(false); requestAnimationFrame(() => { composerInput.current?.focus(); composerInput.current?.setSelectionRange(start + emoji.length, start + emoji.length); }); }} /></Dialog>}
+    {emojiOpen && (
+      <Dialog title="Emojis" onClose={() => setEmojiOpen(false)}>
+        <Suspense fallback={null}>
+          <EmojiPicker onPick={emoji => { const { start, end } = selection.current; const value = draft.slice(0, start) + emoji + draft.slice(end); if (value.length > 4000) return; setDraft(value); setEmojiOpen(false); requestAnimationFrame(() => { composerInput.current?.focus(); composerInput.current?.setSelectionRange(start + emoji.length, start + emoji.length); }); }} />
+        </Suspense>
+      </Dialog>
+    )}
 
-    {radinhoOpen && <RadinhoModal
-      inCall={!!call}
-      activeStation={localRadio ? { ...localRadio, scope: 'local' } : roomRadio ? { name: roomRadio.stationName, url: roomRadio.streamUrl, scope: 'room' } : null}
-      roomRadio={roomRadio}
-      volume={radioVolume}
-      onVolume={setRadioVolume}
-      onPlayLocal={(s) => { playSound('radio'); setLocalRadio(s); }}
-      onPlayRoom={(s) => {
-        playSound('radio');
-        setLocalRadio(null);
-        socket.current?.send({ type: 'radio:set', stationName: s.name, streamUrl: s.url, favicon: s.favicon });
-      }}
-      onStopAll={() => {
-        setLocalRadio(null);
-        if (roomRadio && call) socket.current?.send({ type: 'radio:set', streamUrl: '' });
-      }}
-      onClose={() => setRadinhoOpen(false)}
-    />}
+    {radinhoOpen && (
+      <Suspense fallback={null}>
+        <RadinhoModal
+          inCall={!!call}
+          activeStation={localRadio ? { ...localRadio, scope: 'local' } : roomRadio ? { name: roomRadio.stationName, url: roomRadio.streamUrl, scope: 'room' } : null}
+          roomRadio={roomRadio}
+          volume={radioVolume}
+          onVolume={setRadioVolume}
+          onPlayLocal={(s) => { playSound('radio'); setLocalRadio(s); }}
+          onPlayRoom={(s) => {
+            playSound('radio');
+            setLocalRadio(null);
+            socket.current?.send({ type: 'radio:set', stationName: s.name, streamUrl: s.url, favicon: s.favicon });
+          }}
+          onStopAll={() => {
+            setLocalRadio(null);
+            if (roomRadio && call) socket.current?.send({ type: 'radio:set', streamUrl: '' });
+          }}
+          onClose={() => setRadinhoOpen(false)}
+        />
+      </Suspense>
+    )}
 
     {miniProfile && (
-      <MiniProfilePopover
-        targetUserId={miniProfile.userId}
-        seedUser={miniProfile.seed}
-        anchor={{ x: miniProfile.x, y: miniProfile.y }}
-        meId={user.id}
-        serverRole={miniProfile.serverRole}
-        voicePeer={voices.find(x => x.userId === miniProfile.userId && x.channelId === call?.channelId)}
-        personPrefs={personPrefs(miniProfile.userId)}
-        hasScreenAudio={!!local.getScreenAudioStream(miniProfile.userId)}
-        avatarOf={avatar}
-        onChangePeerAudio={patch => setAudioPrefs(prev => ({ ...prev, [miniProfile.userId]: { ...personPrefs(miniProfile.userId), ...patch } }))}
-        onOpenFullProfile={(uid, tab) => {
-          if (isCompactViewport()) { setMembersOpen(false); setDmProfileOpen(false); setCallChatOpen(false); setSidebarOpen(false); }
-          setFullProfile({ userId: uid, tab: tab || 'activity', serverRole: miniProfile.serverRole });
-        }}
-        onOpenEditProfile={() => {
-          if (isCompactViewport()) { setMembersOpen(false); setDmProfileOpen(false); setCallChatOpen(false); setSidebarOpen(false); }
-          setSettingsTab('profile');
-          setSettings(true);
-        }}
-        onQuickMessage={async (uid, text) => {
-          const thread = await openDmWithUser(uid);
-          const msgRes = await api<{ message: Message }>(`/dms/${thread.id}/messages`, 'POST', { content: text });
-          setMessages(prev => [...prev.filter(m => m.id !== msgRes.message.id), msgRes.message].sort((a, b) => a.id - b.id));
-        }}
-        onFriendAction={handleFriendAction}
-        onClose={() => setMiniProfile(null)}
-      />
+      <Suspense fallback={null}>
+        <MiniProfilePopover
+          targetUserId={miniProfile.userId}
+          seedUser={miniProfile.seed}
+          anchor={{ x: miniProfile.x, y: miniProfile.y }}
+          meId={user.id}
+          serverRole={miniProfile.serverRole}
+          voicePeer={voices.find(x => x.userId === miniProfile.userId && x.channelId === call?.channelId)}
+          personPrefs={personPrefs(miniProfile.userId)}
+          hasScreenAudio={!!local.getScreenAudioStream(miniProfile.userId)}
+          avatarOf={avatar}
+          onChangePeerAudio={patch => setAudioPrefs(prev => ({ ...prev, [miniProfile.userId]: { ...personPrefs(miniProfile.userId), ...patch } }))}
+          onOpenFullProfile={(uid, tab) => {
+            if (isCompactViewport()) { setMembersOpen(false); setDmProfileOpen(false); setCallChatOpen(false); setSidebarOpen(false); }
+            setFullProfile({ userId: uid, tab: tab || 'activity', serverRole: miniProfile.serverRole });
+          }}
+          onOpenEditProfile={() => {
+            if (isCompactViewport()) { setMembersOpen(false); setDmProfileOpen(false); setCallChatOpen(false); setSidebarOpen(false); }
+            setSettingsTab('profile');
+            setSettings(true);
+          }}
+          onQuickMessage={async (uid, text) => {
+            const thread = await openDmWithUser(uid);
+            const msgRes = await api<{ message: Message }>(`/dms/${thread.id}/messages`, 'POST', { content: text });
+            setMessages(prev => [...prev.filter(m => m.id !== msgRes.message.id), msgRes.message].sort((a, b) => a.id - b.id));
+          }}
+          onFriendAction={handleFriendAction}
+          onClose={() => setMiniProfile(null)}
+        />
+      </Suspense>
     )}
 
     {fullProfile && (
-      <FullProfileModal
-        userId={fullProfile.userId}
-        initialTab={fullProfile.tab}
-        meId={user.id}
-        ownedServers={ownedServers}
-        currentServerId={serverId || undefined}
-        currentServerOwner={owner}
-        currentServerRole={fullProfile.serverRole || detail?.members.find(m => m.id === fullProfile.userId)?.role}
-        voices={voices}
-        personPrefs={personPrefs(fullProfile.userId)}
-        hasScreenAudio={!!local.getScreenAudioStream(fullProfile.userId)}
-        avatarOf={avatar}
-        initials={initials}
-        onChangePeerAudio={patch => setAudioPrefs(prev => ({ ...prev, [fullProfile.userId]: { ...personPrefs(fullProfile.userId), ...patch } }))}
-        onOpenDm={(uid) => safe(() => openDmWithUser(uid))}
-        onSelectServer={(sid) => selectServer(sid)}
-        onOpenEditProfile={() => {
-          if (isCompactViewport()) { setMembersOpen(false); setDmProfileOpen(false); setCallChatOpen(false); setSidebarOpen(false); }
-          setSettingsTab('profile');
-          setSettings(true);
-        }}
-        onFriendAction={handleFriendAction}
-        onBlockToggle={handleBlockToggle}
-        onInviteToServer={async (srv, targetUid, targetName) => {
-          const res = await api<{ code: string }>(`/servers/${srv.id}/invites`, 'POST', {});
-          const url = `${location.origin}/invite/${res.code}`;
-          const thread = await openDmWithUser(targetUid);
-          await api(`/dms/${thread.id}/messages`, 'POST', { content: `Convite para ${srv.name}: ${url}` });
-          setNotice(`Convite para ${srv.name} enviado na DM de ${targetName}!`);
-          setFullProfile(null);
-        }}
-        onKickFromServer={owner && serverId ? async (targetUid) => {
-          await api(`/servers/${serverId}/members/${targetUid}`, 'DELETE');
-          setNotice('Membro removido do servidor.');
-        } : undefined}
-        onSwitchProfile={(uid) => setFullProfile({ userId: uid, tab: 'activity' })}
-        onNotice={setNotice}
-        onClose={() => setFullProfile(null)}
-      />
+      <Suspense fallback={null}>
+        <FullProfileModal
+          userId={fullProfile.userId}
+          initialTab={fullProfile.tab}
+          meId={user.id}
+          ownedServers={ownedServers}
+          currentServerId={serverId || undefined}
+          currentServerOwner={owner}
+          currentServerRole={fullProfile.serverRole || detail?.members.find(m => m.id === fullProfile.userId)?.role}
+          voices={voices}
+          personPrefs={personPrefs(fullProfile.userId)}
+          hasScreenAudio={!!local.getScreenAudioStream(fullProfile.userId)}
+          avatarOf={avatar}
+          initials={initials}
+          onChangePeerAudio={patch => setAudioPrefs(prev => ({ ...prev, [fullProfile.userId]: { ...personPrefs(fullProfile.userId), ...patch } }))}
+          onOpenDm={(uid) => safe(() => openDmWithUser(uid))}
+          onSelectServer={(sid) => selectServer(sid)}
+          onOpenEditProfile={() => {
+            if (isCompactViewport()) { setMembersOpen(false); setDmProfileOpen(false); setCallChatOpen(false); setSidebarOpen(false); }
+            setSettingsTab('profile');
+            setSettings(true);
+          }}
+          onFriendAction={handleFriendAction}
+          onBlockToggle={handleBlockToggle}
+          onInviteToServer={async (srv, targetUid, targetName) => {
+            const res = await api<{ code: string }>(`/servers/${srv.id}/invites`, 'POST', {});
+            const url = `${location.origin}/invite/${res.code}`;
+            const thread = await openDmWithUser(targetUid);
+            await api(`/dms/${thread.id}/messages`, 'POST', { content: `Convite para ${srv.name}: ${url}` });
+            setNotice(`Convite para ${srv.name} enviado na DM de ${targetName}!`);
+            setFullProfile(null);
+          }}
+          onKickFromServer={owner && serverId ? async (targetUid) => {
+            await api(`/servers/${serverId}/members/${targetUid}`, 'DELETE');
+            setNotice('Membro removido do servidor.');
+          } : undefined}
+          onSwitchProfile={(uid) => setFullProfile({ userId: uid, tab: 'activity' })}
+          onNotice={setNotice}
+          onClose={() => setFullProfile(null)}
+        />
+      </Suspense>
     )}
 
     {modal && <Dialog title={modalTitle} onClose={() => setModal(null)}><form onSubmit={submitModal}>
@@ -3032,68 +3139,77 @@ export default function Workspace() {
     />}
 
     {serverSettingsTab && detail && (
-      <ServerSettingsModal
-        detail={detail}
-        meId={user.id}
-        initialTab={serverSettingsTab}
-        expressions={expressions}
-        avatarOf={avatar}
-        initials={initials}
-        onRefreshServer={async () => {
-          await Promise.all([loadServers(), loadDetail(detail.server.id)]);
-        }}
-        onRefreshExpressions={loadExpressions}
-        onNotice={setNotice}
-        onError={notifyError}
-        onClose={() => setServerSettingsTab(null)}
-      />
+      <Suspense fallback={null}>
+        <ServerSettingsModal
+          detail={detail}
+          meId={user.id}
+          initialTab={serverSettingsTab}
+          expressions={expressions}
+          avatarOf={avatar}
+          initials={initials}
+          onRefreshServer={async () => {
+            await Promise.all([loadServers(), loadDetail(detail.server.id)]);
+          }}
+          onRefreshExpressions={loadExpressions}
+          onNotice={setNotice}
+          onError={notifyError}
+          onClose={() => setServerSettingsTab(null)}
+        />
+      </Suspense>
     )}
 
     {settings && (
-      <SettingsModal
-        user={user}
-        avatarOf={avatar}
-        initialTab={settingsTab}
-        theme={theme}
-        onChangeTheme={setTheme}
-        appearance={appearance}
-        onChangeAppearance={patch => setAppearance(prev => ({ ...prev, ...patch }))}
-        onResetAppearance={() => {
-          setTheme('dark');
-          setAppearance(DEFAULT_APPEARANCE);
-          setNotice('Aparência restaurada para o padrão.');
-        }}
-        prefs={prefs}
-        onChangePrefs={changePrefs}
-        onResetVoicePrefs={resetVoicePrefs}
-        devices={devices}
-        local={local}
-        screenAudioDesired={screenAudioDesired}
-        onChangeScreenAudio={(on) => {
-          setScreenAudioDesired(on);
-          if (local.screenOn) {
-            local.setScreenAudio(on);
-            renderMedia(n => n + 1);
-          }
-        }}
-        micTestActive={testingMic}
-        micLevel={micLevel}
-        micDb={micDb}
-        micMonitor={micMonitor}
-        micTestRnnoise={micTestRnnoise}
-        onToggleMicTest={() => safe(() => startMicTest())}
-        onToggleMicMonitor={toggleMicMonitor}
-        onStopMicTest={stopMicTest}
-        onSaveProfile={async patch => {
-          const result = await api<{ user: User }>('/auth/me', 'PATCH', patch);
-          setUser(result.user);
-          setNotice('Perfil atualizado.');
-        }}
-        onServerTagChange={setUser}
-        onLogout={logout}
-        onError={notifyError}
-        onClose={() => setSettings(false)}
-      />
+      <Suspense fallback={null}>
+        <SettingsModal
+          user={user}
+          avatarOf={avatar}
+          initialTab={settingsTab}
+          theme={theme}
+          onChangeTheme={setTheme}
+          appearance={appearance}
+          onChangeAppearance={patch => setAppearance(prev => ({ ...prev, ...patch }))}
+          onResetAppearance={() => {
+            setTheme('dark');
+            setAppearance(DEFAULT_APPEARANCE);
+            setNotice('Aparência restaurada para o padrão.');
+          }}
+          performancePrefs={performancePrefs}
+          onChangePerformance={setPerformancePrefs}
+          onClearMemoryCache={clearMemoryCache}
+          activeMessageCount={messages.length}
+          cachedServersCount={Object.keys(serverDetails).length}
+          prefs={prefs}
+          onChangePrefs={changePrefs}
+          onResetVoicePrefs={resetVoicePrefs}
+          devices={devices}
+          local={local}
+          screenAudioDesired={screenAudioDesired}
+          onChangeScreenAudio={(on) => {
+            setScreenAudioDesired(on);
+            if (local.screenOn) {
+              local.setScreenAudio(on);
+              renderMedia(n => n + 1);
+            }
+          }}
+          micTestActive={testingMic}
+          micLevel={micLevel}
+          micDb={micDb}
+          micMonitor={micMonitor}
+          micTestRnnoise={micTestRnnoise}
+          onToggleMicTest={() => safe(() => startMicTest())}
+          onToggleMicMonitor={toggleMicMonitor}
+          onStopMicTest={stopMicTest}
+          onSaveProfile={async patch => {
+            const result = await api<{ user: User }>('/auth/me', 'PATCH', patch);
+            setUser(result.user);
+            setNotice('Perfil atualizado.');
+          }}
+          onServerTagChange={setUser}
+          onLogout={logout}
+          onError={notifyError}
+          onClose={() => setSettings(false)}
+        />
+      </Suspense>
     )}
   </div>;
 }

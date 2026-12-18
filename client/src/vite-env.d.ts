@@ -21,6 +21,7 @@ export interface ResenhaDesktopBridge {
   getVersion: () => Promise<string>;
   openExternal?: (url: string) => Promise<boolean>;
   focusWindow?: () => void;
+  clearCache?: () => Promise<boolean>;
   setBadge?: (count: number, dataUrl: string) => void;
   getScreenSources: () => Promise<DesktopScreenSource[]>;
   selectScreenSource: (sourceId: string, withAudio: boolean) => Promise<boolean>;

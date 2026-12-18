@@ -225,10 +225,19 @@ function setupIpc() {
     }
   });
 
+  ipcMain.handle('desktop:clear-cache', async () => {
+    try {
+      await session.defaultSession.clearCache();
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
   ipcMain.handle('desktop:get-sources', async () => {
     const sources = await desktopCapturer.getSources({
       types: ['screen', 'window'],
-      thumbnailSize: { width: 320, height: 180 },
+      thumbnailSize: { width: 240, height: 135 },
       fetchWindowIcons: true,
     });
     return sources.map((s) => ({
@@ -450,21 +459,15 @@ async function runStartupUpdaterThenLaunch() {
   });
 
   if (!app.isPackaged) {
-    setTimeout(launch, 450);
+    setTimeout(launch, 120);
     return;
   }
 
-  const safetyTimer = setTimeout(() => {
-    if (!launched && updaterState.state !== 'downloading') launch();
-  }, 5500);
-
-  try {
-    await autoUpdater.checkForUpdates();
-  } catch {
-    launch();
-  } finally {
-    clearTimeout(safetyTimer);
-  }
+  // Start loading the main window in parallel with background update check
+  launch();
+  autoUpdater.checkForUpdates().catch(() => {
+    sendUpdaterState({ state: 'idle' });
+  });
 }
 
 app.on('second-instance', () => {

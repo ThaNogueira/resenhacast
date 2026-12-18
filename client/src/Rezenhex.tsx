@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react';
+import { memo, useState, type CSSProperties } from 'react';
 import { BRAND_ASSETS, isLightUiTheme } from './brand';
 import { playSound } from './sounds';
 
@@ -58,7 +58,7 @@ export function resolveBrandSrc(variant: BrandVariant): string {
  * Componente oficial da marca Resenha Cast — utiliza exclusivamente os SVGs
  * oficiais do kit sem deformação nem fundos duplicados.
  */
-export function RezenhexLogo({
+export const RezenhexLogo = memo(function RezenhexLogo({
   size = 24,
   variant = 'mark',
   className = '',
@@ -73,6 +73,7 @@ export function RezenhexLogo({
       alt={alt}
       aria-hidden={alt ? undefined : true}
       draggable={false}
+      decoding="async"
       className={`rc-brand-img is-${variant} ${className}`.trim()}
       style={{
         height: size,
@@ -85,12 +86,12 @@ export function RezenhexLogo({
       }}
     />
   );
-}
+});
 
 /**
  * Mascote oficial exibido no card de boas-vindas da tela Início.
  */
-export function RezenhexMascot({ userName }: { userName: string }) {
+export const RezenhexMascot = memo(function RezenhexMascot({ userName }: { userName: string }) {
   const [quoteIdx, setQuoteIdx] = useState(0);
   const [bouncing, setBouncing] = useState(false);
 
@@ -122,4 +123,4 @@ export function RezenhexMascot({ userName }: { userName: string }) {
       </div>
     </div>
   );
-}
+});

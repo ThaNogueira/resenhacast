@@ -4,8 +4,8 @@
 @keyframes rcPopIn { from { opacity: 0; transform: translateY(8px) scale(.95); } to { opacity: 1; transform: translateY(0) scale(1); } }
 @keyframes rcSlideRight { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: translateX(0); } }
 @keyframes rcPulseGlow {
-  0%, 100% { box-shadow: 0 0 0 2px var(--ok), 0 0 14px rgba(34,211,138,.45); }
-  50% { box-shadow: 0 0 0 3px var(--ok), 0 0 24px rgba(34,211,138,.75); }
+  0%, 100% { box-shadow: 0 0 0 2px var(--ok), 0 0 12px rgba(34,211,138,.45); opacity: 1; }
+  50% { box-shadow: 0 0 0 2px var(--ok), 0 0 12px rgba(34,211,138,.45); opacity: .78; }
 }
 @keyframes rcSpinSlow { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 @keyframes rcEqBar { 0%, 100% { transform: scaleY(.25); } 50% { transform: scaleY(1); } }
@@ -5506,3 +5506,204 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 .rc-pod-head { display: flex; align-items: center; gap: 8px; }
 
 .rc-side-brand { display: inline-flex; align-items: center; gap: 8px; }
+
+/* Performance & Lightness Engine */
+.rc-msg-row-wrap {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 58px;
+}
+
+:root[data-perf-blur='optimized'] .rc-tile-label span,
+:root[data-perf-blur='optimized'] .rc-tile-live,
+:root[data-perf-blur='optimized'] .rc-self-cam-pill,
+:root[data-perf-blur='optimized'] .rc-stream-label,
+:root[data-perf-blur='optimized'] .rc-stream-controls,
+:root[data-perf-blur='optimized'] .rc-pv-btn.is-glass,
+:root[data-perf-blur='optimized'] .rc-mobile-call-strip {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+:root[data-perf-blur='off'] *,
+:root[data-perf-blur='off'] *::before,
+:root[data-perf-blur='off'] *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+:root[data-perf-blur='off'] .rc-dialog,
+:root[data-perf-blur='off'] .rc-mini-card,
+:root[data-perf-blur='off'] .rc-call-menu,
+:root[data-perf-blur='off'] .rc-noise-pop,
+:root[data-perf-blur='off'] .rc-dock-quick-pop,
+:root[data-perf-blur='off'] .rc-sb-pop,
+:root[data-perf-blur='off'] .rc-skin-pop,
+:root[data-perf-blur='off'] .rc-voice-ctx {
+  background: var(--bg-raise, #16171d) !important;
+}
+
+:root[data-perf-animations='off'] *,
+:root[data-perf-animations='off'] *::before,
+:root[data-perf-animations='off'] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+:root[data-perf-animations='off'] .speak-ring {
+  animation: none !important;
+  box-shadow: 0 0 0 2px var(--ok) !important;
+}
+:root[data-perf-animations='off'] .rc-rail-util.radio-live,
+:root[data-perf-animations='off'] .rc-radinho-disc {
+  animation: none !important;
+}
+
+:root[data-perf-shadows='off'] .rc-app-shell *,
+:root[data-perf-shadows='off'] .rc-dialog,
+:root[data-perf-shadows='off'] .rc-mini-card,
+:root[data-perf-shadows='off'] .rc-full-profile,
+:root[data-perf-shadows='off'] .rc-auth-form {
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+:root[data-perf-shadows='off'] .speak-ring {
+  box-shadow: 0 0 0 2px var(--ok) !important;
+}
+
+:root[data-perf-ambient='off'] .rc-lounge-orb {
+  display: none !important;
+}
+:root[data-perf-ambient='off'] .rc-rail-util.radio-live {
+  animation: none !important;
+}
+
+:root[data-perf-media='eco'] .rc-message img,
+:root[data-perf-media='eco'] .rc-gif-card img {
+  transform: none !important;
+}
+
+/* On-demand link embed placeholder (when autoEmbeds is disabled) */
+.rc-ondemand-embed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-raise2);
+}
+.rc-ondemand-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rc-ondemand-copy strong {
+  font-size: 12px;
+  color: var(--text);
+}
+.rc-ondemand-copy span {
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rc-ondemand-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.rc-ondemand-actions .rc-secondary {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 11.5px;
+}
+
+/* Settings -> Desempenho */
+.rc-perf-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.rc-perf-custom-badge {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(var(--accent-rgb), 0.16);
+  border: 1px solid rgba(var(--accent-rgb), 0.45);
+  color: var(--accent-neon);
+}
+.rc-perf-presets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+@media (max-width: 680px) {
+  .rc-perf-presets {
+    grid-template-columns: 1fr;
+  }
+}
+.rc-perf-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  text-align: left;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(0, 0, 0, 0.22);
+  color: var(--text);
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.12s ease;
+}
+.rc-perf-card:hover {
+  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.05);
+}
+.rc-perf-card.active {
+  border-color: var(--accent-neon);
+  background: rgba(var(--accent-rgb), 0.12);
+}
+.rc-perf-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.rc-perf-card-top strong {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.rc-perf-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-dim);
+}
+.rc-perf-card.active .rc-perf-badge {
+  border-color: rgba(var(--accent-rgb), 0.5);
+  color: var(--accent-neon);
+  background: rgba(var(--accent-rgb), 0.16);
+}
+.rc-perf-card p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.42;
+  color: var(--text-dim);
+}
+.rc-perf-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+

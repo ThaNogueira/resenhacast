@@ -1,13 +1,25 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { Avatar, ServerTagBadge } from './components';
 import { RezenhexLogo } from './Rezenhex';
 import type { Channel, ExpressionsState, GifItem, Member, Message, ServerRole, ServerSticker } from './community';
 import { Attachment } from './ChatExtras';
-import { ExpressionPicker, parseCustomEmojiToken } from './ExpressionPicker';
 import { IcReaction, IcReply, IcSearch, IcSend } from './icons';
 import { ChatGifCard, isGifMediaUrl, LinkEmbeds } from './LinkEmbeds';
 
-const time = (ts: number) => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const ExpressionPicker = lazy(() => import('./ExpressionPicker').then(m => ({ default: m.ExpressionPicker })));
+
+function parseCustomEmojiToken(token: string): { id: string; name: string } | null {
+  const m = /^<:([A-Za-z0-9_]{2,32}):([0-9a-f-]{36})>$/i.exec(token);
+  if (m) return { name: m[1], id: m[2] };
+  const r = /^ce:([0-9a-f-]{36}):([A-Za-z0-9_]{2,32})$/i.exec(token);
+  if (r) return { id: r[1], name: r[2] };
+  return null;
+}
+
+const TIME_FMT = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const DATE_FMT = new Intl.DateTimeFormat('pt-BR');
+const time = (ts: number) => TIME_FMT.format(ts);
+const dayStr = (ts: number) => DATE_FMT.format(ts);
 
 const STICKER_RE = /^\[sticker:([0-9a-f-]{36}):([^\]]{1,64})\]$/i;
 const CUSTOM_EMOJI_RE = /<:([A-Za-z0-9_]{2,32}):([0-9a-f-]{36})>/g;
@@ -82,7 +94,7 @@ function isEmojiOnlyMessage(text: string): boolean {
 }
 
 /** Safe React inline markdown formatter: **bold**, *italic*, ~~strike~~, `code`, ```block```, custom emojis, mentions, and https:// links. */
-function FormatText({ text, mentionCtx }: { text: string; mentionCtx?: MentionContext }) {
+const FormatText = memo(function FormatText({ text, mentionCtx }: { text: string; mentionCtx?: MentionContext }) {
   const jumbo = isEmojiOnlyMessage(text);
   const parts = text.split(/(```[\s\S]*?```)/g);
   return (
@@ -96,7 +108,7 @@ function FormatText({ text, mentionCtx }: { text: string; mentionCtx?: MentionCo
       })}
     </span>
   );
-}
+});
 
 function formatInline(input: string, jumbo = false, mentionCtx?: MentionContext): ReactNode[] {
   const regex = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|<:[A-Za-z0-9_]{2,32}:[0-9a-f-]{36}>|<@&[0-9a-f-]{36}>|https?:\/\/[^\s<>"']+|(?:^|[\s([{\-.,!?;:])@(?:everyone|here|[A-Za-z0-9_]{2,32})(?=$|[\s)\]}\-.,!?;:]))/gi;
@@ -131,6 +143,7 @@ function formatInline(input: string, jumbo = false, mentionCtx?: MentionContext)
             alt={`:${parsed.name}:`}
             title={`:${parsed.name}:`}
             loading="lazy"
+            decoding="async"
           />
         );
       } else {
@@ -217,7 +230,7 @@ function formatInline(input: string, jumbo = false, mentionCtx?: MentionContext)
   return nodes;
 }
 
-function ReactionVisual({ token }: { token: string }) {
+const ReactionVisual = memo(function ReactionVisual({ token }: { token: string }) {
   const custom = parseCustomEmojiToken(token);
   if (custom) {
     return (
@@ -226,11 +239,13 @@ function ReactionVisual({ token }: { token: string }) {
         src={`/api/emojis/${custom.id}`}
         alt={`:${custom.name}:`}
         title={`:${custom.name}:`}
+        loading="lazy"
+        decoding="async"
       />
     );
   }
   return <span>{token}</span>;
-}
+});
 
 const QUICK_REACTS = ['👍', '😂', '🔥', '❤️', '💀'];
 
@@ -251,7 +266,220 @@ function findMentionTrigger(text: string, caret: number): { start: number; end: 
   return { start, end: caret, query };
 }
 
-export function ChatPanel({
+type RowDispatch = {
+  onSelectMsg: (id: number) => void;
+  onJump: (id: number) => void;
+  onInspect: (userId: string, rect?: { x: number; y: number }) => void;
+  onSaveEdit: (id: number, text: string) => void;
+  onCancelEdit: () => void;
+  onStartEdit: (m: Message) => void;
+  onEditText: (text: string) => void;
+  onToggleStickerInfo: (id: number) => void;
+  onToggleReaction: (id: number, emoji: string) => void;
+  onToggleReactPicker: (id: number) => void;
+  onCloseReactPicker: () => void;
+  onReply: (m: Message) => void;
+  onDelete: (m: Message) => void;
+  onOpenServerExpressions?: (tab: 'emojis' | 'stickers') => void;
+};
+
+const EMPTY_EXPRESSIONS: ExpressionsState = { emojis: [], stickers: [], sounds: [] };
+
+const ChatMessageRow = memo(function ChatMessageRow({
+  message,
+  same,
+  showDate,
+  msgDate,
+  isSelected,
+  isEditing,
+  editText,
+  reactPickerOpen,
+  stickerInfoOpen,
+  userId,
+  compact,
+  canDelete,
+  canManageExpressions,
+  currentServerId,
+  authorColor,
+  roles,
+  mentionCtx,
+  safeExpressions,
+  avatarOf,
+  dispatchRef,
+}: {
+  message: Message;
+  same: boolean;
+  showDate: boolean;
+  msgDate: string;
+  isSelected: boolean;
+  isEditing: boolean;
+  editText: string;
+  reactPickerOpen: boolean;
+  stickerInfoOpen: boolean;
+  userId: string;
+  compact: boolean;
+  canDelete: boolean;
+  canManageExpressions?: boolean;
+  currentServerId?: string;
+  authorColor?: string;
+  roles?: ServerRole[];
+  mentionCtx: MentionContext;
+  safeExpressions: ExpressionsState;
+  avatarOf: (value: string, name: string) => string;
+  dispatchRef: React.MutableRefObject<RowDispatch>;
+}) {
+  const trimmedContent = (message.content || '').trim();
+  const stickerMatch = STICKER_RE.exec(trimmedContent);
+  const pureGifUrl = !stickerMatch && !message.attachment_id && isGifMediaUrl(trimmedContent) ? trimmedContent : '';
+  const stickerMeta = stickerMatch ? safeExpressions.stickers.find((s) => s.id === stickerMatch[1]) : undefined;
+  const isMentioned = !stickerMatch && !pureGifUrl && isMessageMentioningMe(
+    message.content || '',
+    mentionCtx.myUsername,
+    mentionCtx.myRoleIds,
+    roles,
+    mentionCtx.isDm,
+  );
+
+  return (
+    <div data-msg-id={message.id} className="rc-msg-row-wrap">
+      {showDate && <div className="rc-date"><span>{msgDate}</span></div>}
+      <article
+        className={`rc-message ${same && !showDate ? 'grouped' : ''} ${isSelected ? 'is-selected' : ''} ${isMentioned ? 'is-mentioned' : ''}`}
+        onClick={e => {
+          const t = e.target as HTMLElement;
+          if (t.closest('button, a, input, textarea, video, audio, img, form, .rc-expr-popover')) return;
+          dispatchRef.current.onSelectMsg(message.id);
+        }}
+      >
+        {message.reply_to && (
+          <button type="button" className="rc-reply-quote" onClick={() => dispatchRef.current.onJump(message.reply_to!.id)}>
+            <IcReply size={12} />
+            <strong>@{message.reply_to.display_name}</strong>
+            <span>{formatSnippetText(message.reply_to.content || '', roles)}</span>
+          </button>
+        )}
+        <div className="rc-message-row">
+          <div className="rc-message-avatar">
+            {!same || showDate ? (
+              <button
+                type="button"
+                className="rc-avatar-btn"
+                onClick={e => dispatchRef.current.onInspect(message.user_id, { x: e.clientX, y: e.clientY })}
+                title={`Ver perfil de ${message.display_name}`}
+              >
+                <Avatar avatar={avatarOf(message.avatar, message.display_name)} size={compact ? 30 : 36} />
+              </button>
+            ) : <time>{time(message.created_at)}</time>}
+          </div>
+          <div className="rc-message-body">
+            {(!same || showDate) && (
+              <header>
+                <button
+                  type="button"
+                  className="rc-author-name"
+                  style={authorColor ? { color: authorColor } : undefined}
+                  title={`@${message.username}`}
+                  onClick={e => dispatchRef.current.onInspect(message.user_id, { x: e.clientX, y: e.clientY })}
+                >
+                  {message.display_name}
+                </button>
+                {message.profile_tag && <span className="rc-msg-user-tag">{message.profile_tag}</span>}
+                <ServerTagBadge tag={message.server_tag} />
+                <time dateTime={new Date(message.created_at).toISOString()}>{time(message.created_at)}</time>
+              </header>
+            )}
+            {isEditing ? (
+              <form onSubmit={e => { e.preventDefault(); dispatchRef.current.onSaveEdit(message.id, editText); }}>
+                <input aria-label="Editar mensagem" value={editText} maxLength={4000} onChange={e => dispatchRef.current.onEditText(e.target.value)} autoFocus />
+                <small>Enter para salvar · <button type="button" onClick={() => dispatchRef.current.onCancelEdit()}>Cancelar</button></small>
+              </form>
+            ) : stickerMatch ? (
+              <div className="rc-chat-sticker-wrap">
+                <button
+                  type="button"
+                  className="rc-chat-sticker-btn"
+                  title={stickerMatch[2]}
+                  onClick={() => dispatchRef.current.onToggleStickerInfo(message.id)}
+                >
+                  <img src={`/api/stickers/${stickerMatch[1]}`} alt={stickerMatch[2]} loading="lazy" decoding="async" />
+                </button>
+                {stickerInfoOpen && (
+                  <div className="rc-sticker-info-pop">
+                    <img src={`/api/stickers/${stickerMatch[1]}`} alt={stickerMatch[2]} decoding="async" />
+                    <div>
+                      <strong>{stickerMeta?.name || stickerMatch[2]}</strong>
+                      <small>{stickerMeta ? `Figurinha de ${stickerMeta.server_name}` : 'Figurinha personalizada'}</small>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : pureGifUrl ? (
+              <ChatGifCard url={pureGifUrl} />
+            ) : (
+              message.content && <p><FormatText text={message.content} mentionCtx={mentionCtx} />{message.edited_at && <small className="rc-edited"> (editada)</small>}</p>
+            )}
+            {!isEditing && message.content && !stickerMatch && !pureGifUrl && <LinkEmbeds text={message.content} />}
+            <Attachment message={message} />
+            {!!message.reactions?.length && (
+              <div className="rc-msg-reactions">
+                {message.reactions.map(rx => {
+                  const mine = rx.users.includes(userId);
+                  return (
+                    <button
+                      key={rx.emoji}
+                      type="button"
+                      className={`rc-rx-chip ${mine ? 'mine' : ''}`}
+                      onClick={() => dispatchRef.current.onToggleReaction(message.id, rx.emoji)}
+                    >
+                      <ReactionVisual token={rx.emoji} />
+                      <b>{rx.count}</b>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="rc-message-actions">
+          {QUICK_REACTS.map(emoji => (
+            <button key={emoji} type="button" className="rc-act-emoji" title={`Reagir ${emoji}`} onClick={() => dispatchRef.current.onToggleReaction(message.id, emoji)}>{emoji}</button>
+          ))}
+          <button type="button" title="Mais reações" onClick={() => dispatchRef.current.onToggleReactPicker(message.id)}><IcReaction size={13} /></button>
+          <button type="button" title="Responder" onClick={() => dispatchRef.current.onReply(message)}><IcReply size={13} /></button>
+          {message.user_id === userId && !stickerMatch && (
+            <button type="button" aria-label="Editar mensagem" onClick={() => dispatchRef.current.onStartEdit(message)}>Editar</button>
+          )}
+          {canDelete && (
+            <button type="button" aria-label="Apagar mensagem" onClick={() => dispatchRef.current.onDelete(message)}>Apagar</button>
+          )}
+        </div>
+
+        {reactPickerOpen && (
+          <div className="rc-rx-picker-anchor">
+            <Suspense fallback={null}>
+              <ExpressionPicker
+                mode="reaction"
+                initialTab="emoji"
+                expressions={safeExpressions}
+                currentServerId={currentServerId}
+                canManageCurrentServer={canManageExpressions}
+                onPickEmoji={(token) => {
+                  dispatchRef.current.onToggleReaction(message.id, token);
+                  dispatchRef.current.onCloseReactPicker();
+                }}
+                onOpenServerExpressions={dispatchRef.current.onOpenServerExpressions}
+                onClose={() => dispatchRef.current.onCloseReactPicker()}
+              />
+            </Suspense>
+          </div>
+        )}
+      </article>
+    </div>
+  );
+});
+
+export const ChatPanel = memo(function ChatPanel({
   channel,
   userId,
   messages,
@@ -498,24 +726,58 @@ export function ChatPanel({
     scrollSnapshotRef.current = { height: el.scrollHeight, top: el.scrollTop };
   }, [messages, channel?.id, userId]);
 
-  if (!channel || channel.type !== 'text') {
-    return <p className="rc-muted">Selecione um canal de texto para conversar.</p>;
-  }
-
-  const visibleMessages = search.trim()
-    ? messages.filter(m =>
-        m.content.toLowerCase().includes(search.trim().toLowerCase()) ||
-        m.display_name.toLowerCase().includes(search.trim().toLowerCase())
-      )
-    : messages;
-
-  function jumpToMessage(id: number) {
+  const jumpToMessage = useCallback((id: number) => {
     const node = scrollRef.current?.querySelector(`[data-msg-id="${id}"]`);
     if (node) {
       node.scrollIntoView({ behavior: 'smooth', block: 'center' });
       node.classList.add('flash-highlight');
       window.setTimeout(() => node.classList.remove('flash-highlight'), 1200);
     }
+  }, []);
+
+  const rowDispatchRef = useRef<RowDispatch>({} as RowDispatch);
+  rowDispatchRef.current = {
+    onSelectMsg: (id) => {
+      setSelectedMsgId(prev => prev === id ? null : id);
+      if (reactPickerMsg && reactPickerMsg !== id) setReactPickerMsg(null);
+      if (stickerInfoMsg && stickerInfoMsg !== id) setStickerInfoMsg(null);
+    },
+    onJump: jumpToMessage,
+    onInspect: onInspectAuthor,
+    onSaveEdit: (id, text) => { void onEdit(id, text).then(() => setEditingId(null)); },
+    onCancelEdit: () => setEditingId(null),
+    onStartEdit: (m) => { setEditingId(m.id); setEditText(m.content); },
+    onEditText: setEditText,
+    onToggleStickerInfo: (id) => setStickerInfoMsg(cur => cur === id ? null : id),
+    onToggleReaction: onToggleReaction,
+    onToggleReactPicker: (id) => setReactPickerMsg(p => p === id ? null : id),
+    onCloseReactPicker: () => setReactPickerMsg(null),
+    onReply: (m) => { setReplyTo(m); composerRef.current?.focus(); },
+    onDelete: onRequestDelete,
+    onOpenServerExpressions,
+  };
+
+  const visibleMessages = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return messages;
+    return messages.filter(m =>
+      m.content.toLowerCase().includes(q) ||
+      m.display_name.toLowerCase().includes(q)
+    );
+  }, [messages, search]);
+
+  const safeExpressions = expressions || EMPTY_EXPRESSIONS;
+  const mentionCtx = useMemo<MentionContext>(() => ({
+    members,
+    roles,
+    myUsername,
+    myRoleIds,
+    isDm,
+    onInspectAuthor,
+  }), [members, roles, myUsername, myRoleIds, isDm, onInspectAuthor]);
+
+  if (!channel || channel.type !== 'text') {
+    return <p className="rc-muted">Selecione um canal de texto para conversar.</p>;
   }
 
   function insertAtCursor(token: string) {
@@ -572,16 +834,6 @@ export function ChatPanel({
     setReplyTo(null);
   }
 
-  const safeExpressions: ExpressionsState = expressions || { emojis: [], stickers: [], sounds: [] };
-  const mentionCtx: MentionContext = {
-    members,
-    roles,
-    myUsername,
-    myRoleIds,
-    isDm,
-    onInspectAuthor,
-  };
-
   return (
     <>
       {searchOpen && (
@@ -605,7 +857,8 @@ export function ChatPanel({
             if (distFromBottom > DEEP_SCROLL_THRESHOLD) savedChatScroll.set(channel.id, distFromBottom);
             else savedChatScroll.delete(channel.id);
           }
-          setScrolledUp(distFromBottom > 180);
+          const isUp = distFromBottom > 180;
+          setScrolledUp(prev => prev === isUp ? prev : isUp);
           if (initialSettledRef.current && el.scrollTop < 48 && el.scrollHeight > el.clientHeight + 40 && hasMore && !historyBusy) {
             onOlder();
           }
@@ -629,153 +882,34 @@ export function ChatPanel({
         {visibleMessages.map((message, index) => {
           const previous = visibleMessages[index - 1];
           const same = !message.reply_to && previous?.user_id === message.user_id && message.created_at - previous.created_at < 300000;
-          const msgDate = new Date(message.created_at).toLocaleDateString('pt-BR');
-          const showDate = !previous || new Date(previous.created_at).toLocaleDateString('pt-BR') !== msgDate;
-          const isSelected = selectedMsgId === message.id;
-          const trimmedContent = (message.content || '').trim();
-          const stickerMatch = STICKER_RE.exec(trimmedContent);
-          const pureGifUrl = !stickerMatch && !message.attachment_id && isGifMediaUrl(trimmedContent) ? trimmedContent : '';
-          const authorColor = memberColorMap?.get(message.user_id);
-          const canDelete = message.user_id === userId || Boolean(canModerateMessages);
-          const stickerMeta = stickerMatch ? safeExpressions.stickers.find((s) => s.id === stickerMatch[1]) : undefined;
-          const isMentioned = !stickerMatch && !pureGifUrl && isMessageMentioningMe(message.content || '', myUsername, myRoleIds, roles, isDm);
+          const msgDate = dayStr(message.created_at);
+          const showDate = !previous || dayStr(previous.created_at) !== msgDate;
+          const isEditing = editingId === message.id;
 
           return (
-            <div key={message.id} data-msg-id={message.id}>
-              {showDate && <div className="rc-date"><span>{msgDate}</span></div>}
-              <article
-                className={`rc-message ${same && !showDate ? 'grouped' : ''} ${isSelected ? 'is-selected' : ''} ${isMentioned ? 'is-mentioned' : ''}`}
-                onClick={e => {
-                  const t = e.target as HTMLElement;
-                  if (t.closest('button, a, input, textarea, video, audio, img, form, .rc-expr-popover')) return;
-                  setSelectedMsgId(prev => prev === message.id ? null : message.id);
-                  if (reactPickerMsg && reactPickerMsg !== message.id) setReactPickerMsg(null);
-                  if (stickerInfoMsg && stickerInfoMsg !== message.id) setStickerInfoMsg(null);
-                }}
-              >
-                {message.reply_to && (
-                  <button type="button" className="rc-reply-quote" onClick={() => jumpToMessage(message.reply_to!.id)}>
-                    <IcReply size={12} />
-                    <strong>@{message.reply_to.display_name}</strong>
-                    <span>{formatSnippetText(message.reply_to.content || '', roles)}</span>
-                  </button>
-                )}
-                <div className="rc-message-row">
-                  <div className="rc-message-avatar">
-                    {!same || showDate ? (
-                      <button
-                        type="button"
-                        className="rc-avatar-btn"
-                        onClick={e => onInspectAuthor(message.user_id, { x: e.clientX, y: e.clientY })}
-                        title={`Ver perfil de ${message.display_name}`}
-                      >
-                        <Avatar avatar={avatarOf(message.avatar, message.display_name)} size={compact ? 30 : 36} />
-                      </button>
-                    ) : <time>{time(message.created_at)}</time>}
-                  </div>
-                  <div className="rc-message-body">
-                    {(!same || showDate) && (
-                      <header>
-                        <button
-                          type="button"
-                          className="rc-author-name"
-                          style={authorColor ? { color: authorColor } : undefined}
-                          title={`@${message.username}`}
-                          onClick={e => onInspectAuthor(message.user_id, { x: e.clientX, y: e.clientY })}
-                        >
-                          {message.display_name}
-                        </button>
-                        {message.profile_tag && <span className="rc-msg-user-tag">{message.profile_tag}</span>}
-                        <ServerTagBadge tag={message.server_tag} />
-                        <time dateTime={new Date(message.created_at).toISOString()}>{time(message.created_at)}</time>
-                      </header>
-                    )}
-                    {editingId === message.id ? (
-                      <form onSubmit={e => { e.preventDefault(); void onEdit(message.id, editText).then(() => setEditingId(null)); }}>
-                        <input aria-label="Editar mensagem" value={editText} maxLength={4000} onChange={e => setEditText(e.target.value)} autoFocus />
-                        <small>Enter para salvar · <button type="button" onClick={() => setEditingId(null)}>Cancelar</button></small>
-                      </form>
-                    ) : stickerMatch ? (
-                      <div className="rc-chat-sticker-wrap">
-                        <button
-                          type="button"
-                          className="rc-chat-sticker-btn"
-                          title={stickerMatch[2]}
-                          onClick={() => setStickerInfoMsg(cur => cur === message.id ? null : message.id)}
-                        >
-                          <img src={`/api/stickers/${stickerMatch[1]}`} alt={stickerMatch[2]} loading="lazy" />
-                        </button>
-                        {stickerInfoMsg === message.id && (
-                          <div className="rc-sticker-info-pop">
-                            <img src={`/api/stickers/${stickerMatch[1]}`} alt={stickerMatch[2]} />
-                            <div>
-                              <strong>{stickerMeta?.name || stickerMatch[2]}</strong>
-                              <small>{stickerMeta ? `Figurinha de ${stickerMeta.server_name}` : 'Figurinha personalizada'}</small>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    ) : pureGifUrl ? (
-                      <ChatGifCard url={pureGifUrl} />
-                    ) : (
-                      message.content && <p><FormatText text={message.content} mentionCtx={mentionCtx} />{message.edited_at && <small className="rc-edited"> (editada)</small>}</p>
-                    )}
-                    {editingId !== message.id && message.content && !stickerMatch && !pureGifUrl && <LinkEmbeds text={message.content} />}
-                    <Attachment message={message} />
-                    {!!message.reactions?.length && (
-                      <div className="rc-msg-reactions">
-                        {message.reactions.map(rx => {
-                          const mine = rx.users.includes(userId);
-                          return (
-                            <button
-                              key={rx.emoji}
-                              type="button"
-                              className={`rc-rx-chip ${mine ? 'mine' : ''}`}
-                              onClick={() => onToggleReaction(message.id, rx.emoji)}
-                            >
-                              <ReactionVisual token={rx.emoji} />
-                              <b>{rx.count}</b>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="rc-message-actions">
-                  {QUICK_REACTS.map(emoji => (
-                    <button key={emoji} type="button" className="rc-act-emoji" title={`Reagir ${emoji}`} onClick={() => onToggleReaction(message.id, emoji)}>{emoji}</button>
-                  ))}
-                  <button type="button" title="Mais reações" onClick={() => setReactPickerMsg(p => p === message.id ? null : message.id)}><IcReaction size={13} /></button>
-                  <button type="button" title="Responder" onClick={() => { setReplyTo(message); composerRef.current?.focus(); }}><IcReply size={13} /></button>
-                  {message.user_id === userId && !stickerMatch && (
-                    <button type="button" aria-label="Editar mensagem" onClick={() => { setEditingId(message.id); setEditText(message.content); }}>Editar</button>
-                  )}
-                  {canDelete && (
-                    <button type="button" aria-label="Apagar mensagem" onClick={() => onRequestDelete(message)}>Apagar</button>
-                  )}
-                </div>
-
-                {reactPickerMsg === message.id && (
-                  <div className="rc-rx-picker-anchor">
-                    <ExpressionPicker
-                      mode="reaction"
-                      initialTab="emoji"
-                      expressions={safeExpressions}
-                      currentServerId={currentServerId}
-                      canManageCurrentServer={canManageExpressions}
-                      onPickEmoji={(token) => {
-                        onToggleReaction(message.id, token);
-                        setReactPickerMsg(null);
-                      }}
-                      onOpenServerExpressions={onOpenServerExpressions}
-                      onClose={() => setReactPickerMsg(null)}
-                    />
-                  </div>
-                )}
-              </article>
-            </div>
+            <ChatMessageRow
+              key={message.id}
+              message={message}
+              same={same}
+              showDate={showDate}
+              msgDate={msgDate}
+              isSelected={selectedMsgId === message.id}
+              isEditing={isEditing}
+              editText={isEditing ? editText : ''}
+              reactPickerOpen={reactPickerMsg === message.id}
+              stickerInfoOpen={stickerInfoMsg === message.id}
+              userId={userId}
+              compact={compact}
+              canDelete={message.user_id === userId || Boolean(canModerateMessages)}
+              canManageExpressions={canManageExpressions}
+              currentServerId={currentServerId}
+              authorColor={memberColorMap?.get(message.user_id)}
+              roles={roles}
+              mentionCtx={mentionCtx}
+              safeExpressions={safeExpressions}
+              avatarOf={avatarOf}
+              dispatchRef={rowDispatchRef}
+            />
           );
         })}
         {historyBusy && !messages.length && <p className="rc-muted">Carregando conversa…</p>}
@@ -897,18 +1031,20 @@ export function ChatPanel({
 
         {exprPickerTab && (
           <div className="rc-composer-expr-anchor">
-            <ExpressionPicker
-              initialTab={exprPickerTab}
-              mode="chat"
-              expressions={safeExpressions}
-              currentServerId={currentServerId}
-              canManageCurrentServer={canManageExpressions}
-              onPickEmoji={(token) => insertAtCursor(token)}
-              onPickSticker={(st: ServerSticker) => handleSendInstant(`[sticker:${st.id}:${st.name}]`)}
-              onPickGif={(gif: GifItem) => handleSendInstant(gif.url)}
-              onOpenServerExpressions={onOpenServerExpressions}
-              onClose={() => setExprPickerTab(null)}
-            />
+            <Suspense fallback={null}>
+              <ExpressionPicker
+                initialTab={exprPickerTab}
+                mode="chat"
+                expressions={safeExpressions}
+                currentServerId={currentServerId}
+                canManageCurrentServer={canManageExpressions}
+                onPickEmoji={(token) => insertAtCursor(token)}
+                onPickSticker={(st: ServerSticker) => handleSendInstant(`[sticker:${st.id}:${st.name}]`)}
+                onPickGif={(gif: GifItem) => handleSendInstant(gif.url)}
+                onOpenServerExpressions={onOpenServerExpressions}
+                onClose={() => setExprPickerTab(null)}
+              />
+            </Suspense>
           </div>
         )}
 
@@ -1007,4 +1143,4 @@ export function ChatPanel({
       {!compact && <div className="rc-composer-hint">Enter envia · @ para marcar pessoas, cargos, @everyone ou @here · **negrito**, *itálico*, `código`</div>}
     </>
   );
-}
+});

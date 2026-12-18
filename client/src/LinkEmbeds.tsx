@@ -1,6 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { Suspense, lazy, memo, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from './community';
-import { MediaLightbox } from './MediaLightbox';
+import { usePerformancePrefs } from './performance';
+
+const MediaLightbox = lazy(() => import('./MediaLightbox').then(m => ({ default: m.MediaLightbox })));
 
 const URL_PATTERN = /https?:\/\/[^\s<>"']+/gi;
 const MAX_EMBEDS_PER_MESSAGE = 3;
@@ -276,7 +278,7 @@ export function isGifMediaUrl(value: string): boolean {
   return false;
 }
 
-export function ChatGifCard({ url, title = 'GIF' }: { url: string; title?: string }) {
+export const ChatGifCard = memo(function ChatGifCard({ url, title = 'GIF' }: { url: string; title?: string }) {
   const [fav, setFav] = useState(false);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
@@ -300,8 +302,8 @@ export function ChatGifCard({ url, title = 'GIF' }: { url: string; title?: strin
 
   return (
     <div className="rc-chat-gif-card">
-      <button type="button" className="rc-attachment-open" onClick={() => setOpen(true)} aria-label="Ampliar GIF"><img src={url} alt={title} loading="lazy" referrerPolicy="no-referrer" /></button>
-      {open && <MediaLightbox src={url} name="gif" onClose={() => setOpen(false)} />}
+      <button type="button" className="rc-attachment-open" onClick={() => setOpen(true)} aria-label="Ampliar GIF"><img src={url} alt={title} loading="lazy" decoding="async" referrerPolicy="no-referrer" /></button>
+      {open && <Suspense fallback={null}><MediaLightbox src={url} name="gif" onClose={() => setOpen(false)} /></Suspense>}
       <button
         type="button"
         className={`rc-gif-fav-btn ${fav ? 'active' : ''}`}
@@ -313,7 +315,7 @@ export function ChatGifCard({ url, title = 'GIF' }: { url: string; title?: strin
       </button>
     </div>
   );
-}
+});
 
 function DirectMediaEmbed({ url, type }: { url: URL; type: 'image' | 'video' | 'audio' }) {
   if (type === 'image' && isGifMediaUrl(url.href)) {
@@ -324,7 +326,7 @@ function DirectMediaEmbed({ url, type }: { url: URL; type: 'image' | 'video' | '
 
 function DirectMediaFigure({ url, type }: { url: URL; type: 'image' | 'video' | 'audio' }) {
   const [open, setOpen] = useState(false);
-  return <figure className={`rc-link-embed rc-direct-media rc-direct-${type}`}>{type === 'image' && <button type="button" className="rc-attachment-open" onClick={() => setOpen(true)} aria-label="Ampliar imagem"><img src={url.href} alt="Imagem compartilhada no chat" referrerPolicy="no-referrer" /></button>}{open && <MediaLightbox src={url.href} name={url.pathname.split('/').pop() || 'imagem'} onClose={() => setOpen(false)} />}{type === 'video' && <video controls playsInline preload="metadata"><source src={url.href} /></video>}{type === 'audio' && <audio controls preload="metadata"><source src={url.href} /></audio>}<figcaption>{url.hostname}</figcaption></figure>;
+  return <figure className={`rc-link-embed rc-direct-media rc-direct-${type}`}>{type === 'image' && <button type="button" className="rc-attachment-open" onClick={() => setOpen(true)} aria-label="Ampliar imagem"><img src={url.href} alt="Imagem compartilhada no chat" loading="lazy" decoding="async" referrerPolicy="no-referrer" /></button>}{open && <Suspense fallback={null}><MediaLightbox src={url.href} name={url.pathname.split('/').pop() || 'imagem'} onClose={() => setOpen(false)} /></Suspense>}{type === 'video' && <video controls playsInline preload="metadata"><source src={url.href} /></video>}{type === 'audio' && <audio controls preload="none"><source src={url.href} /></audio>}<figcaption>{url.hostname}</figcaption></figure>;
 }
 
 function SpotifyEmbed({ type, id }: { type: string; id: string }) {
@@ -358,19 +360,53 @@ function SocialPlayerEmbed({ target, href }: { target: SocialPlayerTarget; href:
   </figure>;
 }
 
+function OnDemandEmbedGate({ label, url, children }: { label: string; url: string; children: ReactNode }) {
+  const [loaded, setLoaded] = useState(false);
+  if (loaded) return <>{children}</>;
+  return (
+    <div className="rc-link-embed rc-ondemand-embed">
+      <div className="rc-ondemand-copy">
+        <strong>{label}</strong>
+        <span title={url}>{url}</span>
+      </div>
+      <div className="rc-ondemand-actions">
+        <button type="button" className="rc-secondary" onClick={() => setLoaded(true)}>Carregar prévia</button>
+        <ExternalLink className="rc-link-embed-open" href={url}>Abrir</ExternalLink>
+      </div>
+    </div>
+  );
+}
+
 /** Known providers only: metadata is never fetched from arbitrary user supplied URLs. */
-export function LinkEmbeds({ text }: { text: string }) {
-  const links = linksInMessage(text);
+export const LinkEmbeds = memo(function LinkEmbeds({ text }: { text: string }) {
+  const perf = usePerformancePrefs();
+  const links = useMemo(() => linksInMessage(text), [text]);
   if (!links.length) return null;
+  const deferHeavy = !perf.autoEmbeds;
   return <div className="rc-link-embeds" aria-label="Prévias de links">{links.map(url => {
     const videoId = youTubeVideoId(url), statusId = fxTwitterStatusId(url), reelId = instagramReelId(url), inviteCode = resenhaInviteCode(url), media = directMediaType(url), spotify = spotifyTarget(url), socialPlayer = socialPlayerTarget(url);
-    if (videoId) return <YouTubeEmbed key={url.href} id={videoId} href={url.href} />;
-    if (statusId) return <FxTwitterEmbed key={url.href} id={statusId} fallbackHref={url.href} />;
-    if (reelId) return <InstagramEmbed key={url.href} id={reelId} fallbackHref={url.href} />;
+    if (videoId) {
+      const node = <YouTubeEmbed id={videoId} href={url.href} />;
+      return deferHeavy ? <OnDemandEmbedGate key={url.href} label="YouTube (iframe)" url={url.href}>{node}</OnDemandEmbedGate> : <YouTubeEmbed key={url.href} id={videoId} href={url.href} />;
+    }
+    if (statusId) {
+      const node = <FxTwitterEmbed id={statusId} fallbackHref={url.href} />;
+      return deferHeavy ? <OnDemandEmbedGate key={url.href} label="X / Twitter" url={url.href}>{node}</OnDemandEmbedGate> : <FxTwitterEmbed key={url.href} id={statusId} fallbackHref={url.href} />;
+    }
+    if (reelId) {
+      const node = <InstagramEmbed id={reelId} fallbackHref={url.href} />;
+      return deferHeavy ? <OnDemandEmbedGate key={url.href} label="Instagram Reel" url={url.href}>{node}</OnDemandEmbedGate> : <InstagramEmbed key={url.href} id={reelId} fallbackHref={url.href} />;
+    }
     if (inviteCode) return <InviteEmbed key={url.href} code={inviteCode} fallbackHref={url.href} />;
     if (media) return <DirectMediaEmbed key={url.href} url={url} type={media} />;
-    if (spotify) return <SpotifyEmbed key={url.href} {...spotify} />;
-    if (socialPlayer) return <SocialPlayerEmbed key={url.href} target={socialPlayer} href={url.href} />;
+    if (spotify) {
+      const node = <SpotifyEmbed {...spotify} />;
+      return deferHeavy ? <OnDemandEmbedGate key={url.href} label="Spotify (player)" url={url.href}>{node}</OnDemandEmbedGate> : <SpotifyEmbed key={url.href} {...spotify} />;
+    }
+    if (socialPlayer) {
+      const node = <SocialPlayerEmbed target={socialPlayer} href={url.href} />;
+      return deferHeavy ? <OnDemandEmbedGate key={url.href} label={socialPlayer.label} url={url.href}>{node}</OnDemandEmbedGate> : <SocialPlayerEmbed key={url.href} target={socialPlayer} href={url.href} />;
+    }
     return <GenericLinkEmbed key={url.href} url={url} />;
   })}</div>;
-}
+});

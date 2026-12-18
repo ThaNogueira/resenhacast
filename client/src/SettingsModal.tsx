@@ -13,14 +13,24 @@ import {
   type NoiseEngine,
 } from './audioProcessing';
 import type { User } from './community';
-import { Avatar, type Theme } from './components';
+import { Avatar, LedMeter, type Theme } from './components';
 import {
   IcBell, IcCam, IcClose, IcEdit, IcLeave, IcMic, IcNoiseWave,
-  IcPalette, IcScreen, IcSearch, IcSettings, IcUser, IcVolume,
+  IcPalette, IcScreen, IcSearch, IcSettings, IcSignal, IcUser, IcVolume,
 } from './icons';
 import { QUALITIES, type MediaRoom, type Quality, type ScreenFocus } from './livekit';
+import {
+  DEFAULT_PERFORMANCE,
+  makePresetPerformance,
+  normalizePerformance,
+  PERF_PRESET_META,
+  type PerfBlurMode,
+  type PerformancePrefs,
+} from './performance';
 import { ProfileEditor } from './ProfileViews';
 import { playSound, type SoundCue } from './sounds';
+
+export { LedMeter };
 
 export type VoicePrefs = AudioPreferences & {
   outputVolume: number;
@@ -31,7 +41,7 @@ export type VoicePrefs = AudioPreferences & {
   soundVolume: number;
 };
 
-export type SettingsSection = 'account' | 'profile' | 'voice' | 'appearance' | 'sounds';
+export type SettingsSection = 'account' | 'profile' | 'voice' | 'appearance' | 'performance' | 'sounds';
 
 function ProfileRadio({
   active,
@@ -60,47 +70,6 @@ function ProfileRadio({
   );
 }
 
-export function LedMeter({
-  level,
-  db,
-  thresholdDb,
-  bars = 32,
-  compact = false,
-}: {
-  level: number;
-  db?: number;
-  thresholdDb?: number;
-  bars?: number;
-  compact?: boolean;
-}) {
-  const lit = Math.round((Math.max(0, Math.min(100, level)) / 100) * bars);
-  const thresholdIdx =
-    thresholdDb !== undefined ? Math.round(((thresholdDb + 72) / 72) * bars) : -1;
-  return (
-    <div
-      className={`rc-led-meter ${compact ? 'compact' : ''}`}
-      role="meter"
-      aria-label="Nível do microfone"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(level)}
-    >
-      {Array.from({ length: bars }, (_, idx) => {
-        const active = idx < lit;
-        const zone = idx >= bars * 0.82 ? 'hot' : idx >= bars * 0.62 ? 'warm' : 'ok';
-        const isGateMark = thresholdIdx >= 0 && idx === thresholdIdx;
-        return (
-          <i
-            key={idx}
-            data-db={db}
-            className={`${active ? `on ${zone}` : ''} ${isGateMark ? 'gate-mark' : ''}`}
-          />
-        );
-      })}
-    </div>
-  );
-}
-
 export function SettingsModal({
   user,
   avatarOf,
@@ -110,6 +79,11 @@ export function SettingsModal({
   appearance = DEFAULT_APPEARANCE,
   onChangeAppearance = () => {},
   onResetAppearance = () => {},
+  performancePrefs = DEFAULT_PERFORMANCE,
+  onChangePerformance = () => {},
+  onClearMemoryCache,
+  activeMessageCount = 0,
+  cachedServersCount = 0,
   prefs,
   onChangePrefs,
   onResetVoicePrefs,
@@ -139,6 +113,11 @@ export function SettingsModal({
   appearance?: AppearancePrefs;
   onChangeAppearance?: (patch: Partial<AppearancePrefs>) => void;
   onResetAppearance?: () => void;
+  performancePrefs?: PerformancePrefs;
+  onChangePerformance?: (next: PerformancePrefs) => void;
+  onClearMemoryCache?: () => Promise<string>;
+  activeMessageCount?: number;
+  cachedServersCount?: number;
   prefs: VoicePrefs;
   onChangePrefs: (patch: Partial<VoicePrefs>) => Promise<void>;
   onResetVoicePrefs: () => Promise<void>;
@@ -163,6 +142,7 @@ export function SettingsModal({
   const [section, setSection] = useState<SettingsSection>(initialTab);
   const [search, setSearch] = useState('');
   const [showEmail, setShowEmail] = useState(false);
+  const [cacheStatus, setCacheStatus] = useState('');
   const [voiceAnchor, setVoiceAnchor] = useState<'voice' | 'processing' | 'stream' | 'sounds' | 'advanced'>('voice');
   const [, bumpMedia] = useState(0);
 
@@ -261,8 +241,13 @@ export function SettingsModal({
     profile: 'Perfil',
     voice: 'Voz e vídeo',
     appearance: 'Aparência',
+    performance: 'Desempenho e Leveza',
     sounds: 'Notificações e Sons',
   };
+
+  function updatePerfPatch(patch: Partial<PerformancePrefs>) {
+    onChangePerformance(normalizePerformance({ ...performancePrefs, ...patch }));
+  }
 
   const maskedEmail = useMemo(() => {
     if (!user.email) return 'Não informado';
@@ -374,6 +359,26 @@ export function SettingsModal({
                   <IcPalette size={15} /> Aparência
                 </button>
               )}
+              {navMatches('desempenho performance leveza ram cpu memoria blur animacoes baixo medio padrao alto cache') && (
+                <button
+                  type="button"
+                  className={section === 'performance' ? 'selected' : ''}
+                  onClick={() => switchSection('performance')}
+                >
+                  <IcSignal size={15} /> Desempenho
+                  <em className="rc-settings-pill-count">
+                    {performancePrefs.preset === 'low'
+                      ? 'Baixo'
+                      : performancePrefs.preset === 'medium'
+                        ? 'Médio'
+                        : performancePrefs.preset === 'high'
+                          ? 'Alto'
+                          : performancePrefs.preset === 'custom'
+                            ? 'Custom'
+                            : 'Padrão'}
+                  </em>
+                </button>
+              )}
               {navMatches('notificacoes sons efeitos volume') && (
                 <button
                   type="button"
@@ -400,6 +405,7 @@ export function SettingsModal({
             ['profile', 'Perfil'],
             ['voice', 'Voz e vídeo'],
             ['appearance', 'Aparência'],
+            ['performance', 'Desempenho'],
             ['sounds', 'Sons'],
           ] as [SettingsSection, string][]).map(([key, label]) => (
             <button
@@ -524,6 +530,212 @@ export function SettingsModal({
                 onResetAppearance={onResetAppearance}
               />
             )}
+
+            {section === 'performance' && (() => {
+              const memInfo = (performance as unknown as { memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number } }).memory;
+              const heapMb = memInfo ? Math.round(memInfo.usedJSHeapSize / (1024 * 1024)) : null;
+              return (
+                <div className="rc-settings-stack rc-perf-settings">
+                  <section className="rc-settings-section">
+                    <div className="rc-perf-head-row">
+                      <div>
+                        <h3>Modo de desempenho</h3>
+                        <p className="rc-settings-desc">
+                          Escolha um perfil pronto como em jogos de PC ou ajuste cada recurso abaixo para economizar RAM e CPU.
+                        </p>
+                      </div>
+                      {performancePrefs.preset === 'custom' && (
+                        <span className="rc-perf-custom-badge">Personalizado</span>
+                      )}
+                    </div>
+
+                    <div className="rc-perf-presets" role="radiogroup" aria-label="Predefinições de desempenho">
+                      {PERF_PRESET_META.map((item) => {
+                        const active = performancePrefs.preset === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            className={`rc-perf-card is-${item.id} ${active ? 'active' : ''}`}
+                            aria-pressed={active}
+                            onClick={() => {
+                              onChangePerformance(makePresetPerformance(item.id));
+                              setCacheStatus('');
+                            }}
+                          >
+                            <div className="rc-perf-card-top">
+                              <strong>{item.label}</strong>
+                              <span className="rc-perf-badge">{item.badge}</span>
+                            </div>
+                            <p>{item.summary}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+
+                  <section className="rc-settings-section">
+                    <h3>Ajustes individuais de leveza</h3>
+                    <div className="rc-custom-block">
+                      <span>Desfoque e vidro (Backdrop Blur)</span>
+                      <div className="rc-pill-row three">
+                        {([
+                          ['off', 'Desligado (mais rápido)'],
+                          ['optimized', 'Otimizado (padrão)'],
+                          ['full', 'Completo (alto)'],
+                        ] as [PerfBlurMode, string][]).map(([mode, label]) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            className={performancePrefs.glassBlur === mode ? 'active' : ''}
+                            onClick={() => updatePerfPatch({ glassBlur: mode })}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <label className="rc-toggle">
+                      <span>
+                        <strong>Animações e transições da interface</strong>
+                        <small className="rc-toggle-sub">Desligue para resposta instantânea e menor uso de GPU/CPU.</small>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={performancePrefs.animations}
+                        onChange={(e) => updatePerfPatch({ animations: e.target.checked })}
+                      />
+                    </label>
+
+                    <label className="rc-toggle">
+                      <span>
+                        <strong>Sombras, brilhos e relevo 3D</strong>
+                        <small className="rc-toggle-sub">Remove camadas pesadas de box-shadow em painéis, cards e menus.</small>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={performancePrefs.shadows}
+                        onChange={(e) => updatePerfPatch({ shadows: e.target.checked })}
+                      />
+                    </label>
+
+                    <label className="rc-toggle">
+                      <span>
+                        <strong>Efeitos visuais extras (orbs do Lounge, halos e fundo)</strong>
+                        <small className="rc-toggle-sub">Desliga partículas decorativas e animações contínuas em segundo plano.</small>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={performancePrefs.ambientEffects}
+                        onChange={(e) => updatePerfPatch({ ambientEffects: e.target.checked })}
+                      />
+                    </label>
+
+                    <label className="rc-toggle">
+                      <span>
+                        <strong>Carregar prévias automáticas de links (YouTube, X, Reels, Spotify)</strong>
+                        <small className="rc-toggle-sub">Quando desligado, exibe cartão leve com botão “Carregar prévia” sob demanda.</small>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={performancePrefs.autoEmbeds}
+                        onChange={(e) => updatePerfPatch({ autoEmbeds: e.target.checked })}
+                      />
+                    </label>
+
+                    <label className="rc-toggle">
+                      <span>
+                        <strong>Modo econômico para mídia e GIFs</strong>
+                        <small className="rc-toggle-sub">Reduz decodificação paralela e evita pré-carregamentos pesados em PCs fracos.</small>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={performancePrefs.reducedMedia}
+                        onChange={(e) => updatePerfPatch({ reducedMedia: e.target.checked })}
+                      />
+                    </label>
+
+                    <div className="rc-custom-block">
+                      <span>Mensagens ativas em memória por chat (mais antigo carrega ao rolar)</span>
+                      <div className="rc-pill-row four">
+                        {([
+                          [60, '60 (Baixo)'],
+                          [90, '90 (Médio)'],
+                          [120, '120 (Padrão)'],
+                          [220, '220 (Alto)'],
+                        ] as [number, string][]).map(([limit, label]) => (
+                          <button
+                            key={limit}
+                            type="button"
+                            className={performancePrefs.messageLimit === limit ? 'active' : ''}
+                            onClick={() => updatePerfPatch({ messageLimit: limit })}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="rc-settings-section">
+                    <h3>Saúde e Memória</h3>
+                    <div className="rc-diag-grid">
+                      <div>
+                        <span>Perfil ativo</span>
+                        <strong className="ok">
+                          {performancePrefs.preset === 'low'
+                            ? 'Baixo (Ultra leve)'
+                            : performancePrefs.preset === 'medium'
+                              ? 'Médio'
+                              : performancePrefs.preset === 'high'
+                                ? 'Alto'
+                                : performancePrefs.preset === 'custom'
+                                  ? 'Personalizado'
+                                  : 'Padrão (Otimizado)'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>Memória JS em uso</span>
+                        <strong>{heapMb !== null ? `${heapMb} MB` : 'Gerenciada pelo navegador'}</strong>
+                      </div>
+                      <div>
+                        <span>Mensagens na conversa atual</span>
+                        <strong>{activeMessageCount}</strong>
+                      </div>
+                      <div>
+                        <span>Servidores em cache local</span>
+                        <strong>{cachedServersCount}</strong>
+                      </div>
+                    </div>
+                    <div className="rc-perf-actions-row">
+                      {onClearMemoryCache && (
+                        <button
+                          type="button"
+                          className="rc-secondary"
+                          onClick={() => {
+                            void onClearMemoryCache().then((msg) => setCacheStatus(msg)).catch(onError);
+                          }}
+                        >
+                          Limpar caches em memória
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="rc-secondary"
+                        onClick={() => {
+                          onChangePerformance(DEFAULT_PERFORMANCE);
+                          setCacheStatus('Restaurado para o Padrão otimizado.');
+                        }}
+                      >
+                        Restaurar Padrão otimizado
+                      </button>
+                    </div>
+                    {cacheStatus && <small className="rc-voice-hint">{cacheStatus}</small>}
+                  </section>
+                </div>
+              );
+            })()}
 
             {section === 'sounds' && (
               <div className="rc-settings-stack">

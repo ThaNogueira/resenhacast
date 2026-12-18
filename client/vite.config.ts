@@ -8,6 +8,14 @@ export default defineConfig({
   build: {
     outDir: "../server/public",
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "vendor-react": ["react", "react-dom"],
+          "vendor-livekit": ["livekit-client"],
+        },
+      },
+    },
   },
   server: {
     port: 5173,

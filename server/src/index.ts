@@ -268,7 +268,30 @@ const WEB_BUILD_ID = (() => {
     return String(Date.now());
   }
 })();
-app.use(express.static(publicDir));
+const hashedAssetsDir = path.join(publicDir, "assets");
+app.use(
+  "/assets",
+  express.static(hashedAssetsDir, {
+    maxAge: "1y",
+    immutable: true,
+    setHeaders: (res, filePath) => {
+      // Static unhashed brand assets can still refresh daily while hashed JS/CSS/WASM stay immutable
+      if (filePath.includes(`${path.sep}resenhacast${path.sep}`)) {
+        res.setHeader("Cache-Control", "public, max-age=86400, stale-while-revalidate=604800");
+      }
+    },
+  }),
+);
+app.use(
+  express.static(publicDir, {
+    maxAge: "1h",
+    setHeaders: (res, filePath) => {
+      if (filePath.endsWith("index.html")) {
+        res.setHeader("Cache-Control", "no-cache");
+      }
+    },
+  }),
+);
 
 function requestOrigin(req: express.Request): string {
   if (process.env.APP_ORIGIN) return process.env.APP_ORIGIN.replace(/\/+$/, "");

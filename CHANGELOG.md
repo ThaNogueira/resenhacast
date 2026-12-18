@@ -1,5 +1,20 @@
 # Histórico
 
+## Otimização de desempenho, carregamento, RAM/CPU e perfis no menu (Desktop v1.0.8) — 2026-12-18
+
+- **Carregamento e cache HTTP ([`vite.config.ts`](client/vite.config.ts), [`index.html`](client/index.html), [`main.tsx`](client/src/main.tsx), [`Workspace.tsx`](client/src/Workspace.tsx), [`server/src/index.ts`](server/src/index.ts)):**
+  - Code-splitting no Vite (`vendor-react`, `vendor-livekit`) + `React.lazy`/`Suspense` em 12 telas/modais secundários (`SettingsModal`, `ServerSettingsModal`, `FullProfileModal`/`MiniProfilePopover`/`DmProfileSidebar`, `CallStage`, `ExpressionPicker`, `SoundboardPopover`, `FriendsView`, `RadinhoModal`, `DesktopScreenPicker`, `TransmitMenu`, `MediaLightbox` e `ResetPassword`), reduzindo o chunk principal de ~`1.08 MB` para `223.95 kB` (`68.91 kB` gzip).
+  - Fonte Google carregada de forma não bloqueante no `index.html` e `Cache-Control: public, max-age=31536000, immutable` adicionado aos assets com hash em `/assets/` (mantendo `no-cache` no `index.html`).
+- **Redução de CPU, re-renders e consumo de RAM ([`Workspace.tsx`](client/src/Workspace.tsx), [`ChatPanel.tsx`](client/src/ChatPanel.tsx), [`components.tsx`](client/src/components.tsx), [`LinkEmbeds.tsx`](client/src/LinkEmbeds.tsx), [`ChatExtras.tsx`](client/src/ChatExtras.tsx), [`CyberLounge.tsx`](client/src/CyberLounge.tsx), [`Rezenhex.tsx`](client/src/Rezenhex.tsx), [`workspace.css`](client/src/workspace.css)):**
+  - Isolado o cronômetro da chamada (`CallDuration`), eliminando re-renderizações por segundo de toda a árvore do workspace durante chamadas.
+  - Memoização (`React.memo`, `useMemo` e `Intl.DateTimeFormat` em cache) nas linhas do chat (`ChatMessageRow`), `ChatPanel`, `Avatar`, `MediaVideo`, `RemoteAudio`, `ServerTagBadge`, `LinkEmbeds`, `ChatGifCard`, `CyberLounge` e logos; adicionados `content-visibility: auto`, `loading="lazy"` e `decoding="async"`.
+  - Throttle (`45s` TTL, máximo 8 servidores) no prefetch de servidores ao abrir a Home/login, pausa automática da limpeza de `typing` quando ocioso, cache do canvas de badge da taskbar e limite configurável de mensagens ativas em memória.
+  - Substituída a animação contínua de `box-shadow` em `rcPulseGlow` por pulso de opacidade e removido `backdrop-filter` de overlays sobre `<video>` no modo padrão (`optimized`).
+- **Desktop Electron v1.0.8 ([`desktop/src/main.js`](desktop/src/main.js), [`desktop/src/preload.js`](desktop/src/preload.js)):**
+  - Abertura da janela principal em paralelo à checagem do updater (sem bloqueio inicial de até 5,5s), miniaturas de captura em `240x135`, ação IPC `desktop:clear-cache` e pacote `ResenhaCast-Setup-1.0.8.exe` + `latest.yml`.
+- **Nova aba Configurações → Desempenho ([`performance.ts`](client/src/performance.ts), [`SettingsModal.tsx`](client/src/SettingsModal.tsx)):**
+  - Perfis estilo jogo (**Baixo**, **Médio**, **Padrão [Otimizado]**, **Alto** e **Personalizado**) + toggles individuais para `backdrop-filter`, animações, sombras 3D, efeitos extras (orbs do Lounge), prévias automáticas de links (botão sob demanda *"Carregar prévia"* quando desligado), modo econômico de mídia, limite de mensagens por chat (`60`/`90`/`120`/`220`) e botão **Limpar caches em memória**.
+
 ## Correção definitiva do áudio isolado no PC (Desktop v1.0.7) — 2026-12-18
 
 - **Helper WASAPI nativo ([`resenha-audio-capture.cpp`](desktop/native/resenha-audio-capture.cpp)):**
