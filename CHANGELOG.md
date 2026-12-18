@@ -1,5 +1,16 @@
 # Histórico
 
+## Correção definitiva do áudio isolado no PC (Desktop v1.0.7) — 2026-12-18
+
+- **Helper WASAPI nativo ([`resenha-audio-capture.cpp`](desktop/native/resenha-audio-capture.cpp)):**
+  - Implementado `IID_IAgileObject` no `CompletionHandler` passado ao `ActivateAudioInterfaceAsync` (sem `IAgileObject`, o Windows pode falhar com `E_ILLEGAL_METHOD_CALL` ou não disparar o callback MTA).
+  - Ajustado `IAudioClient::Initialize` em `VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK` para usar `hnsBufferDuration = 0` (conforme correção PR #330 da Microsoft) e negociação automática entre `IEEE_FLOAT 48kHz`, `PCM 16-bit 48kHz` e `PCM 16-bit 44.1kHz`, convertendo e reamostrando tudo para float32 estéreo 48kHz no `stdout`.
+  - Adicionado fallback automático para loopback do endpoint de saída padrão no modo tela cheia caso o Windows não suporte `Process_Loopback`, sinalizando claramente ao app.
+- **Ponte Electron e pipeline WebAudio ([`desktop/src/main.js`](desktop/src/main.js), [`client/src/livekit.ts`](client/src/livekit.ts), [`client/public/pcm-capture-worklet.js`](client/public/pcm-capture-worklet.js), [`client/src/Workspace.tsx`](client/src/Workspace.tsx)):**
+  - Removido o falso positivo `{ ok: true }` no timeout de 1,5s quando `READY` não era emitido; agora aguarda `READY` até 6,5s ou retorna erro real.
+  - Adicionado keepalive silencioso no `AudioContext` (`ctx.destination` com ganho `0`) para garantir execução contínua do `AudioWorklet`, normalização segura de `Uint8Array`, `dtx: false`/`red: false` na faixa `ScreenShareAudio` e exibição de aviso claro no app caso a captura isolada falhe.
+- **Desktop v1.0.7:** gerado `ResenhaCast-Setup-1.0.7.exe` + `latest.yml`.
+
 ## Áudio isolado por janela/tela sem eco e revamp do modal de compartilhamento (Desktop v1.0.6) — 2026-12-17
 
 - **Captura WASAPI isolada por processo ([`resenha-audio-capture.cpp`](desktop/native/resenha-audio-capture.cpp), [`main.js`](desktop/src/main.js), [`pcm-capture-worklet.js`](client/public/pcm-capture-worklet.js), [`livekit.ts`](client/src/livekit.ts)):**

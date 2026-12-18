@@ -286,16 +286,24 @@ function setupIpc() {
       const timer = setTimeout(() => {
         if (!settled) {
           settled = true;
-          resolve({ ok: true });
+          try { proc.kill(); } catch {}
+          if (audioCaptureProc === proc) audioCaptureProc = null;
+          resolve({
+            ok: false,
+            reason: `Tempo esgotado ao iniciar captura de áudio isolado (${errMsg.trim() || 'sem resposta'}).`,
+          });
         }
-      }, 1500);
+      }, 6500);
 
       proc.stderr.on('data', (d) => {
         errMsg += d.toString();
         if (!settled && errMsg.includes('READY')) {
           settled = true;
           clearTimeout(timer);
-          resolve({ ok: true });
+          resolve({
+            ok: true,
+            fallback: errMsg.includes('fallback=1'),
+          });
         }
       });
 

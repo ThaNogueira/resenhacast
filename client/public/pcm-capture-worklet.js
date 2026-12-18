@@ -1,7 +1,7 @@
 class RcPcmCaptureProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.cap = 48000; // 1 second ring buffer per channel
+    this.cap = 19200; // 400ms ring buffer per channel at 48 kHz
     this.left = new Float32Array(this.cap);
     this.right = new Float32Array(this.cap);
     this.readIdx = 0;
@@ -10,7 +10,7 @@ class RcPcmCaptureProcessor extends AudioWorkletProcessor {
 
     this.port.onmessage = (ev) => {
       const buf = ev.data;
-      if (!(buf instanceof ArrayBuffer)) return;
+      if (!(buf instanceof ArrayBuffer) || buf.byteLength < 8) return;
       const f32 = new Float32Array(buf);
       const frames = Math.floor(f32.length / 2);
       for (let i = 0; i < frames; i++) {

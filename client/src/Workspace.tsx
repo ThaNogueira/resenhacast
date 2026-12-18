@@ -863,7 +863,9 @@ export default function Workspace() {
     if (local.screenOn && opts) local.stopScreen();
     const surface = await local.startScreen(opts);
     playSound('screenStart');
-    if (opts?.withAudio !== false && !opts?.sourceId) {
+    if (local.screenAudioWarning) {
+      setNotice(local.screenAudioWarning);
+    } else if (opts?.withAudio !== false && !opts?.sourceId) {
       if (surface !== 'browser' && surface !== 'window') {
         setNotice('Tela inteira é transmitida sem áudio. Para compartilhar som, escolha uma aba ou janela e habilite seu áudio.');
       } else if (!local.screenHasAudio) {

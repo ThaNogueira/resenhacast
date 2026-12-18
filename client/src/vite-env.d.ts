@@ -25,7 +25,7 @@ export interface ResenhaDesktopBridge {
   getScreenSources: () => Promise<DesktopScreenSource[]>;
   selectScreenSource: (sourceId: string, withAudio: boolean) => Promise<boolean>;
   loopback?: {
-    start: (sourceId: string) => Promise<{ ok: boolean; reason?: string }>;
+    start: (sourceId: string) => Promise<{ ok: boolean; reason?: string; fallback?: boolean }>;
     stop: () => Promise<boolean>;
     onData: (cb: (chunk: Uint8Array) => void) => () => void;
   };

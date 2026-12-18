@@ -122,6 +122,7 @@ export class MediaRoom {
   quality: Quality = loadQuality();
   screenFocus: ScreenFocus = loadScreenFocus();
   screenAudioOnly = false;
+  screenAudioWarning = "";
 
   onchange: () => void = () => {};
   onspeakers: (ids: Set<string>) => void = () => {};
@@ -451,11 +452,15 @@ export class MediaRoom {
     let rawAudio = withAudio && (surface === 'browser' || surface === 'window') ? capture.getAudioTracks()[0] : undefined;
     for (const track of capture.getAudioTracks()) if (track !== rawAudio) track.stop();
 
+    this.screenAudioWarning = "";
     let finalAudioTrack = rawAudio;
     if (isDesktopCapture && withAudio && options?.sourceId && window.resenhaDesktop?.loopback) {
       const lb = window.resenhaDesktop.loopback;
       const started = await lb.start(options.sourceId);
       if (started.ok) {
+        if (started.fallback) {
+          this.screenAudioWarning = 'Áudio da tela em modo compatível: este Windows não suporta excluir o Resenha Cast.';
+        }
         try {
           const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
           if (!AC) throw new Error('AudioContext indisponível');
@@ -477,24 +482,39 @@ export class MediaRoom {
           limiter.attack.value = 0.002;
           limiter.release.value = 0.08;
           const dest = ctx.createMediaStreamDestination();
+          const silentKeepalive = ctx.createGain();
+          silentKeepalive.gain.value = 0;
           node.connect(gain);
           gain.connect(limiter);
           limiter.connect(dest);
+          // Keep Chromium's AudioWorklet render quantum pumping continuously
+          limiter.connect(silentKeepalive);
+          silentKeepalive.connect(ctx.destination);
+          if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
 
           this.screenAudioCtx = ctx;
           this.screenAudioGain = gain;
           this.screenLoopbackUnsub = lb.onData((chunk) => {
-            const copy = new Uint8Array(chunk.byteLength);
-            copy.set(chunk);
+            const view = chunk instanceof Uint8Array
+              ? chunk
+              : ArrayBuffer.isView(chunk)
+                ? new Uint8Array((chunk as ArrayBufferView).buffer, (chunk as ArrayBufferView).byteOffset, (chunk as ArrayBufferView).byteLength)
+                : new Uint8Array(chunk as ArrayBuffer);
+            const usable = view.byteLength - (view.byteLength % 8);
+            if (usable <= 0) return;
+            const copy = new Uint8Array(usable);
+            copy.set(view.subarray(0, usable));
             node.port.postMessage(copy.buffer, [copy.buffer]);
           });
           finalAudioTrack = dest.stream.getAudioTracks()[0];
         } catch (err) {
           log('Falha ao iniciar AudioWorklet do loopback:', err);
+          this.screenAudioWarning = 'Falha ao iniciar mixer do áudio da tela.';
           void lb.stop();
         }
       } else {
         log('Captura isolada indisponível:', started.reason);
+        this.screenAudioWarning = started.reason || 'Não foi possível capturar o áudio isolado desta fonte.';
       }
     } else if (rawAudio && typeof options?.audioVolume === 'number') {
       try {
@@ -524,7 +544,7 @@ export class MediaRoom {
     if (audio) audio.source = Track.Source.ScreenShareAudio;
     try {
       if (video) await room.localParticipant.publishTrack(video, { source: Track.Source.ScreenShare, screenShareEncoding: { maxBitrate: q.maxBitrate, maxFramerate: q.frameRate } });
-      if (audio) await room.localParticipant.publishTrack(audio, { source: Track.Source.ScreenShareAudio });
+      if (audio) await room.localParticipant.publishTrack(audio, { source: Track.Source.ScreenShareAudio, dtx: false, red: false });
     } catch (error) { video?.stop(); audio?.stop(); throw error; }
     if (generation !== this.generation) { video?.stop(); audio?.stop(); throw new Error('Compartilhamento cancelado.'); }
     this.screenTrackLK = video;
@@ -550,6 +570,7 @@ export class MediaRoom {
     this.screenOn = false;
     this.screenAudioOnly = false;
     this.screenHasAudio = false;
+    this.screenAudioWarning = "";
     this.screenStream = null;
     if (video) { void this.room?.localParticipant.unpublishTrack(video.mediaStreamTrack); video.stop(); }
     if (audio) { void this.room?.localParticipant.unpublishTrack(audio.mediaStreamTrack); audio.stop(); }
