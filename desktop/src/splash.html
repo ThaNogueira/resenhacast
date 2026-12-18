@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>ResenhaCast</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: transparent;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      color: #f1f5f9;
+    }
+    .card {
+      width: 100%; height: 100%;
+      background: radial-gradient(circle at 50% 25%, #162133 0%, #0b0e14 75%);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      border-radius: 18px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 28px;
+      gap: 18px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+    .logo-wrap {
+      width: 84px; height: 84px;
+      display: grid; place-items: center;
+      animation: float 2.4s ease-in-out infinite;
+      filter: drop-shadow(0 0 18px rgba(56, 189, 248, 0.45));
+    }
+    @keyframes float {
+      0%, 100% { transform: translateY(0) scale(1); }
+      50% { transform: translateY(-4px) scale(1.03); }
+    }
+    .title {
+      font-size: 20px; font-weight: 800; letter-spacing: 0.04em;
+      background: linear-gradient(90deg, #f8fafc, #38bdf8);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .status {
+      font-size: 13px; color: #94a3b8; text-align: center; min-height: 18px;
+    }
+    .bar-track {
+      width: 100%; height: 6px; border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%; width: 32%; border-radius: 999px;
+      background: linear-gradient(90deg, #0ea5e9, #38bdf8, #22d3ee);
+      transition: width 0.2s ease;
+    }
+    .bar-fill.indeterminate {
+      width: 42%;
+      animation: slide 1.25s ease-in-out infinite;
+    }
+    @keyframes slide {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(260%); }
+    }
+    .ver {
+      font-size: 11px; color: #475569; letter-spacing: 0.06em;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo-wrap">
+      <svg viewBox="0 0 64 64" width="76" height="76" fill="none">
+        <polygon points="32,4 56,18 56,46 32,60 8,46 8,18" fill="#0f172a" stroke="#38bdf8" stroke-width="3.2" stroke-linejoin="round"/>
+        <polygon points="32,14 47,23 47,41 32,50 17,41 17,23" fill="rgba(56,189,248,0.14)" stroke="#38bdf8" stroke-width="1.8" stroke-linejoin="round"/>
+        <path d="M26 24v16M38 24v16M26 32h12" stroke="#f8fafc" stroke-width="3.2" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <div class="title">RESENHACAST</div>
+    <div id="status" class="status">Verificando atualizações…</div>
+    <div class="bar-track">
+      <div id="bar" class="bar-fill indeterminate"></div>
+    </div>
+    <div id="ver" class="ver">v1.0.0</div>
+  </div>
+  <script>
+    const { ipcRenderer } = require('electron');
+    const statusEl = document.getElementById('status');
+    const barEl = document.getElementById('bar');
+    const verEl = document.getElementById('ver');
+    ipcRenderer.on('splash:state', (_ev, data) => {
+      if (data.version) verEl.textContent = 'v' + data.version;
+      if (data.text) statusEl.textContent = data.text;
+      if (typeof data.percent === 'number') {
+        barEl.classList.remove('indeterminate');
+        barEl.style.width = Math.max(4, Math.min(100, data.percent)) + '%';
+      } else {
+        barEl.classList.add('indeterminate');
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('resenhaDesktop', {
+  isDesktop: true,
+  platform: process.platform,
+  getVersion: () => ipcRenderer.invoke('desktop:version'),
+  getScreenSources: () => ipcRenderer.invoke('desktop:get-sources'),
+  selectScreenSource: (sourceId, withAudio) =>
+    ipcRenderer.invoke('desktop:select-source', { sourceId, withAudio }),
+  windowControls: {
+    minimize: () => ipcRenderer.send('window:minimize'),
+    maximize: () => ipcRenderer.send('window:maximize'),
+    close: () => ipcRenderer.send('window:close'),
+    isMaximized: () => ipcRenderer.invoke('window:is-maximized'),
+    onMaximizeChange: (cb) => {
+      const handler = (_ev, val) => cb(Boolean(val));
+      ipcRenderer.on('window:maximized', handler);
+      return () => ipcRenderer.removeListener('window:maximized', handler);
+    },
+  },
+  updater: {
+    getState: () => ipcRenderer.invoke('updater:state'),
+    checkNow: () => ipcRenderer.invoke('updater:check'),
+    installNow: () => ipcRenderer.invoke('updater:install'),
+    onStatus: (cb) => {
+      const handler = (_ev, payload) => cb(payload);
+      ipcRenderer.on('updater:status', handler);
+      return () => ipcRenderer.removeListener('updater:status', handler);
+    },
+  },
+});

@@ -1,5 +1,13 @@
 # Histórico
 
+## Aplicativo Desktop Windows (Electron), instalador customizado, auto-updater e botão de download — 2026-12-17
+
+- **Botão de download na barra lateral ([`Workspace.tsx`](client/src/Workspace.tsx), [`workspace.css`](client/src/workspace.css))**: novo ícone de computador acima do Radinho (visível apenas no navegador) que transforma-se com animação em seta de download ao passar o mouse e baixa `/api/desktop/download`.
+- **Aplicativo Desktop Windows (`desktop/`)**: empacotado com Electron 33 + `electron-builder` (NSIS x64), aceleração por GPU, `disable-renderer-backgrounding`, bandeja do sistema (tray), janela sem borda com barra superior integrada (`rc-desktop-titlebar`) e **seta verde piscante** quando há atualização pronta para instalar.
+- **Splash & Auto-Updater (`desktop/src/splash.html`, `desktop/src/main.js`, `docs/DESKTOP.md`)**: verifica `/desktop-updates/latest.yml` na inicialização (com barra de progresso) e periodicamente em segundo plano; ao clicar na seta verde, reinicia e aplica o update automaticamente.
+- **Compartilhamento de tela exclusivo do PC ([`DesktopScreenPicker.tsx`](client/src/DesktopScreenPicker.tsx), [`livekit.ts`](client/src/livekit.ts))**: seleção visual de telas e janelas via `desktopCapturer` + áudio loopback do sistema no Windows, resolução (`720p`–`Nativa`), `30`/`60 FPS`, foco e slider de volume do áudio compartilhado.
+- **Backend ([`server/src/index.ts`](server/src/index.ts))**: rotas `/api/desktop/download` e `/desktop-updates` servindo a partir de `/app/data/desktop-releases`.
+- **Validação**: builds de cliente e servidor, `node scripts/smoke-test.mjs` e geração de `ResenhaCast-Setup-1.0.0.exe` + `latest.yml` aprovados. Execução real do `.exe` em máquina Windows não realizada neste ambiente Linux.
 ## Recuperação de senha — 2026-12-17
 
 - Emissão administrativa de link único para senha local, formulário em `/redefinir-senha`, validade de 30 minutos e encerramento das sessões ao salvar. Migration 8 e testes de uso concorrente, expiração e revogação.

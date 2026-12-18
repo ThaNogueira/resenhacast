@@ -98,6 +98,8 @@ export class MediaRoom {
   private camTrackLK: LocalVideoTrack | null = null;
   private screenTrackLK: LocalVideoTrack | null = null;
   private screenAudioTrackLK: LocalAudioTrack | null = null;
+  private screenAudioCtx: AudioContext | null = null;
+  private screenAudioGain: GainNode | null = null;
   private streamCache = new Map<string, MediaStream>();
   private qualityMap = new Map<string, ConnectionQuality>();
   private generation = 0;
@@ -345,7 +347,7 @@ export class MediaRoom {
   }
 
   /** Compartilha com a qualidade escolhida (480/720/1080/1440/nativa, 30/60 fps) ou só o som. */
-  async startScreen(options?: { withAudio?: boolean; audioOnly?: boolean }): Promise<string> {
+  async startScreen(options?: { withAudio?: boolean; audioOnly?: boolean; sourceId?: string; audioVolume?: number }): Promise<string> {
     if (!this.room) throw new Error("Entre na sala antes de compartilhar.");
     const support = MediaRoom.screenShareSupport();
     if (!support.supported) {
@@ -381,9 +383,16 @@ export class MediaRoom {
       suppressLocalAudioPlayback: boolean;
     };
 
+    const isDesktopCapture = Boolean(window.resenhaDesktop?.isDesktop && options?.sourceId);
+    if (isDesktopCapture && options?.sourceId) {
+      await window.resenhaDesktop!.selectScreenSource(options.sourceId, withAudio);
+    }
+
     let capture: MediaStream;
     try {
-      capture = await navigator.mediaDevices.getDisplayMedia(primaryOpts);
+      capture = isDesktopCapture
+        ? await navigator.mediaDevices.getDisplayMedia({ video: videoConstraints, audio: withAudio })
+        : await navigator.mediaDevices.getDisplayMedia(primaryOpts);
     } catch (firstErr) {
       const errName = (firstErr as { name?: string })?.name || '';
       if (errName === 'NotAllowedError') {
@@ -438,7 +447,7 @@ export class MediaRoom {
     const surface =
       (rawVideo.getSettings() as (MediaTrackSettings & { displaySurface?: string }) | undefined)
         ?.displaySurface ?? "";
-    const rawAudio = withAudio && (surface === 'browser' || surface === 'window') ? capture.getAudioTracks()[0] : undefined;
+    const rawAudio = withAudio && (isDesktopCapture || surface === 'browser' || surface === 'window') ? capture.getAudioTracks()[0] : undefined;
     for (const track of capture.getAudioTracks()) if (track !== rawAudio) track.stop();
     if (audioOnly && !rawAudio) {
       capture.getTracks().forEach(track => track.stop());
@@ -447,7 +456,22 @@ export class MediaRoom {
     const video = audioOnly ? null : new LocalVideoTrack(rawVideo, undefined, false);
     if (video) video.source = Track.Source.ScreenShare;
     if (audioOnly) rawVideo.stop();
-    const audio = rawAudio ? new LocalAudioTrack(rawAudio, undefined, false) : null;
+    let finalAudioTrack = rawAudio;
+    if (rawAudio && typeof options?.audioVolume === 'number') {
+      try {
+        const ctx = new AudioContext();
+        const src = ctx.createMediaStreamSource(new MediaStream([rawAudio]));
+        const gain = ctx.createGain();
+        gain.gain.value = Math.max(0, Math.min(1, options.audioVolume / 100));
+        const dest = ctx.createMediaStreamDestination();
+        src.connect(gain);
+        gain.connect(dest);
+        this.screenAudioCtx = ctx;
+        this.screenAudioGain = gain;
+        finalAudioTrack = dest.stream.getAudioTracks()[0] || rawAudio;
+      } catch {}
+    }
+    const audio = finalAudioTrack ? new LocalAudioTrack(finalAudioTrack, undefined, false) : null;
     if (audio) audio.source = Track.Source.ScreenShareAudio;
     try {
       if (video) await room.localParticipant.publishTrack(video, { source: Track.Source.ScreenShare, screenShareEncoding: { maxBitrate: q.maxBitrate, maxFramerate: q.frameRate } });
@@ -480,6 +504,7 @@ export class MediaRoom {
     this.screenStream = null;
     if (video) { void this.room?.localParticipant.unpublishTrack(video.mediaStreamTrack); video.stop(); }
     if (audio) { void this.room?.localParticipant.unpublishTrack(audio.mediaStreamTrack); audio.stop(); }
+    if (this.screenAudioCtx) { void this.screenAudioCtx.close().catch(() => {}); this.screenAudioCtx = null; this.screenAudioGain = null; }
     this.onchange();
   }
 
@@ -487,6 +512,12 @@ export class MediaRoom {
     const t = this.screenAudioTrackLK;
     if (t) void (on ? t.unmute() : t.mute());
     this.screenAudioOn = on && !!t;
+  }
+
+  setScreenAudioVolume(volume: number) {
+    if (this.screenAudioGain) {
+      this.screenAudioGain.gain.value = Math.max(0, Math.min(1, volume / 100));
+    }
   }
 
   // ---------------------------------------------------------------- dispositivos

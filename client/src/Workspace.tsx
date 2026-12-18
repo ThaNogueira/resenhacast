@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { applyAppearance, DEFAULT_APPEARANCE, loadAppearance, type AppearancePrefs } from './appearance';
 import { Avatar, ServerTagBadge, RemoteAudio, THEME_OPTIONS, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs, type Theme } from './components';
 import {
-  IcBan, IcCam, IcCamOff, IcChat, IcChevronDown, IcClose, IcHeadphones, IcHeadphonesOff,
+  IcBan, IcCam, IcCamOff, IcChat, IcChevronDown, IcClose, IcDesktop, IcDownloadArrow, IcHeadphones, IcHeadphonesOff,
   IcLink, IcMic, IcMicOff, IcNoiseWave, IcPhoneOff, IcPlus, IcRadio,
   IcScreen, IcScreenOff, IcSearch, IcSoundpad, IcSettings, IcSignal, IcSparkles, IcStop,
   IcUser, IcUserCheck, IcUserPlus, IcUsers, IcVolume,
@@ -27,6 +27,8 @@ import {
 import './workspace.css';
 import { EmojiPicker, FilePreview } from './ChatExtras';
 import { TransmitMenu } from './TransmitMenu';
+import { DesktopScreenPicker } from './DesktopScreenPicker';
+import type { DesktopUpdaterState } from './vite-env';
 import { RadinhoModal } from './RadinhoModal';
 import { CallStage, type CallLayout } from './CallStage';
 import { ChatPanel } from './ChatPanel';
@@ -290,8 +292,13 @@ export default function Workspace() {
   const [watching, setWatching] = useState<string | null>(null);
   const [callLayout, setCallLayout] = useState<CallLayout>('mixed');
   const [focusedCamera, setFocusedCamera] = useState<string | null>(null);
+  const isDesktopApp = Boolean(window.resenhaDesktop?.isDesktop);
   const [transmitOpen, setTransmitOpen] = useState(false);
+  const [desktopPickerOpen, setDesktopPickerOpen] = useState(false);
   const [screenAudioDesired, setScreenAudioDesired] = useState(true);
+  const [screenShareVolume, setScreenShareVolume] = useState(100);
+  const [desktopUpdater, setDesktopUpdater] = useState<DesktopUpdaterState>({ state: 'idle', version: '' });
+  const [desktopMaximized, setDesktopMaximized] = useState(false);
   const [radinhoOpen, setRadinhoOpen] = useState(false);
   const [roomRadio, setRoomRadio] = useState<RadioState | null>(null);
   const [localRadio, setLocalRadio] = useState<{ name: string; url: string } | null>(null);
@@ -770,14 +777,14 @@ export default function Workspace() {
     socket.current.send({ type: 'voice:join', channelId: channel.id });
   }
 
-  async function startScreenShare(opts?: { withAudio?: boolean; audioOnly?: boolean }) {
+  async function startScreenShare(opts?: { withAudio?: boolean; audioOnly?: boolean; sourceId?: string; audioVolume?: number }) {
     if (local.screenOn && !opts) {
       local.stopScreen(); playSound('screenStop'); publishState(); return;
     }
     if (local.screenOn && opts) local.stopScreen();
     const surface = await local.startScreen(opts);
     playSound('screenStart');
-    if (opts?.withAudio !== false) {
+    if (opts?.withAudio !== false && !opts?.sourceId) {
       if (surface !== 'browser' && surface !== 'window') {
         setNotice('Tela inteira é transmitida sem áudio. Para compartilhar som, escolha uma aba ou janela e habilite seu áudio.');
       } else if (!local.screenHasAudio) {
@@ -1669,7 +1676,37 @@ export default function Workspace() {
     || (!!activeDmThread && dmProfileOpen && !showCall)
     || (!activeDmThread && membersOpen);
 
-  return <div className="rc-app-shell">
+  return <div className={`rc-app-shell ${isDesktopApp ? 'is-desktop' : ''}`}>
+    {isDesktopApp && (
+      <header className="rc-desktop-titlebar">
+        <div className="rc-dt-brand">
+          <RezenhexLogo size={16} />
+          <strong>ResenhaCast</strong>
+          {desktopUpdater.version && <small>v{desktopUpdater.version}</small>}
+        </div>
+        <div className="rc-dt-actions">
+          {desktopUpdater.state === 'downloading' && (
+            <span className="rc-dt-progress" title="Baixando atualização…">
+              Atualizando {desktopUpdater.percent || 0}%
+            </span>
+          )}
+          {desktopUpdater.state === 'ready' && (
+            <button
+              type="button"
+              className="rc-desktop-update-btn"
+              title={`Atualização v${desktopUpdater.availableVersion || ''} pronta! Clique para reiniciar e atualizar`}
+              aria-label="Atualização disponível — clique para reiniciar"
+              onClick={() => window.resenhaDesktop?.updater.installNow()}
+            >
+              <IcDownloadArrow size={15} />
+            </button>
+          )}
+          <button type="button" className="rc-dt-win-btn" title="Minimizar" aria-label="Minimizar" onClick={() => window.resenhaDesktop?.windowControls.minimize()}>─</button>
+          <button type="button" className="rc-dt-win-btn" title={desktopMaximized ? 'Restaurar' : 'Maximizar'} aria-label="Maximizar" onClick={() => window.resenhaDesktop?.windowControls.maximize()}>{desktopMaximized ? '❐' : '□'}</button>
+          <button type="button" className="rc-dt-win-btn is-close" title="Fechar para a bandeja" aria-label="Fechar" onClick={() => window.resenhaDesktop?.windowControls.close()}>✕</button>
+        </div>
+      </header>
+    )}
     <ConversationTabs
       tabs={tabs}
       activeTabId={activeTabId}
@@ -1753,6 +1790,27 @@ export default function Workspace() {
         <button className="rc-server-icon rc-add" title="Criar servidor" aria-label="Criar servidor" data-tip="Criar servidor" onClick={() => { openModal({ kind: 'server' }); setFormIcon(''); }}>+</button>
         <button className="rc-server-icon rc-add-link" title="Entrar com convite" aria-label="Entrar com convite" data-tip="Entrar com convite" onClick={() => openModal({ kind: 'join' })}><IcLink size={18} /></button>
         <div className="rc-rail-spacer" />
+        {!isDesktopApp && (
+          <button
+            type="button"
+            className="rc-server-icon rc-rail-util rc-rail-download"
+            title="Baixar ResenhaCast para PC (Windows)"
+            aria-label="Baixar ResenhaCast para PC (Windows)"
+            data-tip="Baixar app para PC"
+            onClick={() => {
+              const a = document.createElement('a');
+              a.href = '/api/desktop/download';
+              a.download = 'ResenhaCast-Setup.exe';
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              setNotice('Baixando instalador do ResenhaCast para Windows…');
+            }}
+          >
+            <IcDesktop size={18} className="rc-dl-pc" />
+            <IcDownloadArrow size={18} className="rc-dl-arrow" />
+          </button>
+        )}
         <button className={`rc-server-icon rc-rail-util ${radioPlaying ? 'radio-live' : ''}`} title="Radinho" aria-label="Abrir Radinho" data-tip="Radinho" onClick={() => { setSidebarOpen(false); setRadinhoOpen(true); }}>
           <IcRadio size={18} />
         </button>
@@ -2167,7 +2225,7 @@ export default function Workspace() {
                   aria-label={local.screenOn ? 'Gerenciar transmissão' : 'Compartilhar tela (opções)'}
                   aria-pressed={local.screenOn}
                   disabled={!call}
-                  onClick={() => { closeDockPopovers('transmit'); setTransmitOpen(o => !o); }}
+                  onClick={() => { if (isDesktopApp && !local.screenOn) { closeDockPopovers(); setDesktopPickerOpen(true); } else { closeDockPopovers('transmit'); setTransmitOpen(o => !o); } }}
                 >
                   {local.screenOn ? <IcScreen size={18} /> : <IcScreenOff size={18} />}
                 </button>
@@ -2417,6 +2475,7 @@ export default function Workspace() {
             onToggleDeafen={() => safe(toggleDeafen)}
             onDisconnect={disconnect}
             onStartScreen={(opts) => safe(() => startScreenShare(opts))}
+            onOpenDesktopPicker={() => setDesktopPickerOpen(true)}
             onStopScreen={() => { local.stopScreen(); playSound('screenStop'); publishState(); }}
             onChangeScreenAudio={(on) => { setScreenAudioDesired(on); if (local.screenOn) { local.setScreenAudio(on); renderMedia(n => n + 1); } }}
             onRenderMedia={() => renderMedia(n => n + 1)}
@@ -2593,6 +2652,25 @@ export default function Workspace() {
     {callPeers.filter(v => v.userId !== user.id).map(v => <div key={v.userId} className="rc-audio-only">{local.getMicStream(v.userId) && <RemoteAudio stream={local.getMicStream(v.userId)!} volume={prefs.outputVolume * personPrefs(v.userId).voiceVol / 100} muted={deafened || personPrefs(v.userId).voiceMuted} onBlocked={blocked} onPlaying={unblocked} outputDevice={prefs.outputDevice} />} {local.getScreenAudioStream(v.userId) && <RemoteAudio stream={local.getScreenAudioStream(v.userId)!} volume={prefs.outputVolume * personPrefs(v.userId).screenVol / 100} muted={personPrefs(v.userId).screenMuted} onBlocked={blocked} onPlaying={unblocked} outputDevice={prefs.outputDevice} />}</div>)}
     <audio ref={radioAudioRef} hidden />
 
+    {desktopPickerOpen && call && (
+      <DesktopScreenPicker
+        quality={local.quality}
+        focus={local.screenFocus}
+        screenAudio={screenAudioDesired}
+        screenVolume={screenShareVolume}
+        onChangeQuality={(q) => { local.setQuality(q); renderMedia(n => n + 1); }}
+        onChangeFocus={(f) => { local.setScreenFocus(f); renderMedia(n => n + 1); }}
+        onChangeScreenAudio={(on) => setScreenAudioDesired(on)}
+        onChangeScreenVolume={(v) => { setScreenShareVolume(v); local.setScreenAudioVolume(v); }}
+        onShare={(opts) => {
+          setDesktopPickerOpen(false);
+          setScreenAudioDesired(opts.withAudio);
+          setScreenShareVolume(opts.audioVolume);
+          safe(() => startScreenShare(opts));
+        }}
+        onClose={() => setDesktopPickerOpen(false)}
+      />
+    )}
     {soundboardToast && <div className="rc-sb-toast" role="status">{soundboardToast}</div>}
     {mentionToast && (
       <div className="rc-mention-toast" role="status">

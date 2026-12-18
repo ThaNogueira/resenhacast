@@ -220,6 +220,44 @@ app.get("/config", (req, res) => {
   res.json({ iceServers: buildIceServers() });
 });
 
+const desktopReleasesDir = process.env.DESKTOP_RELEASES_DIR
+  || path.join(path.dirname(process.env.DATABASE_PATH || path.join(__dirname, "..", "data", "resenhacast.sqlite")), "desktop-releases");
+
+app.use("/desktop-updates", express.static(desktopReleasesDir, {
+  maxAge: 0,
+  setHeaders: (res) => { res.setHeader("Cache-Control", "no-cache"); },
+}));
+
+app.get("/api/desktop/download", (_req, res) => {
+  try {
+    if (!fs.existsSync(desktopReleasesDir)) {
+      res.status(404).json({ error: "Instalador Windows ainda não disponível." });
+      return;
+    }
+    let filename = "";
+    const ymlPath = path.join(desktopReleasesDir, "latest.yml");
+    if (fs.existsSync(ymlPath)) {
+      const yml = fs.readFileSync(ymlPath, "utf8");
+      const m = yml.match(/^path:\s*(.+)$/m);
+      if (m) filename = path.basename(m[1].trim().replace(/^['"]|['"]$/g, ""));
+    }
+    if (!filename || !fs.existsSync(path.join(desktopReleasesDir, filename))) {
+      const exes = fs.readdirSync(desktopReleasesDir)
+        .filter((f) => /^ResenhaCast-Setup-.*\.exe$/i.test(f))
+        .sort()
+        .reverse();
+      filename = exes[0] || "";
+    }
+    if (!filename) {
+      res.status(404).json({ error: "Instalador Windows ainda não disponível." });
+      return;
+    }
+    res.download(path.join(desktopReleasesDir, filename), filename);
+  } catch {
+    res.status(500).json({ error: "Falha ao localizar instalador." });
+  }
+});
+
 const publicDir = path.join(__dirname, "..", "public");
 app.use(express.static(publicDir));
 

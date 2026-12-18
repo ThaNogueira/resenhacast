@@ -1,1 +1,43 @@
 /// <reference types="vite/client" />
+
+export interface DesktopScreenSource {
+  id: string;
+  name: string;
+  kind: 'screen' | 'window';
+  thumbnail: string;
+  appIcon: string;
+}
+
+export interface DesktopUpdaterState {
+  state: 'idle' | 'checking' | 'downloading' | 'ready';
+  version: string;
+  availableVersion?: string;
+  percent?: number;
+}
+
+export interface ResenhaDesktopBridge {
+  isDesktop: boolean;
+  platform: string;
+  getVersion: () => Promise<string>;
+  getScreenSources: () => Promise<DesktopScreenSource[]>;
+  selectScreenSource: (sourceId: string, withAudio: boolean) => Promise<boolean>;
+  windowControls: {
+    minimize: () => void;
+    maximize: () => void;
+    close: () => void;
+    isMaximized: () => Promise<boolean>;
+    onMaximizeChange: (cb: (maximized: boolean) => void) => () => void;
+  };
+  updater: {
+    getState: () => Promise<DesktopUpdaterState>;
+    checkNow: () => Promise<DesktopUpdaterState>;
+    installNow: () => void;
+    onStatus: (cb: (state: DesktopUpdaterState) => void) => () => void;
+  };
+}
+
+declare global {
+  interface Window {
+    resenhaDesktop?: ResenhaDesktopBridge;
+  }
+}

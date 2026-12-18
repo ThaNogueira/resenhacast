@@ -58,6 +58,7 @@ export function CallStage({
   onToggleDeafen,
   onDisconnect,
   onStartScreen,
+  onOpenDesktopPicker,
   onStopScreen,
   onChangeScreenAudio,
   onOpenRadinho,
@@ -90,6 +91,7 @@ export function CallStage({
   onToggleDeafen: () => void;
   onDisconnect: () => void;
   onStartScreen: (opts?: { withAudio?: boolean; audioOnly?: boolean }) => void;
+  onOpenDesktopPicker?: () => void;
   onStopScreen: () => void;
   onChangeScreenAudio: (on: boolean) => void;
   onOpenRadinho: () => void;
@@ -434,7 +436,7 @@ export function CallStage({
           <StageIcon title={local.camOn ? 'Desligar câmera' : 'Ligar câmera'} active={local.camOn} onClick={onToggleCam}>
             <IcCam size={19} />
           </StageIcon>
-          <StageIcon title={local.screenOn ? 'Parar compartilhamento' : 'Transmitir tela'} active={local.screenOn || transmitOpen} onClick={() => { setTransmitOpen(o => !o); setMoreOpen(false); }}>
+          <StageIcon title={local.screenOn ? 'Parar compartilhamento' : 'Transmitir tela'} active={local.screenOn || transmitOpen} onClick={() => { if (window.resenhaDesktop?.isDesktop && !local.screenOn && onOpenDesktopPicker) { onOpenDesktopPicker(); setTransmitOpen(false); setMoreOpen(false); } else { setTransmitOpen(o => !o); setMoreOpen(false); } }}>
             <IcScreen size={19} />
           </StageIcon>
           <StageIcon title="Efeitos sonoros" active={soundboardOpen} onClick={() => { onToggleSoundboard(); setTransmitOpen(false); setMoreOpen(false); }}>

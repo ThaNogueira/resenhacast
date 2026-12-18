@@ -502,3 +502,25 @@ export const IcSoundpad = (p: IconProps) => (
     <path d="M17.2 14.5v5.2" /><path d="M14.6 17.1h5.2" />
   </I>
 );
+
+export const IcDesktop = (p: IconProps) => (
+  <I {...p}>
+    <rect x="3" y="4" width="18" height="12.5" rx="2" />
+    <path d="M8.5 20h7M12 16.5V20" />
+  </I>
+);
+
+export const IcDownloadArrow = (p: IconProps) => (
+  <I {...p}>
+    <path d="M12 4v11.5" />
+    <path d="m7.5 11.5 4.5 4.5 4.5-4.5" />
+    <path d="M5 19.5h14" />
+  </I>
+);
+
+export const IcRefresh = (p: IconProps) => (
+  <I {...p}>
+    <path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4" />
+    <path d="M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4" />
+  </I>
+);
