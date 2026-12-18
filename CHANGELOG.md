@@ -1,5 +1,13 @@
 # Histórico
 
+## Aplicativo nativo iOS (SwiftUI + LiveKit + ReplayKit) e build automático de IPA — 2026-12-18
+
+- **Projeto iOS nativo (`ios/`, [`project.yml`](ios/project.yml)):**
+  - Interface nativa em SwiftUI inspirada no fluxo móvel do Discord: barra inferior com **Servidores**, **Mensagens**, **Notificações** e **Você**, rail vertical de servidores + gaveta de canais, chat com abertura na mensagem mais recente, paginação ascendente, pill animado de *Novas mensagens*, *Swipe-to-Reply*, autocompletar de `@menções`, reações, envio de mídia via `PhotosPicker`, seletor de GIFs/Figurinhas/Emojis e lightbox.
+  - Chamadas nativas com `LiveKit` Swift SDK (`2.19.0`), áudio em segundo plano (`UIBackgroundModes: audio`), alternância viva-voz/auricular, câmera frontal/traseira e **compartilhamento de tela nativo do sistema via ReplayKit** (`ResenhaBroadcastExtension` + `App Groups` `group.online.resenhacast.ios` + `LKSampleHandler` + suporte automático a `ScreenCaptureKit` no iOS 27+).
+  - Otimizações de RAM/bateria no iOS: `MediaCache` com downsampling `ImageIO`, limite configurável de cache/mensagens e perfis **Baixo (Ultra Leve)**, **Padrão (Otimizado)** e **Alto** na aba **Você**, além de login com Google via fluxo nativo.
+- **CI GitHub Actions ([`ios-ipa.yml`](.github/workflows/ios-ipa.yml)):** geração automática de `.ipa` unsigned (com extensão ReplayKit embutida) em runner `macos-15` para sideload (Sideloadly / AltStore / SideStore), com opção de publicação em GitHub Release.
+
 ## Otimização de desempenho, carregamento, RAM/CPU e perfis no menu (Desktop v1.0.8) — 2026-12-18
 
 - **Carregamento e cache HTTP ([`vite.config.ts`](client/vite.config.ts), [`index.html`](client/index.html), [`main.tsx`](client/src/main.tsx), [`Workspace.tsx`](client/src/Workspace.tsx), [`server/src/index.ts`](server/src/index.ts)):**

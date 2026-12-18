@@ -1,0 +1,114 @@
+name: iOS IPA Build
+
+on:
+  push:
+    branches:
+      - main
+      - feat/private-communities
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-ipa.yml"
+    tags:
+      - "ios-v*"
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: "Criar GitHub Release com o IPA anexado"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Build Unsigned iOS IPA (App + ReplayKit Extension)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 16
+        run: |
+          if [ -d "/Applications/Xcode_16.4.app" ]; then
+            sudo xcode-select -s "/Applications/Xcode_16.4.app"
+          elif [ -d "/Applications/Xcode_16.2.app" ]; then
+            sudo xcode-select -s "/Applications/Xcode_16.2.app"
+          fi
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen --version
+
+      - name: Read app version
+        id: ver
+        run: |
+          VERSION=$(tr -d '[:space:]' < ios/VERSION)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Generate Xcode project from project.yml
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Resolve Swift Package dependencies
+        working-directory: ios
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project ResenhaCast.xcodeproj \
+            -scheme ResenhaCast
+
+      - name: Build Release iOS App and ReplayKit Broadcast Extension (Unsigned)
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project ResenhaCast.xcodeproj \
+            -scheme ResenhaCast \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            clean build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package Unsigned .ipa
+        working-directory: ios
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/ResenhaCast.app"
+          test -d "$APP_PATH"
+          test -d "$APP_PATH/PlugIns/ResenhaBroadcastExtension.appex"
+          rm -rf dist && mkdir -p dist/Payload
+          cp -R "$APP_PATH" dist/Payload/
+          IPA_NAME="ResenhaCast-iOS-${{ steps.ver.outputs.version }}.ipa"
+          (cd dist && zip -qry "../$IPA_NAME" Payload)
+          ls -lh "$IPA_NAME"
+          echo "ipa_path=ios/$IPA_NAME" >> "$GITHUB_OUTPUT"
+          echo "ipa_name=$IPA_NAME" >> "$GITHUB_OUTPUT"
+        id: pkg
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ResenhaCast-iOS-IPA-${{ steps.ver.outputs.version }}
+          path: ${{ steps.pkg.outputs.ipa_path }}
+          retention-days: 30
+
+      - name: Create GitHub Release (on tag or manual option)
+        if: startsWith(github.ref, 'refs/tags/ios-v') || inputs.create_release == true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if ! [[ "$TAG" == ios-v* ]]; then
+            TAG="ios-v${{ steps.ver.outputs.version }}-build.${{ github.run_number }}"
+          fi
+          gh release create "$TAG" "${{ steps.pkg.outputs.ipa_path }}" \
+            --title "ResenhaCast iOS v${{ steps.ver.outputs.version }}" \
+            --notes "IPA unsigned pronto para sideload (Sideloadly / AltStore / SideStore) com suporte nativo a ReplayKit Broadcast Extension e LiveKit." \
+            --latest=false || \
+          gh release upload "$TAG" "${{ steps.pkg.outputs.ipa_path }}" --clobber

@@ -18,3 +18,6 @@ vps/Caddyfile.local
 data/
 *.sqlite*
 *.db
+ios/*.xcodeproj/
+ios/build/
+ios/*.ipa
