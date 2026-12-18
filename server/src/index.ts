@@ -205,20 +205,6 @@ function buildIceServers(): RTCIceServerLike[] {
 
 // ---------------------------------------------------------------- HTTP + estático
 const app = express();
-const community = createCommunity(app);
-
-app.get("/health", (_req, res) => {
-  res.json({
-    ok: true,
-    ...community.stats(),
-    uptimeSeconds: Math.round(process.uptime()),
-  });
-});
-
-app.get("/config", (req, res) => {
-  if (!community.authenticated(req)) { res.status(401).json({ error: 'Autenticação necessária.' }); return; }
-  res.json({ iceServers: buildIceServers() });
-});
 
 const desktopReleasesDir = process.env.DESKTOP_RELEASES_DIR
   || path.join(path.dirname(process.env.DATABASE_PATH || path.join(__dirname, "..", "data", "resenhacast.sqlite")), "desktop-releases");
@@ -256,6 +242,21 @@ app.get("/api/desktop/download", (_req, res) => {
   } catch {
     res.status(500).json({ error: "Falha ao localizar instalador." });
   }
+});
+
+const community = createCommunity(app);
+
+app.get("/health", (_req, res) => {
+  res.json({
+    ok: true,
+    ...community.stats(),
+    uptimeSeconds: Math.round(process.uptime()),
+  });
+});
+
+app.get("/config", (req, res) => {
+  if (!community.authenticated(req)) { res.status(401).json({ error: 'Autenticação necessária.' }); return; }
+  res.json({ iceServers: buildIceServers() });
 });
 
 const publicDir = path.join(__dirname, "..", "public");
