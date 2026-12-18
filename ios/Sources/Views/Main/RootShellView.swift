@@ -2,13 +2,6 @@ import SwiftUI
 
 struct RootShellView: View {
     @EnvironmentObject var store: AppStore
-    @ObservedObject private var voice: VoiceManager
-
-    init() {
-        // Placeholder replaced at runtime via EnvironmentObject helper below
-        _voice = ObservedObject(wrappedValue: VoiceManager())
-    }
-
     var body: some View {
         RootShellContent(voice: store.voiceManager)
     }
@@ -66,6 +59,8 @@ private struct RootShellContent: View {
                 // Discord Mobile Bottom Tab Dock
                 if !hideBottomDock {
                     DiscordBottomTabBar()
+                        .clipShape(RoundedRectangle(cornerRadius: store.display.floating ? store.display.radius : 0))
+                        .padding(store.display.floating ? 8 : 0)
                 }
             }
 
@@ -147,7 +142,7 @@ private struct DiscordBottomTabBar: View {
                     Text("Você")
                         .font(.system(size: 10.5, weight: store.activeTab == .you ? .bold : .medium))
                 }
-                .foregroundColor(store.activeTab == .you ? .white : RCTheme.textMuted)
+                .foregroundColor(store.activeTab == .you ? RCTheme.textPrimary : RCTheme.textMuted)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 8)
                 .padding(.bottom, 6)

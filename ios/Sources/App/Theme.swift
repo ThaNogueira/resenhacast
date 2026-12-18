@@ -5,20 +5,21 @@ import ImageIO
 // MARK: - ResenhaCast Official Visual Palette & Discord Mobile Surfaces
 
 enum RCTheme {
-    static let bgPrimary = Color(hex: "121215")      // Official main background
-    static let bgRail = Color(hex: "0D0D10")         // Server rail AMOLED base
-    static let bgSecondary = Color(hex: "17181D")    // Channel drawer & tab bar
-    static let bgSurface = Color(hex: "1E2027")      // Cards / composer / tiles
-    static let bgElevated = Color(hex: "262932")     // Active buttons / popovers
-    static let hairline = Color.white.opacity(0.08)
-
-    static let cyan = Color(hex: "39B9EB")           // Official primary cyan
+    static var display: DisplayPrefs = UserDefaults.standard.preference("rc_display", DisplayPrefs())
+    static var options: LocalOptions = UserDefaults.standard.preference("rc_options", LocalOptions())
+    static var bgPrimary: Color { Color(hex: display.colors[1]) }
+    static var bgRail: Color { Color(hex: display.colors[2]) }
+    static var bgSecondary: Color { Color(hex: display.colors[3]) }
+    static var bgSurface: Color { Color(hex: display.colors[4]) }
+    static var bgElevated: Color { Color(hex: display.colors[5]) }
+    static var hairline: Color { textPrimary.opacity(display.border) }
+    static var cyan: Color { Color(hex: display.accent.isEmpty ? display.colors[6] : display.accent) }
     static let online = Color(hex: "39D89B")         // Official online green
     static let danger = Color(hex: "ED4245")
     static let warn = Color(hex: "F0B232")
-    static let textPrimary = Color.white
-    static let textSecondary = Color(hex: "B5BAC1")
-    static let textMuted = Color(hex: "80848E")
+    static var textPrimary: Color { display.light ? Color(hex: "141923") : .white }
+    static var textSecondary: Color { Color(hex: display.light ? "384151" : "B5BAC1") }
+    static var textMuted: Color { Color(hex: display.light ? "536177" : "9399A4") }
 }
 
 extension Color {
@@ -71,10 +72,11 @@ final class MediaCache {
         imageCache.removeAllObjects()
         dataCache.removeAllObjects()
         URLCache.shared.removeAllCachedResponses()
+        APIClient.shared.session.configuration.urlCache?.removeAllCachedResponses()
     }
 
     func estimatedMemoryMB() -> Int {
-        URLCache.shared.currentMemoryUsage / (1024 * 1024)
+        (APIClient.shared.session.configuration.urlCache?.currentMemoryUsage ?? 0) / (1024 * 1024)
     }
 
     func fetchImage(url: URL, maxPixelSize: CGFloat = 512) async -> UIImage? {
@@ -309,9 +311,9 @@ struct AvatarView: View {
                 }
             }
             .frame(width: size, height: size)
-            .clipShape(Circle())
+            .clipShape(RoundedRectangle(cornerRadius: RCTheme.display.avatarRadius(size)))
             .overlay(
-                Circle()
+                RoundedRectangle(cornerRadius: RCTheme.display.avatarRadius(size))
                     .stroke(speaking ? RCTheme.online : Color.white.opacity(0.08), lineWidth: speaking ? 2.5 : 1)
             )
             .shadow(color: speaking ? RCTheme.online.opacity(0.55) : .clear, radius: speaking ? 6 : 0)
@@ -374,15 +376,18 @@ struct ServerTagPill: View {
 
 enum Haptics {
     static func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
+        guard RCTheme.options.haptics else { return }
         let generator = UIImpactFeedbackGenerator(style: style)
         generator.impactOccurred()
     }
 
     static func success() {
+        guard RCTheme.options.haptics else { return }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
 
     static func warning() {
+        guard RCTheme.options.haptics else { return }
         UINotificationFeedbackGenerator().notificationOccurred(.warning)
     }
 }

@@ -1,5 +1,19 @@
 # Histórico
 
+## iPhone, aparência e chamadas • Desktop 1.0.10 e iOS 1.0.2 (3) — 2026-12-18
+
+- Ajustes nativos em Você com conta, editor de perfil, cores e banners, aparência com prévia, desempenho, notificações e sons, voz e vídeo. Fotos usam a URL devolvida pelo upload e a alteração é salva no perfil com PATCH.
+- Mensagens com links tocáveis, menções destacadas, cartões de mídia e convites. Reprodução sob demanda e prévias opcionais no modo econômico.
+- LiveKit recebe as preferências de microfone e câmera. A tela usa um único gerenciador de voz e aguarda o primeiro quadro. A transmissão entre apps exige a extensão e o mesmo App Group na assinatura. Há captura alternativa apenas do ResenhaCast.
+- A validação de captura entre apps, som, câmera e reprodução no aparelho exige um iPhone com o IPA assinado.
+
+## Posição do chat ao alternar conversas — 2026-12-18
+
+- Web e Desktop abrem canais e DMs no fim. Se a primeira mensagem não lida ficaria acima da parte visível, o chat abre no divisor de novas mensagens. Removida a restauração da distância antiga de rolagem.
+- A troca de conversa isola o histórico e o marcador de leitura. O cliente corrige marcadores que ficaram além da última mensagem disponível. Respostas atrasadas de paginação são descartadas mesmo ao voltar rapidamente à mesma conversa.
+- No iOS, cada abertura identifica suas próprias requisições e ações de rolagem pendentes. O histórico inicial preserva mensagens recebidas durante a espera.
+- Adicionado `scripts/chat-scroll-test.cjs` com dados simulados para reproduzir a troca entre canais e DMs.
+
 ## Documentação e skill permanente de release multiplataforma — 2026-12-18
 
 - **Regras anti-versão antiga e sincronização Web + Desktop + iOS ([`AGENTS.md`](AGENTS.md), [`DEPLOY.md`](DEPLOY.md), [`README.md`](README.md), [`docs/VERSIONAMENTO.md`](docs/VERSIONAMENTO.md), [`docs/ESTADO-ATUAL.md`](docs/ESTADO-ATUAL.md)):**

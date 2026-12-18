@@ -160,7 +160,7 @@ struct ServersTabView: View {
                                     icon: srv.icon,
                                     name: srv.name,
                                     selected: selected,
-                                    animateGif: store.perfPreset.animateGifs
+                                    animateGif: !store.options.economical
                                 )
                             }
                         }
@@ -193,7 +193,7 @@ struct ServersTabView: View {
                 .padding(.vertical, 12)
                 .padding(.trailing, 4)
             }
-            .frame(width: 68)
+            .frame(width: store.display.rail)
             .background(RCTheme.bgRail)
 
             // Right Channel Drawer Card (rounded top-left corner like Discord Mobile)
@@ -282,7 +282,7 @@ struct ServersTabView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(detail.server.name)
                     .font(.system(size: 17, weight: .bold))
-                    .foregroundColor(.white)
+                    .foregroundColor(RCTheme.textPrimary)
                     .lineLimit(1)
                 Text("\(detail.members.filter { $0.online }.count) online · \(detail.members.count) membros")
                     .font(.system(size: 11.5))
@@ -348,7 +348,7 @@ struct ServersTabView: View {
                 HStack(spacing: 9) {
                     Image(systemName: ch.isVoice ? "speaker.wave.2.fill" : "number")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(activeVoice ? RCTheme.online : (unread > 0 ? .white : RCTheme.textMuted))
+                        .foregroundColor(activeVoice ? RCTheme.online : (unread > 0 ? RCTheme.textPrimary : RCTheme.textMuted))
                         .frame(width: 20)
 
                     Text(ch.name)
@@ -361,7 +361,7 @@ struct ServersTabView: View {
                     if unread > 0 {
                         Text("\(unread)")
                             .font(.system(size: 11, weight: .heavy))
-                            .foregroundColor(.white)
+                            .foregroundColor(RCTheme.textPrimary)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
                             .background(RCTheme.danger)
@@ -397,7 +397,7 @@ struct ServersTabView: View {
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
                                     .background(RCTheme.danger)
-                                    .foregroundColor(.white)
+                                    .foregroundColor(RCTheme.textPrimary)
                                     .clipShape(Capsule())
                             }
                             if !v.mic {
@@ -494,7 +494,7 @@ struct MembersSheetView: View {
                 HStack(spacing: 6) {
                     Text(m.display_name)
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(RCTheme.textPrimary)
                     ServerTagPill(tag: m.server_tag)
                     if m.role == "owner" {
                         Text("♛").foregroundColor(RCTheme.warn)

@@ -29,7 +29,13 @@ struct ChatView: View {
     @State private var lastSeenLastMsgId = 0
 
     private var convoKey: String {
-        "\(dmThread?.id ?? "")|\(channel?.id ?? "")"
+        "\(dmThread?.id ?? "")|\(channel?.id ?? "")|\(store.historyGeneration)"
+    }
+
+    private var isActiveChat: Bool {
+        if let dm = dmThread { return store.activeDmThreadId == dm.id }
+        guard let channel else { return false }
+        return store.activeDmThreadId.isEmpty && store.selectedChannel?.id == channel.id
     }
 
     private var visibleMessages: [Message] {
@@ -112,7 +118,7 @@ struct ChatView: View {
                 ZStack(alignment: .bottom) {
                     ScrollViewReader { proxy in
                         ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 2) {
+                            LazyVStack(alignment: .leading, spacing: store.display.gap) {
                                 if store.hasMoreMessages {
                                     Button {
                                         Task { await store.loadOlderMessages() }
@@ -163,7 +169,7 @@ struct ChatView: View {
                                         message: msg,
                                         grouped: grouped,
                                         isMine: msg.user_id == store.user?.id,
-                                        animateGifs: store.perfPreset.animateGifs,
+                                        animateGifs: !store.options.economical,
                                         onReply: {
                                             Haptics.impact(.medium)
                                             replyTo = msg
@@ -202,7 +208,8 @@ struct ChatView: View {
                         .coordinateSpace(name: "chatScroll")
                         .scrollDismissesKeyboard(.interactively)
                         .onPreferenceChange(ChatBottomMaxYKey.self) { maxY in
-                            guard hasSettledInitialScroll, scrollGeo.size.height > 0 else { return }
+                            guard isActiveChat, !store.loadingMessages, lastLoadedConvoKey == convoKey,
+                                  hasSettledInitialScroll, scrollGeo.size.height > 0 else { return }
                             let dist = maxY - scrollGeo.size.height
                             if dist <= 56 {
                                 isNearBottom = true
@@ -235,7 +242,8 @@ struct ChatView: View {
                             }
                         }
                         .onChange(of: store.messages.last?.id) { newLastId in
-                            guard let newLastId else { return }
+                            guard let newLastId, isActiveChat, !store.loadingMessages,
+                                  lastLoadedConvoKey == convoKey else { return }
                             if !hasSettledInitialScroll {
                                 attemptInitialScroll(proxy: proxy)
                                 lastSeenLastMsgId = newLastId
@@ -252,8 +260,9 @@ struct ChatView: View {
                                 isNearBottom = true
                                 showScrolledUpBar = false
                                 scrollToBottom(proxy: proxy, animated: true)
+                                let generation = store.historyGeneration
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
-                                    if isPinnedToBottom {
+                                    if isActiveChat && generation == store.historyGeneration && isPinnedToBottom {
                                         scrollToBottom(proxy: proxy, animated: false)
                                     }
                                 }
@@ -271,14 +280,16 @@ struct ChatView: View {
 
                         if showScrolledUpBar || unreadBelowCount > 0 {
                             Button {
+                                hasSettledInitialScroll = true
                                 isPinnedToBottom = true
                                 isNearBottom = true
                                 withAnimation(.easeOut(duration: 0.15)) {
                                     showScrolledUpBar = false
                                 }
                                 scrollToBottom(proxy: proxy, animated: true)
+                                let generation = store.historyGeneration
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                                    if isPinnedToBottom {
+                                    if isActiveChat && generation == store.historyGeneration && isPinnedToBottom {
                                         scrollToBottom(proxy: proxy, animated: false)
                                     }
                                 }
@@ -423,7 +434,7 @@ struct ChatView: View {
             Button(action: onBack) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 18, weight: .bold))
-                    .foregroundColor(.white)
+                    .foregroundColor(RCTheme.textPrimary)
                     .frame(width: 34, height: 34)
             }
 
@@ -432,7 +443,7 @@ struct ChatView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(dm.peer.display_name)
                         .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(RCTheme.textPrimary)
                     Text(dm.peer.custom_status?.isEmpty == false ? dm.peer.custom_status! : "@\(dm.peer.username)")
                         .font(.system(size: 11))
                         .foregroundColor(RCTheme.textMuted)
@@ -444,7 +455,7 @@ struct ChatView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(ch.name)
                         .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(RCTheme.textPrimary)
                     if let srvName = store.currentDetail?.server.name {
                         Text(srvName)
                             .font(.system(size: 11))
@@ -487,7 +498,7 @@ struct ChatView: View {
     private var welcomeHeader: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let dm = dmThread {
-                AvatarView(avatar: dm.peer.avatar, name: dm.peer.display_name, size: 64, online: dm.peer.online ?? false, animateGif: store.perfPreset.animateGifs)
+                AvatarView(avatar: dm.peer.avatar, name: dm.peer.display_name, size: 64, online: dm.peer.online ?? false, animateGif: !store.options.economical)
                 Text(dm.peer.display_name)
                     .font(.title2.bold())
                 Text("Início da sua conversa com @\(dm.peer.username).")
@@ -565,7 +576,7 @@ struct ChatView: View {
                     )
                     .lineLimit(1...5)
                     .font(.system(size: 15))
-                    .foregroundColor(.white)
+                    .foregroundColor(RCTheme.textPrimary)
                     .onChange(of: draft) { newVal in
                         if !newVal.isEmpty { store.sendTypingSignal() }
                     }
@@ -645,7 +656,8 @@ struct ChatView: View {
     }
 
     private func markCurrentConversationRead() {
-        guard let latestId = store.messages.last?.id, latestId > 0 else { return }
+        guard isActiveChat, !store.loadingMessages, lastLoadedConvoKey == convoKey,
+              let latestId = store.messages.last?.id, latestId > 0 else { return }
         if let dm = dmThread {
             store.markConversationRead(isDm: true, id: dm.id, maxId: latestId)
         } else if let ch = channel {
@@ -654,8 +666,9 @@ struct ChatView: View {
     }
 
     private func attemptInitialScroll(proxy: ScrollViewProxy) {
-        guard !hasSettledInitialScroll else { return }
-        guard !store.loadingMessages else { return }
+        guard isActiveChat, lastLoadedConvoKey == convoKey,
+              !hasSettledInitialScroll, !store.loadingMessages else { return }
+        let generation = store.historyGeneration
 
         lastSeenLastMsgId = store.messages.last?.id ?? 0
 
@@ -669,8 +682,10 @@ struct ChatView: View {
             isNearBottom = false
             showScrolledUpBar = true
             DispatchQueue.main.async {
+                guard isActiveChat, generation == store.historyGeneration, !isPinnedToBottom else { return }
                 proxy.scrollTo("UNREAD_DIVIDER", anchor: .top)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                    guard isActiveChat, generation == store.historyGeneration, !isPinnedToBottom else { return }
                     proxy.scrollTo("UNREAD_DIVIDER", anchor: .top)
                     hasSettledInitialScroll = true
                 }
@@ -680,8 +695,10 @@ struct ChatView: View {
             isNearBottom = true
             showScrolledUpBar = false
             DispatchQueue.main.async {
+                guard isActiveChat, generation == store.historyGeneration else { return }
                 proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                    guard isActiveChat, generation == store.historyGeneration else { return }
                     if isPinnedToBottom {
                         proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
                     }
@@ -704,6 +721,7 @@ struct ChatView: View {
 }
 
 private struct MessageBubbleRow: View {
+    @EnvironmentObject var store: AppStore
     let message: Message
     let grouped: Bool
     let isMine: Bool
@@ -717,6 +735,8 @@ private struct MessageBubbleRow: View {
     @State private var swipeOffset: CGFloat = 0
 
     var body: some View {
+        let formatted = MessageText(message.content, me: store.user, detail: message.thread_id == nil ? store.currentDetail : nil, isDM: message.thread_id != nil)
+        let highlighted = formatted.mentioned && !isMine
         VStack(alignment: .leading, spacing: 4) {
             if let reply = message.reply_to {
                 HStack(spacing: 5) {
@@ -745,7 +765,7 @@ private struct MessageBubbleRow: View {
                         HStack(spacing: 6) {
                             Text(message.display_name)
                                 .font(.system(size: 14.5, weight: .bold))
-                                .foregroundColor(.white)
+                                .foregroundColor(RCTheme.textPrimary)
                             ServerTagPill(tag: message.server_tag)
                             Text(formatTime(message.created_at))
                                 .font(.system(size: 11))
@@ -758,7 +778,7 @@ private struct MessageBubbleRow: View {
                         }
                     }
 
-                    messageContentView
+                    messageContentView(formatted)
 
                     if let attId = message.attachment_id, let mime = message.attachment_mime {
                         let path = message.thread_id != nil ? "/api/dm/attachments/\(attId)" : "/api/attachments/\(attId)"
@@ -772,12 +792,14 @@ private struct MessageBubbleRow: View {
                                 .frame(maxWidth: 250, maxHeight: 280)
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             }
+                        } else if mime.hasPrefix("video/"), let url = MediaCache.resolveURL(path) {
+                            AttachmentPlayer(url: url)
                         } else {
                             HStack(spacing: 8) {
                                 Image(systemName: "doc.fill").foregroundColor(RCTheme.cyan)
                                 Text(message.attachment_name ?? "Arquivo")
                                     .font(.system(size: 13, weight: .medium))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(RCTheme.textPrimary)
                                     .lineLimit(1)
                             }
                             .padding(10)
@@ -800,7 +822,7 @@ private struct MessageBubbleRow: View {
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
                                     .background(RCTheme.bgElevated)
-                                    .foregroundColor(.white)
+                                    .foregroundColor(RCTheme.textPrimary)
                                     .clipShape(Capsule())
                                 }
                             }
@@ -812,8 +834,12 @@ private struct MessageBubbleRow: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.top, grouped ? 2 : 10)
-        .padding(.bottom, 2)
+        .padding(.top, (grouped ? 2 : 10) * store.display.density)
+        .padding(.bottom, store.display.cards ? 8 : 2)
+        .background(highlighted ? RCTheme.cyan.opacity(0.13) : store.display.cards ? RCTheme.bgSurface : Color.clear)
+        .overlay(alignment: .leading) { if highlighted { Rectangle().fill(RCTheme.cyan).frame(width: 3) } }
+        .clipShape(RoundedRectangle(cornerRadius: store.display.cards ? store.display.radius : 0))
+        .padding(.horizontal, store.display.cards ? 8 : 0)
         .offset(x: swipeOffset)
         .gesture(
             DragGesture(minimumDistance: 20)
@@ -847,7 +873,7 @@ private struct MessageBubbleRow: View {
     }
 
     @ViewBuilder
-    private var messageContentView: some View {
+    private func messageContentView(_ formatted: MessageText) -> some View {
         let trimmed = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
         if let stickerId = parseStickerId(trimmed) {
             CachedAsyncImage(urlString: "/api/stickers/\(stickerId)", maxPixelSize: 280, animated: animateGifs, contentMode: .fit) {
@@ -865,10 +891,14 @@ private struct MessageBubbleRow: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         } else if !trimmed.isEmpty {
-            Text(trimmed)
-                .font(.system(size: 15))
-                .foregroundColor(RCTheme.textPrimary.opacity(0.95))
+            Text(formatted.value)
+                .font(store.display.bodyFont)
+                .foregroundColor(RCTheme.textPrimary)
+                .tint(store.display.light ? Color(hex: "0061A8") : Color(hex: "44B9FF"))
                 .textSelection(.enabled)
+            ForEach(formatted.links.compactMap { ChatLink($0) }) { item in
+                LinkCard(link: item)
+            }
         }
     }
 

@@ -105,7 +105,7 @@ struct ExpressionSheet: View {
                                 CachedAsyncImage(
                                     urlString: item.preview_url.isEmpty ? item.url : item.preview_url,
                                     maxPixelSize: 320,
-                                    animated: store.perfPreset.animateGifs
+                                    animated: !store.options.economical
                                 ) {
                                     Rectangle().fill(RCTheme.bgSurface)
                                 }
@@ -141,7 +141,7 @@ struct ExpressionSheet: View {
                             dismiss()
                         } label: {
                             VStack(spacing: 4) {
-                                CachedAsyncImage(urlString: st.url, maxPixelSize: 220, animated: store.perfPreset.animateGifs, contentMode: .fit) {
+                                CachedAsyncImage(urlString: st.url, maxPixelSize: 220, animated: !store.options.economical, contentMode: .fit) {
                                     RoundedRectangle(cornerRadius: 8).fill(RCTheme.bgSurface)
                                 }
                                 .frame(width: 76, height: 76)
@@ -187,7 +187,7 @@ struct ExpressionSheet: View {
                                 onInsertEmoji("<:\(em.name):\(em.id)>")
                                 dismiss()
                             } label: {
-                                CachedAsyncImage(urlString: em.url, maxPixelSize: 96, animated: store.perfPreset.animateGifs, contentMode: .fit) {
+                                CachedAsyncImage(urlString: em.url, maxPixelSize: 96, animated: !store.options.economical, contentMode: .fit) {
                                     Color.clear
                                 }
                                 .frame(width: 40, height: 40)

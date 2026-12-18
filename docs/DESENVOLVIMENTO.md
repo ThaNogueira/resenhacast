@@ -80,6 +80,12 @@ O smoke test usa servidor/SQLite temporários, valida cadastro/login, cookies, C
 
 `DATABASE_PATH` controla o arquivo SQLite; executar em `server` sem variável cria `server/data/resenhacast.sqlite`. Não excluir esse diretório para resolver erros: contém contas/mensagens. `APP_ORIGIN` em dev pode ficar ausente (validação usa Host), em produção deve ser a origem HTTPS. `npm run backup -- CAMINHO_NOVO.sqlite` dentro de `server` faz backup consistente após build.
 
+## Rolagem de canais e mensagens diretas
+
+Após `npm --prefix client run build`, execute `node scripts/chat-scroll-test.cjs` com Edge e Playwright disponíveis. Use `PLAYWRIGHT_MODULE` para apontar para a instalação local do Playwright se necessário. O teste serve os arquivos do build pelo navegador com HTTP e WebSocket simulados. Não precisa de backend ou contas reais.
+
+Confira a abertura no fim, a primeira não lida fora da tela, o retorno ao fim após leitura, o redimensionamento, a chegada de mensagens em tempo real e a troca rápida com histórico pendente. No iOS, repita em simulador ou aparelho e alterne entre canais e DMs antes de terminar o carregamento.
+
 ## Testes manuais necessários para alterações de mídia/UI
 
 Abra dois perfis de navegador/dispositivos; verifique conta/convite privado, mic, câmera, tela com/sem áudio, dispositivos, qualidade, volumes de voz/tela independentes, mute/deafen, saída e retorno. Teste owner/member, persistência e isolamento entre servidores. Navegue em chats/servidores durante a chamada, abra AO VIVO, fullscreen e confira suspensão/retorno à aba, reconexão e temas. Não há vitrine pública, host/cohost ou senha de sala no modelo novo.

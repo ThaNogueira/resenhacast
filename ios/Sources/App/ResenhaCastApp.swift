@@ -30,7 +30,12 @@ struct ResenhaCastApp: App {
                         .environmentObject(store)
                 }
             }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(store.display.light ? .light : .dark)
+            .environment(\.defaultMinListRowHeight, 44 * store.display.density)
+            .transaction { transaction in
+                if !store.options.animate || store.display.motion == "Reduzido" { transaction.disablesAnimations = true; transaction.animation = nil }
+                else if store.display.motion == "Rápido" { transaction.animation = transaction.animation?.speed(1.7) }
+            }
             .tint(RCTheme.cyan)
             .onOpenURL { url in
                 let path = url.path

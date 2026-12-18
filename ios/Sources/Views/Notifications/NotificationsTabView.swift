@@ -8,7 +8,7 @@ struct NotificationsTabView: View {
             HStack {
                 Text("Notificações")
                     .font(.title2.bold())
-                    .foregroundColor(.white)
+                    .foregroundColor(RCTheme.textPrimary)
                 Spacer()
                 if !store.notifications.isEmpty {
                     Button("Marcar lidas") {
@@ -38,7 +38,7 @@ struct NotificationsTabView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(req.display_name)
                                         .font(.system(size: 15, weight: .bold))
-                                        .foregroundColor(.white)
+                                        .foregroundColor(RCTheme.textPrimary)
                                     Text("@\(req.username) quer ser seu amigo")
                                         .font(.system(size: 12.5))
                                         .foregroundColor(RCTheme.textSecondary)
@@ -84,7 +84,7 @@ struct NotificationsTabView: View {
                                         HStack {
                                             Text("\(item.authorName) marcou você")
                                                 .font(.system(size: 14, weight: .bold))
-                                                .foregroundColor(.white)
+                                                .foregroundColor(RCTheme.textPrimary)
                                             Spacer()
                                             if !item.isRead {
                                                 Circle().fill(RCTheme.cyan).frame(width: 8, height: 8)

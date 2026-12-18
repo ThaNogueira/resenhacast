@@ -1,4 +1,4 @@
-import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { applyAppearance, DEFAULT_APPEARANCE, loadAppearance, type AppearancePrefs } from './appearance';
 import { Avatar, LedMeter, ServerTagBadge, RemoteAudio, THEME_OPTIONS, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs, type Theme } from './components';
 import {
@@ -356,7 +356,9 @@ export default function Workspace() {
   const [tabSwitcherOpen, setTabSwitcherOpen] = useState(false);
 
   const [messages, setMessages] = useState<Message[]>([]);
-  const [activeLastReadId, setActiveLastReadId] = useState<number>(0);
+  const [activeLastReadId, setActiveLastReadId] = useState(0);
+  const [loadedConvoKey, setLoadedConvoKey] = useState('');
+  const historyGeneration = useRef(0);
   const [hasMore, setHasMore] = useState(false);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [unreadChannels, setUnreadChannels] = useState<Record<string, number>>({});
@@ -551,13 +553,20 @@ export default function Workspace() {
     });
   }, []);
 
-  const getStoredReadId = useCallback((isDm: boolean, targetId: string): number => {
+  const getStoredReadId = useCallback((isDm: boolean, targetId: string, latestId: number): number => {
     const uid = current.current.user?.id;
     if (!uid || !targetId) return 0;
     try {
       const storageKey = isDm ? `resenhacast:dm-read:${uid}` : `resenhacast:ch-read:${uid}`;
       const map = JSON.parse(localStorage.getItem(storageKey) || '{}') as Record<string, number>;
-      return Number(map[targetId] || 0);
+      const saved = Number(map[targetId] || 0);
+      // Older clients could save the previous conversation's ID during a switch.
+      if (saved > latestId) {
+        map[targetId] = latestId;
+        localStorage.setItem(storageKey, JSON.stringify(map));
+        return latestId;
+      }
+      return saved;
     } catch {
       return 0;
     }
@@ -619,9 +628,8 @@ export default function Workspace() {
     for (const thread of result.threads) {
       const last = thread.last_message;
       if (!last || last.user_id === uid) continue;
-      if (current.current.activeDmId === thread.id && !current.current.callView) {
-        markDmRead(thread.id, last.id);
-      } else if (last.id > (readMap[thread.id] || 0)) {
+      if (current.current.activeDmId === thread.id && !current.current.callView) continue;
+      if (last.id > (readMap[thread.id] || 0)) {
         pendingUnread[thread.id] = 1;
         ensureBackgroundDmTab(thread);
       }
@@ -636,7 +644,7 @@ export default function Workspace() {
       });
     }
     return result.threads;
-  }, [ensureBackgroundDmTab, markDmRead]);
+  }, [ensureBackgroundDmTab]);
 
   const loadDetail = useCallback(async (target: string) => {
     if (!target) return;
@@ -784,7 +792,6 @@ export default function Workspace() {
     setHomeView('dm');
     setActiveDmId(thread.id);
     current.current.activeDmId = thread.id;
-    markDmRead(thread.id, thread.last_message?.id);
     setCallView(false);
     setSidebarOpen(false);
     setChatSearchOpen(false);
@@ -1060,9 +1067,7 @@ export default function Workspace() {
       const viewingDm = isActiveDm && (typeof document === 'undefined' || !document.hidden);
       if (event.type === 'dm:new' && message.user_id !== current.current.user?.id) {
         if (!current.current.deafened) playSound('dm');
-        if (viewingDm) {
-          markDmRead(threadId, message.id);
-        } else {
+        if (!viewingDm) {
           setUnreadDms(prev => ({ ...prev, [threadId]: (prev[threadId] || 0) + 1 }));
         }
       }
@@ -1454,17 +1459,19 @@ export default function Workspace() {
   }, []);
 
   // Load channel or DM messages whenever active conversation changes
-  const activeConvoKey = activeDmId ? `dm:${activeDmId}` : selected?.type === 'text' ? `ch:${selected.id}` : '';
-  useEffect(() => {
-    if (!activeConvoKey) return;
-    let cancelled = false;
+  const activeConvoKey = !user ? '' : activeDmId ? `dm:${activeDmId}` : selected?.type === 'text' ? `ch:${selected.id}` : '';
+  useLayoutEffect(() => {
+    const generation = ++historyGeneration.current;
+    setLoadedConvoKey('');
+    if (!activeConvoKey) {
+      setMessages([]);
+      setHistoryBusy(false);
+      setHasMore(false);
+      return;
+    }
     const isDm = activeConvoKey.startsWith('dm:');
     const targetId = activeConvoKey.slice(3);
-    const hadLiveUnread = isDm
-      ? (unreadDms[targetId] || 0) > 0
-      : (unreadChannels[targetId] || 0) > 0 || (mentionChannels[targetId]?.count || 0) > 0;
-    const prevReadId = getStoredReadId(isDm, targetId);
-    setActiveLastReadId(prevReadId);
+    setActiveLastReadId(0);
     if (isDm) {
       setUnreadDms(prev => { if (!prev[targetId]) return prev; const n = { ...prev }; delete n[targetId]; return n; });
     } else {
@@ -1474,20 +1481,20 @@ export default function Workspace() {
     setMessages([]); setHasMore(false); setHistoryBusy(true); setDraft(''); setAttachment(null); setEmojiOpen(false);
     const endpoint = isDm ? `/dms/${targetId}/messages` : `/channels/${targetId}/messages`;
     api<{ messages: Message[]; hasMore: boolean }>(endpoint).then(result => {
-      if (cancelled) return;
-      const latestId = result.messages.at(-1)?.id || 0;
-      if (prevReadId === 0 && !hadLiveUnread && latestId > 0) {
-        setActiveLastReadId(latestId);
-        if (isDm) markDmRead(targetId, latestId);
-        else markChannelRead(targetId, latestId);
-      } else {
-        setActiveLastReadId(prevReadId);
-      }
+      if (historyGeneration.current !== generation) return;
+      const latestId = result.messages.at(-1)?.id ?? 0;
+      setActiveLastReadId(getStoredReadId(isDm, targetId, latestId));
       setMessages(previous => [...new Map([...result.messages, ...previous.filter(m => (isDm ? m.thread_id : m.channel_id) === targetId)].map(m => [m.id, m])).values()].sort((a, b) => a.id - b.id));
       setHasMore(result.hasMore);
-    }).catch(e => { if (!cancelled) notifyError(e); }).finally(() => { if (!cancelled) setHistoryBusy(false); });
-    return () => { cancelled = true; };
-  }, [activeConvoKey, getStoredReadId, markChannelRead, markDmRead, notifyError]);
+    }).catch(e => {
+      if (historyGeneration.current === generation) notifyError(e);
+    }).finally(() => {
+      if (historyGeneration.current !== generation) return;
+      setLoadedConvoKey(activeConvoKey);
+      setHistoryBusy(false);
+    });
+    return () => { historyGeneration.current++; };
+  }, [activeConvoKey, getStoredReadId, notifyError]);
 
   useEffect(() => {
     const onVisible = () => {
@@ -1552,20 +1559,19 @@ export default function Workspace() {
   useEffect(() => () => { stopMicTest(); }, []);
 
   async function older() {
-    if (!hasMore || historyBusy || !messages.length || !activeConvoKey) return;
+    if (!hasMore || historyBusy || !messages.length || !activeConvoKey || loadedConvoKey !== activeConvoKey) return;
+    const generation = historyGeneration.current;
     const isDm = activeConvoKey.startsWith('dm:');
     const target = activeConvoKey.slice(3);
     setHistoryBusy(true);
     try {
       const endpoint = isDm ? `/dms/${target}/messages?before=${messages[0].id}` : `/channels/${target}/messages?before=${messages[0].id}`;
       const result = await api<{ messages: Message[]; hasMore: boolean }>(endpoint);
-      const stillSame = isDm ? current.current.activeDmId === target : current.current.selected?.id === target;
-      if (!stillSame) return;
+      if (generation !== historyGeneration.current) return;
       setMessages(previous => [...new Map([...result.messages, ...previous].map(m => [m.id, m])).values()].sort((a, b) => a.id - b.id));
       setHasMore(result.hasMore);
     } finally {
-      const stillSame = isDm ? current.current.activeDmId === target : current.current.selected?.id === target;
-      if (stillSame) setHistoryBusy(false);
+      if (generation === historyGeneration.current) setHistoryBusy(false);
     }
   }
   function chooseFile(files: FileList | null) {
@@ -1863,7 +1869,9 @@ export default function Workspace() {
         {!dmBlockedReason && (
           <button type="button" className="rc-secondary" onClick={() => safe(async () => {
             const msgRes = await api<{ message: Message }>(`/dms/${activeDmThread.id}/messages`, 'POST', { content: '👋' });
-            setMessages(prev => [...prev.filter(m => m.id !== msgRes.message.id), msgRes.message].sort((a, b) => a.id - b.id));
+            if (current.current.activeDmId === activeDmThread.id) {
+              setMessages(prev => [...prev.filter(m => m.id !== msgRes.message.id), msgRes.message].sort((a, b) => a.id - b.id));
+            }
           })}>
             👋 Acenar para {activeDmThread.peer.display_name}
           </button>
@@ -1900,13 +1908,16 @@ export default function Workspace() {
       ]
     : detail?.members;
 
+  // Never let a newly mounted panel measure or mark another conversation's rows.
+  const historyReady = loadedConvoKey === activeConvoKey;
   const renderChat = (compact = false) => (
     <ChatPanel
+      key={activeConvoKey}
       channel={activeChatTarget}
       userId={user.id}
-      messages={messages}
-      hasMore={hasMore}
-      historyBusy={historyBusy}
+      messages={historyReady ? messages : []}
+      hasMore={historyReady && hasMore}
+      historyBusy={!historyReady || historyBusy}
       draft={draft}
       sending={sending}
       attachmentOpen={!!attachment}
@@ -1927,8 +1938,9 @@ export default function Workspace() {
       myUsername={user.username}
       myRoleIds={myServerRoleIds}
       isDm={Boolean(activeDmThread)}
-      lastReadId={activeLastReadId}
+      lastReadId={historyReady ? activeLastReadId : 0}
       onMarkRead={(maxId) => {
+        if (!historyReady) return;
         setActiveLastReadId(prev => (maxId > prev ? maxId : prev));
         if (activeDmThread) markDmRead(activeDmThread.id, maxId);
         else if (selected) markChannelRead(selected.id, maxId);
@@ -3099,7 +3111,9 @@ export default function Workspace() {
           onQuickMessage={async (uid, text) => {
             const thread = await openDmWithUser(uid);
             const msgRes = await api<{ message: Message }>(`/dms/${thread.id}/messages`, 'POST', { content: text });
-            setMessages(prev => [...prev.filter(m => m.id !== msgRes.message.id), msgRes.message].sort((a, b) => a.id - b.id));
+            if (current.current.activeDmId === thread.id) {
+              setMessages(prev => [...prev.filter(m => m.id !== msgRes.message.id), msgRes.message].sort((a, b) => a.id - b.id));
+            }
           }}
           onFriendAction={handleFriendAction}
           onClose={() => setMiniProfile(null)}

@@ -17,6 +17,63 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
     @Published var speakingUsers: Set<String> = []
     @Published var videoVersion: Int = 0
     @Published var lastError: String?
+    @Published var sharingPending = false
+    @Published var appOnly = false
+    private var shareAttempt = UUID()
+    private var timeout: Task<Void, Never>?
+    private var probe: FirstFrameProbe?
+    private var screenTrack: LocalVideoTrack?
+    private var audioPrefs = IOSVoicePrefs()
+    private var options = LocalOptions()
+    private var usingExtension = false
+
+    var canBroadcast: Bool {
+        guard let bundle = Bundle.main.bundleIdentifier,
+              let plugins = Bundle.main.builtInPlugInsURL,
+              Bundle(url: plugins.appendingPathComponent("ResenhaBroadcastExtension.appex"))?.bundleIdentifier == bundle + ".broadcast"
+        else { return false }
+        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group." + bundle) != nil
+    }
+
+    private var cameraOptions: CameraCaptureOptions {
+        CameraCaptureOptions(position: options.front ? .front : .back, dimensions: options.cameraHeight == 1080 ? .h1080_169 : .h720_169, fps: options.cameraFPS)
+    }
+
+    private var microphoneOptions: AudioCaptureOptions {
+        AudioCaptureOptions(echoCancellation: audioPrefs.echoCancellation, autoGainControl: options.autoGain,
+            noiseSuppression: audioPrefs.noiseSuppression, highpassFilter: options.highpass,
+            echoCancellationMode: options.software ? .software : .automatic,
+            noiseSuppressionMode: options.software ? .software : .automatic)
+    }
+
+    func applyPreferences(_ prefs: IOSVoicePrefs, _ settings: LocalOptions) {
+        let previous = options
+        let oldAudio = audioPrefs
+        options = settings
+        audioPrefs = prefs
+        guard let room else { return }
+        let mixer = AudioManager.shared.mixer
+        mixer.micVolume = Float(settings.input)
+        mixer.outputVolume = Float(settings.output)
+        mixer.appVolume = prefs.screenShareAppAudio ? Float(settings.appVolume) : 0
+        let audioChanged = oldAudio.noiseSuppression != prefs.noiseSuppression || oldAudio.echoCancellation != prefs.echoCancellation ||
+            previous.autoGain != settings.autoGain || previous.software != settings.software || previous.highpass != settings.highpass
+        for pub in room.localParticipant.trackPublications.values {
+            if audioChanged, pub.source == .microphone, let track = pub.track as? LocalAudioTrack {
+                let config = microphoneOptions
+                do {
+                    _ = try track.setAudioProcessingOptions(AudioProcessingOptions(
+                        echoCancellation: config.echoCancellation, autoGainControl: config.autoGainControl,
+                        noiseSuppression: config.noiseSuppression, highpassFilter: config.highpassFilter,
+                        echoCancellationMode: config.echoCancellationMode, noiseSuppressionMode: config.noiseSuppressionMode))
+                } catch { lastError = "Não foi possível ajustar o microfone. Reconecte a chamada." }
+            }
+            if pub.source == .camera, let track = pub.track as? LocalVideoTrack, let camera = track.capturer as? CameraCapturer,
+               previous.front != settings.front || previous.cameraHeight != settings.cameraHeight || previous.cameraFPS != settings.cameraFPS {
+                Task { do { _ = try await camera.set(options: cameraOptions) } catch { lastError = "Modo de câmera indisponível." } }
+            }
+        }
+    }
 
     var onStatePublish: ((_ mic: Bool, _ cam: Bool, _ screen: Bool, _ deafened: Bool, _ speaking: Bool) -> Void)?
 
@@ -26,7 +83,7 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
     override init() {
         super.init()
         BroadcastManager.shared.delegate = self
-        screenOn = BroadcastManager.shared.isBroadcasting
+        BroadcastManager.shared.shouldPublishTrack = false
     }
 
     func connect(lkUrl: String, token: String, prefs: IOSVoicePrefs) async throws {
@@ -36,17 +93,20 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
         speakerphone = prefs.speakerphoneByDefault
         deafened = false
 
-        let options = RoomOptions(
-            defaultCameraCaptureOptions: CameraCaptureOptions(position: .front),
+        applyPreferences(prefs, RCTheme.options)
+        let config = RoomOptions(
+            defaultCameraCaptureOptions: cameraOptions,
             defaultScreenShareCaptureOptions: ScreenShareCaptureOptions(
                 appAudio: prefs.screenShareAppAudio,
                 useBroadcastExtension: true
             ),
+            defaultAudioCaptureOptions: microphoneOptions,
             adaptiveStream: true,
             dynacast: true
         )
-        let newRoom = Room(delegate: self, roomOptions: options)
+        let newRoom = Room(delegate: self, roomOptions: config)
         self.room = newRoom
+        applyPreferences(prefs, RCTheme.options)
         self.connectionState = .connecting
 
         try await newRoom.connect(url: lkUrl, token: token)
@@ -64,12 +124,13 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
             micOn = false
         }
 
-        screenOn = BroadcastManager.shared.isBroadcasting || hasLocalScreenShare(in: newRoom)
+        screenOn = false
         camOn = hasLocalCamera(in: newRoom)
         publishCurrentState()
     }
 
     func disconnect() async {
+        if sharingPending || screenOn || screenTrack != nil { await stopSharing() }
         if let room {
             await room.disconnect()
         }
@@ -91,7 +152,7 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
         }
         let target = !micOn
         do {
-            try await room.localParticipant.setMicrophone(enabled: target)
+            try await room.localParticipant.setMicrophone(enabled: target, captureOptions: microphoneOptions)
             micOn = target
             Haptics.impact(.light)
             publishCurrentState()
@@ -123,7 +184,7 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
         guard let room else { return }
         let target = !camOn
         do {
-            try await room.localParticipant.setCamera(enabled: target)
+            try await room.localParticipant.setCamera(enabled: target, captureOptions: cameraOptions)
             camOn = target
             videoVersion &+= 1
             Haptics.impact(.light)
@@ -146,17 +207,87 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
         }
     }
 
-    func setScreenShare(enabled: Bool) async {
-        guard let room else { return }
+    func setScreenShare(enabled: Bool, onlyApp: Bool = false) async {
+        if !enabled { await stopSharing(); return }
+        guard let room, room.connectionState == .connected, !sharingPending, !screenOn else { return }
+        lastError = nil
+        appOnly = onlyApp || options.inApp
+        if !appOnly && !canBroadcast {
+            lastError = "A extensão ou o App Group não está disponível nesta assinatura. Use Só ResenhaCast ou reinstale com os dois alvos no mesmo grupo."
+            return
+        }
+        usingExtension = !appOnly
+        let attempt = UUID()
+        shareAttempt = attempt
+        sharingPending = true
+        timeout = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 35_000_000_000)
+            guard !Task.isCancelled, let self, self.shareAttempt == attempt, self.sharingPending else { return }
+            self.lastError = "Nenhum quadro de tela recebido. Confirme a transmissão no iOS ou use Só ResenhaCast."
+            await self.stopSharing()
+        }
+        if usingExtension && !BroadcastManager.shared.isBroadcasting {
+            BroadcastManager.shared.requestActivation()
+        } else {
+            await publishScreen(attempt)
+        }
+    }
+
+    private func publishScreen(_ attempt: UUID) async {
+        guard let room, shareAttempt == attempt, sharingPending, screenTrack == nil else { return }
+        let config = ScreenShareCaptureOptions(dimensions: options.shareHeight == 1080 ? .h1080_169 : .h720_169,
+            fps: options.shareFPS, appAudio: usingExtension && audioPrefs.screenShareAppAudio,
+            useBroadcastExtension: usingExtension, useScreenCaptureKit: false)
+        let track: LocalVideoTrack
+        if usingExtension {
+            track = await LocalVideoTrack.createBroadcastScreenCapturerTrack(options: config)
+        } else {
+            track = await LocalVideoTrack.createInAppScreenShareTrack(options: config)
+        }
+        guard shareAttempt == attempt, self.room === room, screenTrack == nil else { return }
+        screenTrack = track
+        let listener = FirstFrameProbe()
+        probe = listener
+        track.add(videoRenderer: listener)
         do {
-            try await room.localParticipant.setScreenShare(enabled: enabled)
-            screenOn = enabled || BroadcastManager.shared.isBroadcasting || hasLocalScreenShare(in: room)
+            let pub = try await room.localParticipant.publish(videoTrack: track)
+            guard shareAttempt == attempt, self.room === room else {
+                try? await room.localParticipant.unpublish(publication: pub)
+                return
+            }
+            while !listener.received && shareAttempt == attempt && !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            guard shareAttempt == attempt, !Task.isCancelled else { return }
+            track.remove(videoRenderer: listener)
+            probe = nil
+            timeout?.cancel()
+            sharingPending = false
+            screenOn = true
             videoVersion &+= 1
             publishCurrentState()
         } catch {
-            // If user canceled system picker, keep current state quietly
-            screenOn = BroadcastManager.shared.isBroadcasting || hasLocalScreenShare(in: room)
-            publishCurrentState()
+            guard shareAttempt == attempt else { return }
+            lastError = "Não foi possível iniciar a captura. Confira a permissão de gravação e tente de novo."
+            await stopSharing()
+        }
+    }
+
+    private func stopSharing() async {
+        shareAttempt = UUID()
+        timeout?.cancel()
+        if usingExtension && BroadcastManager.shared.isBroadcasting { BroadcastManager.shared.requestStop() }
+        usingExtension = false
+        if let probe { screenTrack?.remove(videoRenderer: probe) }
+        probe = nil
+        let old = screenTrack
+        screenTrack = nil
+        sharingPending = false
+        screenOn = false
+        videoVersion &+= 1
+        publishCurrentState()
+        if let room, let old, let pub = room.localParticipant.trackPublications.values.first(where: { $0.track === old }) as? LocalTrackPublication {
+            try? await room.localParticipant.unpublish(publication: pub)
         }
     }
 
@@ -239,10 +370,6 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
         }
     }
 
-    private func hasLocalScreenShare(in room: Room) -> Bool {
-        room.localParticipant.trackPublications.values.contains { $0.source == .screenShareVideo && !$0.isMuted }
-    }
-
     private func hasLocalCamera(in room: Room) -> Bool {
         room.localParticipant.trackPublications.values.contains { $0.source == .camera && !$0.isMuted }
     }
@@ -255,9 +382,12 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
 
     nonisolated func broadcastManager(didChangeState isBroadcasting: Bool) {
         Task { @MainActor in
-            self.screenOn = isBroadcasting
-            self.videoVersion &+= 1
-            self.publishCurrentState()
+            guard self.usingExtension else {
+                if isBroadcasting { BroadcastManager.shared.requestStop() }
+                return
+            }
+            if isBroadcasting { await self.publishScreen(self.shareAttempt) }
+            else { await self.stopSharing() }
         }
     }
 
@@ -305,7 +435,7 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
 
     nonisolated func room(_ room: Room, participant: LocalParticipant, didPublishTrack publication: LocalTrackPublication) {
         Task { @MainActor in
-            if publication.source == .screenShareVideo { self.screenOn = true }
+            guard self.room === room else { return }
             if publication.source == .camera { self.camOn = true }
             self.videoVersion &+= 1
             self.publishCurrentState()
@@ -314,7 +444,8 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
 
     nonisolated func room(_ room: Room, participant: LocalParticipant, didUnpublishTrack publication: LocalTrackPublication) {
         Task { @MainActor in
-            if publication.source == .screenShareVideo { self.screenOn = false }
+            guard self.room === room else { return }
+            if publication.source == .screenShareVideo, let track = self.screenTrack, publication.track === track { await self.stopSharing() }
             if publication.source == .camera { self.camOn = false }
             self.videoVersion &+= 1
             self.publishCurrentState()
@@ -322,28 +453,16 @@ final class VoiceManager: NSObject, ObservableObject, RoomDelegate, BroadcastMan
     }
 }
 
-// MARK: - Native ReplayKit Broadcast Picker Wrapper (Triggers iOS Screen Broadcast Extension)
-
-struct ReplayKitBroadcastPicker: UIViewRepresentable {
-    var size: CGFloat = 48
-
-    func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
-        let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: size, height: size))
-        let bundleId = Bundle.main.bundleIdentifier ?? "online.resenhacast.ios"
-        picker.preferredExtension = "\(bundleId).broadcast"
-        picker.showsMicrophoneButton = false
-        for subview in picker.subviews {
-            if let button = subview as? UIButton {
-                button.setImage(nil, for: .normal)
-                button.setImage(nil, for: .selected)
-                button.backgroundColor = .clear
-            }
-        }
-        return picker
-    }
-
-    func updateUIView(_ uiView: RPSystemBroadcastPickerView, context: Context) {
-        let bundleId = Bundle.main.bundleIdentifier ?? "online.resenhacast.ios"
-        uiView.preferredExtension = "\(bundleId).broadcast"
+// Broadcast capture predicts dimensions before the extension sends any frames.
+private final class FirstFrameProbe: NSObject, VideoRenderer, @unchecked Sendable {
+    private let lock = NSLock()
+    private var ready = false
+    var received: Bool { lock.lock(); defer { lock.unlock() }; return ready }
+    @MainActor var isAdaptiveStreamEnabled: Bool { false }
+    @MainActor var adaptiveStreamSize: CGSize { .zero }
+    func render(frame: LiveKit.VideoFrame) {
+        lock.lock()
+        ready = true
+        lock.unlock()
     }
 }

@@ -30,6 +30,7 @@ final class AppStore: ObservableObject {
     @Published var hasMoreMessages = false
     @Published var loadingMessages = false
     @Published var loadingOlderMessages = false
+    @Published private(set) var historyGeneration = UUID()
     @Published var typingUsersByChannel: [String: [String: (name: String, until: Date)]] = [:]
     @Published var typingUsersByDm: [String: [String: (name: String, until: Date)]] = [:]
 
@@ -46,15 +47,36 @@ final class AppStore: ObservableObject {
     @Published var soundboardBanner: String?
 
     // Performance & Voice Preferences
+    @Published var display = RCTheme.display {
+        didSet {
+            RCTheme.display = display
+            UserDefaults.standard.set(try? JSONEncoder().encode(display), forKey: "rc_display")
+        }
+    }
+    @Published var options = RCTheme.options {
+        didSet {
+            RCTheme.options = options
+            UserDefaults.standard.set(try? JSONEncoder().encode(options), forKey: "rc_options")
+            if options.cacheMB != oldValue.cacheMB { MediaCache.shared.applyLimit(options.cacheMB * 1024 * 1024) }
+            if options.messageLimit != oldValue.messageLimit { trimActiveMessages() }
+            voiceManager.applyPreferences(voicePrefs, options)
+        }
+    }
     @Published var perfPreset: IOSPerfPreset {
         didSet {
             UserDefaults.standard.set(perfPreset.rawValue, forKey: "rc_ios_perf_preset")
-            MediaCache.shared.applyLimit(perfPreset.maxImageCacheBytes)
+            options.messageLimit = perfPreset.messageLimit
+            options.cacheMB = perfPreset.maxImageCacheBytes / 1048576
+            options.previews = perfPreset.autoEmbeds
+            options.economical = !perfPreset.animateGifs
+            options.animate = perfPreset != .ultraLight
+            options.effects = perfPreset.glassEffects
             trimActiveMessages()
         }
     }
-    @Published var voicePrefs: IOSVoicePrefs {
+    @Published var voicePrefs = IOSVoicePrefs() {
         didSet {
+            voiceManager.applyPreferences(voicePrefs, options)
             if let encoded = try? JSONEncoder().encode(voicePrefs) {
                 UserDefaults.standard.set(encoded, forKey: "rc_ios_voice_prefs")
             }
@@ -72,7 +94,17 @@ final class AppStore: ObservableObject {
         let savedPerf = UserDefaults.standard.string(forKey: "rc_ios_perf_preset")
         let initialPerf = IOSPerfPreset(rawValue: savedPerf ?? "") ?? .balanced
         self.perfPreset = initialPerf
-        MediaCache.shared.applyLimit(initialPerf.maxImageCacheBytes)
+        if UserDefaults.standard.data(forKey: "rc_options") == nil {
+            var initial = LocalOptions()
+            initial.messageLimit = initialPerf.messageLimit
+            initial.cacheMB = initialPerf.maxImageCacheBytes / 1048576
+            initial.previews = initialPerf.autoEmbeds
+            initial.economical = !initialPerf.animateGifs
+            initial.effects = initialPerf.glassEffects
+            self.options = initial
+            RCTheme.options = initial
+        }
+        MediaCache.shared.applyLimit(RCTheme.options.cacheMB * 1048576)
 
         if let rawVoice = UserDefaults.standard.data(forKey: "rc_ios_voice_prefs"),
            let decoded = try? JSONDecoder().decode(IOSVoicePrefs.self, from: rawVoice) {
@@ -204,6 +236,9 @@ final class AppStore: ObservableObject {
         voices = []
         dmThreads = []
         friendsState = .empty
+        historyGeneration = UUID()
+        loadingMessages = false
+        loadingOlderMessages = false
         messages = []
         notifications = []
         unreadChannels = [:]
@@ -297,7 +332,6 @@ final class AppStore: ObservableObject {
             await joinVoice(channel: channel)
             return
         }
-        let hadUnread = (unreadChannels[channel.id] ?? 0) > 0
         selectedServerId = channel.server_id
         selectedChannel = channel
         activeDmThreadId = ""
@@ -305,16 +339,15 @@ final class AppStore: ObservableObject {
         activeLastReadId = getStoredReadId(isDm: false, id: channel.id)
         activeTab = .servers
         showingChatInServersTab = true
-        await loadChannelMessages(channelId: channel.id, hadLiveUnread: hadUnread)
+        await loadHistory(isDm: false, id: channel.id)
     }
 
     func openDmThread(_ thread: DmThread) async {
-        let hadUnread = (unreadDms[thread.id] ?? 0) > 0
         activeDmThreadId = thread.id
         selectedChannel = nil
         unreadDms[thread.id] = nil
         activeLastReadId = getStoredReadId(isDm: true, id: thread.id)
-        await loadDmMessages(threadId: thread.id, hadLiveUnread: hadUnread)
+        await loadHistory(isDm: true, id: thread.id)
     }
 
     func openOrCreateDm(userId: String) async {
@@ -432,60 +465,39 @@ final class AppStore: ObservableObject {
 
     // MARK: - Messages & Attachments
 
-    func loadChannelMessages(channelId: String, hadLiveUnread: Bool = false) async {
-        loadingMessages = true
-        messages = []
-        hasMoreMessages = false
-        defer { loadingMessages = false }
-        struct Res: Decodable { let messages: [Message]; let hasMore: Bool }
-        do {
-            let res: Res = try await APIClient.shared.request("/channels/\(channelId)/messages")
-            if selectedChannel?.id == channelId && activeDmThreadId.isEmpty {
-                let sorted = res.messages.sorted { $0.id < $1.id }
-                var effectiveReadId = getStoredReadId(isDm: false, id: channelId)
-                if effectiveReadId == 0 && !hadLiveUnread, let latestId = sorted.last?.id {
-                    effectiveReadId = latestId
-                    markConversationRead(isDm: false, id: channelId, maxId: latestId)
-                }
-                activeLastReadId = effectiveReadId
-                messages = sorted
-                hasMoreMessages = res.hasMore
-                trimActiveMessages()
-            }
-        } catch {
-            showError(error.localizedDescription)
-        }
+    private func isActiveChat(isDm: Bool, id: String) -> Bool {
+        isDm ? activeDmThreadId == id : (activeDmThreadId.isEmpty && selectedChannel?.id == id)
     }
 
-    func loadDmMessages(threadId: String, hadLiveUnread: Bool = false) async {
+    private func loadHistory(isDm: Bool, id: String) async {
+        let generation = UUID()
+        historyGeneration = generation
         loadingMessages = true
+        loadingOlderMessages = false
         messages = []
         hasMoreMessages = false
-        defer { loadingMessages = false }
+        defer { if historyGeneration == generation { loadingMessages = false } }
         struct Res: Decodable { let messages: [Message]; let hasMore: Bool }
+        let endpoint = isDm ? "/dms/\(id)/messages" : "/channels/\(id)/messages"
         do {
-            let res: Res = try await APIClient.shared.request("/dms/\(threadId)/messages")
-            if activeDmThreadId == threadId {
-                let sorted = res.messages.sorted { $0.id < $1.id }
-                var effectiveReadId = getStoredReadId(isDm: true, id: threadId)
-                if effectiveReadId == 0 && !hadLiveUnread, let latestId = sorted.last?.id {
-                    effectiveReadId = latestId
-                    markConversationRead(isDm: true, id: threadId, maxId: latestId)
-                }
-                activeLastReadId = effectiveReadId
-                messages = sorted
-                hasMoreMessages = res.hasMore
-                trimActiveMessages()
-            }
+            let res: Res = try await APIClient.shared.request(endpoint)
+            guard generation == historyGeneration, isActiveChat(isDm: isDm, id: id) else { return }
+            // Keep live arrivals received while this page was in flight.
+            let merged = Dictionary(grouping: messages + res.messages, by: { $0.id })
+            messages = merged.values.compactMap { $0.first }.sorted { $0.id < $1.id }
+            activeLastReadId = getStoredReadId(isDm: isDm, id: id)
+            hasMoreMessages = res.hasMore
+            trimActiveMessages()
         } catch {
-            showError(error.localizedDescription)
+            if generation == historyGeneration { showError(error.localizedDescription) }
         }
     }
 
     func loadOlderMessages() async {
         guard hasMoreMessages, !loadingOlderMessages, let oldestId = messages.first?.id else { return }
+        let generation = historyGeneration
         loadingOlderMessages = true
-        defer { loadingOlderMessages = false }
+        defer { if generation == historyGeneration { loadingOlderMessages = false } }
         struct Res: Decodable { let messages: [Message]; let hasMore: Bool }
         let isDm = !activeDmThreadId.isEmpty
         let targetId = isDm ? activeDmThreadId : (selectedChannel?.id ?? "")
@@ -493,6 +505,7 @@ final class AppStore: ObservableObject {
         let endpoint = isDm ? "/dms/\(targetId)/messages?before=\(oldestId)" : "/channels/\(targetId)/messages?before=\(oldestId)"
         do {
             let res: Res = try await APIClient.shared.request(endpoint)
+            guard generation == historyGeneration, isActiveChat(isDm: isDm, id: targetId) else { return }
             let merged = Dictionary(grouping: res.messages + messages, by: { $0.id }).compactMap { $0.value.first }.sorted { $0.id < $1.id }
             messages = merged
             hasMoreMessages = res.hasMore
@@ -513,7 +526,7 @@ final class AppStore: ObservableObject {
         let endpoint = isDm ? "/dms/\(targetId)/messages" : "/channels/\(targetId)/messages"
         do {
             let res: Res = try await APIClient.shared.request(endpoint, method: "POST", body: Body(content: trimmed, reply_to_id: replyToId))
-            appendOrReplaceMessage(res.message)
+            if isActiveChat(isDm: isDm, id: targetId) { appendOrReplaceMessage(res.message) }
             markConversationRead(isDm: isDm, id: targetId, maxId: res.message.id)
         } catch {
             showError(error.localizedDescription)
@@ -539,7 +552,7 @@ final class AppStore: ObservableObject {
         struct Res: Decodable { let message: Message }
         do {
             let res: Res = try await APIClient.shared.uploadBinary(path, data: data)
-            appendOrReplaceMessage(res.message)
+            if isActiveChat(isDm: isDm, id: targetId) { appendOrReplaceMessage(res.message) }
             markConversationRead(isDm: isDm, id: targetId, maxId: res.message.id)
             Haptics.success()
         } catch {
@@ -638,29 +651,12 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func updateProfile(displayName: String, bio: String, customStatus: String, pronouns: String) async {
-        struct Body: Encodable { let display_name: String; let bio: String; let custom_status: String; let pronouns: String }
+    func saveProfile(_ profile: ProfileChanges) async throws {
         struct Res: Decodable { let user: User }
-        do {
-            let res: Res = try await APIClient.shared.request("/auth/me", method: "PATCH", body: Body(display_name: displayName, bio: bio, custom_status: customStatus, pronouns: pronouns))
-            self.user = res.user
-            Haptics.success()
-            showNotice("Perfil atualizado!")
-        } catch {
-            showError(error.localizedDescription)
-        }
-    }
-
-    func uploadProfileMedia(kind: String, data: Data) async {
-        struct Res: Decodable { let user: User }
-        do {
-            let res: Res = try await APIClient.shared.uploadBinary("/auth/me/media?kind=\(kind)", data: data)
-            self.user = res.user
-            Haptics.success()
-            showNotice(kind == "avatar" ? "Foto de perfil atualizada!" : "Banner atualizado!")
-        } catch {
-            showError(error.localizedDescription)
-        }
+        let res: Res = try await APIClient.shared.request("/auth/me", method: "PATCH", body: profile)
+        user = res.user
+        Haptics.success()
+        showNotice("Perfil atualizado!")
     }
 
     func selectServerTag(serverId: String?) async {
@@ -725,7 +721,7 @@ final class AppStore: ObservableObject {
     }
 
     private func trimActiveMessages() {
-        let limit = perfPreset.messageLimit
+        let limit = options.messageLimit
         if messages.count > limit {
             messages = Array(messages.suffix(limit))
             hasMoreMessages = true
@@ -736,7 +732,7 @@ final class AppStore: ObservableObject {
         var next = messages.filter { $0.id != message.id }
         next.append(message)
         next.sort { $0.id < $1.id }
-        let limit = perfPreset.messageLimit
+        let limit = options.messageLimit
         if next.count > limit + 15 {
             next = Array(next.suffix(limit))
             hasMoreMessages = true
@@ -763,7 +759,11 @@ final class AppStore: ObservableObject {
                 if !viewing {
                     unreadChannels[chId, default: 0] += 1
                 }
-                if isUserMentioned(event: event, message: message) {
+                let mentioned = isUserMentioned(event: event, message: message)
+                if voicePrefs.uiSoundsEnabled && !voiceManager.deafened && (mentioned ? options.mentions : options.messages) {
+                    options.tone(mentioned ? 2 : 0)
+                }
+                if mentioned {
                     let chName = (event["channelName"] as? String) ?? chId
                     let srvName = (event["serverName"] as? String) ?? ""
                     let srvId = serverDetails.values.first { $0.channels.contains { $0.id == chId } }?.server.id ?? selectedServerId
@@ -827,6 +827,7 @@ final class AppStore: ObservableObject {
 
             let viewing = activeTab == .messages && activeDmThreadId == threadId
             if type == "dm:new", message.user_id != user?.id, !viewing {
+                if options.direct && voicePrefs.uiSoundsEnabled && !voiceManager.deafened { options.tone(1) }
                 unreadDms[threadId, default: 0] += 1
                 Haptics.impact(.light)
             }
@@ -904,10 +905,12 @@ final class AppStore: ObservableObject {
             guard let vObj = event["voice"],
                   let data = try? JSONSerialization.data(withJSONObject: vObj),
                   let voice = try? JSONDecoder().decode(Voice.self, from: data) else { return }
+            if type == "voice:join", voice.channelId == activeCall?.channelId, options.calls, voicePrefs.uiSoundsEnabled, !voiceManager.deafened { options.tone(3) }
             voices = voices.filter { $0.userId != voice.userId } + [voice]
 
         case "voice:leave":
             if let uid = event["userId"] as? String, let chId = event["channelId"] as? String {
+                if chId == activeCall?.channelId, options.calls, voicePrefs.uiSoundsEnabled, !voiceManager.deafened { options.tone(4) }
                 voices.removeAll { $0.userId == uid && $0.channelId == chId }
             }
 

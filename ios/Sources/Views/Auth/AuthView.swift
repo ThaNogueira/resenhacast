@@ -98,7 +98,7 @@ struct AuthView: View {
                             .frame(maxWidth: .infinity)
                             .frame(height: 48)
                             .background(RCTheme.bgSurface)
-                            .foregroundColor(.white)
+                            .foregroundColor(RCTheme.textPrimary)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                                     .stroke(RCTheme.hairline, lineWidth: 1)
@@ -187,7 +187,7 @@ private struct AuthField: View {
         .padding(.horizontal, 14)
         .frame(height: 48)
         .background(RCTheme.bgSurface)
-        .foregroundColor(.white)
+        .foregroundColor(RCTheme.textPrimary)
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .stroke(RCTheme.hairline, lineWidth: 1)

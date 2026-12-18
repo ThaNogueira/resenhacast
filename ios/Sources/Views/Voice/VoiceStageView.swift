@@ -218,7 +218,7 @@ struct VoiceStageView: View {
         return ZStack(alignment: .bottomLeading) {
             Group {
                 if let camTrack {
-                    SwiftUIVideoView(camTrack, layoutMode: .fill, mirrorMode: .auto)
+                    SwiftUIVideoView(camTrack, layoutMode: .fill, mirrorMode: store.options.mirror ? .auto : .off)
                         .frame(height: 170)
                         .frame(maxWidth: .infinity)
                 } else {
@@ -229,7 +229,7 @@ struct VoiceStageView: View {
                             name: peer.name,
                             size: 62,
                             speaking: speaking,
-                            animateGif: store.perfPreset.animateGifs
+                            animateGif: !store.options.economical
                         )
                     }
                     .frame(height: 170)
@@ -267,10 +267,28 @@ struct VoiceStageView: View {
 
     private var bottomControlsDock: some View {
         VStack(spacing: 10) {
+            if voice.sharingPending {
+                HStack {
+                    ProgressView()
+                    Text("Aguardando vídeo do iPhone…").font(.footnote)
+                    Button("Cancelar") { Task { await voice.setScreenShare(enabled: false) } }
+                }
+            }
+            if let error = voice.lastError {
+                VStack(spacing: 6) {
+                    Text(error).font(.footnote).foregroundColor(RCTheme.textPrimary)
+                    HStack {
+                        if !voice.screenOn && !voice.sharingPending {
+                            Button("Só ResenhaCast") { Task { await voice.setScreenShare(enabled: true, onlyApp: true) } }
+                        }
+                        Button("Fechar") { voice.lastError = nil }
+                    }.font(.footnote.bold())
+                }.padding(.horizontal)
+            }
             if voice.screenOn {
                 HStack(spacing: 8) {
                     Circle().fill(RCTheme.danger).frame(width: 8, height: 8)
-                    Text("Você está transmitindo a tela do iPhone")
+                    Text(voice.appOnly ? "Transmitindo só o ResenhaCast" : "Transmitindo a tela do iPhone")
                         .font(.system(size: 12.5, weight: .bold))
                         .foregroundColor(.white)
                     Spacer()
@@ -364,36 +382,22 @@ struct VoiceStageView: View {
 
     @ViewBuilder
     private var screenShareControlButton: some View {
-        if #available(iOS 27.0, *) {
-            callControlBtn(
-                icon: voice.screenOn ? "rectangle.inset.filled.badge.record" : "rectangle.on.rectangle.angled",
-                active: voice.screenOn,
-                activeColor: .black,
-                bg: voice.screenOn ? RCTheme.cyan : RCTheme.bgElevated
-            ) {
-                Task { await voice.setScreenShare(enabled: !voice.screenOn) }
-            }
-        } else {
-            ZStack {
-                Circle()
-                    .fill(voice.screenOn ? RCTheme.cyan : RCTheme.bgElevated)
-                    .frame(width: 50, height: 50)
-                Image(systemName: voice.screenOn ? "rectangle.inset.filled.badge.record" : "rectangle.on.rectangle.angled")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundColor(voice.screenOn ? .black : .white)
-                    .allowsHitTesting(false)
-                ReplayKitBroadcastPicker(size: 50)
-                    .frame(width: 50, height: 50)
-                    .clipShape(Circle())
-            }
+        callControlBtn(
+            icon: voice.sharingPending ? "xmark" : voice.screenOn ? "stop.fill" : "rectangle.on.rectangle.angled",
+            active: voice.screenOn || voice.sharingPending,
+            activeColor: .black,
+            bg: voice.screenOn || voice.sharingPending ? RCTheme.cyan : RCTheme.bgElevated
+        ) {
+            Task { await voice.setScreenShare(enabled: !voice.screenOn && !voice.sharingPending) }
         }
+        .accessibilityLabel(voice.screenOn || voice.sharingPending ? "Parar transmissão" : "Compartilhar tela")
     }
 
     private func callControlBtn(icon: String, active: Bool, activeColor: Color, bg: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 19, weight: .semibold))
-                .foregroundColor(active ? activeColor : .white)
+                .foregroundColor(active ? activeColor : RCTheme.textPrimary)
                 .frame(width: 50, height: 50)
                 .background(bg)
                 .clipShape(Circle())

@@ -33,7 +33,7 @@ struct MessagesTabView: View {
             HStack {
                 Text("Mensagens")
                     .font(.title2.bold())
-                    .foregroundColor(.white)
+                    .foregroundColor(RCTheme.textPrimary)
                 Spacer()
                 Button {
                     showFriendsSheet = true
@@ -129,15 +129,15 @@ struct MessagesTabView: View {
                                             name: thread.peer.display_name,
                                             size: 46,
                                             online: thread.peer.online ?? false,
-                                            animateGif: store.perfPreset.animateGifs
+                                            animateGif: !store.options.economical
                                         )
                                         VStack(alignment: .leading, spacing: 3) {
                                             Text(thread.peer.display_name)
                                                 .font(.system(size: 15.5, weight: unread > 0 ? .bold : .semibold))
-                                                .foregroundColor(.white)
+                                                .foregroundColor(RCTheme.textPrimary)
                                             Text(thread.last_message?.content.isEmpty == false ? thread.last_message!.content : (thread.last_message?.attachment_name ?? "@\(thread.peer.username)"))
                                                 .font(.system(size: 13))
-                                                .foregroundColor(unread > 0 ? .white : RCTheme.textMuted)
+                                                .foregroundColor(unread > 0 ? RCTheme.textPrimary : RCTheme.textMuted)
                                                 .lineLimit(1)
                                         }
                                         Spacer()
@@ -147,7 +147,7 @@ struct MessagesTabView: View {
                                                 .padding(.horizontal, 7)
                                                 .padding(.vertical, 3)
                                                 .background(RCTheme.danger)
-                                                .foregroundColor(.white)
+                                                .foregroundColor(RCTheme.textPrimary)
                                                 .clipShape(Capsule())
                                         }
                                     }
