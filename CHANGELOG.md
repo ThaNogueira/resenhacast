@@ -1,5 +1,11 @@
 # Histórico
 
+## Deploy do App Desktop Windows, botão de download e screen picker — 2026-12-17 22:50 BRT
+
+- Publicado `f78af392b954ad35c34101c19e0044feb958541f` (`sha256:a7e7f810ba81a7f35eeadfbc1f2b7a337ee03b44e4a943ad4823d08cde5aacc1`), incluindo `6998846` (recuperação de senha, schema v8) e o app Desktop Windows v1.0.0.
+- Artefatos enviados para `/opt/resenhacast/data/desktop-releases/`: `ResenhaCast-Setup-1.0.0.exe`, `ResenhaCast-Setup-1.0.0.exe.blockmap` e `latest.yml`.
+- Verificado: `running healthy`, `/health` local e público OK, raiz `200`, `/desktop-updates/latest.yml` `200`, LiveKit e Caddy ativos. Havia 1 sala com 2 peers após ~4 min de espera na troca; a chamada foi desconectada na recriação do contêiner. Teste real do `.exe` em máquina Windows permanece com o usuário.
+
 ## Aplicativo Desktop Windows (Electron), instalador customizado, auto-updater e botão de download — 2026-12-17
 
 - **Botão de download na barra lateral ([`Workspace.tsx`](client/src/Workspace.tsx), [`workspace.css`](client/src/workspace.css))**: novo ícone de computador acima do Radinho (visível apenas no navegador) que transforma-se com animação em seta de download ao passar o mouse e baixa `/api/desktop/download`.
