@@ -1,5 +1,11 @@
 # Histórico
 
+## Correção do modal DesktopScreenPicker e aumento de ~30% no volume padrão — 2026-12-17
+
+- **Overlay do modal de tela no PC ([`DesktopScreenPicker.tsx`](client/src/DesktopScreenPicker.tsx), [`workspace.css`](client/src/workspace.css)):** trocada a classe inexistente `rc-dialog-backdrop` por `rc-overlay rc-desktop-picker-backdrop` com posicionamento fixo e backdrop blur, e estabilizado o `useEffect` de carga das fontes.
+- **Volume padrão +30% ([`sounds.ts`](client/src/sounds.ts), [`SoundboardPopover.tsx`](client/src/SoundboardPopover.tsx), [`audioProcessing.ts`](client/src/audioProcessing.ts), [`Workspace.tsx`](client/src/Workspace.tsx)):** `masterVolume` padrão `0.85` + ganho `1.35×` nos cues, `soundVolume` padrão `85`, soundboard padrão `0.65` + ganho `1.3×`, `inputVolume` padrão `130%`.
+- Publicado em produção (`running healthy`, `/health` OK, raiz `200`, LiveKit e Caddy ativos).
+
 ## Desktop v1.0.3 (auto-updater sem exigência de assinatura) — 2026-12-17
 
 - Removido `publisherName` de [`desktop/package.json`](desktop/package.json) para que `app-update.yml` não exija certificado Authenticode pago no `electron-updater`, permitindo updates automáticos validados por SHA-512.
