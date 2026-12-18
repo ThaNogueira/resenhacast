@@ -137,14 +137,15 @@ export class InputAudioProcessor {
   }
 
   async init(options: AudioProcessorOptions) {
-    this.ctx = options.audioContext;
-    this.source = options.audioContext.createMediaStreamSource(new MediaStream([options.track]));
-    this.gain = options.audioContext.createGain();
-    this.destination = options.audioContext.createMediaStreamDestination();
+    const ctx = options?.audioContext ?? this.ctx ?? createAudioContext48k();
+    this.ctx = ctx;
+    this.source = ctx.createMediaStreamSource(new MediaStream([options.track]));
+    this.gain = ctx.createGain();
+    this.destination = ctx.createMediaStreamDestination();
     this.gain.gain.value = Math.max(0, Math.min(2, this.prefs.inputVolume / 100));
     this.processedTrack = this.destination.stream.getAudioTracks()[0];
     this.source.connect(this.gain).connect(this.destination);
-    await options.audioContext.resume();
+    if (ctx.state === 'suspended') await ctx.resume();
     await this.rebuildChain();
   }
 

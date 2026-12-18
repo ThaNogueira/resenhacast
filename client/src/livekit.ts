@@ -459,7 +459,9 @@ export class MediaRoom {
     let finalAudioTrack = rawAudio;
     if (rawAudio && typeof options?.audioVolume === 'number') {
       try {
-        const ctx = new AudioContext();
+        const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AC) throw new Error('no AudioContext');
+        const ctx = new AC();
         const src = ctx.createMediaStreamSource(new MediaStream([rawAudio]));
         const gain = ctx.createGain();
         gain.gain.value = Math.max(0, Math.min(1, options.audioVolume / 100));

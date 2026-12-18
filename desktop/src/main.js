@@ -342,5 +342,5 @@ app.whenReady().then(() => {
 
   setInterval(() => {
     if (app.isPackaged) autoUpdater.checkForUpdates().catch(() => {});
-  }, 15 * 60 * 1000);
+  }, 5 * 60 * 1000);
 });

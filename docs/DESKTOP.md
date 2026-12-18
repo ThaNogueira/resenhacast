@@ -6,7 +6,7 @@ O cliente desktop em `desktop/` empacota o ResenhaCast em Electron (`electron-bu
 
 - **Aceleração de hardware e baixa latência**: flags `enable-gpu-rasterization`, `disable-renderer-backgrounding` e `disable-background-timer-throttling` para manter voz, vídeo e WebSocket ativos mesmo com jogos em tela cheia.
 - **Splash / Updater na inicialização (`desktop/src/splash.html`)**: ao abrir o aplicativo, verifica `https://app.resenhacast.online/desktop-updates/latest.yml`. Se houver atualização, baixa com barra de progresso e reinicia já atualizado.
-- **Seta verde piscante no app**: verificações periódicas em segundo plano (a cada 15 min) baixam atualizações silenciosamente e exibem uma seta verde piscante na barra superior do app. Ao clicar, o app fecha, aplica o update e reabre na nova versão.
+- **Seta verde piscante no app**: verificações periódicas em segundo plano (a cada 5 min) baixam atualizações silenciosamente e exibem uma seta verde piscante na barra superior do app. Ao clicar, o app fecha, aplica o update e reabre na nova versão.
 - **Compartilhamento de tela exclusivo de PC (`DesktopScreenPicker`)**: usa `desktopCapturer` + `setDisplayMediaRequestHandler` com áudio loopback do sistema no Windows, abas **Telas** e **Janelas**, resolução (`720p`/`1080p`/`1440p`/`Nativa`), FPS (`30`/`60`), foco e slider de volume do áudio compartilhado.
 - **Bandeja do sistema (Tray)**: fechar a janela minimiza para a bandeja; menu com Abrir, Verificar atualizações e Sair.
 - **Instalador NSIS customizado**: ícone `.ico`, bitmaps `installerHeader.bmp` / `installerSidebar.bmp` e `installer.nsh` na estética escura/ciano do ResenhaCast.

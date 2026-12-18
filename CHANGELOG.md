@@ -1,5 +1,10 @@
 # Histórico
 
+## Correção de createMediaStreamSource na mídia e Desktop v1.0.2 (check a cada 5 min) — 2026-12-17
+
+- **Correção de áudio/mídia ([`audioProcessing.ts`](client/src/audioProcessing.ts), [`livekit.ts`](client/src/livekit.ts)):** protegido `InputAudioProcessor.init` contra `options.audioContext` indefinido (`createMediaStreamSource`) e adicionado fallback de `AudioContext` na captura de áudio de tela.
+- **Desktop v1.0.2 ([`main.js`](desktop/src/main.js), [`package.json`](desktop/package.json)):** checagem automática de updates em segundo plano reduzida para **5 minutos**, disparando a seta verde piscante na barra superior assim que houver nova versão em `/desktop-updates/latest.yml`.
+
 ## Login Google do Desktop via navegador externo e v1.0.1 — 2026-12-17
 
 - **OAuth Google seguro no Desktop ([`community.ts`](server/src/community.ts), [`Workspace.tsx`](client/src/Workspace.tsx), [`main.js`](desktop/src/main.js), [`preload.js`](desktop/src/preload.js)):** ao clicar em "Continuar com Google no navegador" no app desktop, o login abre no navegador padrão do sistema (`shell.openExternal`) enquanto o app exibe "Aguardando conexão com o Google aberto no navegador…" e troca o código único (`POST /auth/google/desktop-init` + `desktop-exchange`) pela sessão HttpOnly ao concluir. Também adicionada a barra de título arrastável na tela de login do desktop.
