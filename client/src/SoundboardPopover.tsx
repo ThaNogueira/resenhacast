@@ -25,7 +25,7 @@ export function getSoundboardVolume(): number {
     const v = Number(localStorage.getItem(SB_VOL_KEY));
     if (Number.isFinite(v) && v >= 0 && v <= 1) return v;
   } catch {}
-  return 0.5;
+  return 0.65;
 }
 
 function setSoundboardVolume(v: number) {
@@ -65,7 +65,7 @@ export function playBuiltinSound(soundId: string, volume = 0.75) {
   if (!ctx || volume <= 0.01) return;
   const now = ctx.currentTime;
   const master = ctx.createGain();
-  master.gain.value = Math.min(1, Math.max(0.05, volume * 0.45));
+  master.gain.value = Math.min(1, Math.max(0.05, volume * 0.6));
   master.connect(ctx.destination);
 
   const tone = (freq: number, start: number, dur: number, type: OscillatorType = 'triangle', endFreq?: number, gainPeak = 1) => {
@@ -128,7 +128,7 @@ export function playBuiltinSound(soundId: string, volume = 0.75) {
 }
 
 export function playSoundboardAudio(url: string, soundId: string, soundVolume = 1, masterVolume = getSoundboardVolume()) {
-  const finalVol = Math.max(0, Math.min(1, soundVolume * masterVolume));
+  const finalVol = Math.max(0, Math.min(1, soundVolume * masterVolume * 1.3));
   if (finalVol <= 0.01) return;
   if (!url || soundId.startsWith('builtin:')) {
     playBuiltinSound(soundId, finalVol);

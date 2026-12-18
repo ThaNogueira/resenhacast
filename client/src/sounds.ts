@@ -22,7 +22,7 @@ export type SoundCue =
 
 let ctx: AudioContext | null = null;
 let masterEnabled = true;
-let masterVolume = 0.65; // 0..1
+let masterVolume = 0.85; // 0..1
 const lastPlayed = new Map<string, number>();
 
 export function setSoundPreferences(enabled: boolean, volumePct: number) {
@@ -69,7 +69,7 @@ function scheduleTone(c: AudioContext, baseTime: number, spec: ToneSpec) {
   filter.Q.setValueAtTime(0.7, start);
 
   const env = c.createGain();
-  const peak = Math.max(0.0001, spec.gain * masterVolume);
+  const peak = Math.min(0.65, Math.max(0.0001, spec.gain * masterVolume * 1.35));
   env.gain.setValueAtTime(0.0001, start);
   env.gain.linearRampToValueAtTime(peak, start + Math.min(0.014, spec.dur * 0.25));
   env.gain.exponentialRampToValueAtTime(0.0001, stop);

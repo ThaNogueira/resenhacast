@@ -54,7 +54,7 @@ const defaults: VoicePrefs = {
   micDevice: '',
   camDevice: '',
   soundsEnabled: true,
-  soundVolume: 65,
+  soundVolume: 85,
 };
 function storedPrefs(): VoicePrefs {
   try {

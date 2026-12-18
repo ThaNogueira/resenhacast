@@ -31,7 +31,7 @@ export const DEFAULT_AUDIO_PREFERENCES: AudioPreferences = {
   inputProfile: 'voice-isolation',
   autoSensitivity: true,
   sensitivityDb: -48,
-  inputVolume: 100,
+  inputVolume: 130,
 };
 
 let cachedWasmPromise: Promise<ArrayBuffer> | null = null;
