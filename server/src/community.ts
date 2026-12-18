@@ -639,12 +639,12 @@ export function createCommunity(app: Express) {
   }
   function desktopAuthHtml(ok: boolean, title: string, desc: string) {
     const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const accent = ok ? '#38bdf8' : '#f43f5e';
+    const accent = ok ? '#39B9EB' : '#f43f5e';
     return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"/><title>${esc(title)} — ResenhaCast</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0e14;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif}
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#121215;color:#FFFFFF;font-family:system-ui,-apple-system,sans-serif}
 .c{max-width:420px;padding:32px;border-radius:16px;background:#111827;border:1px solid ${accent}44;text-align:center;box-shadow:0 20px 60px #0009}
 h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-size:14px;line-height:1.5}</style></head>
-<body><div class="c"><h1>${esc(title)}</h1><p>${esc(desc)}</p></div></body></html>`;
+<body><div class="c"><img src="/assets/resenhacast/01-mascote/mascote-recorte-justo.svg" alt="Resenha Cast" width="64" height="54" style="margin:0 auto 14px;display:block;object-fit:contain"/><h1>${esc(title)}</h1><p>${esc(desc)}</p></div></body></html>`;
   }
 
   api.get('/auth/providers', route((_req, res) => {

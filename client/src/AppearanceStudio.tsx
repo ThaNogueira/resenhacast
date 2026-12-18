@@ -217,7 +217,7 @@ export function AppearanceStudio({
                   <input
                     type="color"
                     aria-label="Cor de destaque personalizada"
-                    value={appearance.accent === 'theme' ? '#38bdf8' : appearance.accent}
+                    value={appearance.accent === 'theme' ? '#39B9EB' : appearance.accent}
                     onChange={(e) => onChangeAppearance({ accent: e.target.value })}
                   />
                 </div>

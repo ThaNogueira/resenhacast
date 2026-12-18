@@ -739,7 +739,7 @@ export function ServerSettingsModal({
                     <div className="rc-srv-card-title-row">
                       <h3>{name || srv.name}</h3>
                       {tagText && (
-                        <span className="rc-srv-tag-badge" style={{ borderColor: tagColor || '#38bdf8', color: tagColor || '#38bdf8' }}>
+                        <span className="rc-srv-tag-badge" style={{ borderColor: tagColor || '#39B9EB', color: tagColor || '#39B9EB' }}>
                           {tagIcon} {tagText}
                         </span>
                       )}
@@ -785,7 +785,7 @@ export function ServerSettingsModal({
                           onClick={() => setTagColor(c)}
                         />
                       ))}
-                      <input type="color" value={tagColor || '#38bdf8'} onChange={(e) => setTagColor(e.target.value)} />
+                      <input type="color" value={tagColor || '#39B9EB'} onChange={(e) => setTagColor(e.target.value)} />
                     </div>
                   </div>
                 </div>
@@ -793,7 +793,7 @@ export function ServerSettingsModal({
                   <span className="rc-p-label">Pré-visualização</span>
                   <div className="rc-srv-tag-demo">
                     <strong>{srv.name}</strong>
-                    <span className="rc-srv-tag-badge" style={{ borderColor: tagColor || '#38bdf8', color: tagColor || '#38bdf8' }}>
+                    <span className="rc-srv-tag-badge" style={{ borderColor: tagColor || '#39B9EB', color: tagColor || '#39B9EB' }}>
                       {tagIcon || '⚡'} {tagText || 'TAG'}
                     </span>
                   </div>
@@ -1223,7 +1223,7 @@ export function ServerSettingsModal({
                               onClick={() => setRoleColor(c)}
                             />
                           ))}
-                          <input type="color" value={roleColor || '#38bdf8'} onChange={(e) => setRoleColor(e.target.value)} />
+                          <input type="color" value={roleColor || '#39B9EB'} onChange={(e) => setRoleColor(e.target.value)} />
                         </div>
                       </div>
                       <label className="rc-toggle-row">

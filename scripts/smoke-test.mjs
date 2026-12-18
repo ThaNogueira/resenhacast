@@ -97,7 +97,7 @@ try {
   const ogHtml=await ogRes.text();
   assert.ok(ogHtml.includes('property="og:title" content="Big Pelota&#39;s Club"'));
   assert.ok(ogHtml.includes('property="og:site_name" content="ResenhaCast · Convite para servidor"'));
-  assert.ok(ogHtml.includes('name="theme-color" content="#4b9eff"'));
+  assert.ok(ogHtml.includes('name="theme-color" content="#39B9EB"'));
   assert.ok(ogHtml.includes(`property="og:image" content="${base}/invite/${invite.code}/image"`));
   assert.ok(ogHtml.includes('name="twitter:card" content="summary"'));
   const ogImgRes=await fetch(`${base}/invite/${invite.code}/image`);

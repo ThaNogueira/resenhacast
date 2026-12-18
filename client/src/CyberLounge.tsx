@@ -1,4 +1,5 @@
 import { Avatar } from './components';
+import { RezenhexLogo } from './Rezenhex';
 import type { RadioState, Voice } from './community';
 import { IcHeadphonesOff, IcMicOff, IcRadio } from './icons';
 
@@ -29,6 +30,7 @@ export function CyberLounge({
         {/* Smoked-glass 3D Lounge Pod with seated participants */}
         <div className="rc-lounge-pod">
           <div className="rc-pod-head">
+            <RezenhexLogo size={20} variant="voice" />
             <span className="rc-pod-dot" />
             <span>Na sala agora · {peers.length}</span>
           </div>

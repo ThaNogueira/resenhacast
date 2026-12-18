@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { Avatar, ServerTagBadge } from './components';
+import { RezenhexLogo } from './Rezenhex';
 import type { Channel, ExpressionsState, GifItem, Member, Message, ServerRole, ServerSticker } from './community';
 import { Attachment } from './ChatExtras';
 import { ExpressionPicker, parseCustomEmojiToken } from './ExpressionPicker';
@@ -618,7 +619,7 @@ export function ChatPanel({
         ) : (
           welcomeHeader || (
             <div className={`rc-chat-start ${compact ? 'compact' : ''}`}>
-              <div>#</div>
+              <span className="rc-chat-start-mascot"><RezenhexLogo size={54} variant="chat" /></span>
               <h1>Bem-vindo a #{channel.name}</h1>
               <p>O começo de uma boa resenha. Manda a primeira mensagem.</p>
             </div>

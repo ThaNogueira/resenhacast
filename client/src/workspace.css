@@ -645,12 +645,11 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   96% { transform: scaleY(0.12); }
 }
 .rc-mascot-card {
-  position: relative; width: 200px; flex-shrink: 0;
+  position: relative; width: 196px; flex-shrink: 0;
   display: flex; flex-direction: column; align-items: center; gap: 10px;
-  padding: 16px 14px 12px; border-radius: 3px;
-  background: rgba(0,0,0,.28);
-  border: 1px solid var(--border-strong);
-  box-shadow: inset 0 1px 0 var(--gloss), 0 14px 32px var(--shadow);
+  padding: 16px 14px 12px; border-radius: 8px;
+  background: rgba(255,255,255,.03);
+  border: 1px solid var(--border);
   animation: rcPopIn .24s cubic-bezier(.22,1,.36,1);
 }
 .rc-mascot-aura {
@@ -1504,7 +1503,7 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 .rc-loading { height: 100%; display: flex; flex-direction: column; gap: 18px; align-items: center; justify-content: center; color: var(--text-dim); font-size: 13px; background: var(--bg); }
 .rc-auth { position: relative; height: 100%; overflow-y: auto; background: var(--bg); display: flex; flex-direction: column; }
 .rc-auth-grid { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse 65% 45% at 50% 0%, var(--accent-soft), transparent 70%); }
-.rc-auth-brand { position: relative; display: flex; align-items: center; gap: 12px; padding: 26px 36px; font-family: var(--font-display); font-weight: 700; font-size: 18px; }
+.rc-auth-brand { position: relative; display: flex; align-items: center; justify-content: center; padding: 24px 24px 6px; }
 .rc-auth-brand .rc-mark { width: 36px; height: 36px; border-radius: 4px; font-size: 20px; }
 .rc-auth-form { position: relative; width: min(410px, calc(100% - 40px)); margin: auto; padding: 28px; border-radius: 4px; background: linear-gradient(165deg, var(--glass-top), var(--glass-bot)), var(--bg-raise); backdrop-filter: blur(20px); border: 1px solid var(--border-strong); box-shadow: inset 0 1px 0 var(--gloss), 0 4px 0 var(--depth-face), 0 24px 64px var(--shadow); }
 .rc-auth-form h1 { font-family: var(--font-display); font-size: 28px; line-height: 1.2; letter-spacing: -.02em; margin: 10px 0; }
@@ -5051,29 +5050,70 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   gap: 2px;
   -webkit-app-region: no-drag;
 }
+.rc-dt-ver-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  -webkit-app-region: no-drag;
+}
+.rc-dt-ver-btn:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text);
+}
 .rc-dt-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 11px;
+  font-weight: 600;
   color: var(--accent-neon);
-  padding: 2px 8px;
+  padding: 2px 10px;
   border-radius: 999px;
-  background: rgba(var(--accent-rgb), 0.14);
+  border: 1px solid rgba(var(--accent-rgb), 0.3);
+  background: rgba(var(--accent-rgb), 0.12);
   margin-right: 6px;
+}
+.rc-upd-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.rc-upd-dot.is-checking,
+.rc-upd-dot.is-updating {
+  background: var(--accent-neon);
+  animation: rcDotPulse 1s ease-in-out infinite;
+}
+.rc-upd-dot.is-ready {
+  background: #39D89B;
+}
+@keyframes rcDotPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.8); }
 }
 .rc-desktop-update-btn {
-  width: 28px;
   height: 22px;
-  border-radius: 6px;
-  border: 1px solid rgba(34, 197, 94, 0.55);
-  background: rgba(34, 197, 94, 0.18);
-  color: #4ade80;
-  display: grid;
-  place-items: center;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(57, 216, 155, 0.6);
+  background: rgba(57, 216, 155, 0.16);
+  color: #39D89B;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   margin-right: 6px;
-  animation: rcGreenUpdateBlink 1.1s ease-in-out infinite;
+  white-space: nowrap;
+  animation: rcGreenUpdateBlink 1.2s ease-in-out infinite;
 }
 .rc-desktop-update-btn:hover {
-  background: rgba(34, 197, 94, 0.34);
-  color: #86efac;
+  background: rgba(57, 216, 155, 0.28);
+  color: #ffffff;
 }
 @keyframes rcGreenUpdateBlink {
   0%, 100% {
@@ -5332,3 +5372,11 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 }
 @keyframes rcSpin { to { transform: rotate(360deg); } }
 .rc-oauth-wait-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+
+/* Identidade Visual — helpers limpos */
+.rc-brand-img { pointer-events: none; }
+.rc-mascot-stage .rc-brand-img { pointer-events: none; }
+.rc-chat-start-mascot { display: inline-flex; margin-bottom: 10px; }
+.rc-inline-empty { display: inline-flex; align-items: center; gap: 10px; }
+.rc-friends-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.rc-pod-head { display: flex; align-items: center; gap: 8px; }

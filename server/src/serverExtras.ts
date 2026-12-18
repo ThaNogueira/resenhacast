@@ -525,7 +525,7 @@ export function attachServerExtras(api: Router, ctx: ExtrasContext) {
     const count = Number(one<{ n: number }>('SELECT COUNT(*) AS n FROM server_roles WHERE server_id=?', serverId)?.n || 0);
     if (count >= 40) return fail(400, 'Limite de 40 cargos por servidor atingido.');
     const name = singleLineText(req.body?.name ?? 'Novo cargo', 1, 32, 'Nome do cargo');
-    const color = req.body?.color ? hexColor(req.body.color) : '#38bdf8';
+    const color = req.body?.color ? hexColor(req.body.color) : '#39B9EB';
     const hoist = req.body?.hoist ? 1 : 0;
     const permissions = Number.isInteger(req.body?.permissions) ? (Number(req.body.permissions) & 255) : 0;
     const maxPos = Number(one<{ p: number }>('SELECT coalesce(max(position), 0) AS p FROM server_roles WHERE server_id=?', serverId)?.p || 0);
@@ -533,12 +533,12 @@ export function attachServerExtras(api: Router, ctx: ExtrasContext) {
     const now = Date.now();
     run(
       'INSERT INTO server_roles(id,server_id,name,color,position,hoist,permissions,created_at) VALUES (?,?,?,?,?,?,?,?)',
-      roleId, serverId, name, color || '#38bdf8', maxPos + 1, hoist, permissions, now,
+      roleId, serverId, name, color || '#39B9EB', maxPos + 1, hoist, permissions, now,
     );
     logAudit(serverId, myId, 'role.create', name);
     broadcast(serverId, { type: 'server:update', serverId });
     res.status(201).json({
-      role: { id: roleId, server_id: serverId, name, color: color || '#38bdf8', position: maxPos + 1, hoist: Boolean(hoist), permissions, created_at: now, member_count: 0 },
+      role: { id: roleId, server_id: serverId, name, color: color || '#39B9EB', position: maxPos + 1, hoist: Boolean(hoist), permissions, created_at: now, member_count: 0 },
     });
   }));
 

@@ -77,7 +77,7 @@ function createMainWindow() {
     minHeight: 580,
     frame: false,
     show: false,
-    backgroundColor: '#0b0e14',
+    backgroundColor: '#121215',
     icon: ICON_PATH,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -102,6 +102,8 @@ function createMainWindow() {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
+
+  mainWindow.webContents.on('did-finish-load', () => sendUpdaterState({}));
 
   mainWindow.once('ready-to-show', () => {
     if (splashWindow && !splashWindow.isDestroyed()) {
@@ -251,8 +253,25 @@ function setupIpc() {
     return updaterState;
   });
   ipcMain.handle('updater:install', () => {
-    isQuitting = true;
-    autoUpdater.quitAndInstall(false, true);
+    if (!splashWindow || splashWindow.isDestroyed()) createSplashWindow();
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
+    const verLabel = updaterState.availableVersion ? ` v${updaterState.availableVersion}` : '';
+    sendSplashState({
+      text: `Instalando atualização${verLabel}… Reiniciando Resenha Cast`,
+      percent: 100,
+      installing: true,
+    });
+    splashWindow?.webContents.once('did-finish-load', () => {
+      sendSplashState({
+        text: `Instalando atualização${verLabel}… Reiniciando Resenha Cast`,
+        percent: 100,
+        installing: true,
+      });
+    });
+    setTimeout(() => {
+      isQuitting = true;
+      autoUpdater.quitAndInstall(true, true);
+    }, 1100);
   });
 }
 
@@ -287,9 +306,15 @@ async function runStartupUpdaterThenLaunch() {
   autoUpdater.on('update-downloaded', (info) => {
     sendUpdaterState({ state: 'ready', availableVersion: info.version, percent: 100 });
     if (!launched) {
-      sendSplashState({ text: `Instalando v${info.version}…`, percent: 100 });
-      isQuitting = true;
-      setTimeout(() => autoUpdater.quitAndInstall(true, true), 500);
+      sendSplashState({
+        text: `Instalando atualização v${info.version}…`,
+        percent: 100,
+        installing: true,
+      });
+      setTimeout(() => {
+        isQuitting = true;
+        autoUpdater.quitAndInstall(true, true);
+      }, 1100);
     }
   });
 

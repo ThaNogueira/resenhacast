@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
 export interface InviteOgPreview {
@@ -36,6 +39,14 @@ let cachedDefaultPng: Buffer | null = null;
 /** Generates a 256x256 ResenhaCast PNG icon for Open Graph cards when a server has no custom icon. */
 export function defaultInviteIconPng(): Buffer {
   if (cachedDefaultPng) return cachedDefaultPng;
+  try {
+    const dir = path.dirname(fileURLToPath(import.meta.url));
+    const officialPath = path.join(dir, '..', 'public', 'assets', 'resenhacast', '07-web', 'icon-256x256.png');
+    if (fs.existsSync(officialPath)) {
+      cachedDefaultPng = fs.readFileSync(officialPath);
+      return cachedDefaultPng;
+    }
+  } catch { /* fallback below */ }
   const size = 256;
   const stride = size * 4 + 1;
   const raw = Buffer.alloc(stride * size);
@@ -148,7 +159,7 @@ export function injectInviteMeta(
   const ogDescription = preview
     ? `Você foi convidado para entrar em ${preview.name} (${memberLabel}). Clique para aceitar o convite no ResenhaCast.`
     : 'Este link de convite não é mais válido. Peça um novo convite no ResenhaCast.';
-  const themeColor = preview ? '#4b9eff' : '#ef4444';
+  const themeColor = preview ? '#39B9EB' : '#ef4444';
 
   const metaTags = [
     `<meta name="theme-color" content="${themeColor}" />`,
@@ -165,7 +176,7 @@ export function injectInviteMeta(
     `<meta name="twitter:image" content="${escapeHtml(imageUrl)}" />`,
   ].join('\n    ');
 
-  let out = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtml(title)}</title>`);
+  let out = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtml(title)}</title>`).replace(/<meta\s+name="theme-color"[^>]*>\s*/gi, '');
   if (out.includes('</head>')) {
     out = out.replace('</head>', `    ${metaTags}\n  </head>`);
   } else {

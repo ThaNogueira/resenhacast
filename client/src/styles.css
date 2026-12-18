@@ -1,25 +1,25 @@
-/* ============ TOKENS DE TEMA — DISCORD SMOKED CHARCOAL (PADRÃO) ============ */
+/* ============ TOKENS DE TEMA — RESENHA CAST OFICIAL (#121215 + #39B9EB) ============ */
 :root {
-  --bg: #0b0c10;
-  --bg-rail: rgba(15, 16, 22, 0.96);
-  --bg-raise: rgba(20, 22, 29, 0.96);
-  --bg-raise2: rgba(27, 30, 40, 0.96);
-  --glass-top: rgba(255, 255, 255, 0.024);
-  --glass-bot: rgba(0, 0, 0, 0.30);
-  --border: rgba(255, 255, 255, 0.07);
-  --border-strong: rgba(255, 255, 255, 0.13);
-  --text: #eef1f6;
-  --text-dim: rgba(196, 204, 218, 0.58);
-  --accent: #0ea5e9;
-  --accent-neon: #38bdf8;
-  --accent-hover: #60cdff;
-  --accent-rgb: 56, 189, 248;
-  --accent-soft: rgba(56, 189, 248, 0.15);
-  --accent-glow: rgba(56, 189, 248, 0.34);
-  --accent-fg: #03131d;
-  --icon: #7dd3fc;
+  --bg: #121215;
+  --bg-rail: rgba(20, 20, 24, 0.96);
+  --bg-raise: rgba(25, 25, 31, 0.96);
+  --bg-raise2: rgba(34, 34, 42, 0.96);
+  --glass-top: rgba(255, 255, 255, 0.022);
+  --glass-bot: rgba(0, 0, 0, 0.24);
+  --border: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --text: #FFFFFF;
+  --text-dim: rgba(255, 255, 255, 0.62);
+  --accent: #39B9EB;
+  --accent-neon: #39B9EB;
+  --accent-hover: #5dc7f0;
+  --accent-rgb: 57, 185, 235;
+  --accent-soft: rgba(57, 185, 235, 0.14);
+  --accent-glow: rgba(57, 185, 235, 0.26);
+  --accent-fg: #08131a;
+  --icon: #39B9EB;
   --danger: #f43f5e;
-  --ok: #22d38a;
+  --ok: #39D89B;
   --warn: #fbbf24;
   --shadow: rgba(0, 0, 0, 0.65);
   --gloss: rgba(255, 255, 255, 0.10);

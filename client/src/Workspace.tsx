@@ -8,6 +8,7 @@ import {
   IcUser, IcUserCheck, IcUserPlus, IcUsers, IcVolume,
 } from './icons';
 import { RezenhexLogo, RezenhexMascot } from './Rezenhex';
+import { BRAND_ASSETS } from './brand';
 import {
   DEFAULT_AUDIO_PREFERENCES,
   effectiveNoiseEngine,
@@ -255,7 +256,7 @@ function Auth({ onLogin }: { onLogin: (user: User) => void }) {
   return <div className={`rc-auth ${isDesktopApp ? 'is-desktop' : ''}`}>
     {isDesktopApp && (
       <header className="rc-desktop-titlebar rc-auth-titlebar">
-        <div className="rc-dt-brand"><RezenhexLogo size={16} /><strong>ResenhaCast</strong></div>
+        <div className="rc-dt-brand"><RezenhexLogo size={18} variant="horizontal" alt="Resenha Cast" /></div>
         <div className="rc-dt-actions">
           <button type="button" className="rc-dt-win-btn" title="Minimizar" onClick={() => window.resenhaDesktop?.windowControls.minimize()}>─</button>
           <button type="button" className="rc-dt-win-btn" title="Maximizar" onClick={() => window.resenhaDesktop?.windowControls.maximize()}>□</button>
@@ -264,7 +265,7 @@ function Auth({ onLogin }: { onLogin: (user: User) => void }) {
       </header>
     )}
     <div className="rc-auth-grid" aria-hidden="true" />
-    <div className="rc-auth-brand"><span className="rc-mark"><RezenhexLogo size={26} /></span> ResenhaCast</div>
+    <div className="rc-auth-brand"><RezenhexLogo size={92} variant="vertical" alt="Resenha Cast" /></div>
     <form className="rc-auth-form" onSubmit={submit}>
       <span className="rc-eyebrow">SEU ESPAÇO. SUA GALERA.</span>
       <h1>{register ? 'Sua próxima resenha começa aqui.' : 'Bom ter você de volta.'}</h1>
@@ -375,6 +376,8 @@ export default function Workspace() {
   const [screenShareVolume, setScreenShareVolume] = useState(100);
   const [desktopUpdater, setDesktopUpdater] = useState<DesktopUpdaterState>({ state: 'idle', version: '' });
   const [desktopMaximized, setDesktopMaximized] = useState(false);
+  const [webUpdateReady, setWebUpdateReady] = useState(false);
+  const initialBuildIdRef = useRef('');
   const [radinhoOpen, setRadinhoOpen] = useState(false);
   const [roomRadio, setRoomRadio] = useState<RadioState | null>(null);
   const [localRadio, setLocalRadio] = useState<{ name: string; url: string } | null>(null);
@@ -945,7 +948,8 @@ export default function Workspace() {
             if (!docVisible && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
               try {
                 new Notification(`${message.display_name} marcou você em #${chName}`, {
-                  body: preview || 'Nova menção no ResenhaCast',
+                  body: preview || 'Nova menção no Resenha Cast',
+                  icon: BRAND_ASSETS.contextual.notificationPng,
                 });
               } catch {}
             }
@@ -1161,6 +1165,32 @@ export default function Workspace() {
     applyAppearance(appearance, theme);
   }, [theme, appearance]);
   useEffect(() => { setSoundPreferences(prefs.soundsEnabled, prefs.soundVolume); }, [prefs.soundsEnabled, prefs.soundVolume]);
+  useEffect(() => {
+    const desk = window.resenhaDesktop;
+    if (!desk?.isDesktop) return;
+    void desk.updater.getState().then(setDesktopUpdater).catch(() => {});
+    void desk.windowControls.isMaximized().then(setDesktopMaximized).catch(() => {});
+    const unsubUpd = desk.updater.onStatus(setDesktopUpdater);
+    const unsubMax = desk.windowControls.onMaximizeChange(setDesktopMaximized);
+
+    const checkWebBuild = async () => {
+      try {
+        const res = await fetch('/health', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = (await res.json()) as { buildId?: string };
+        if (!data.buildId) return;
+        if (!initialBuildIdRef.current) {
+          initialBuildIdRef.current = data.buildId;
+        } else if (data.buildId !== initialBuildIdRef.current) {
+          setWebUpdateReady(true);
+          void desk.updater.checkNow().catch(() => {});
+        }
+      } catch {}
+    };
+    void checkWebBuild();
+    const timer = window.setInterval(checkWebBuild, 60_000);
+    return () => { unsubUpd(); unsubMax(); window.clearInterval(timer); };
+  }, []);
   useEffect(() => {
     if (!audioBlocked) return;
     const remoteCount = call ? voices.filter(v => v.channelId === call.channelId && v.userId !== user?.id).length : 0;
@@ -1557,7 +1587,7 @@ export default function Workspace() {
     setUnreadChannels({}); setMentionChannels({}); setMentionToast(null);
   }
 
-  if (loading) return <div className="rc-loading"><span className="rc-mark"><RezenhexLogo size={28} /></span><p>Abrindo sua resenha…</p></div>;
+  if (loading) return <div className="rc-loading"><RezenhexLogo size={76} variant="mascot" alt="Resenha Cast" /><p>Abrindo sua resenha…</p></div>;
   if (!user) return <Auth onLogin={setUser} />;
 
   const owner = detail?.server.owner_id === user.id;
@@ -1756,25 +1786,54 @@ export default function Workspace() {
     {isDesktopApp && (
       <header className="rc-desktop-titlebar">
         <div className="rc-dt-brand">
-          <RezenhexLogo size={16} />
-          <strong>ResenhaCast</strong>
-          {desktopUpdater.version && <small>v{desktopUpdater.version}</small>}
+          <RezenhexLogo size={18} variant="horizontal" alt="Resenha Cast" />
+          {desktopUpdater.version && (
+            <button
+              type="button"
+              className="rc-dt-ver-btn"
+              title="Clique para verificar atualizações"
+              onClick={() => void window.resenhaDesktop?.updater.checkNow()}
+            >
+              v{desktopUpdater.version}
+            </button>
+          )}
         </div>
         <div className="rc-dt-actions">
-          {desktopUpdater.state === 'downloading' && (
-            <span className="rc-dt-progress" title="Baixando atualização…">
-              Atualizando {desktopUpdater.percent || 0}%
+          {desktopUpdater.state === 'checking' && (
+            <span className="rc-dt-progress is-checking" title="Verificando atualizações…">
+              <i className="rc-upd-dot is-checking" aria-hidden="true" />
+              <span>Verificando…</span>
             </span>
           )}
-          {desktopUpdater.state === 'ready' && (
+          {desktopUpdater.state === 'downloading' && (
+            <span className="rc-dt-progress is-updating" title="Baixando atualização em segundo plano…">
+              <i className="rc-upd-dot is-updating" aria-hidden="true" />
+              <span>Atualizando… {desktopUpdater.percent || 0}%</span>
+            </span>
+          )}
+          {desktopUpdater.state === 'ready' ? (
             <button
               type="button"
               className="rc-desktop-update-btn"
               title={`Atualização v${desktopUpdater.availableVersion || ''} pronta! Clique para reiniciar e atualizar`}
-              aria-label="Atualização disponível — clique para reiniciar"
+              aria-label="Update pronto — clique para reiniciar e atualizar"
               onClick={() => window.resenhaDesktop?.updater.installNow()}
             >
-              <IcDownloadArrow size={15} />
+              <i className="rc-upd-dot is-ready" aria-hidden="true" />
+              <IcDownloadArrow size={13} />
+              <span>Update pronto · Reiniciar</span>
+            </button>
+          ) : webUpdateReady && desktopUpdater.state === 'idle' && (
+            <button
+              type="button"
+              className="rc-desktop-update-btn"
+              title="Nova atualização disponível! Clique para reiniciar o aplicativo"
+              aria-label="Nova atualização disponível — clique para reiniciar"
+              onClick={() => window.location.reload()}
+            >
+              <i className="rc-upd-dot is-ready" aria-hidden="true" />
+              <IcDownloadArrow size={13} />
+              <span>Update pronto · Reiniciar</span>
             </button>
           )}
           <button type="button" className="rc-dt-win-btn" title="Minimizar" aria-label="Minimizar" onClick={() => window.resenhaDesktop?.windowControls.minimize()}>─</button>
@@ -1831,7 +1890,7 @@ export default function Workspace() {
       )}
       <nav className="rc-servers" aria-label="Servidores">
         <button className={`rc-server-icon rc-home ${!serverId ? 'chosen' : ''}`} title="ResenhaCast — início" aria-label="Início" data-tip="Início" onClick={() => selectServer('', { keepDrawer: isCompactViewport() && sidebarOpen })}>
-          <RezenhexLogo size={25} />
+          <RezenhexLogo size={28} variant="mark" />
           {pendingFriendsCount > 0 && <span className="rc-rail-badge">{pendingFriendsCount > 9 ? '9+' : pendingFriendsCount}</span>}
         </button>
         {dmThreads.filter(t => (unreadDms[t.id] || 0) > 0).map(thread => {
@@ -1962,7 +2021,7 @@ export default function Workspace() {
               )}
             </div>
           ) : (
-            <strong>Início</strong>
+            <RezenhexLogo size={24} variant="horizontal" alt="Resenha Cast" />
           )}
           <div className="rc-sidebar-header-actions">
             {detail && (
@@ -2422,11 +2481,16 @@ export default function Workspace() {
               <strong>Amigos</strong>
               <span className="rc-header-description">Adicione amigos e comece conversas privadas.</span>
             </>
+          ) : selected ? (
+            <>
+              <span className="rc-header-symbol">#</span>
+              <strong>{selected.name}</strong>
+              <span className="rc-header-description">Um lugar para a sua galera.</span>
+            </>
           ) : (
             <>
-              <span className="rc-header-symbol">{selected ? '#' : <RezenhexLogo size={22} />}</span>
-              <strong>{selected?.name || 'Início'}</strong>
-              <span className="rc-header-description">{detail ? 'Um lugar para a sua galera.' : 'Sua resenha, do seu jeito.'}</span>
+              <RezenhexLogo size={26} variant="horizontal" alt="Resenha Cast" />
+              <span className="rc-header-description">Sua resenha, do seu jeito.</span>
             </>
           )}
           <div className="rc-header-tools">
@@ -2590,7 +2654,7 @@ export default function Workspace() {
             </div>
 
             <section className="rc-home-section">
-              <header><h2><i className="rc-led" /> Online agora</h2><span>{onlineFriends.length}</span></header>
+              <header><h2><RezenhexLogo size={20} variant="online" /> Online agora</h2><span>{onlineFriends.length}</span></header>
               {onlineFriends.length ? (
                 <div className="rc-online-chips">
                   {onlineFriends.map(f => (
@@ -2600,7 +2664,7 @@ export default function Workspace() {
                     </button>
                   ))}
                 </div>
-              ) : <p className="rc-muted-inline">Ainda sem galera online por aqui — convide alguém pelo botão ao lado.</p>}
+              ) : <div className="rc-inline-empty"><RezenhexLogo size={24} variant="online" /><p className="rc-muted-inline">Ainda sem galera online por aqui — convide alguém pelo botão ao lado.</p></div>}
             </section>
 
             <section className="rc-home-section">
@@ -2761,7 +2825,7 @@ export default function Workspace() {
             setMentionToast(null);
           }}
         >
-          <span className="rc-mention-toast-at" aria-hidden="true">@</span>
+          <RezenhexLogo size={28} variant="notification" />
           <span className="rc-mention-toast-text">
             <strong>{mentionToast.author} marcou você em #{mentionToast.channelName}</strong>
             {mentionToast.preview && <small>{mentionToast.serverName ? `${mentionToast.serverName} · ` : ''}{mentionToast.preview}</small>}
@@ -2770,7 +2834,7 @@ export default function Workspace() {
         <button type="button" className="rc-mention-toast-close" aria-label="Fechar notificação" onClick={() => setMentionToast(null)}>×</button>
       </div>
     )}
-    {(error || notice) && <div className={`rc-toast ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}><span>{error || notice}</span><button aria-label="Fechar aviso" onClick={() => { setError(''); setNotice(''); }}>×</button></div>}
+    {(error || notice) && <div className={`rc-toast ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}><RezenhexLogo size={22} variant={error ? 'notification' : 'mark'} /><span>{error || notice}</span><button aria-label="Fechar aviso" onClick={() => { setError(''); setNotice(''); }}>×</button></div>}
 
     {attachment && <Dialog title={attachment.type.startsWith('image/') ? 'Mandar essa imagem?' : 'Mandar esse arquivo?'} onClose={() => { if (!sending) setAttachment(null); }} className="rc-attach-dialog">
       <form onSubmit={e => safe(() => sendMessage(e))}>

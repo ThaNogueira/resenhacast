@@ -918,7 +918,7 @@ export function ProfileEditor({
               <input
                 type="color"
                 aria-label="Cor personalizada do perfil"
-                value={profileColor || '#38bdf8'}
+                value={profileColor || '#39B9EB'}
                 onChange={e => setProfileColor(e.target.value)}
               />
             </div>

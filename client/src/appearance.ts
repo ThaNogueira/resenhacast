@@ -55,7 +55,7 @@ export const DEFAULT_APPEARANCE: AppearancePrefs = {
 };
 
 export const ACCENT_PRESETS: { label: string; color: string }[] = [
-  { label: 'Azul Gelo', color: '#38bdf8' },
+  { label: 'Ciano Resenha', color: '#39B9EB' },
   { label: 'Índigo', color: '#6366f1' },
   { label: 'Roxo Neon', color: '#a855f7' },
   { label: 'Verde Toxic', color: '#22c55e' },
@@ -85,14 +85,14 @@ export const THEME_MOCKUPS: ThemePreviewPalette[] = [
     t: 'dark',
     name: 'Padrão (Slate)',
     tagline: 'Grafite escuro equilibrado',
-    bg: '#0b0c10',
-    rail: '#0f1016',
-    raise: '#14161d',
-    raise2: '#1b1e28',
-    text: '#eef1f6',
-    dim: 'rgba(196, 204, 218, 0.58)',
-    accent: '#38bdf8',
-    ok: '#22d38a',
+    bg: '#121215',
+    rail: '#141418',
+    raise: '#19191f',
+    raise2: '#22222a',
+    text: '#FFFFFF',
+    dim: 'rgba(255, 255, 255, 0.62)',
+    accent: '#39B9EB',
+    ok: '#39D89B',
     border: 'rgba(255, 255, 255, 0.12)',
   },
   {

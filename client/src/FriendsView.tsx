@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Avatar } from './components';
+import { RezenhexLogo } from './Rezenhex';
 import type { FriendsState } from './community';
 import { IcBan, IcChat, IcClose, IcSearch, IcUser, IcUserCheck, IcUserPlus } from './icons';
 
@@ -171,6 +172,7 @@ export function FriendsView({
                 </div>
               )) : (
                 <div className="rc-friends-empty">
+                  <RezenhexLogo size={58} variant={tab === 'online' ? 'online' : 'mascot'} />
                   <p>{tab === 'online' ? 'Nenhum amigo online no momento.' : 'Você ainda não adicionou amigos por aqui.'}</p>
                   <button type="button" className="rc-secondary" onClick={() => setTab('add')}>Adicionar amigo</button>
                 </div>
@@ -218,7 +220,7 @@ export function FriendsView({
                 </div>
               ))}
               {!pendingCount && (
-                <div className="rc-friends-empty"><p>Nenhuma solicitação pendente.</p></div>
+                <div className="rc-friends-empty"><RezenhexLogo size={54} variant="notification" /><p>Nenhuma solicitação pendente.</p></div>
               )}
             </div>
           )}
@@ -240,7 +242,7 @@ export function FriendsView({
                   </div>
                 </div>
               )) : (
-                <div className="rc-friends-empty"><p>Nenhum usuário bloqueado.</p></div>
+                <div className="rc-friends-empty"><RezenhexLogo size={54} variant="mascot" /><p>Nenhum usuário bloqueado.</p></div>
               )}
             </div>
           )}

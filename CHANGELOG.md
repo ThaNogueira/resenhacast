@@ -1,5 +1,17 @@
 # Histórico
 
+## Identidade visual oficial (kit mascote sapo) e updater desktop v1.0.4 — 2026-12-17
+
+- **Nova identidade visual oficial (`client/public/assets/resenhacast/`, [`brand.ts`](client/src/brand.ts), [`Rezenhex.tsx`](client/src/Rezenhex.tsx), [`styles.css`](client/src/styles.css)):**
+  - Paleta oficial aplicada: `#121215` (fundo principal), `#39B9EB` (ciano principal), `#FFFFFF` (branco) e `#39D89B` (presença online).
+  - Logos e variantes oficiais SVG/PNG sem redesenho: logo horizontal nos cabeçalhos, somente o mascote na barra lateral recolhida/rail, logo vertical em duas linhas no login/cadastro/reset de senha, favicon/PWA/Apple touch icon oficiais (`07-web/`) e ícones OG padrão (`inviteOg.ts`).
+  - Variantes contextuais do mascote integradas em chat vazio (`mascote-chat.svg`), sala de voz (`mascote-voz.svg`), presença online/amigos (`mascote-online.svg`), notificações/erros (`mascote-notificacao.svg`) e carregamento (`mascote-principal-transparent.svg`), mantendo estética minimalista sem fundos duplicados.
+- **Updater Desktop v1.0.4 ([`Workspace.tsx`](client/src/Workspace.tsx), [`desktop/src/main.js`](desktop/src/main.js), [`desktop/src/splash.html`](desktop/src/splash.html), [`server/src/index.ts`](server/src/index.ts)):**
+  - Corrigida a inscrição do `onStatus` no cliente e adicionado `buildId` em `/health` para detectar tanto updates do `.exe` quanto novas versões web.
+  - Barra superior do app PC exibe pílulas explícitas (`Verificando…`, `Atualizando… XX%` e botão verde piscante `Update pronto · Reiniciar`); ao clicar em reiniciar (ou durante update na inicialização), abre a tela de splash oficial com `"Instalando atualização…"` antes de aplicar o update e reabrir.
+  - Instalador NSIS e ícones atualizados com os assets oficiais (`ResenhaCast-Setup-1.0.4.exe` + `latest.yml`).
+- **Validação:** builds de cliente e servidor, `node scripts/smoke-test.mjs` e build NSIS `v1.0.4` aprovados. Validação visual completa no navegador e no executável Windows permanece para conferência manual.
+
 ## Correção do modal DesktopScreenPicker e aumento de ~30% no volume padrão — 2026-12-17
 
 - **Overlay do modal de tela no PC ([`DesktopScreenPicker.tsx`](client/src/DesktopScreenPicker.tsx), [`workspace.css`](client/src/workspace.css)):** trocada a classe inexistente `rc-dialog-backdrop` por `rc-overlay rc-desktop-picker-backdrop` com posicionamento fixo e backdrop blur, e estabilizado o `useEffect` de carga das fontes.

@@ -1,0 +1,444 @@
+{
+  "brand": "Resenha Cast",
+  "palette": {
+    "background": "#121215",
+    "accent": "#39B9EB",
+    "white": "#FFFFFF",
+    "online": "#39D89B",
+    "notification": "#39B9EB"
+  },
+  "formats": [
+    "SVG com curvas vetoriais e texto convertido em curvas",
+    "PNG RGBA em alta resolução",
+    "ICO multi-resolução"
+  ],
+  "variants": [
+    {
+      "name": "mascote-principal-dark",
+      "description": "Mascote principal, dark",
+      "svg": "01-mascote/mascote-principal-dark.svg",
+      "png": "01-mascote/mascote-principal-dark.png",
+      "background": "dark",
+      "viewBox": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "mascote-principal-transparent",
+      "description": "Mascote principal, transparent",
+      "svg": "01-mascote/mascote-principal-transparent.svg",
+      "png": "01-mascote/mascote-principal-transparent.png",
+      "background": "transparent",
+      "viewBox": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "mascote-principal-light",
+      "description": "Mascote principal, light",
+      "svg": "01-mascote/mascote-principal-light.svg",
+      "png": "01-mascote/mascote-principal-light.png",
+      "background": "light",
+      "viewBox": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "mascote-recorte-justo",
+      "description": "Recorte justo transparente para componentes",
+      "svg": "01-mascote/mascote-recorte-justo.svg",
+      "png": "01-mascote/mascote-recorte-justo.png",
+      "background": "transparent",
+      "viewBox": [
+        0,
+        0,
+        880,
+        735
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "app-icon-rounded-dark",
+      "description": "Ícone de app com cantos arredondados",
+      "svg": "02-app-icons/app-icon-rounded-dark.svg",
+      "png": "02-app-icons/app-icon-rounded-dark.png",
+      "background": "transparent corners",
+      "viewBox": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "avatar-circular-dark",
+      "description": "Avatar circular para comunidade e perfis",
+      "svg": "02-app-icons/avatar-circular-dark.svg",
+      "png": "02-app-icons/avatar-circular-dark.png",
+      "background": "transparent corners",
+      "viewBox": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "png_max_dimension": 2400
+    },
+    {
+      "name": "app-icon-cyan",
+      "description": "Ícone de app em fundo ciano, boné escuro",
+      "svg": "02-app-icons/app-icon-cyan.svg",
+      "png": "02-app-icons/app-icon-cyan.png",
+      "background": "transparent corners",
+      "viewBox": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "png_max_dimension": 2400
+    },
+    {
+      "name": "logo-vertical-dark",
+      "description": "Mascote acima; Resenha e Cast em duas linhas",
+      "svg": "03-logo-vertical/logo-vertical-dark.svg",
+      "png": "03-logo-vertical/logo-vertical-dark.png",
+      "background": "dark",
+      "viewBox": [
+        0,
+        0,
+        1000,
+        1120
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "logo-horizontal-dark",
+      "description": "Mascote à esquerda; texto horizontal à direita",
+      "svg": "04-logo-horizontal/logo-horizontal-dark.svg",
+      "png": "04-logo-horizontal/logo-horizontal-dark.png",
+      "background": "dark",
+      "viewBox": [
+        0,
+        0,
+        1800,
+        650
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "logo-horizontal-texto-empilhado-dark",
+      "description": "Mascote à esquerda; texto em duas linhas à direita",
+      "svg": "04-logo-horizontal/logo-horizontal-texto-empilhado-dark.svg",
+      "png": "04-logo-horizontal/logo-horizontal-texto-empilhado-dark.png",
+      "background": "dark",
+      "viewBox": [
+        0,
+        0,
+        1440,
+        700
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "wordmark-horizontal-dark",
+      "description": "Somente texto Resenha Cast",
+      "svg": "05-wordmarks/wordmark-horizontal-dark.svg",
+      "png": "05-wordmarks/wordmark-horizontal-dark.png",
+      "background": "dark",
+      "viewBox": [
+        0,
+        0,
+        1400,
+        360
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "logo-vertical-transparent",
+      "description": "Mascote acima; Resenha e Cast em duas linhas",
+      "svg": "03-logo-vertical/logo-vertical-transparent.svg",
+      "png": "03-logo-vertical/logo-vertical-transparent.png",
+      "background": "transparent",
+      "viewBox": [
+        0,
+        0,
+        1000,
+        1120
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "logo-horizontal-transparent",
+      "description": "Mascote à esquerda; texto horizontal à direita",
+      "svg": "04-logo-horizontal/logo-horizontal-transparent.svg",
+      "png": "04-logo-horizontal/logo-horizontal-transparent.png",
+      "background": "transparent",
+      "viewBox": [
+        0,
+        0,
+        1800,
+        650
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "logo-horizontal-texto-empilhado-transparent",
+      "description": "Mascote à esquerda; texto em duas linhas à direita",
+      "svg": "04-logo-horizontal/logo-horizontal-texto-empilhado-transparent.svg",
+      "png": "04-logo-horizontal/logo-horizontal-texto-empilhado-transparent.png",
+      "background": "transparent",
+      "viewBox": [
+        0,
+        0,
+        1440,
+        700
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "wordmark-horizontal-transparent",
+      "description": "Somente texto Resenha Cast",
+      "svg": "05-wordmarks/wordmark-horizontal-transparent.svg",
+      "png": "05-wordmarks/wordmark-horizontal-transparent.png",
+      "background": "transparent",
+      "viewBox": [
+        0,
+        0,
+        1400,
+        360
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "logo-vertical-light",
+      "description": "Mascote acima; Resenha e Cast em duas linhas",
+      "svg": "03-logo-vertical/logo-vertical-light.svg",
+      "png": "03-logo-vertical/logo-vertical-light.png",
+      "background": "light",
+      "viewBox": [
+        0,
+        0,
+        1000,
+        1120
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "logo-horizontal-light",
+      "description": "Mascote à esquerda; texto horizontal à direita",
+      "svg": "04-logo-horizontal/logo-horizontal-light.svg",
+      "png": "04-logo-horizontal/logo-horizontal-light.png",
+      "background": "light",
+      "viewBox": [
+        0,
+        0,
+        1800,
+        650
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "logo-horizontal-texto-empilhado-light",
+      "description": "Mascote à esquerda; texto em duas linhas à direita",
+      "svg": "04-logo-horizontal/logo-horizontal-texto-empilhado-light.svg",
+      "png": "04-logo-horizontal/logo-horizontal-texto-empilhado-light.png",
+      "background": "light",
+      "viewBox": [
+        0,
+        0,
+        1440,
+        700
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "wordmark-horizontal-light",
+      "description": "Somente texto Resenha Cast",
+      "svg": "05-wordmarks/wordmark-horizontal-light.svg",
+      "png": "05-wordmarks/wordmark-horizontal-light.png",
+      "background": "light",
+      "viewBox": [
+        0,
+        0,
+        1400,
+        360
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "logo-horizontal-mascote-direita",
+      "description": "Texto à esquerda, mascote à direita; fundo transparente escuro",
+      "svg": "04-logo-horizontal/logo-horizontal-mascote-direita.svg",
+      "png": "04-logo-horizontal/logo-horizontal-mascote-direita.png",
+      "background": "transparent",
+      "viewBox": [
+        0,
+        0,
+        1800,
+        650
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "logo-horizontal-transparent-light-ui",
+      "description": "Mascote à esquerda; texto carvão para UI clara, transparente",
+      "svg": "04-logo-horizontal/logo-horizontal-transparent-light-ui.svg",
+      "png": "04-logo-horizontal/logo-horizontal-transparent-light-ui.png",
+      "background": "transparent",
+      "viewBox": [
+        0,
+        0,
+        1800,
+        650
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "logo-vertical-transparent-light-ui",
+      "description": "Mascote acima; texto carvão para UI clara, transparente",
+      "svg": "03-logo-vertical/logo-vertical-transparent-light-ui.svg",
+      "png": "03-logo-vertical/logo-vertical-transparent-light-ui.png",
+      "background": "transparent",
+      "viewBox": [
+        0,
+        0,
+        1000,
+        1120
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "wordmark-horizontal-transparent-light-ui",
+      "description": "Somente texto para UI clara, transparente",
+      "svg": "05-wordmarks/wordmark-horizontal-transparent-light-ui.svg",
+      "png": "05-wordmarks/wordmark-horizontal-transparent-light-ui.png",
+      "background": "transparent",
+      "viewBox": [
+        0,
+        0,
+        1400,
+        360
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "wordmark-vertical-transparent",
+      "description": "Somente texto em duas linhas sobre fundo escuro",
+      "svg": "05-wordmarks/wordmark-vertical-transparent.svg",
+      "png": "05-wordmarks/wordmark-vertical-transparent.png",
+      "background": "transparent",
+      "viewBox": [
+        0,
+        0,
+        1000,
+        530
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "wordmark-vertical-transparent-light-ui",
+      "description": "Somente texto em duas linhas sobre fundo claro",
+      "svg": "05-wordmarks/wordmark-vertical-transparent-light-ui.svg",
+      "png": "05-wordmarks/wordmark-vertical-transparent-light-ui.png",
+      "background": "transparent",
+      "viewBox": [
+        0,
+        0,
+        1000,
+        530
+      ],
+      "png_max_dimension": 3072
+    },
+    {
+      "name": "mascote-chat",
+      "description": "Variação contextual: chat",
+      "svg": "06-icones-interface/mascote-chat.svg",
+      "png": "06-icones-interface/mascote-chat.png",
+      "background": "transparent",
+      "viewBox": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "png_max_dimension": 2048
+    },
+    {
+      "name": "mascote-voz",
+      "description": "Variação contextual: voz",
+      "svg": "06-icones-interface/mascote-voz.svg",
+      "png": "06-icones-interface/mascote-voz.png",
+      "background": "transparent",
+      "viewBox": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "png_max_dimension": 2048
+    },
+    {
+      "name": "mascote-online",
+      "description": "Variação contextual: online",
+      "svg": "06-icones-interface/mascote-online.svg",
+      "png": "06-icones-interface/mascote-online.png",
+      "background": "transparent",
+      "viewBox": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "png_max_dimension": 2048
+    },
+    {
+      "name": "mascote-notificacao",
+      "description": "Variação contextual: notificacao",
+      "svg": "06-icones-interface/mascote-notificacao.svg",
+      "png": "06-icones-interface/mascote-notificacao.png",
+      "background": "transparent",
+      "viewBox": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "png_max_dimension": 2048
+    },
+    {
+      "name": "favicon",
+      "description": "Favicon vetorial com enquadramento otimizado",
+      "svg": "07-web/favicon.svg",
+      "png": "07-web/favicon.png",
+      "background": "transparent corners",
+      "viewBox": [
+        0,
+        0,
+        1000,
+        1000
+      ],
+      "png_max_dimension": 1024
+    }
+  ],
+  "web": {
+    "favicon": "07-web/favicon.ico",
+    "svg": "07-web/favicon.svg",
+    "apple_touch_icon": "07-web/icon-180x180.png",
+    "pwa_192": "07-web/icon-192x192.png",
+    "pwa_512": "07-web/icon-512x512.png"
+  }
+}

@@ -29,7 +29,7 @@ export function ResetPassword({ token }: { token: string }) {
 
   return <div className="rc-auth">
     <div className="rc-auth-grid" aria-hidden="true" />
-    <div className="rc-auth-brand"><span className="rc-mark"><RezenhexLogo size={26} /></span> ResenhaCast</div>
+    <div className="rc-auth-brand"><RezenhexLogo size={88} variant="vertical" alt="Resenha Cast" /></div>
     <form className="rc-auth-form" onSubmit={submit}>
       <h1>{done ? 'Senha alterada' : 'Redefinir senha'}</h1>
       {done ? <p role="status">Suas sessões foram encerradas. Entre com a nova senha.</p>

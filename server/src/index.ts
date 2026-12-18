@@ -251,6 +251,7 @@ app.get("/health", (_req, res) => {
     ok: true,
     ...community.stats(),
     uptimeSeconds: Math.round(process.uptime()),
+    buildId: WEB_BUILD_ID,
   });
 });
 
@@ -260,6 +261,13 @@ app.get("/config", (req, res) => {
 });
 
 const publicDir = path.join(__dirname, "..", "public");
+const WEB_BUILD_ID = (() => {
+  try {
+    return crypto.createHash("sha256").update(fs.readFileSync(path.join(publicDir, "index.html"))).digest("hex").slice(0, 12);
+  } catch {
+    return String(Date.now());
+  }
+})();
 app.use(express.static(publicDir));
 
 function requestOrigin(req: express.Request): string {

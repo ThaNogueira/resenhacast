@@ -257,7 +257,7 @@ export function applyTheme(t: Theme) {
 }
 
 export const THEME_OPTIONS: { t: Theme; icon: ReactNode; label: string; swatch: string }[] = [
-  { t: "dark", icon: <IcMoon size={15} />, label: "Padrão (Slate)", swatch: "#38bdf8" },
+  { t: "dark", icon: <IcMoon size={15} />, label: "Padrão (Slate)", swatch: "#39B9EB" },
   { t: "toxic", icon: <IcStar size={15} />, label: "Toxic 2000", swatch: "#39ff14" },
   { t: "violet", icon: <IcStar size={15} />, label: "Luminous Violet", swatch: "#a855f7" },
   { t: "light", icon: <IcSun size={15} />, label: "Claro", swatch: "#ffffff" },
@@ -435,7 +435,7 @@ export function UserPopup({
 
 export function ServerTagBadge({ tag }: { tag?: { text: string; icon?: string; color?: string; server_name?: string } | null }) {
   if (!tag || !tag.text) return null;
-  const color = /^#[0-9a-fA-F]{6}$/.test(tag.color || '') ? tag.color! : '#38bdf8';
+  const color = /^#[0-9a-fA-F]{6}$/.test(tag.color || '') ? tag.color! : '#39B9EB';
   return (
     <span className="rc-server-tag-badge" title={tag.server_name ? `Tag do servidor ${tag.server_name}` : 'Tag de servidor'} style={{ '--tag-color': color } as import('react').CSSProperties}>
       {tag.icon ? <i>{tag.icon}</i> : null}{tag.text}
