@@ -195,6 +195,21 @@ function setupPermissionsAndScreenCapture() {
 
 function setupIpc() {
   ipcMain.handle('desktop:version', () => app.getVersion());
+  ipcMain.handle('desktop:open-external', async (_ev, url) => {
+    const raw = String(url || '');
+    if (/^https?:\/\//i.test(raw)) {
+      await shell.openExternal(raw);
+      return true;
+    }
+    return false;
+  });
+  ipcMain.on('window:focus', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
 
   ipcMain.handle('desktop:get-sources', async () => {
     const sources = await desktopCapturer.getSources({

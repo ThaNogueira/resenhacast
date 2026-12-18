@@ -600,13 +600,13 @@ export function createCommunity(app: Express) {
       : `${(req.get('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim()}://${(req.get('x-forwarded-host') || req.get('host') || 'localhost:3000').split(',')[0].trim()}`;
     return `${base}/api/auth/google/callback`;
   }
-  function oauthCookieOf(req: IncomingMessage): { state: string; verifier: string; next: string } | null {
+  function oauthCookieOf(req: IncomingMessage): { state: string; verifier: string; next: string; desktopId?: string } | null {
     const raw = req.headers.cookie?.split(';').map(v => v.trim()).find(v => v.startsWith(`${OAUTH_COOKIE}=`))?.slice(OAUTH_COOKIE.length + 1);
     if (!raw) return null;
     try {
       const parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as Record<string, unknown>;
       if (typeof parsed.state === 'string' && typeof parsed.verifier === 'string') {
-        return { state: parsed.state, verifier: parsed.verifier, next: safeNextPath(parsed.next) };
+        return { state: parsed.state, verifier: parsed.verifier, next: safeNextPath(parsed.next), desktopId: typeof parsed.desktopId === "string" ? parsed.desktopId : undefined };
       }
     } catch { /* ignore malformed oauth cookie */ }
     return null;
@@ -632,13 +632,65 @@ export function createCommunity(app: Express) {
     res.redirect(`${nextPath}${sep}auth_error=${encodeURIComponent(message)}`);
   }
 
+  const desktopOAuthPending = new Map<string, { secret: string; status: 'pending' | 'ready' | 'error'; userId?: string; error?: string; expiresAt: number }>();
+  function pruneDesktopOAuth() {
+    const now = Date.now();
+    for (const [k, v] of desktopOAuthPending) if (v.expiresAt <= now) desktopOAuthPending.delete(k);
+  }
+  function desktopAuthHtml(ok: boolean, title: string, desc: string) {
+    const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const accent = ok ? '#38bdf8' : '#f43f5e';
+    return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"/><title>${esc(title)} — ResenhaCast</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0e14;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif}
+.c{max-width:420px;padding:32px;border-radius:16px;background:#111827;border:1px solid ${accent}44;text-align:center;box-shadow:0 20px 60px #0009}
+h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-size:14px;line-height:1.5}</style></head>
+<body><div class="c"><h1>${esc(title)}</h1><p>${esc(desc)}</p></div></body></html>`;
+  }
+
   api.get('/auth/providers', route((_req, res) => {
     res.json({ google: Boolean(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET) });
+  }));
+
+  api.post('/auth/google/desktop-init', route((req, res) => {
+    limit(`auth:${req.socket.remoteAddress}`, 30, 15 * 60_000);
+    if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) fail(400, 'Login com Google não configurado neste servidor.');
+    pruneDesktopOAuth();
+    if (desktopOAuthPending.size > 1000) fail(429, 'Muitas tentativas simultâneas. Tente novamente.');
+    const desktopId = crypto.randomUUID();
+    const secret = crypto.randomBytes(32).toString('hex');
+    desktopOAuthPending.set(desktopId, { secret, status: 'pending', expiresAt: Date.now() + 5 * 60_000 });
+    const base = process.env.APP_ORIGIN
+      ? process.env.APP_ORIGIN.replace(/\/+$/, '')
+      : `${(req.get('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim()}://${(req.get('x-forwarded-host') || req.get('host') || 'localhost:3000').split(',')[0].trim()}`;
+    res.json({ id: desktopId, secret, authUrl: `${base}/api/auth/google?desktop_id=${encodeURIComponent(desktopId)}` });
+  }));
+
+  api.post('/auth/google/desktop-exchange', route((req, res) => {
+    limit(`auth-poll:${req.socket.remoteAddress}`, 400, 15 * 60_000);
+    pruneDesktopOAuth();
+    const desktopId = typeof req.body?.id === 'string' ? req.body.id : '';
+    const secret = typeof req.body?.secret === 'string' ? req.body.secret : '';
+    const entry = desktopOAuthPending.get(desktopId);
+    if (!entry) { res.status(410).json({ error: 'Sessão de login expirada. Tente novamente.' }); return; }
+    const okSecret = secret.length === entry.secret.length && crypto.timingSafeEqual(Buffer.from(secret), Buffer.from(entry.secret));
+    if (!okSecret) { res.status(403).json({ error: 'Token inválido.' }); return; }
+    if (entry.status === 'pending') { res.json({ status: 'pending' }); return; }
+    desktopOAuthPending.delete(desktopId);
+    if (entry.status === 'error' || !entry.userId) {
+      res.status(400).json({ error: entry.error || 'Falha na autenticação com o Google.' });
+      return;
+    }
+    const user = one<User>('SELECT * FROM users WHERE id=?', entry.userId);
+    if (!user) { res.status(404).json({ error: 'Usuário não encontrado.' }); return; }
+    newSession(req, res, user.id);
+    res.json({ status: 'ready', user: { ...publicUser(user), email: user.email } });
   }));
 
   api.get('/auth/google', route((req, res) => {
     limit(`auth:${req.socket.remoteAddress}`, 30, 15 * 60_000);
     const nextPath = safeNextPath(req.query.next);
+    const rawDesktopId = typeof req.query.desktop_id === 'string' ? req.query.desktop_id : '';
+    const desktopId = rawDesktopId && desktopOAuthPending.has(rawDesktopId) ? rawDesktopId : '';
     if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) {
       authErrorRedirect(res, nextPath, 'Login com Google não configurado neste servidor.');
       return;
@@ -646,7 +698,7 @@ export function createCommunity(app: Express) {
     const state = crypto.randomBytes(24).toString('hex');
     const verifier = crypto.randomBytes(32).toString('base64url');
     const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
-    const payload = Buffer.from(JSON.stringify({ state, verifier, next: nextPath })).toString('base64url');
+    const payload = Buffer.from(JSON.stringify({ state, verifier, next: nextPath, desktopId })).toString('base64url');
     res.cookie(OAUTH_COOKIE, payload, {
       httpOnly: true,
       sameSite: 'lax',
@@ -741,6 +793,17 @@ export function createCommunity(app: Express) {
         userId, username, email, displayName, 'oauth:google', '', now, sub,
       );
       user = one<User & { google_sub?: string }>('SELECT * FROM users WHERE id=?', userId)!;
+    }
+    if (saved.desktopId) {
+      const pending = desktopOAuthPending.get(saved.desktopId);
+      if (pending) {
+        pending.status = 'ready';
+        pending.userId = user.id;
+        res.type('text/html; charset=utf-8').send(
+          desktopAuthHtml(true, 'Conectado com o Google!', 'Você já pode fechar esta aba e voltar para o aplicativo ResenhaCast.')
+        );
+        return;
+      }
     }
     newSession(req, res, user.id);
     res.redirect(nextPath);

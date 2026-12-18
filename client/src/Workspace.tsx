@@ -180,10 +180,12 @@ function Dialog({ title, onClose, children, className = '' }: { title: string; o
 }
 
 function Auth({ onLogin }: { onLogin: (user: User) => void }) {
+  const isDesktopApp = Boolean(window.resenhaDesktop?.isDesktop);
   const [register, setRegister] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [desktopGoogle, setDesktopGoogle] = useState<{ id: string; secret: string; authUrl: string } | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -201,6 +203,44 @@ function Auth({ onLogin }: { onLogin: (user: User) => void }) {
     return () => { cancelled = true; };
   }, []);
 
+  useEffect(() => {
+    if (!desktopGoogle) return;
+    let cancelled = false;
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await api<{ status: string; user?: User }>('/auth/google/desktop-exchange', 'POST', {
+          id: desktopGoogle.id,
+          secret: desktopGoogle.secret,
+        });
+        if (!cancelled && res.status === 'ready' && res.user) {
+          setDesktopGoogle(null);
+          window.resenhaDesktop?.focusWindow?.();
+          onLogin(res.user);
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setDesktopGoogle(null);
+          setError((e as Error).message || 'Falha na autenticação com o Google.');
+        }
+      }
+    }, 1200);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [desktopGoogle, onLogin]);
+
+  async function startDesktopGoogle() {
+    setError('');
+    setBusy(true);
+    try {
+      const res = await api<{ id: string; secret: string; authUrl: string }>('/auth/google/desktop-init', 'POST', {});
+      setDesktopGoogle(res);
+      await window.resenhaDesktop?.openExternal?.(res.authUrl);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError('');
     const form = new FormData(event.currentTarget);
@@ -212,7 +252,17 @@ function Auth({ onLogin }: { onLogin: (user: User) => void }) {
   const googleHref = location.pathname.startsWith('/invite/')
     ? `/api/auth/google?next=${encodeURIComponent(location.pathname)}`
     : '/api/auth/google';
-  return <div className="rc-auth">
+  return <div className={`rc-auth ${isDesktopApp ? 'is-desktop' : ''}`}>
+    {isDesktopApp && (
+      <header className="rc-desktop-titlebar rc-auth-titlebar">
+        <div className="rc-dt-brand"><RezenhexLogo size={16} /><strong>ResenhaCast</strong></div>
+        <div className="rc-dt-actions">
+          <button type="button" className="rc-dt-win-btn" title="Minimizar" onClick={() => window.resenhaDesktop?.windowControls.minimize()}>─</button>
+          <button type="button" className="rc-dt-win-btn" title="Maximizar" onClick={() => window.resenhaDesktop?.windowControls.maximize()}>□</button>
+          <button type="button" className="rc-dt-win-btn is-close" title="Fechar" onClick={() => window.resenhaDesktop?.windowControls.close()}>✕</button>
+        </div>
+      </header>
+    )}
     <div className="rc-auth-grid" aria-hidden="true" />
     <div className="rc-auth-brand"><span className="rc-mark"><RezenhexLogo size={26} /></span> ResenhaCast</div>
     <form className="rc-auth-form" onSubmit={submit}>
@@ -227,15 +277,41 @@ function Auth({ onLogin }: { onLogin: (user: User) => void }) {
       <button className="rc-primary" disabled={busy}>{busy ? 'Só um instante…' : register ? 'Criar minha conta' : 'Entrar'}</button>
       {googleEnabled && <>
         <div className="rc-auth-divider" aria-hidden="true"><span>ou</span></div>
-        <a className="rc-google-btn" href={googleHref}>
-          <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+        {isDesktopApp ? (
+          desktopGoogle ? (
+            <div className="rc-desktop-oauth-wait" role="status">
+              <span className="rc-oauth-spinner" aria-hidden="true" />
+              <div>
+                <strong>Aguardando conexão com o Google aberto no navegador…</strong>
+                <small>Conclua o login no seu navegador. O aplicativo entrará automaticamente.</small>
+              </div>
+              <div className="rc-oauth-wait-actions">
+                <button type="button" className="rc-secondary" onClick={() => void window.resenhaDesktop?.openExternal?.(desktopGoogle.authUrl)}>Abrir navegador novamente</button>
+                <button type="button" className="rc-secondary" onClick={() => setDesktopGoogle(null)}>Cancelar</button>
+              </div>
+            </div>
+          ) : (
+            <button type="button" className="rc-google-btn" disabled={busy} onClick={() => void startDesktopGoogle()}>
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
             <path fill="#EA4335" d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.9-5.4 3.9-3.3 0-5.9-2.7-5.9-6s2.7-6 5.9-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12z" />
             <path fill="#34A853" d="M3.6 7.4l3.2 2.3C7.7 7.6 9.7 6 12 6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.6 2.5 12 2.5 8.3 2.5 5.1 4.6 3.6 7.4z" />
             <path fill="#FBBC05" d="M12 21.5c2.5 0 4.6-.8 6.2-2.3l-2.9-2.4c-.8.5-1.8.9-3.3.9-2.5 0-4.7-1.7-5.4-4l-3.2 2.5c1.5 3.1 4.8 5.3 8.6 5.3z" />
             <path fill="#4285F4" d="M21.1 12.2c0-.6-.1-1.1-.2-1.6H12v3.9h5.4c-.3 1.2-1 2.2-2.1 2.9l2.9 2.4c1.7-1.6 2.9-4 2.9-7.6z" />
           </svg>
-          <span>Continuar com Google</span>
-        </a>
+              <span>Continuar com Google no navegador</span>
+            </button>
+          )
+        ) : (
+          <a className="rc-google-btn" href={googleHref}>
+            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#EA4335" d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.9-5.4 3.9-3.3 0-5.9-2.7-5.9-6s2.7-6 5.9-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12z" />
+            <path fill="#34A853" d="M3.6 7.4l3.2 2.3C7.7 7.6 9.7 6 12 6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.6 2.5 12 2.5 8.3 2.5 5.1 4.6 3.6 7.4z" />
+            <path fill="#FBBC05" d="M12 21.5c2.5 0 4.6-.8 6.2-2.3l-2.9-2.4c-.8.5-1.8.9-3.3.9-2.5 0-4.7-1.7-5.4-4l-3.2 2.5c1.5 3.1 4.8 5.3 8.6 5.3z" />
+            <path fill="#4285F4" d="M21.1 12.2c0-.6-.1-1.1-.2-1.6H12v3.9h5.4c-.3 1.2-1 2.2-2.1 2.9l2.9 2.4c1.7-1.6 2.9-4 2.9-7.6z" />
+          </svg>
+            <span>Continuar com Google</span>
+          </a>
+        )}
       </>}
       <p className="rc-auth-switch">{register ? 'Já tem uma conta?' : 'Chegando agora?'} <button type="button" onClick={() => { setRegister(!register); setError(''); }}>{register ? 'Entrar' : 'Criar conta'}</button></p>
       <small>Servidores privados. Você escolhe quem participa.</small>

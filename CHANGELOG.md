@@ -1,5 +1,10 @@
 # Histórico
 
+## Login Google do Desktop via navegador externo e v1.0.1 — 2026-12-17
+
+- **OAuth Google seguro no Desktop ([`community.ts`](server/src/community.ts), [`Workspace.tsx`](client/src/Workspace.tsx), [`main.js`](desktop/src/main.js), [`preload.js`](desktop/src/preload.js)):** ao clicar em "Continuar com Google no navegador" no app desktop, o login abre no navegador padrão do sistema (`shell.openExternal`) enquanto o app exibe "Aguardando conexão com o Google aberto no navegador…" e troca o código único (`POST /auth/google/desktop-init` + `desktop-exchange`) pela sessão HttpOnly ao concluir. Também adicionada a barra de título arrastável na tela de login do desktop.
+- **Desktop v1.0.1:** gerado `ResenhaCast-Setup-1.0.1.exe` + `latest.yml` para entrega via `/api/desktop/download` e auto-update.
+
 ## Deploy do App Desktop Windows, botão de download e screen picker — 2026-12-17 22:50 BRT
 
 - Publicado `f78af392b954ad35c34101c19e0044feb958541f` (`sha256:a7e7f810ba81a7f35eeadfbc1f2b7a337ee03b44e4a943ad4823d08cde5aacc1`), incluindo `6998846` (recuperação de senha, schema v8) e o app Desktop Windows v1.0.0.

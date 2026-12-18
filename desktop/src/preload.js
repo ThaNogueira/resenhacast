@@ -4,6 +4,8 @@ contextBridge.exposeInMainWorld('resenhaDesktop', {
   isDesktop: true,
   platform: process.platform,
   getVersion: () => ipcRenderer.invoke('desktop:version'),
+  openExternal: (url) => ipcRenderer.invoke('desktop:open-external', url),
+  focusWindow: () => ipcRenderer.send('window:focus'),
   getScreenSources: () => ipcRenderer.invoke('desktop:get-sources'),
   selectScreenSource: (sourceId, withAudio) =>
     ipcRenderer.invoke('desktop:select-source', { sourceId, withAudio }),
