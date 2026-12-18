@@ -5108,7 +5108,14 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 
 /* Desktop Screen Picker Modal */
 .rc-desktop-picker-backdrop {
+  position: fixed;
+  inset: 0;
   z-index: 350;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(7, 9, 14, 0.76);
+  backdrop-filter: blur(8px);
 }
 .rc-desktop-picker {
   width: min(760px, calc(100vw - 32px));

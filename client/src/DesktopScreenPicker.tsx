@@ -55,6 +55,9 @@ export function DesktopScreenPicker({
 
   useEffect(() => {
     void loadSources();
+  }, []);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -74,7 +77,7 @@ export function DesktopScreenPicker({
   }, [filtered, selectedId]);
 
   return createPortal(
-    <div className="rc-dialog-backdrop rc-desktop-picker-backdrop" onClick={onClose}>
+    <div className="rc-overlay rc-desktop-picker-backdrop" onClick={onClose}>
       <section
         className="rc-desktop-picker"
         role="dialog"
