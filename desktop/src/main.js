@@ -13,7 +13,8 @@ const {
 const { autoUpdater } = require('electron-updater');
 
 const APP_URL = process.env.RESENHACAST_URL || 'https://app.resenhacast.online';
-const ICON_PATH = path.join(__dirname, '..', 'build', 'icon.png');
+const ICON_PATH = path.join(__dirname, 'app-icon.png');
+const TRAY_ICON_PATH = path.join(__dirname, 'tray-icon.png');
 
 app.setAppUserModelId('online.resenhacast.desktop');
 app.commandLine.appendSwitch('enable-gpu-rasterization');
@@ -120,7 +121,7 @@ function createMainWindow() {
 
 function createTray() {
   try {
-    const img = nativeImage.createFromPath(ICON_PATH).resize({ width: 16, height: 16 });
+    const img = nativeImage.createFromPath(TRAY_ICON_PATH).resize({ width: 16, height: 16 });
     tray = new Tray(img);
     tray.setToolTip('ResenhaCast');
     const menu = Menu.buildFromTemplate([
@@ -243,6 +244,24 @@ function setupIpc() {
     else mainWindow.maximize();
   });
   ipcMain.on('window:close', () => mainWindow?.close());
+  ipcMain.on('desktop:unread-badge', (_ev, payload) => {
+    const count = Math.max(0, Number(payload?.count || 0));
+    const dataUrl = typeof payload?.dataUrl === 'string' ? payload.dataUrl : '';
+    try { app.setBadgeCount(count); } catch {}
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        if (count > 0 && dataUrl) {
+          const badgeImg = nativeImage.createFromDataURL(dataUrl);
+          mainWindow.setOverlayIcon(badgeImg, `${count} mensagens não lidas`);
+        } else {
+          mainWindow.setOverlayIcon(null, '');
+        }
+      } catch {}
+    }
+    if (tray) {
+      tray.setToolTip(count > 0 ? `Resenha Cast — ${count} não ${count === 1 ? 'lida' : 'lidas'}` : 'Resenha Cast');
+    }
+  });
   ipcMain.handle('window:is-maximized', () => Boolean(mainWindow?.isMaximized()));
 
   ipcMain.handle('updater:state', () => updaterState);

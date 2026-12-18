@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { applyAppearance, DEFAULT_APPEARANCE, loadAppearance, type AppearancePrefs } from './appearance';
 import { Avatar, ServerTagBadge, RemoteAudio, THEME_OPTIONS, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs, type Theme } from './components';
 import {
@@ -55,7 +55,7 @@ const defaults: VoicePrefs = {
   micDevice: '',
   camDevice: '',
   soundsEnabled: true,
-  soundVolume: 85,
+  soundVolume: 100,
 };
 function storedPrefs(): VoicePrefs {
   try {
@@ -256,7 +256,7 @@ function Auth({ onLogin }: { onLogin: (user: User) => void }) {
   return <div className={`rc-auth ${isDesktopApp ? 'is-desktop' : ''}`}>
     {isDesktopApp && (
       <header className="rc-desktop-titlebar rc-auth-titlebar">
-        <div className="rc-dt-brand"><RezenhexLogo size={18} variant="horizontal" alt="Resenha Cast" /></div>
+        <div className="rc-dt-brand"><RezenhexLogo size={17} variant="mark" /><strong>Resenha Cast</strong></div>
         <div className="rc-dt-actions">
           <button type="button" className="rc-dt-win-btn" title="Minimizar" onClick={() => window.resenhaDesktop?.windowControls.minimize()}>─</button>
           <button type="button" className="rc-dt-win-btn" title="Maximizar" onClick={() => window.resenhaDesktop?.windowControls.maximize()}>□</button>
@@ -1165,6 +1165,46 @@ export default function Workspace() {
     applyAppearance(appearance, theme);
   }, [theme, appearance]);
   useEffect(() => { setSoundPreferences(prefs.soundsEnabled, prefs.soundVolume); }, [prefs.soundsEnabled, prefs.soundVolume]);
+  const totalUnreadCount = useMemo(() => {
+    const chIds = new Set([...Object.keys(unreadChannels), ...Object.keys(mentionChannels)]);
+    let sum = friendsState.incoming.length;
+    for (const id of chIds) {
+      sum += Math.max(unreadChannels[id] || 0, mentionChannels[id]?.count || 0);
+    }
+    for (const c of Object.values(unreadDms)) sum += c || 0;
+    return sum;
+  }, [unreadChannels, mentionChannels, unreadDms, friendsState.incoming.length]);
+
+  useEffect(() => {
+    document.title = totalUnreadCount > 0 ? `(${totalUnreadCount}) Resenha Cast` : 'Resenha Cast — Compartilha e resenha.';
+    const desk = window.resenhaDesktop;
+    if (!desk?.setBadge) return;
+    if (totalUnreadCount <= 0) {
+      desk.setBadge(0, '');
+      return;
+    }
+    const label = totalUnreadCount > 999 ? '999+' : String(totalUnreadCount);
+    const size = 48;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.beginPath();
+    ctx.arc(size / 2, size / 2, 22, 0, Math.PI * 2);
+    ctx.fillStyle = '#ED4245';
+    ctx.fill();
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = '#121215';
+    ctx.stroke();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const fontSize = label.length <= 1 ? 26 : label.length === 2 ? 22 : label.length === 3 ? 17 : 14;
+    ctx.font = `800 ${fontSize}px "Segoe UI", system-ui, sans-serif`;
+    ctx.fillText(label, size / 2, size / 2 + 1);
+    desk.setBadge(totalUnreadCount, canvas.toDataURL('image/png'));
+  }, [totalUnreadCount]);
   useEffect(() => {
     const desk = window.resenhaDesktop;
     if (!desk?.isDesktop) return;
@@ -1621,6 +1661,7 @@ export default function Workspace() {
   const activeDmThread = activeDmId ? dmThreads.find(t => t.id === activeDmId) || null : null;
   const pendingFriendsCount = friendsState.incoming.length;
 
+
   const onlinePeersMap = new Map<string, { id: string; display_name: string; avatar: string; username: string; serverId: string; serverName: string }>();
   Object.values(serverDetails).forEach(d => {
     d.members.forEach(m => {
@@ -1786,7 +1827,8 @@ export default function Workspace() {
     {isDesktopApp && (
       <header className="rc-desktop-titlebar">
         <div className="rc-dt-brand">
-          <RezenhexLogo size={18} variant="horizontal" alt="Resenha Cast" />
+          <RezenhexLogo size={17} variant="mark" />
+          <strong>Resenha Cast</strong>
           {desktopUpdater.version && (
             <button
               type="button"
@@ -2021,7 +2063,7 @@ export default function Workspace() {
               )}
             </div>
           ) : (
-            <RezenhexLogo size={24} variant="horizontal" alt="Resenha Cast" />
+            <span className="rc-side-brand"><RezenhexLogo size={20} variant="mark" /><strong>Início</strong></span>
           )}
           <div className="rc-sidebar-header-actions">
             {detail && (
@@ -2275,7 +2317,7 @@ export default function Workspace() {
               </div>
               <label className="rc-slider-field">
                 <span>Volume do microfone — {prefs.inputVolume}%</span>
-                <input type="range" min={0} max={150} value={prefs.inputVolume} onChange={e => safe(() => changePrefs({ inputVolume: Number(e.target.value) }))} />
+                <input type="range" min={0} max={200} value={prefs.inputVolume} onChange={e => safe(() => changePrefs({ inputVolume: Number(e.target.value) }))} />
               </label>
               <footer>
                 <button type="button" className="rc-secondary" onClick={() => { closeDockPopovers(); setSidebarOpen(false); setSettingsTab('voice'); setSettings(true); }}>
@@ -2304,7 +2346,7 @@ export default function Workspace() {
               )}
               <label className="rc-slider-field">
                 <span>Volume de saída — {prefs.outputVolume}%</span>
-                <input type="range" min={0} max={100} value={prefs.outputVolume} onChange={e => safe(() => changePrefs({ outputVolume: Number(e.target.value) }))} />
+                <input type="range" min={0} max={200} value={prefs.outputVolume} onChange={e => safe(() => changePrefs({ outputVolume: Number(e.target.value) }))} />
               </label>
               <footer>
                 <button type="button" className="rc-secondary" onClick={() => { closeDockPopovers(); setSidebarOpen(false); setSettingsTab('voice'); setSettings(true); }}>
@@ -2489,7 +2531,8 @@ export default function Workspace() {
             </>
           ) : (
             <>
-              <RezenhexLogo size={26} variant="horizontal" alt="Resenha Cast" />
+              <span className="rc-header-symbol"><RezenhexLogo size={22} variant="mark" /></span>
+              <strong>Início</strong>
               <span className="rc-header-description">Sua resenha, do seu jeito.</span>
             </>
           )}

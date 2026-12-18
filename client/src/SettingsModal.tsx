@@ -627,7 +627,7 @@ export function SettingsModal({
                       <input
                         type="range"
                         min={0}
-                        max={150}
+                        max={200}
                         value={prefs.inputVolume}
                         onChange={(e) => safe(() => onChangePrefs({ inputVolume: Number(e.target.value) }))}
                       />
@@ -638,7 +638,7 @@ export function SettingsModal({
                       <input
                         type="range"
                         min={0}
-                        max={100}
+                        max={200}
                         value={prefs.outputVolume}
                         onChange={(e) => safe(() => onChangePrefs({ outputVolume: Number(e.target.value) }))}
                       />

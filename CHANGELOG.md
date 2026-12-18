@@ -1,5 +1,12 @@
 # Histórico
 
+## Ícones compactos, ícone da bandeja + badge numérico na taskbar e boost real de áudio (Desktop v1.0.5) — 2026-12-17
+
+- **Cabeçalhos compactos ([`Workspace.tsx`](client/src/Workspace.tsx)):** removida a logo horizontal com texto pequeno na barra superior do PC, cabeçalho lateral e cabeçalho da Home; mantido apenas o ícone do mascote oficial (`variant="mark"`) com texto nítido (`Resenha Cast` / `Início`).
+- **Bandeja do sistema e badge na taskbar ([`desktop/src/main.js`](desktop/src/main.js), [`desktop/src/preload.js`](desktop/src/preload.js), [`Workspace.tsx`](client/src/Workspace.tsx)):** copiados `app-icon.png` e `tray-icon.png` para dentro de `desktop/src/` (resolvendo o ícone vazio na bandeja do Windows dentro do `.asar`) e implementado badge circular vermelho dinâmico com contagem (`1`, `2`, `100`, `999+`) via `setOverlayIcon` na barra de tarefas e `app.setBadgeCount`.
+- **Áudio base e 200% sem clipar ([`components.tsx`](client/src/components.tsx), [`sounds.ts`](client/src/sounds.ts), [`SoundboardPopover.tsx`](client/src/SoundboardPopover.tsx), [`SettingsModal.tsx`](client/src/SettingsModal.tsx)):** `RemoteAudio` agora usa `AudioContext` + `GainNode` (ganho até `3,8×` em 200% e `1,85×` no padrão 100%) + `DynamicsCompressorNode` limitador anti-distorção; sliders de saída/pessoa/microfone liberados até `200%`; cues e soundboard com limitador e ganho elevado.
+- **Desktop v1.0.5:** gerado `ResenhaCast-Setup-1.0.5.exe` + `latest.yml`.
+
 ## Identidade visual oficial (kit mascote sapo) e updater desktop v1.0.4 — 2026-12-17
 
 - **Nova identidade visual oficial (`client/public/assets/resenhacast/`, [`brand.ts`](client/src/brand.ts), [`Rezenhex.tsx`](client/src/Rezenhex.tsx), [`styles.css`](client/src/styles.css)):**

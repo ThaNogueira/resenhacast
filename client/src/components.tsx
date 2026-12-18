@@ -104,6 +104,27 @@ export function MediaVideo({
 }
 
 // ---------------------------------------------------------------- RemoteAudio
+let sharedRemoteAudioCtx: AudioContext | null = null;
+function getRemoteAudioCtx(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AC) return null;
+  if (!sharedRemoteAudioCtx || sharedRemoteAudioCtx.state === 'closed') {
+    sharedRemoteAudioCtx = new AC();
+  }
+  if (sharedRemoteAudioCtx.state === 'suspended') {
+    void sharedRemoteAudioCtx.resume().catch(() => {});
+  }
+  return sharedRemoteAudioCtx;
+}
+
+function remoteGainValue(volume: number): number {
+  const v = Math.max(0, Number.isFinite(volume) ? volume : 100);
+  if (v <= 0) return 0;
+  if (v <= 100) return (v / 100) * 1.85;
+  return Math.min(5.0, 1.85 + ((v - 100) / 100) * 2.35);
+}
+
 export function RemoteAudio({
   stream,
   volume,
@@ -113,40 +134,98 @@ export function RemoteAudio({
   outputDevice = '',
 }: {
   stream: MediaStream;
-  volume: number; // 0–100 final
+  volume: number; // 0–200+ (with gain boost + limiter)
   muted: boolean;
   onBlocked: () => void;
   onPlaying?: () => void;
   outputDevice?: string;
 }) {
   const elRef = useRef<HTMLAudioElement | null>(null);
+  const kickRef = useRef<HTMLAudioElement | null>(null);
+  const gainRef = useRef<GainNode | null>(null);
   const lastSinkRef = useRef('');
-  const ref = useCallback(
-    (el: HTMLAudioElement | null) => {
-      elRef.current = el;
-      if (el && el.srcObject !== stream) {
-        el.volume = Math.max(0, Math.min(1, volume / 100));
+
+  useEffect(() => {
+    const el = elRef.current;
+    const kick = kickRef.current;
+    if (!el) return;
+
+    const ctx = getRemoteAudioCtx();
+    let cleanup: (() => void) | null = null;
+
+    if (ctx && stream.getAudioTracks().length > 0) {
+      try {
+        // Keep raw WebRTC MediaStream active in Chromium so MediaStreamSource pulls packets
+        if (kick) {
+          kick.muted = true;
+          kick.srcObject = stream;
+          void kick.play().catch(() => {});
+        }
+        const source = ctx.createMediaStreamSource(stream);
+        const gain = ctx.createGain();
+        gain.gain.value = muted ? 0 : remoteGainValue(volume);
+        const limiter = ctx.createDynamicsCompressor();
+        limiter.threshold.value = -3.5;
+        limiter.knee.value = 5;
+        limiter.ratio.value = 16;
+        limiter.attack.value = 0.002;
+        limiter.release.value = 0.08;
+        const dest = ctx.createMediaStreamDestination();
+        source.connect(gain);
+        gain.connect(limiter);
+        limiter.connect(dest);
+        gainRef.current = gain;
+
+        el.volume = 1;
         el.muted = muted;
-        el.srcObject = stream;
+        el.srcObject = dest.stream;
         void el.play()
-          .then(() => {
-            if (!muted) onPlaying?.();
-          })
+          .then(() => { if (!muted) onPlaying?.(); })
           .catch((err: unknown) => {
             const name = (err as { name?: string } | null)?.name;
             if (name === 'NotAllowedError') onBlocked();
           });
+
+        cleanup = () => {
+          gainRef.current = null;
+          try { source.disconnect(); } catch {}
+          try { gain.disconnect(); } catch {}
+          try { limiter.disconnect(); } catch {}
+          if (kick) { kick.pause(); kick.srcObject = null; }
+        };
+      } catch {
+        cleanup = null;
       }
-    },
-    [stream, onBlocked, onPlaying]
-  );
+    }
+
+    if (!cleanup) {
+      el.volume = Math.max(0, Math.min(1, volume / 100));
+      el.muted = muted;
+      el.srcObject = stream;
+      void el.play()
+        .then(() => { if (!muted) onPlaying?.(); })
+        .catch((err: unknown) => {
+          const name = (err as { name?: string } | null)?.name;
+          if (name === 'NotAllowedError') onBlocked();
+        });
+    }
+
+    return () => {
+      cleanup?.();
+    };
+  }, [stream, onBlocked, onPlaying]);
+
   useEffect(() => {
     const el = elRef.current;
+    if (gainRef.current) {
+      gainRef.current.gain.value = muted ? 0 : remoteGainValue(volume);
+    }
     if (el) {
-      el.volume = Math.max(0, Math.min(1, volume / 100));
+      if (!gainRef.current) el.volume = Math.max(0, Math.min(1, volume / 100));
       el.muted = muted;
     }
   }, [volume, muted]);
+
   useEffect(() => {
     const el = elRef.current as (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }) | null;
     if (!el?.setSinkId) return;
@@ -161,7 +240,13 @@ export function RemoteAudio({
         }
       });
   }, [outputDevice]);
-  return <audio ref={ref} autoPlay playsInline onPlaying={() => { if (!muted) onPlaying?.(); }} />;
+
+  return (
+    <>
+      <audio ref={kickRef} autoPlay playsInline muted hidden />
+      <audio ref={elRef} autoPlay playsInline onPlaying={() => { if (!muted) onPlaying?.(); }} />
+    </>
+  );
 }
 
 // ---------------------------------------------------------------- VolumeDuo
@@ -201,7 +286,7 @@ export function VolumeDuo({
           className="vol"
           type="range"
           min={0}
-          max={100}
+          max={200}
           value={prefs.voiceVol}
           disabled={prefs.voiceMuted}
           onChange={(e) => onChange({ voiceVol: Number(e.target.value) })}
@@ -221,7 +306,7 @@ export function VolumeDuo({
           className="vol"
           type="range"
           min={0}
-          max={100}
+          max={200}
           value={prefs.screenVol}
           disabled={!hasScreenAudio || prefs.screenMuted}
           onChange={(e) => onChange({ screenVol: Number(e.target.value) })}

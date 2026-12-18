@@ -21,8 +21,9 @@ export type SoundCue =
   | 'radio';
 
 let ctx: AudioContext | null = null;
+let cueOut: DynamicsCompressorNode | null = null;
 let masterEnabled = true;
-let masterVolume = 0.85; // 0..1
+let masterVolume = 1.0; // 0..1
 const lastPlayed = new Map<string, number>();
 
 export function setSoundPreferences(enabled: boolean, volumePct: number) {
@@ -34,7 +35,16 @@ function getContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!AC) return null;
-  if (!ctx || ctx.state === 'closed') ctx = new AC();
+  if (!ctx || ctx.state === 'closed') { ctx = new AC(); cueOut = null; }
+  if (!cueOut) {
+    cueOut = ctx.createDynamicsCompressor();
+    cueOut.threshold.value = -4;
+    cueOut.knee.value = 6;
+    cueOut.ratio.value = 12;
+    cueOut.attack.value = 0.002;
+    cueOut.release.value = 0.08;
+    cueOut.connect(ctx.destination);
+  }
   if (ctx.state === 'suspended') {
     void ctx.resume().catch(() => {});
   }
@@ -69,14 +79,14 @@ function scheduleTone(c: AudioContext, baseTime: number, spec: ToneSpec) {
   filter.Q.setValueAtTime(0.7, start);
 
   const env = c.createGain();
-  const peak = Math.min(0.65, Math.max(0.0001, spec.gain * masterVolume * 1.35));
+  const peak = Math.min(0.95, Math.max(0.0001, spec.gain * masterVolume * 2.25));
   env.gain.setValueAtTime(0.0001, start);
   env.gain.linearRampToValueAtTime(peak, start + Math.min(0.014, spec.dur * 0.25));
   env.gain.exponentialRampToValueAtTime(0.0001, stop);
 
   osc.connect(filter);
   filter.connect(env);
-  env.connect(c.destination);
+  env.connect(cueOut || c.destination);
 
   osc.start(start);
   osc.stop(stop + 0.02);

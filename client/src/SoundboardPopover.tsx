@@ -25,7 +25,7 @@ export function getSoundboardVolume(): number {
     const v = Number(localStorage.getItem(SB_VOL_KEY));
     if (Number.isFinite(v) && v >= 0 && v <= 1) return v;
   } catch {}
-  return 0.65;
+  return 0.85;
 }
 
 function setSoundboardVolume(v: number) {
@@ -64,9 +64,16 @@ export function playBuiltinSound(soundId: string, volume = 0.75) {
   const ctx = getAudioCtx();
   if (!ctx || volume <= 0.01) return;
   const now = ctx.currentTime;
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -3.5;
+  limiter.knee.value = 5;
+  limiter.ratio.value = 14;
+  limiter.attack.value = 0.002;
+  limiter.release.value = 0.08;
+  limiter.connect(ctx.destination);
   const master = ctx.createGain();
-  master.gain.value = Math.min(1, Math.max(0.05, volume * 0.6));
-  master.connect(ctx.destination);
+  master.gain.value = Math.min(1.8, Math.max(0.08, volume * 1.15));
+  master.connect(limiter);
 
   const tone = (freq: number, start: number, dur: number, type: OscillatorType = 'triangle', endFreq?: number, gainPeak = 1) => {
     const osc = ctx.createOscillator();
@@ -128,15 +135,35 @@ export function playBuiltinSound(soundId: string, volume = 0.75) {
 }
 
 export function playSoundboardAudio(url: string, soundId: string, soundVolume = 1, masterVolume = getSoundboardVolume()) {
-  const finalVol = Math.max(0, Math.min(1, soundVolume * masterVolume * 1.3));
-  if (finalVol <= 0.01) return;
+  const boosted = Math.max(0, Math.min(2.4, soundVolume * masterVolume * 1.95));
+  if (boosted <= 0.01) return;
   if (!url || soundId.startsWith('builtin:')) {
-    playBuiltinSound(soundId, finalVol);
+    playBuiltinSound(soundId, boosted);
     return;
   }
   try {
     const audio = new Audio(url);
-    audio.volume = finalVol;
+    const ctx = getAudioCtx();
+    if (ctx) {
+      try {
+        const src = ctx.createMediaElementSource(audio);
+        const gain = ctx.createGain();
+        gain.gain.value = boosted;
+        const limiter = ctx.createDynamicsCompressor();
+        limiter.threshold.value = -3.5;
+        limiter.knee.value = 5;
+        limiter.ratio.value = 14;
+        limiter.attack.value = 0.002;
+        limiter.release.value = 0.08;
+        src.connect(gain);
+        gain.connect(limiter);
+        limiter.connect(ctx.destination);
+        audio.volume = 1;
+        void audio.play().catch(() => {});
+        return;
+      } catch {}
+    }
+    audio.volume = Math.max(0, Math.min(1, boosted));
     void audio.play().catch(() => {});
   } catch {}
 }
