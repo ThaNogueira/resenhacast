@@ -2,50 +2,47 @@
 
 ## Repositórios
 
-Local: `F:\resnehudo`. Remoto privado criado nesta recuperação: `bxdeploy@187.127.55.142:/home/bxdeploy/git/resenhacast.git`. É bare: guarda objetos/refs e não tem diretório de trabalho ou hook de deploy. A pasta do repositório remoto tem permissão 700. Usuários com root na VPS podem acessá-lo.
+- **GitHub (`origin`):** `https://github.com/ThaNogueira/resenhacast.git` (branch ativa `feat/private-communities`, tags `ios-v*` que disparam `.github/workflows/ios-ipa.yml`).
+- **Remoto bare na VPS:** `bxdeploy@187.127.55.142:/home/bxdeploy/git/resenhacast.git` (guarda objetos/refs para o build Docker descrito em `DEPLOY.md`, permissão `700`, sem deploy automático).
 
-Foi configurado `core.sshCommand` somente no repositório local, com a chave `C:/Users/tharc/.ssh/ssh_beyxlab_codex.txt`, `IdentitiesOnly=yes` e `BatchMode=yes`. Chave e configurações de autenticação não foram adicionadas ao Git.
+Para enviar à VPS a partir de qualquer clone com a chave SSH autorizada:
 
-Não havia identidade Git configurada no PC. Os commits de recuperação usam a identidade técnica explícita `ResenhaCast Automation <resenhacast-automation@users.noreply.local>`, somente neste repositório. Antes dos seus commits, se desejar:
-
-```powershell
-git config user.name 'Seu Nome'
-git config user.email 'seu-email'
+```bash
+GIT_SSH_COMMAND="ssh -i ~/.ssh/ssh_beyxlab_codex -o IdentitiesOnly=yes" git push bxdeploy@187.127.55.142:/home/bxdeploy/git/resenhacast.git feat/private-communities
 ```
+
+Não adicionar chaves SSH ao Git.
+
+## Regra anti-versão antiga e sincronização de releases
+
+Antes de editar código ou publicar:
+
+1. Execute `git fetch origin --tags` e `git log -n 5 --oneline`.
+2. Confira a release mais recente em `docs/ESTADO-ATUAL.md`, `CHANGELOG.md`, `desktop/package.json`, `ios/VERSION`, `ios/project.yml` e `gh release list --limit 5`.
+3. Ao publicar uma nova versão do ResenhaCast, sincronize **todas as 3 plataformas** a partir do mesmo commit:
+   - **Web:** `REV` exato em `DEPLOY.md`.
+   - **Desktop (`desktop/package.json`):** bump SemVer (ex.: `1.0.9` → `1.0.10`) + `npm run dist:win` + upload para `/opt/resenhacast/data/desktop-releases/`.
+   - **iOS (`ios/VERSION` + `ios/project.yml`):** bump de versão e `CURRENT_PROJECT_VERSION`, mais tag `ios-v<versao>` enviada ao `origin` para o GitHub Actions gerar e publicar o `.ipa`.
 
 ## Fluxo diário
 
-```powershell
-cd F:\resnehudo
+```bash
 git status
+git fetch origin --tags
 git pull --ff-only
-git switch -c feat/nome-da-mudanca
-# editar, testar e atualizar documentos
-git add caminho/do/arquivo
-git diff --cached
-git commit -m 'feat: descreva a mudança'
-git push -u origin feat/nome-da-mudanca
+# editar, validar client/server build + node scripts/smoke-test.mjs e atualizar CHANGELOG.md
+git add <arquivos>
+git commit -m "tipo: descreva a mudança"
+git push origin feat/private-communities
 ```
 
-Após revisão local, integrar à main (`git switch main`, `git merge --ff-only feat/nome-da-mudanca` quando possível) e enviar com `git push origin main`. Se não houver fast-forward, revisar divergência; não forçar push para contornar.
-
-Crie tag anotada somente em commit testado: `git tag -a v0.2.0 -m 'Descrição da release'`, depois `git push origin v0.2.0`. A versão funcional legada v7 não equivale ao SemVer dos manifests. Não reescrever tags publicadas. Deploy usa o SHA completo do commit e a imagem `resenhacast:<SHA>`, conforme `DEPLOY.md`.
-
-## Clonar em outro computador
-
-```powershell
-git -c core.sshCommand='ssh -i C:/caminho/da/chave -o IdentitiesOnly=yes' clone bxdeploy@187.127.55.142:/home/bxdeploy/git/resenhacast.git
-```
-
-A chave precisa estar disponível/autorizada fora do repositório. Depois configure `core.sshCommand` no clone. Não desativar a checagem de host SSH.
+Não reescrever tags já publicadas (`ios-v*`). Deploy usa o SHA completo do commit e a imagem `resenhacast:<SHA>`, conforme `DEPLOY.md`.
 
 ## Backup e migração
 
-```powershell
+```bash
 git bundle create .local/resenhacast-all.bundle --all
 git bundle verify .local/resenhacast-all.bundle
 ```
 
 Guarde uma cópia desse bundle em armazenamento separado da VPS. Ele inclui histórico/branches/tags, mas não inclui segredos, dependências, imagem Docker, volumes, salas em RAM ou configurações do sistema.
-
-Se depois criar um GitHub/GitLab privado, pode manter o remoto VPS como `vps` (`git remote rename origin vps`), adicionar o novo `origin`, enviar `main` e tags. O Git bare na VPS não é GitHub e não fornece PRs, CI ou interface web.

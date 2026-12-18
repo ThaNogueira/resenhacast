@@ -1,6 +1,16 @@
-# Estado verificado — 17/12/2026
+# Estado verificado — 18/12/2026
 
-## Produção atual — 17/12/2026 17:32 BRT
+## Produção atual — 18/12/2026 21:14 UTC (18:14 BRT)
+
+Publicado `7d8b6eb2d4f2bcb75064a670aa9a56a229776d3d` na branch `feat/private-communities` (correção definitiva de scroll/posicionamento ao abrir conversas, persistência de leitura `lastReadId`, divisor de não lidas e barra estilo Discord com contagem `9+ mensagens não lidas` em Web, Desktop e iOS). Banco SQLite em **schema v8** (`password_resets`, expressões, moderação/auditoria, Google OAuth, DMs/amizades e perfis).
+
+- **Web (VPS):** imagem `resenhacast:7d8b6eb2d4f2bcb75064a670aa9a56a229776d3d` (`sha256:05431559c93b34fcba4501e97069654d9282ec163450692f1c41bbf989511f6b`), release `/opt/resenhacast-releases/7d8b6eb2d4f2bcb75064a670aa9a56a229776d3d-20261218T211316Z`, backup completo `/opt/resenhacast-backups/20261218T211316Z-chatscroll-7d8b6eb2d4f2bcb75064a670aa9a56a229776d3d` (`resenhacast:rollback-20261218T211316Z`, SQLite online backup + configs). Container `running healthy` (`buildId: 3a031a41511a`), `livekit` (`2026-10-23T20:49:52`) e `caddy` do sistema ativos, `http://127.0.0.1:3000/health` e `https://app.resenhacast.online/` retornando `HTTP 200` / `{"ok":true}`.
+- **Desktop Windows:** versão **`1.0.9`** (`ResenhaCast-Setup-1.0.9.exe`, `82423509` bytes) publicada em `/opt/resenhacast/data/desktop-releases/` e verificada em `https://app.resenhacast.online/desktop-updates/latest.yml`.
+- **iOS:** tag **`ios-v1.0.1`** (`ios/VERSION = 1.0.1`, `MARKETING_VERSION = 1.0.1`, `CURRENT_PROJECT_VERSION = 2`) compilada via GitHub Actions (`macos-15`, Xcode 16) e publicada na GitHub Release `ios-v1.0.1` com `ResenhaCast-iOS-1.0.1.ipa` (`13256484` bytes).
+
+> **Regra operacional para próximas edições/releases:** sempre conferir este documento, `CHANGELOG.md`, `desktop/package.json`, `ios/VERSION`, `git log -n 5` e `gh release list` antes de começar qualquer alteração ou deploy, e publicar Web + Desktop + iOS juntos salvo instrução explícita em contrário.
+
+## Produção anterior — 17/12/2026 17:32 BRT
 
 Publicado `88c3926ac03ebd9a2f317f3fe91ed895db1de6e5` (expressões estilo Discord com GIFs multi-fonte + favoritos + biblioteca ResenhaCast, emojis personalizados, figurinhas grandes, painel de efeitos sonoros em chamadas, administração completa de servidores com cargos/permissões/banimentos/auditoria e avatares/banners em GIF animado; **Migration 6** no SQLite). Imagem `resenhacast:88c3926ac03ebd9a2f317f3fe91ed895db1de6e5` (`sha256:9d98c1c0e0627521a636c5f7baed918b934cac9c08774c1ffc7b8195367fbc32`); release `/opt/resenhacast-releases/88c3926ac03ebd9a2f317f3fe91ed895db1de6e5-20261217T203120Z`. Backup privado `/opt/resenhacast-backups/20261217T203120Z-expressions-admin-88c3926` contém imagem anterior (`resenhacast:rollback-20261217T203120Z-expressions-admin-88c3926`), código/configuração, backup online SQLite e `data-consistent.tar.gz` (com somente `resenhacast` parado; rollback para v5 requer restaurar snapshot compatível).
 

@@ -6,20 +6,21 @@ Recuperado da VPS em **19/09/2026**. A reestruturação em comunidades foi publi
 
 ## Leitura inicial
 
-Produção em **17/12/2026 14:38 BRT**, commit `237d3a4` na branch `feat/private-communities`. Inclui o estúdio de Aparência, dock de voz persistente com RNNoise WASM, menus de participantes e prévias nativas de convites e Reels. Banco em schema **v4**. Backups precisam incluir também `data/uploads`.
+Produção em **18/12/2026 21:14 UTC**, commit `7d8b6eb` na branch `feat/private-communities` (**Web + Desktop Windows `1.0.9` + iOS `1.0.1`**). Banco em schema **v8**. Backups precisam incluir também `data/uploads`.
 
-Antes de qualquer tarefa, leia [AGENTS.md](AGENTS.md), este README, [contexto técnico](docs/ARQUITETURA.md), [estado verificado](docs/ESTADO-ATUAL.md) e [histórico](CHANGELOG.md). Para executar comandos de desenvolvimento, consulte [DESENVOLVIMENTO.md](docs/DESENVOLVIMENTO.md). Para acessar produção, leia [DEPLOY.md](DEPLOY.md).
+Antes de qualquer tarefa, leia [AGENTS.md](AGENTS.md), este README, [contexto técnico](docs/ARQUITETURA.md), [estado verificado](docs/ESTADO-ATUAL.md) e [histórico](CHANGELOG.md). Antes de editar ou publicar, confirme sempre a release e o commit mais recentes (ver regra anti-versão antiga em [AGENTS.md](AGENTS.md)). Para executar comandos de desenvolvimento, consulte [DESENVOLVIMENTO.md](docs/DESENVOLVIMENTO.md). Para acessar produção ou publicar nas 3 plataformas (Web, Desktop e iOS), leia [DEPLOY.md](DEPLOY.md) e [DESKTOP.md](docs/DESKTOP.md).
 
 | Documento | Conteúdo |
 | --- | --- |
-| [AGENTS.md](AGENTS.md) | Regras persistentes para assistentes que trabalham nesta pasta |
+| [AGENTS.md](AGENTS.md) | Regras persistentes, checagem de versão mais recente e deploy nas 3 plataformas |
 | [Arquitetura](docs/ARQUITETURA.md) | Componentes, estado, mídia, arquivos e invariantes |
 | [Protocolo](docs/PROTOCOLO.md) | HTTP, WebSocket, permissões, limites e eventos |
 | [Desenvolvimento](docs/DESENVOLVIMENTO.md) | Instalação, configuração, build e testes |
-| [Deploy](DEPLOY.md) | SSH, infraestrutura, releases, atualização e rollback |
+| [Deploy](DEPLOY.md) | SSH, infraestrutura, releases Web/Desktop/iOS, atualização e rollback |
+| [Desktop](docs/DESKTOP.md) | App Electron Windows, auto-updater, WASAPI e geração de `.exe` |
 | [Operação](docs/OPERACAO.md) | Diagnóstico, backups, recuperação e incidentes |
 | [Estado atual](docs/ESTADO-ATUAL.md) | Evidências datadas, diferenças e problemas conhecidos |
-| [Versionamento](docs/VERSIONAMENTO.md) | Git local/remoto, branches, tags e cópia externa |
+| [Versionamento](docs/VERSIONAMENTO.md) | Git local/GitHub/VPS, branches, tags e releases |
 | [Changelog](CHANGELOG.md) | Alterações feitas a partir da recuperação |
 | [Legado](docs/legacy/README-LEGADO.md) | Documentos originais preservados, com informações antigas |
 
@@ -27,14 +28,17 @@ Antes de qualquer tarefa, leia [AGENTS.md](AGENTS.md), este README, [contexto t�
 
 | Ambiente | Endereço/caminho |
 | --- | --- |
-| Pasta de trabalho | `F:\resnehudo` |
+| Pasta de trabalho (PC Windows) | `F:\resnehudo` |
 | Site | `https://app.resenhacast.online` |
 | SFU | `wss://livekit.resenhacast.online` |
 | VPS | `bxdeploy@187.127.55.142` — Ubuntu 24.04.4 |
 | Instalação recuperada | `/opt/resenhacast` |
-| Git remoto privado | `bxdeploy@187.127.55.142:/home/bxdeploy/git/resenhacast.git` |
+| GitHub (origin + CI iOS `.ipa`) | `https://github.com/ThaNogueira/resenhacast.git` |
+| Git remoto bare na VPS | `bxdeploy@187.127.55.142:/home/bxdeploy/git/resenhacast.git` |
+| Auto-updater Desktop | `https://app.resenhacast.online/desktop-updates/latest.yml` |
+| Releases iOS (`.ipa`) | GitHub Releases com tag `ios-v*` (workflow `.github/workflows/ios-ipa.yml`) |
 
-O repositório remoto é um Git bare na VPS, sem interface GitHub e sem deploy automático. `git push` guarda código; não reinicia o site. O HTTPS efetivo é fornecido pelo serviço **Caddy do sistema**, compartilhado com outros sites. O antigo contêiner `caddy` está em conflito com ele; veja o estado atual.
+`git push` guarda código no GitHub/VPS; não reinicia o site sozinho (exceto tags `ios-v*` e commits em `ios/`, que disparam o workflow do `.ipa` no GitHub Actions). O HTTPS efetivo é fornecido pelo serviço **Caddy do sistema**, compartilhado com outros sites. O antigo contêiner `caddy` está em conflito com ele; veja o estado atual.
 
 ## Começar a trabalhar
 

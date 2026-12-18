@@ -29,15 +29,30 @@ Novas releases usam `vps/compose.app.yml`, somente serviço `resenhacast`, proje
 
 O Compose pode avisar que `livekit` e `caddy` são órfãos em relação ao arquivo reduzido. **Não usar `--remove-orphans`**. Não usar `down` nem subir o Compose histórico. O Caddy Docker antigo tem conflito conhecido, mas uma atualização do app não exige alterar esse serviço.
 
-## 1. Preparar código local
+## 1. Preparar código local e validar release mais recente
 
-Leia AGENTS e documentos, revise `git status`, execute builds e smoke test em `docs/DESENVOLVIMENTO.md`, faça commit e envie `main`/tag ao remoto. Anote `git rev-parse HEAD`. Não publicar arquivos não commitados nem segredos.
+Leia `AGENTS.md` e os documentos indicados. **Antes de editar ou iniciar o deploy**, confirme sempre que está trabalhando na ponta mais recente (nunca em cima de versão antiga):
 
-`git push` não publica a aplicação. O deploy abaixo substitui o contêiner e desconecta chamadas; sessões de login, canais e mensagens persistem no volume. Use janela adequada e consulte `/health`. Chamadas em andamento não voltam por rollback.
+1. Execute `git fetch origin --tags`, `git status` e `git log -n 5 --oneline`.
+2. Confira as versões atuais em `desktop/package.json` (`version`), `ios/VERSION`, `ios/project.yml`, `CHANGELOG.md`, `docs/ESTADO-ATUAL.md` e `gh release list --limit 5`.
+3. Na VPS, confirme o commit em execução (`docker inspect resenhacast --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'`) e `/opt/resenhacast/data/desktop-releases/latest.yml` para garantir que não há regressão de versão.
+
+### Regra de publicação sincronizada (Web + Desktop + iOS)
+
+Quando o usuário pedir publicação em produção (sem restringir a uma plataforma), publique **as 3 plataformas a partir do mesmo commit**:
+
+1. **Bump de versões:** incremente `version` em `desktop/package.json` (ex.: `1.0.9` → `1.0.10`), `ios/VERSION`, `MARKETING_VERSION` e `CURRENT_PROJECT_VERSION` em `ios/project.yml`. Atualize `CHANGELOG.md`.
+2. **Testes locais:** execute `npm --prefix client run build`, `npm --prefix server run build` e `node scripts/smoke-test.mjs`.
+3. **Commit, push e tag:** faça commit na branch `feat/private-communities`, envie para o GitHub (`git push origin feat/private-communities`) e para o bare repo da VPS (`bxdeploy@187.127.55.142:/home/bxdeploy/git/resenhacast.git`), e envie a tag `ios-v<versao>` (`git tag ios-v<versao> && git push origin ios-v<versao>`) para disparar `.github/workflows/ios-ipa.yml`. Anote `git rev-parse HEAD`. Não publicar arquivos não commitados nem segredos.
+4. **Desktop Windows (`docs/DESKTOP.md`):** rode `npm run dist:win` dentro de `desktop/` e envie `latest.yml`, `ResenhaCast-Setup-<versao>.exe` e `.blockmap` para `/opt/resenhacast/data/desktop-releases/` na VPS.
+5. **Web Produção (passos 2 a 6 abaixo):** execute build da imagem Docker, backups, teste isolado e troca do contêiner `resenhacast`.
+6. **iOS Release:** acompanhe `gh run watch` e confirme o `.ipa` anexado na GitHub Release `ios-v<versao>`, atualizando `docs/ESTADO-ATUAL.md` quando pertinente.
+
+`git push` não publica o servidor web nem o Desktop. O deploy abaixo substitui o contêiner e desconecta chamadas; sessões de login, canais e mensagens persistem no volume. Use janela adequada e consulte `/health`. Chamadas em andamento não voltam por rollback.
 
 ## 2. Inspeção e preparação na VPS
 
-Após SSH, entre num shell root com `sudo -i`. Os blocos abaixo são **Bash na VPS**, não PowerShell. Mantenha o mesmo shell para preservar variáveis. Substitua o SHA pelo commit testado e enviado; a validação rejeita o placeholder.
+Após SSH (`ssh -i ~/.ssh/ssh_beyxlab_codex -o IdentitiesOnly=yes bxdeploy@187.127.55.142`), entre num shell root com `sudo -i` (ou use `sudo bash -s`). Os blocos abaixo são **Bash na VPS**, não PowerShell. Mantenha o mesmo shell para preservar variáveis. Substitua o SHA pelo commit testado e enviado; a validação rejeita o placeholder.
 
 ```bash
 set -euo pipefail

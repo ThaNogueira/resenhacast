@@ -1,5 +1,13 @@
 # Histórico
 
+## Documentação e skill permanente de release multiplataforma — 2026-12-18
+
+- **Regras anti-versão antiga e sincronização Web + Desktop + iOS ([`AGENTS.md`](AGENTS.md), [`DEPLOY.md`](DEPLOY.md), [`README.md`](README.md), [`docs/VERSIONAMENTO.md`](docs/VERSIONAMENTO.md), [`docs/ESTADO-ATUAL.md`](docs/ESTADO-ATUAL.md)):**
+  - Formalizada a checagem prévia obrigatória da ponta/release mais recente (`git fetch origin --tags`, `git log`, manifests `desktop/package.json` / `ios/VERSION` / `ios/project.yml`, `gh release list` e revisão em execução na VPS) antes de editar código ou publicar.
+  - Documentado o fluxo sincronizado de publicação nas 3 plataformas a partir do mesmo commit validado (Web Docker na VPS + Desktop Windows `ResenhaCast-Setup-<versao>.exe` em `/opt/resenhacast/data/desktop-releases/` + tag `ios-v<versao>` no GitHub Actions para gerar e publicar o `.ipa`).
+  - Atualizado [`docs/ESTADO-ATUAL.md`](docs/ESTADO-ATUAL.md) com os dados verificados da produção atual (`7d8b6eb`, schema v8, Desktop `1.0.9`, iOS `1.0.1`).
+- **Skill permanente no repositório ([`.agents/skills/resenhacast-release-sync/SKILL.md`](.agents/skills/resenhacast-release-sync/SKILL.md)):** adicionada ao controle de versão para descoberta automática por qualquer assistente compatível.
+
 ## Correção definitiva de scroll do chat, estado de leitura e barra de não lidas (Web, Desktop v1.0.9 e iOS v1.0.1) — 2026-12-18
 
 - **Web e PC Electron v1.0.9 ([`ChatPanel.tsx`](client/src/ChatPanel.tsx), [`Workspace.tsx`](client/src/Workspace.tsx), [`workspace.css`](client/src/workspace.css), [`desktop/package.json`](desktop/package.json)):**
