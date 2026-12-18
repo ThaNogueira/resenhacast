@@ -356,6 +356,7 @@ export default function Workspace() {
   const [tabSwitcherOpen, setTabSwitcherOpen] = useState(false);
 
   const [messages, setMessages] = useState<Message[]>([]);
+  const [activeLastReadId, setActiveLastReadId] = useState<number>(0);
   const [hasMore, setHasMore] = useState(false);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [unreadChannels, setUnreadChannels] = useState<Record<string, number>>({});
@@ -548,6 +549,43 @@ export default function Workspace() {
       if (prev.some(t => targetKey(t.target) === key)) return prev;
       return [...prev.slice(0, 11), { id: `tab-dm-${thread.id}`, pinned: false, target }];
     });
+  }, []);
+
+  const getStoredReadId = useCallback((isDm: boolean, targetId: string): number => {
+    const uid = current.current.user?.id;
+    if (!uid || !targetId) return 0;
+    try {
+      const storageKey = isDm ? `resenhacast:dm-read:${uid}` : `resenhacast:ch-read:${uid}`;
+      const map = JSON.parse(localStorage.getItem(storageKey) || '{}') as Record<string, number>;
+      return Number(map[targetId] || 0);
+    } catch {
+      return 0;
+    }
+  }, []);
+
+  const markChannelRead = useCallback((channelId: string, messageId?: number) => {
+    setUnreadChannels(prev => {
+      if (!prev[channelId]) return prev;
+      const next = { ...prev };
+      delete next[channelId];
+      return next;
+    });
+    setMentionChannels(prev => {
+      if (!prev[channelId]) return prev;
+      const next = { ...prev };
+      delete next[channelId];
+      return next;
+    });
+    const uid = current.current.user?.id;
+    if (!uid || !messageId) return;
+    try {
+      const storageKey = `resenhacast:ch-read:${uid}`;
+      const map = JSON.parse(localStorage.getItem(storageKey) || '{}') as Record<string, number>;
+      if ((map[channelId] || 0) < messageId) {
+        map[channelId] = messageId;
+        localStorage.setItem(storageKey, JSON.stringify(map));
+      }
+    } catch { /* ignore storage errors */ }
   }, []);
 
   const markDmRead = useCallback((threadId: string, messageId?: number) => {
@@ -1422,6 +1460,11 @@ export default function Workspace() {
     let cancelled = false;
     const isDm = activeConvoKey.startsWith('dm:');
     const targetId = activeConvoKey.slice(3);
+    const hadLiveUnread = isDm
+      ? (unreadDms[targetId] || 0) > 0
+      : (unreadChannels[targetId] || 0) > 0 || (mentionChannels[targetId]?.count || 0) > 0;
+    const prevReadId = getStoredReadId(isDm, targetId);
+    setActiveLastReadId(prevReadId);
     if (isDm) {
       setUnreadDms(prev => { if (!prev[targetId]) return prev; const n = { ...prev }; delete n[targetId]; return n; });
     } else {
@@ -1432,12 +1475,19 @@ export default function Workspace() {
     const endpoint = isDm ? `/dms/${targetId}/messages` : `/channels/${targetId}/messages`;
     api<{ messages: Message[]; hasMore: boolean }>(endpoint).then(result => {
       if (cancelled) return;
+      const latestId = result.messages.at(-1)?.id || 0;
+      if (prevReadId === 0 && !hadLiveUnread && latestId > 0) {
+        setActiveLastReadId(latestId);
+        if (isDm) markDmRead(targetId, latestId);
+        else markChannelRead(targetId, latestId);
+      } else {
+        setActiveLastReadId(prevReadId);
+      }
       setMessages(previous => [...new Map([...result.messages, ...previous.filter(m => (isDm ? m.thread_id : m.channel_id) === targetId)].map(m => [m.id, m])).values()].sort((a, b) => a.id - b.id));
       setHasMore(result.hasMore);
-      if (isDm) markDmRead(targetId, result.messages.at(-1)?.id);
     }).catch(e => { if (!cancelled) notifyError(e); }).finally(() => { if (!cancelled) setHistoryBusy(false); });
     return () => { cancelled = true; };
-  }, [activeConvoKey, markDmRead, notifyError]);
+  }, [activeConvoKey, getStoredReadId, markChannelRead, markDmRead, notifyError]);
 
   useEffect(() => {
     const onVisible = () => {
@@ -1877,6 +1927,12 @@ export default function Workspace() {
       myUsername={user.username}
       myRoleIds={myServerRoleIds}
       isDm={Boolean(activeDmThread)}
+      lastReadId={activeLastReadId}
+      onMarkRead={(maxId) => {
+        setActiveLastReadId(prev => (maxId > prev ? maxId : prev));
+        if (activeDmThread) markDmRead(activeDmThread.id, maxId);
+        else if (selected) markChannelRead(selected.id, maxId);
+      }}
       onOlder={() => safe(older)}
       onDraftChange={setDraft}
       onSend={(e, replyId) => safe(() => sendMessage(e, replyId))}

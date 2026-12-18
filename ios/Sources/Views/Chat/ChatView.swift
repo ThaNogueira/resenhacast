@@ -22,8 +22,15 @@ struct ChatView: View {
     @State private var pendingImageName: String = "imagem.jpg"
     @State private var lightboxURL: String?
     @State private var isNearBottom = true
-    @State private var showNewMessagesPill = false
-    @State private var lastSeenCount = 0
+    @State private var isPinnedToBottom = true
+    @State private var showScrolledUpBar = false
+    @State private var hasSettledInitialScroll = false
+    @State private var lastLoadedConvoKey = ""
+    @State private var lastSeenLastMsgId = 0
+
+    private var convoKey: String {
+        "\(dmThread?.id ?? "")|\(channel?.id ?? "")"
+    }
 
     private var visibleMessages: [Message] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -31,6 +38,27 @@ struct ChatView: View {
         return store.messages.filter {
             $0.content.lowercased().contains(q) || $0.display_name.lowercased().contains(q)
         }
+    }
+
+    private var firstUnreadId: Int? {
+        let readId = store.activeLastReadId
+        guard readId > 0 else { return nil }
+        let myId = store.user?.id ?? ""
+        return visibleMessages.first(where: { $0.id > readId && $0.user_id != myId })?.id
+    }
+
+    private var unreadBelowCount: Int {
+        let readId = store.activeLastReadId
+        guard readId > 0 else { return 0 }
+        let myId = store.user?.id ?? ""
+        return visibleMessages.filter { $0.id > readId && $0.user_id != myId }.count
+    }
+
+    private var unreadBarLabel: String {
+        if unreadBelowCount > 9 { return "9+ mensagens não lidas" }
+        if unreadBelowCount == 1 { return "1 mensagem não lida" }
+        if unreadBelowCount > 1 { return "\(unreadBelowCount) mensagens não lidas" }
+        return "Mensagens antigas"
     }
 
     private var typingNames: [String] {
@@ -79,116 +107,219 @@ struct ChatView: View {
                 .background(RCTheme.bgSecondary)
             }
 
-            // Message List (Always opens at bottom)
-            ZStack(alignment: .bottom) {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 2) {
-                            if store.hasMoreMessages {
-                                Button {
-                                    Task { await store.loadOlderMessages() }
-                                } label: {
-                                    HStack {
-                                        if store.loadingOlderMessages { ProgressView().scaleEffect(0.8) }
-                                        Text(store.loadingOlderMessages ? "Carregando…" : "Carregar mensagens anteriores")
-                                            .font(.system(size: 12.5, weight: .semibold))
+            // Message List (Always opens at newest read state / bottom)
+            GeometryReader { scrollGeo in
+                ZStack(alignment: .bottom) {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 2) {
+                                if store.hasMoreMessages {
+                                    Button {
+                                        Task { await store.loadOlderMessages() }
+                                    } label: {
+                                        HStack {
+                                            if store.loadingOlderMessages { ProgressView().scaleEffect(0.8) }
+                                            Text(store.loadingOlderMessages ? "Carregando…" : "Carregar mensagens anteriores")
+                                                .font(.system(size: 12.5, weight: .semibold))
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 10)
+                                        .foregroundColor(RCTheme.cyan)
                                     }
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 10)
-                                    .foregroundColor(RCTheme.cyan)
+                                } else {
+                                    welcomeHeader
                                 }
+
+                                if store.loadingMessages && visibleMessages.isEmpty {
+                                    ProgressView("Carregando histórico…")
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 40)
+                                }
+
+                                ForEach(Array(visibleMessages.enumerated()), id: \.element.id) { index, msg in
+                                    let prev = index > 0 ? visibleMessages[index - 1] : nil
+                                    let isFirstUnread = firstUnreadId == msg.id
+                                    let grouped = !isFirstUnread && isGrouped(msg, previous: prev)
+
+                                    if isFirstUnread {
+                                        HStack(spacing: 8) {
+                                            Rectangle()
+                                                .fill(Color(red: 0xF2 / 255.0, green: 0x3F / 255.0, blue: 0x43 / 255.0))
+                                                .frame(height: 1)
+                                            Text("NOVAS MENSAGENS")
+                                                .font(.system(size: 10, weight: .heavy))
+                                                .foregroundColor(Color(red: 0xF2 / 255.0, green: 0x3F / 255.0, blue: 0x43 / 255.0))
+                                                .tracking(0.6)
+                                            Rectangle()
+                                                .fill(Color(red: 0xF2 / 255.0, green: 0x3F / 255.0, blue: 0x43 / 255.0))
+                                                .frame(height: 1)
+                                        }
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 6)
+                                        .id("UNREAD_DIVIDER")
+                                    }
+
+                                    MessageBubbleRow(
+                                        message: msg,
+                                        grouped: grouped,
+                                        isMine: msg.user_id == store.user?.id,
+                                        animateGifs: store.perfPreset.animateGifs,
+                                        onReply: {
+                                            Haptics.impact(.medium)
+                                            replyTo = msg
+                                        },
+                                        onReact: { emoji in
+                                            Task { await store.toggleReaction(messageId: msg.id, emoji: emoji) }
+                                        },
+                                        onEdit: {
+                                            editingMessage = msg
+                                            editDraft = msg.content
+                                        },
+                                        onDelete: {
+                                            Task { await store.deleteMessage(id: msg.id) }
+                                        },
+                                        onOpenMedia: { url in
+                                            lightboxURL = url
+                                        }
+                                    )
+                                    .id(msg.id)
+                                }
+
+                                Color.clear
+                                    .frame(height: 1)
+                                    .id("BOTTOM_ANCHOR")
+                                    .background(
+                                        GeometryReader { anchorGeo in
+                                            Color.clear.preference(
+                                                key: ChatBottomMaxYKey.self,
+                                                value: anchorGeo.frame(in: .named("chatScroll")).maxY
+                                            )
+                                        }
+                                    )
+                            }
+                            .padding(.bottom, 8)
+                        }
+                        .coordinateSpace(name: "chatScroll")
+                        .scrollDismissesKeyboard(.interactively)
+                        .onPreferenceChange(ChatBottomMaxYKey.self) { maxY in
+                            guard hasSettledInitialScroll, scrollGeo.size.height > 0 else { return }
+                            let dist = maxY - scrollGeo.size.height
+                            if dist <= 56 {
+                                isNearBottom = true
+                                isPinnedToBottom = true
+                                if showScrolledUpBar {
+                                    withAnimation(.easeOut(duration: 0.16)) {
+                                        showScrolledUpBar = false
+                                    }
+                                }
+                                markCurrentConversationRead()
+                            } else if dist > 100 {
+                                isNearBottom = false
+                                isPinnedToBottom = false
+                                if !showScrolledUpBar {
+                                    withAnimation(.easeOut(duration: 0.16)) {
+                                        showScrolledUpBar = true
+                                    }
+                                }
+                            }
+                        }
+                        .onAppear {
+                            if lastLoadedConvoKey != convoKey {
+                                resetScrollStateForConvoSwitch()
+                            }
+                            attemptInitialScroll(proxy: proxy)
+                        }
+                        .onChange(of: store.loadingMessages) { loading in
+                            if !loading {
+                                attemptInitialScroll(proxy: proxy)
+                            }
+                        }
+                        .onChange(of: store.messages.last?.id) { newLastId in
+                            guard let newLastId else { return }
+                            if !hasSettledInitialScroll {
+                                attemptInitialScroll(proxy: proxy)
+                                lastSeenLastMsgId = newLastId
+                                return
+                            }
+                            guard newLastId > lastSeenLastMsgId else {
+                                lastSeenLastMsgId = newLastId
+                                return
+                            }
+                            lastSeenLastMsgId = newLastId
+                            let isMine = store.messages.last?.user_id == store.user?.id
+                            if isPinnedToBottom || isNearBottom || isMine {
+                                isPinnedToBottom = true
+                                isNearBottom = true
+                                showScrolledUpBar = false
+                                scrollToBottom(proxy: proxy, animated: true)
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                                    if isPinnedToBottom {
+                                        scrollToBottom(proxy: proxy, animated: false)
+                                    }
+                                }
+                                markCurrentConversationRead()
                             } else {
-                                welcomeHeader
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    showScrolledUpBar = true
+                                }
                             }
+                        }
+                        .onChange(of: convoKey) { _ in
+                            resetScrollStateForConvoSwitch()
+                            attemptInitialScroll(proxy: proxy)
+                        }
 
-                            if store.loadingMessages && visibleMessages.isEmpty {
-                                ProgressView("Carregando histórico…")
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 40)
-                            }
-
-                            ForEach(Array(visibleMessages.enumerated()), id: \.element.id) { index, msg in
-                                let prev = index > 0 ? visibleMessages[index - 1] : nil
-                                let grouped = isGrouped(msg, previous: prev)
-                                MessageBubbleRow(
-                                    message: msg,
-                                    grouped: grouped,
-                                    isMine: msg.user_id == store.user?.id,
-                                    animateGifs: store.perfPreset.animateGifs,
-                                    onReply: {
-                                        Haptics.impact(.medium)
-                                        replyTo = msg
-                                    },
-                                    onReact: { emoji in
-                                        Task { await store.toggleReaction(messageId: msg.id, emoji: emoji) }
-                                    },
-                                    onEdit: {
-                                        editingMessage = msg
-                                        editDraft = msg.content
-                                    },
-                                    onDelete: {
-                                        Task { await store.deleteMessage(id: msg.id) }
-                                    },
-                                    onOpenMedia: { url in
-                                        lightboxURL = url
+                        if showScrolledUpBar || unreadBelowCount > 0 {
+                            Button {
+                                isPinnedToBottom = true
+                                isNearBottom = true
+                                withAnimation(.easeOut(duration: 0.15)) {
+                                    showScrolledUpBar = false
+                                }
+                                scrollToBottom(proxy: proxy, animated: true)
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                    if isPinnedToBottom {
+                                        scrollToBottom(proxy: proxy, animated: false)
                                     }
+                                }
+                                markCurrentConversationRead()
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Text(unreadBarLabel)
+                                        .font(.system(size: 12.5, weight: .bold))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    HStack(spacing: 4) {
+                                        Text(unreadBelowCount > 0 ? "Ir para as mais recentes" : "Ir para o final")
+                                            .font(.system(size: 12, weight: .semibold))
+                                        Image(systemName: "arrow.down")
+                                            .font(.system(size: 11.5, weight: .bold))
+                                    }
+                                    .opacity(0.95)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
+                                .frame(maxWidth: .infinity)
+                                .background(
+                                    unreadBelowCount > 0
+                                        ? Color(red: 0xE2 / 255.0, green: 0x57 / 255.0, blue: 0x5D / 255.0)
+                                        : RCTheme.bgElevated
                                 )
-                                .id(msg.id)
+                                .foregroundColor(unreadBelowCount > 0 ? .white : RCTheme.textPrimary)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .stroke(
+                                            unreadBelowCount > 0 ? Color.white.opacity(0.14) : RCTheme.hairline,
+                                            lineWidth: 1
+                                        )
+                                )
+                                .shadow(color: .black.opacity(0.32), radius: 8, y: 3)
                             }
-
-                            Color.clear
-                                .frame(height: 1)
-                                .id("BOTTOM_ANCHOR")
-                                .onAppear {
-                                    isNearBottom = true
-                                    showNewMessagesPill = false
-                                }
-                                .onDisappear {
-                                    isNearBottom = false
-                                }
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 6)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
-                        .padding(.bottom, 8)
-                    }
-                    .scrollDismissesKeyboard(.interactively)
-                    .onAppear {
-                        scrollToBottom(proxy: proxy, animated: false)
-                    }
-                    .onChange(of: store.messages.last?.id) { _ in
-                        if isNearBottom || store.messages.count <= lastSeenCount + 1 {
-                            scrollToBottom(proxy: proxy, animated: true)
-                        } else if store.messages.count > lastSeenCount {
-                            withAnimation { showNewMessagesPill = true }
-                        }
-                        lastSeenCount = store.messages.count
-                    }
-                    .onChange(of: channel?.id ?? dmThread?.id ?? "") { _ in
-                        lastSeenCount = 0
-                        isNearBottom = true
-                        showNewMessagesPill = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                            scrollToBottom(proxy: proxy, animated: false)
-                        }
-                    }
-
-                    if showNewMessagesPill {
-                        Button {
-                            scrollToBottom(proxy: proxy, animated: true)
-                            showNewMessagesPill = false
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "arrow.down.circle.fill")
-                                Text("Novas mensagens")
-                                    .font(.system(size: 12.5, weight: .bold))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(RCTheme.cyan)
-                            .foregroundColor(.black)
-                            .clipShape(Capsule())
-                            .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
-                        }
-                        .padding(.bottom, 10)
-                        .transition(.scale.combined(with: .opacity))
                     }
                 }
             }
@@ -504,6 +635,63 @@ struct ChatView: View {
         return previous.user_id == msg.user_id && (msg.created_at - previous.created_at) < 5 * 60 * 1000
     }
 
+    private func resetScrollStateForConvoSwitch() {
+        lastLoadedConvoKey = convoKey
+        hasSettledInitialScroll = false
+        isNearBottom = true
+        isPinnedToBottom = true
+        showScrolledUpBar = false
+        lastSeenLastMsgId = 0
+    }
+
+    private func markCurrentConversationRead() {
+        guard let latestId = store.messages.last?.id, latestId > 0 else { return }
+        if let dm = dmThread {
+            store.markConversationRead(isDm: true, id: dm.id, maxId: latestId)
+        } else if let ch = channel {
+            store.markConversationRead(isDm: false, id: ch.id, maxId: latestId)
+        }
+    }
+
+    private func attemptInitialScroll(proxy: ScrollViewProxy) {
+        guard !hasSettledInitialScroll else { return }
+        guard !store.loadingMessages else { return }
+
+        lastSeenLastMsgId = store.messages.last?.id ?? 0
+
+        guard !store.messages.isEmpty else {
+            hasSettledInitialScroll = true
+            return
+        }
+
+        if firstUnreadId != nil, unreadBelowCount > 4 {
+            isPinnedToBottom = false
+            isNearBottom = false
+            showScrolledUpBar = true
+            DispatchQueue.main.async {
+                proxy.scrollTo("UNREAD_DIVIDER", anchor: .top)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                    proxy.scrollTo("UNREAD_DIVIDER", anchor: .top)
+                    hasSettledInitialScroll = true
+                }
+            }
+        } else {
+            isPinnedToBottom = true
+            isNearBottom = true
+            showScrolledUpBar = false
+            DispatchQueue.main.async {
+                proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                    if isPinnedToBottom {
+                        proxy.scrollTo("BOTTOM_ANCHOR", anchor: .bottom)
+                    }
+                    hasSettledInitialScroll = true
+                    markCurrentConversationRead()
+                }
+            }
+        }
+    }
+
     private func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
         if animated {
             withAnimation(.easeOut(duration: 0.2)) {
@@ -735,5 +923,12 @@ private struct MediaLightboxView: View {
                     .padding(20)
             }
         }
+    }
+}
+
+private struct ChatBottomMaxYKey: PreferenceKey {
+    static var defaultValue: CGFloat = .infinity
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }

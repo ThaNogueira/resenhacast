@@ -519,6 +519,8 @@ export const ChatPanel = memo(function ChatPanel({
   onInspectAuthor,
   composerRef,
   selectionRef,
+  lastReadId = 0,
+  onMarkRead,
 }: {
   channel: Channel | { id: string; name: string; type: 'text' } | null;
   userId: string;
@@ -545,6 +547,8 @@ export const ChatPanel = memo(function ChatPanel({
   myUsername?: string;
   myRoleIds?: string[];
   isDm?: boolean;
+  lastReadId?: number;
+  onMarkRead?: (maxId: number) => void;
   onOlder: () => void;
   onDraftChange: (v: string) => void;
   onSend: (e: FormEvent, replyToId?: number | null) => void;
@@ -575,11 +579,27 @@ export const ChatPanel = memo(function ChatPanel({
   const [mentionTrigger, setMentionTrigger] = useState<{ start: number; end: number; query: string } | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionDismissedAt, setMentionDismissedAt] = useState<number | null>(null);
+  const prevChannelIdRef = useRef<string | undefined>(undefined);
   const initialSettledRef = useRef(false);
   const pinnedToBottomRef = useRef(true);
   const firstMsgIdRef = useRef<number | null>(null);
   const lastMsgIdRef = useRef<number | null>(null);
   const scrollSnapshotRef = useRef({ height: 0, top: 0 });
+
+  const effectiveLastReadId = lastReadId || 0;
+  const firstUnreadId = useMemo(() => {
+    if (!effectiveLastReadId) return null;
+    return messages.find(m => m.id > effectiveLastReadId && m.user_id !== userId)?.id ?? null;
+  }, [messages, effectiveLastReadId, userId]);
+
+  const unreadBelowCount = useMemo(() => {
+    if (!effectiveLastReadId) return 0;
+    let count = 0;
+    for (const m of messages) {
+      if (m.id > effectiveLastReadId && m.user_id !== userId) count++;
+    }
+    return count;
+  }, [messages, effectiveLastReadId, userId]);
 
   const mentionCandidates = useMemo<MentionCandidate[]>(() => {
     if (!mentionTrigger) return [];
@@ -644,6 +664,9 @@ export const ChatPanel = memo(function ChatPanel({
     }
   }, [draft]);
 
+  const onMarkReadRef = useRef(onMarkRead);
+  onMarkReadRef.current = onMarkRead;
+
   useEffect(() => {
     setSearch('');
     setEditingId(null);
@@ -654,14 +677,6 @@ export const ChatPanel = memo(function ChatPanel({
     setSelectedMsgId(null);
     setMentionTrigger(null);
     setMentionDismissedAt(null);
-    initialSettledRef.current = false;
-    firstMsgIdRef.current = null;
-    lastMsgIdRef.current = null;
-    scrollSnapshotRef.current = { height: 0, top: 0 };
-    const savedDist = channel?.id ? (savedChatScroll.get(channel.id) ?? 0) : 0;
-    const isDeep = savedDist > DEEP_SCROLL_THRESHOLD;
-    pinnedToBottomRef.current = !isDeep;
-    setScrolledUp(isDeep);
   }, [channel?.id]);
 
   // Keep pinned to bottom when images/embeds expand height after initial open
@@ -682,6 +697,19 @@ export const ChatPanel = memo(function ChatPanel({
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
+
+    if (prevChannelIdRef.current !== channel?.id) {
+      prevChannelIdRef.current = channel?.id;
+      initialSettledRef.current = false;
+      firstMsgIdRef.current = null;
+      lastMsgIdRef.current = null;
+      scrollSnapshotRef.current = { height: 0, top: 0 };
+      const savedDist = channel?.id ? (savedChatScroll.get(channel.id) ?? 0) : 0;
+      const isDeep = savedDist > DEEP_SCROLL_THRESHOLD;
+      pinnedToBottomRef.current = !isDeep;
+      setScrolledUp(isDeep);
+    }
+
     const firstId = messages[0]?.id ?? null;
     const lastId = messages[messages.length - 1]?.id ?? null;
 
@@ -693,14 +721,45 @@ export const ChatPanel = memo(function ChatPanel({
           pinnedToBottomRef.current = false;
           setScrolledUp(true);
         } else {
-          el.scrollTop = el.scrollHeight;
-          pinnedToBottomRef.current = true;
-          setScrolledUp(false);
+          const unreadTarget = effectiveLastReadId > 0
+            ? messages.find(m => m.id > effectiveLastReadId && m.user_id !== userId)
+            : undefined;
+          const unreadNode = unreadTarget
+            ? el.querySelector<HTMLElement>(`[data-msg-id="${unreadTarget.id}"]`)
+            : null;
+          if (unreadNode) {
+            el.scrollTop = Math.max(0, unreadNode.offsetTop - 72);
+            const dist = Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
+            if (dist <= 96) {
+              el.scrollTop = el.scrollHeight;
+              pinnedToBottomRef.current = true;
+              setScrolledUp(false);
+              if (lastId !== null) onMarkReadRef.current?.(lastId);
+            } else {
+              pinnedToBottomRef.current = false;
+              setScrolledUp(true);
+            }
+          } else {
+            el.scrollTop = el.scrollHeight;
+            pinnedToBottomRef.current = true;
+            setScrolledUp(false);
+            if (lastId !== null) onMarkReadRef.current?.(lastId);
+          }
         }
         requestAnimationFrame(() => {
+          if (scrollRef.current && pinnedToBottomRef.current) {
+            scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+          }
           initialSettledRef.current = true;
-          scrollSnapshotRef.current = { height: el.scrollHeight, top: el.scrollTop };
+          if (scrollRef.current) {
+            scrollSnapshotRef.current = {
+              height: scrollRef.current.scrollHeight,
+              top: scrollRef.current.scrollTop,
+            };
+          }
         });
+      } else if (!historyBusy) {
+        initialSettledRef.current = true;
       }
     } else if (firstId !== null && firstMsgIdRef.current !== null && firstId < firstMsgIdRef.current) {
       // Older history prepended: preserve current viewport position
@@ -709,13 +768,19 @@ export const ChatPanel = memo(function ChatPanel({
         el.scrollTop = scrollSnapshotRef.current.top + delta;
       }
     } else if (lastId !== null && lastMsgIdRef.current !== null && lastId > lastMsgIdRef.current) {
-      const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+      const distFromBottom = Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
       const isMine = messages[messages.length - 1]?.user_id === userId;
-      if (distFromBottom < 180 || pinnedToBottomRef.current || isMine) {
+      if (distFromBottom <= 160 || pinnedToBottomRef.current || isMine) {
         pinnedToBottomRef.current = true;
         if (channel?.id) savedChatScroll.delete(channel.id);
-        requestAnimationFrame(() => el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }));
+        el.scrollTop = el.scrollHeight;
+        requestAnimationFrame(() => {
+          if (scrollRef.current && pinnedToBottomRef.current) {
+            scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+          }
+        });
         setScrolledUp(false);
+        onMarkReadRef.current?.(lastId);
       } else {
         setScrolledUp(true);
       }
@@ -724,7 +789,7 @@ export const ChatPanel = memo(function ChatPanel({
     firstMsgIdRef.current = firstId;
     lastMsgIdRef.current = lastId;
     scrollSnapshotRef.current = { height: el.scrollHeight, top: el.scrollTop };
-  }, [messages, channel?.id, userId]);
+  }, [messages, channel?.id, userId, historyBusy, effectiveLastReadId]);
 
   const jumpToMessage = useCallback((id: number) => {
     const node = scrollRef.current?.querySelector(`[data-msg-id="${id}"]`);
@@ -849,17 +914,24 @@ export const ChatPanel = memo(function ChatPanel({
         ref={scrollRef}
         onScroll={() => {
           const el = scrollRef.current;
-          if (!el) return;
+          if (!el || !initialSettledRef.current) return;
           scrollSnapshotRef.current = { height: el.scrollHeight, top: el.scrollTop };
-          const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-          pinnedToBottomRef.current = distFromBottom <= 80;
+          const distFromBottom = Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
+          const atBottom = distFromBottom <= 72;
+          pinnedToBottomRef.current = atBottom;
           if (channel?.id) {
             if (distFromBottom > DEEP_SCROLL_THRESHOLD) savedChatScroll.set(channel.id, distFromBottom);
             else savedChatScroll.delete(channel.id);
           }
-          const isUp = distFromBottom > 180;
-          setScrolledUp(prev => prev === isUp ? prev : isUp);
-          if (initialSettledRef.current && el.scrollTop < 48 && el.scrollHeight > el.clientHeight + 40 && hasMore && !historyBusy) {
+          if (atBottom) {
+            setScrolledUp(false);
+            if (messages.length > 0) {
+              onMarkReadRef.current?.(messages[messages.length - 1].id);
+            }
+          } else if (distFromBottom > 120) {
+            setScrolledUp(true);
+          }
+          if (el.scrollTop < 48 && el.scrollHeight > el.clientHeight + 40 && hasMore && !historyBusy) {
             onOlder();
           }
         }}
@@ -879,14 +951,15 @@ export const ChatPanel = memo(function ChatPanel({
           )
         )}
 
-        {visibleMessages.map((message, index) => {
+        {visibleMessages.flatMap((message, index) => {
           const previous = visibleMessages[index - 1];
-          const same = !message.reply_to && previous?.user_id === message.user_id && message.created_at - previous.created_at < 300000;
+          const isFirstUnread = firstUnreadId === message.id;
+          const same = !isFirstUnread && !message.reply_to && previous?.user_id === message.user_id && message.created_at - previous.created_at < 300000;
           const msgDate = dayStr(message.created_at);
           const showDate = !previous || dayStr(previous.created_at) !== msgDate;
           const isEditing = editingId === message.id;
 
-          return (
+          const row = (
             <ChatMessageRow
               key={message.id}
               message={message}
@@ -911,24 +984,54 @@ export const ChatPanel = memo(function ChatPanel({
               dispatchRef={rowDispatchRef}
             />
           );
+
+          if (isFirstUnread) {
+            return [
+              <div key={`unread-${message.id}`} className="rc-unread-divider" role="separator">
+                <span>Novas mensagens</span>
+              </div>,
+              row,
+            ];
+          }
+          return [row];
         })}
         {historyBusy && !messages.length && <p className="rc-muted">Carregando conversa…</p>}
         </div>
       </div>
 
-      {scrolledUp && (
+      {(scrolledUp || unreadBelowCount > 0) && (
         <button
           type="button"
-          className="rc-jump-bottom"
+          className={`rc-jump-bottom ${unreadBelowCount > 0 ? 'is-unread' : ''}`}
           onClick={() => {
             pinnedToBottomRef.current = true;
             if (channel?.id) savedChatScroll.delete(channel.id);
-            scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+            const el = scrollRef.current;
+            if (el) {
+              el.scrollTop = el.scrollHeight;
+              requestAnimationFrame(() => {
+                if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+              });
+            }
             setScrolledUp(false);
+            if (messages.length > 0) {
+              onMarkReadRef.current?.(messages[messages.length - 1].id);
+            }
           }}
         >
-          <span>Novas mensagens</span>
-          <span className="rc-jump-arrow" aria-hidden="true">↓</span>
+          <span>
+            {unreadBelowCount > 0
+              ? (unreadBelowCount > 9
+                ? '9+ mensagens não lidas'
+                : unreadBelowCount === 1
+                  ? '1 mensagem não lida'
+                  : `${unreadBelowCount} mensagens não lidas`)
+              : 'Você está vendo mensagens antigas'}
+          </span>
+          <span className="rc-jump-bottom-action">
+            {unreadBelowCount > 0 ? 'Ir para as mais recentes' : 'Ir para o final'}
+            <span className="rc-jump-arrow" aria-hidden="true">↓</span>
+          </span>
         </button>
       )}
 

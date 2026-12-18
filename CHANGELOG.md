@@ -1,5 +1,14 @@
 # Histórico
 
+## Correção definitiva de scroll do chat, estado de leitura e barra de não lidas (Web, Desktop v1.0.9 e iOS v1.0.1) — 2026-12-18
+
+- **Web e PC Electron v1.0.9 ([`ChatPanel.tsx`](client/src/ChatPanel.tsx), [`Workspace.tsx`](client/src/Workspace.tsx), [`workspace.css`](client/src/workspace.css), [`desktop/package.json`](desktop/package.json)):**
+  - Corrigida condição de corrida entre `useEffect` e `useLayoutEffect` na troca de canais/DMs: o reset de canal agora ocorre sincronamente no `useLayoutEffect` antes do primeiro frame, evitando abertura no topo com carregamento indevido de histórico antigo.
+  - Removido `content-visibility: auto` das linhas de mensagem (substituído por `contain: layout style`) para eliminar subestimação do `scrollHeight` e garantir que clicar na barra sempre desça até a última mensagem.
+  - Implementado rastreamento persistente de `lastReadId` por canal e DM (`localStorage` por usuário), divisor vermelho `Novas mensagens` acima da primeira mensagem não lida, posicionamento na última posição não lida (quando fora da dobra) ou no fim do chat, e barra inferior estilo Discord em vermelho salmão (`.rc-jump-bottom.is-unread`) exibindo `1 mensagem não lida`, `N mensagens não lidas` ou `9+ mensagens não lidas` (ou barra neutra *Ir para o final ↓* quando apenas mensagens antigas estiverem sendo vistas).
+- **Aplicativo nativo iOS v1.0.1 ([`AppStore.swift`](ios/Sources/Services/AppStore.swift), [`ChatView.swift`](ios/Sources/Views/Chat/ChatView.swift), [`ios/VERSION`](ios/VERSION), [`ios/project.yml`](ios/project.yml)):**
+  - Persistido `activeLastReadId` por canal/DM em `UserDefaults`, substituído o detector instável `BOTTOM_ANCHOR.onAppear/.onDisappear` em `LazyVStack` por medição contínua de distância via `GeometryReader` + `ChatBottomMaxYKey`, aguardado o fim de `loadingMessages` antes de assentar o scroll inicial, e adicionados o divisor `NOVAS MENSAGENS` e a barra retangular coral-vermelha com contagem `9+ mensagens não lidas`.
+
 ## Aplicativo nativo iOS (SwiftUI + LiveKit + ReplayKit) e build automático de IPA — 2026-12-18
 
 - **Projeto iOS nativo (`ios/`, [`project.yml`](ios/project.yml)):**

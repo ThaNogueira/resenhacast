@@ -36,6 +36,7 @@ final class AppStore: ObservableObject {
     // Unreads & Notifications
     @Published var unreadChannels: [String: Int] = [:]
     @Published var unreadDms: [String: Int] = [:]
+    @Published var activeLastReadId: Int = 0
     @Published var notifications: [MentionNotification] = []
 
     // Active Call
@@ -207,6 +208,7 @@ final class AppStore: ObservableObject {
         notifications = []
         unreadChannels = [:]
         unreadDms = [:]
+        activeLastReadId = 0
         selectedServerId = ""
         selectedChannel = nil
         activeDmThreadId = ""
@@ -295,20 +297,24 @@ final class AppStore: ObservableObject {
             await joinVoice(channel: channel)
             return
         }
+        let hadUnread = (unreadChannels[channel.id] ?? 0) > 0
         selectedServerId = channel.server_id
         selectedChannel = channel
         activeDmThreadId = ""
         unreadChannels[channel.id] = nil
+        activeLastReadId = getStoredReadId(isDm: false, id: channel.id)
         activeTab = .servers
         showingChatInServersTab = true
-        await loadChannelMessages(channelId: channel.id)
+        await loadChannelMessages(channelId: channel.id, hadLiveUnread: hadUnread)
     }
 
     func openDmThread(_ thread: DmThread) async {
+        let hadUnread = (unreadDms[thread.id] ?? 0) > 0
         activeDmThreadId = thread.id
         selectedChannel = nil
         unreadDms[thread.id] = nil
-        await loadDmMessages(threadId: thread.id)
+        activeLastReadId = getStoredReadId(isDm: true, id: thread.id)
+        await loadDmMessages(threadId: thread.id, hadLiveUnread: hadUnread)
     }
 
     func openOrCreateDm(userId: String) async {
@@ -378,9 +384,55 @@ final class AppStore: ObservableObject {
         }
     }
 
+    // MARK: - Read State Persistence
+
+    private func readMapStorageKey() -> String? {
+        guard let uid = user?.id, !uid.isEmpty else { return nil }
+        return "rc_ios_read_map_\(uid)"
+    }
+
+    private func readTargetKey(isDm: Bool, id: String) -> String {
+        "\(isDm ? "dm" : "ch"):\(id)"
+    }
+
+    private func loadReadMap() -> [String: Int] {
+        guard let key = readMapStorageKey(),
+              let dict = UserDefaults.standard.dictionary(forKey: key) as? [String: Int] else { return [:] }
+        return dict
+    }
+
+    private func saveReadMap(_ map: [String: Int]) {
+        guard let key = readMapStorageKey() else { return }
+        UserDefaults.standard.set(map, forKey: key)
+    }
+
+    func getStoredReadId(isDm: Bool, id: String) -> Int {
+        loadReadMap()[readTargetKey(isDm: isDm, id: id)] ?? 0
+    }
+
+    func markConversationRead(isDm: Bool, id: String, maxId: Int) {
+        guard !id.isEmpty, maxId > 0 else { return }
+        var map = loadReadMap()
+        let key = readTargetKey(isDm: isDm, id: id)
+        let current = map[key] ?? 0
+        if maxId > current {
+            map[key] = maxId
+            saveReadMap(map)
+        }
+        let isCurrent = isDm ? (activeDmThreadId == id) : (activeDmThreadId.isEmpty && selectedChannel?.id == id)
+        if isCurrent, maxId > activeLastReadId {
+            activeLastReadId = maxId
+        }
+        if isDm {
+            unreadDms[id] = nil
+        } else {
+            unreadChannels[id] = nil
+        }
+    }
+
     // MARK: - Messages & Attachments
 
-    func loadChannelMessages(channelId: String) async {
+    func loadChannelMessages(channelId: String, hadLiveUnread: Bool = false) async {
         loadingMessages = true
         messages = []
         hasMoreMessages = false
@@ -389,7 +441,14 @@ final class AppStore: ObservableObject {
         do {
             let res: Res = try await APIClient.shared.request("/channels/\(channelId)/messages")
             if selectedChannel?.id == channelId && activeDmThreadId.isEmpty {
-                messages = res.messages.sorted { $0.id < $1.id }
+                let sorted = res.messages.sorted { $0.id < $1.id }
+                var effectiveReadId = getStoredReadId(isDm: false, id: channelId)
+                if effectiveReadId == 0 && !hadLiveUnread, let latestId = sorted.last?.id {
+                    effectiveReadId = latestId
+                    markConversationRead(isDm: false, id: channelId, maxId: latestId)
+                }
+                activeLastReadId = effectiveReadId
+                messages = sorted
                 hasMoreMessages = res.hasMore
                 trimActiveMessages()
             }
@@ -398,7 +457,7 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func loadDmMessages(threadId: String) async {
+    func loadDmMessages(threadId: String, hadLiveUnread: Bool = false) async {
         loadingMessages = true
         messages = []
         hasMoreMessages = false
@@ -407,7 +466,14 @@ final class AppStore: ObservableObject {
         do {
             let res: Res = try await APIClient.shared.request("/dms/\(threadId)/messages")
             if activeDmThreadId == threadId {
-                messages = res.messages.sorted { $0.id < $1.id }
+                let sorted = res.messages.sorted { $0.id < $1.id }
+                var effectiveReadId = getStoredReadId(isDm: true, id: threadId)
+                if effectiveReadId == 0 && !hadLiveUnread, let latestId = sorted.last?.id {
+                    effectiveReadId = latestId
+                    markConversationRead(isDm: true, id: threadId, maxId: latestId)
+                }
+                activeLastReadId = effectiveReadId
+                messages = sorted
                 hasMoreMessages = res.hasMore
                 trimActiveMessages()
             }
@@ -448,6 +514,7 @@ final class AppStore: ObservableObject {
         do {
             let res: Res = try await APIClient.shared.request(endpoint, method: "POST", body: Body(content: trimmed, reply_to_id: replyToId))
             appendOrReplaceMessage(res.message)
+            markConversationRead(isDm: isDm, id: targetId, maxId: res.message.id)
         } catch {
             showError(error.localizedDescription)
         }
@@ -473,6 +540,7 @@ final class AppStore: ObservableObject {
         do {
             let res: Res = try await APIClient.shared.uploadBinary(path, data: data)
             appendOrReplaceMessage(res.message)
+            markConversationRead(isDm: isDm, id: targetId, maxId: res.message.id)
             Haptics.success()
         } catch {
             showError(error.localizedDescription)
