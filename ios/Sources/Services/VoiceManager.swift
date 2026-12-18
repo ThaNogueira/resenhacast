@@ -331,7 +331,7 @@ struct ReplayKitBroadcastPicker: UIViewRepresentable {
         let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: size, height: size))
         let bundleId = Bundle.main.bundleIdentifier ?? "online.resenhacast.ios"
         picker.preferredExtension = "\(bundleId).broadcast"
-        picker.showsMicrophoneAudio = false
+        picker.showsMicrophoneButton = false
         for subview in picker.subviews {
             if let button = subview as? UIButton {
                 button.setImage(nil, for: .normal)

@@ -90,7 +90,7 @@ struct VoiceStageView: View {
         .fullScreenCover(item: $fullscreenScreen) { item in
             ZStack(alignment: .topTrailing) {
                 Color.black.ignoresSafeArea()
-                SwiftUIVideoView(item.track, layoutMode: .fit, mirrorMode: .never)
+                SwiftUIVideoView(item.track, layoutMode: .fit, mirrorMode: .off)
                     .ignoresSafeArea()
                 Button {
                     fullscreenScreen = nil
@@ -171,7 +171,7 @@ struct VoiceStageView: View {
 
     private func screenShareCard(userId: String, name: String, track: VideoTrack) -> some View {
         ZStack(alignment: .topLeading) {
-            SwiftUIVideoView(track, layoutMode: .fit, mirrorMode: .never)
+            SwiftUIVideoView(track, layoutMode: .fit, mirrorMode: .off)
                 .frame(height: 220)
                 .frame(maxWidth: .infinity)
                 .background(Color.black)
