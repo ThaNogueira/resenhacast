@@ -1,6 +1,8 @@
 # Histórico
 
-## Em desenvolvimento — Áudio da chamada e do Cineminha na Web e no Windows
+## 19/12/2026 — Áudio da chamada e do Cineminha • Desktop 1.0.20 e iOS 1.0.12 (13)
+
+- Os ajustes atendem à Web e ao Windows. O IPA acompanha a revisão sem mudanças no áudio nativo.
 
 - O filme inicia em 100% com ganho de 1,5× e permite até 200% com ganho de 3× e suavização dos picos. Um clique no vídeo esconde os controles até o próximo clique.
 - As vozes recebidas ganham mais volume com limitação de picos por participante. Ensurdecer silencia as vozes e o próprio microfone, mantendo o Radinho, o Cineminha e o áudio das telas.
