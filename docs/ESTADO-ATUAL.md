@@ -1,5 +1,15 @@
 # Estado verificado — 19/12/2026
 
+## Produção de 19/12/2026 — Cineminha com Cinex
+
+Web, Windows 1.0.18 e iOS 1.0.10 (build 11) saíram do commit `520a4ffcb279abfa7d6c1781d3288634440b816c`. A biblioteca renovada, o Cinex e o filme no palco da chamada estão disponíveis na Web e no Windows. O app nativo para iOS acompanha a revisão sem a interface do Cineminha.
+
+- **VPS.** Troca sem participantes. Contêiner iniciado às 22:31:55 UTC, imagem `sha256:0bc2a39711dc3449828bbf4f5e139effea38d0e8f255d4c568a3e334c29be5fc`, release `/opt/resenhacast-releases/520a4ffcb279abfa7d6c1781d3288634440b816c-20261219T222957Z`, build `e67eb7e376f6`. Volume preservado. Saúde local e HTTPS confirmada, LiveKit e Caddy ativos. Tela de login carregada no Edge e conexão WebSocket anônima rejeitada. As imagens do Cinex, o JS e o CSS do Cineminha e o módulo principal publicados conferem byte a byte com o build local.
+- **Recuperação.** `/opt/resenhacast-backups/20261219T222957Z` guarda a imagem anterior `resenhacast:rollback-20261219T222957Z`, configuração, Compose, manifesto anterior, SQLite online e cópia dos dados sincronizada com o contêiner pausado. Os dois bancos passaram em quick_check com schema 9.
+- **Windows.** Instalador sem assinatura `ResenhaCast-Setup-1.0.18.exe` (82.280.734 bytes). Helper nativo conferido. SHA-512 do instalador, blockmap e manifesto conferidos pelas URLs públicas do atualizador.
+- **iOS.** [Execução 50548065049](https://github.com/ThaNogueira/resenhacast/actions/runs/50548065049) concluída. [IPA sem assinatura](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.10) de 13.561.200 bytes. Conferidos SHA-256, integridade do arquivo e versões do app e da extensão ReplayKit.
+- **Validação.** Builds Web e servidor, smoke, metadados simulados e teste local com duas contas no Edge e LiveKit passaram. Conferidos envio retomável, reprodução, busca, sincronização, resolução individual, tela cheia, entrada e saída pelo Cinex e controles em 390 e 1366 px. Sem sessão autenticada em produção ou instalação em aparelhos físicos.
+
 ## Produção de 19/12/2026 — Continuidade de voz
 
 Web, Windows 1.0.17 e iOS 1.0.9 (build 10) saíram do commit `b3717b7c1b192342b641d7f27922367301fd531c`. O novo processamento de microfone se aplica à Web e ao Windows compatíveis. O iOS acompanha a revisão sem alterações no processamento de voz nativo.
