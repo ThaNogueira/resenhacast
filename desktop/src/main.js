@@ -5,6 +5,7 @@ const {
   app,
   BrowserWindow,
   Menu,
+  MessageChannelMain,
   Tray,
   desktopCapturer,
   ipcMain,
@@ -38,6 +39,12 @@ let isQuitting = false;
 let installingUpdate = false;
 let pendingScreenSelection = { sourceId: '', withAudio: false };
 let audioCaptureProc = null;
+const streamPriority = require('./stream-priority')();
+
+function resetStream() {
+  streamPriority.end(mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.getOSProcessId() : 0);
+  stopAudioCaptureProc();
+}
 
 function appendUpdaterLog(level, message) {
   try {
@@ -143,10 +150,10 @@ function createMainWindow() {
   });
 
   mainWindow.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
-    if (mainFrame && !inPlace) presence.update(null);
+    if (mainFrame && !inPlace) { resetStream(); presence.update(null); }
   });
-  mainWindow.webContents.on('render-process-gone', () => presence.update(null));
-  mainWindow.on('closed', () => presence.update(null));
+  mainWindow.webContents.on('render-process-gone', () => { resetStream(); presence.update(null); });
+  mainWindow.on('closed', () => { resetStream(); presence.update(null); });
   mainWindow.loadURL(APP_URL);
 }
 
@@ -247,6 +254,15 @@ function setupPermissionsAndScreenCapture() {
 }
 
 function setupIpc() {
+  ipcMain.on('desktop:stream-active', (event, active) => {
+    if (process.platform !== 'win32' || !mainWindow || mainWindow.isDestroyed() ||
+        event.sender !== mainWindow.webContents || !event.senderFrame ||
+        event.senderFrame !== event.sender.mainFrame ||
+        !event.senderFrame.url.startsWith(new URL(APP_URL).origin + '/')) return;
+    const pid = event.sender.getOSProcessId();
+    if (active === true) streamPriority.begin(pid);
+    else streamPriority.end(pid);
+  });
   ipcMain.on('desktop:discord-call', (event, call) => {
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
         !event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
@@ -373,6 +389,33 @@ function setupIpc() {
       let errMsg = '';
       const proc = spawn(exePath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       audioCaptureProc = proc;
+      // Transfer the receiving port once. The AudioWorklet can then consume
+      // PCM while the renderer is busy painting a frame or handling input.
+      let direct = false;
+      let port;
+      let previousBlock = 0;
+      let maxGapMs = 0;
+      let lastReport = 0;
+      let counters;
+      if (payload?.directPCM === true && mainWindow && !mainWindow.isDestroyed()) {
+        const { port1, port2 } = new MessageChannelMain();
+        port = port1;
+        port.on('message', ({ data }) => {
+          if (data === 'ready') { direct = true; return; }
+          if (!direct || !data || performance.now() - lastReport < 10000) return;
+          const { underruns, trims, refillMs } = data;
+          if (![underruns, trims, refillMs].every(Number.isSafeInteger)) return;
+          lastReport = performance.now();
+          counters = { underruns, trims, refillMs };
+        });
+        port.on('close', () => { direct = false; });
+        port.start();
+        mainWindow.webContents.postMessage('desktop:pcm-port', null, [port2]);
+        proc.once('close', () => {
+          port.close();
+          appendUpdaterLog('INFO', 'Screen PCM ' + JSON.stringify({ maxGapMs, ...counters }));
+        });
+      }
 
       const timer = setTimeout(() => {
         if (!settled) {
@@ -389,7 +432,7 @@ function setupIpc() {
 
       proc.stderr.on('data', (d) => {
         const txt = d.toString();
-        errMsg += txt;
+        if (!settled) errMsg += txt;
         if (!settled && errMsg.includes('READY')) {
           settled = true;
           clearTimeout(timer);
@@ -403,10 +446,17 @@ function setupIpc() {
 
       proc.stdout.on('data', (chunk) => {
         if (audioCaptureProc !== proc) return;
+        const now = performance.now();
+        if (previousBlock) maxGapMs = Math.max(maxGapMs, Math.round(now - previousBlock));
+        previousBlock = now;
         const merged = leftover ? Buffer.concat([leftover, chunk]) : chunk;
         const aligned = merged.length - (merged.length % 8);
         if (aligned > 0 && mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('desktop:loopback-pcm', aligned === merged.length ? merged : merged.subarray(0, aligned));
+          const pcm = aligned === merged.length ? merged : merged.subarray(0, aligned);
+          if (direct) {
+            try { port.postMessage(pcm); } catch { direct = false; }
+          }
+          if (!direct) mainWindow.webContents.send('desktop:loopback-pcm', pcm);
         }
         leftover = aligned < merged.length ? Buffer.from(merged.subarray(aligned)) : null;
       });
@@ -631,9 +681,9 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  resetStream();
   presence.enable(false);
   isQuitting = true;
-  stopAudioCaptureProc();
   if (tray) {
     try { tray.destroy(); } catch {}
     tray = null;

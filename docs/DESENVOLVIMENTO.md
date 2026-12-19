@@ -82,6 +82,8 @@ O smoke test usa servidor/SQLite temporários, valida cadastro/login, cookies, C
 
 ## Testes de voz e transmissão sob carga
 
+No Windows, depois de instalar as dependências de Desktop, rode na raiz `desktop\node_modules\.bin\electron.cmd scripts/desktop-audio-test.cjs --legacy` e repita sem `--legacy`. O teste envia PCM constante de 48 kHz por dois segundos a um Electron oculto e bloqueia a interface por 350 ms. Conta amostras em silêncio dentro do Web Audio e verifica a restauração das prioridades. Não acessa dispositivos de captura. Para validar o capturador WASAPI com um jogo, use o roteiro de [Desktop](DESKTOP.md).
+
 Após instalar as dependências de cliente, rode `node scripts/media-unit-test.cjs` na raiz para validar a ordem dos canais estéreo, a recuperação da fila PCM, o descarte de áudio antigo e a adaptação de FPS.
 
 Para o teste integrado, faça os dois builds, inicie o LiveKit de desenvolvimento e o servidor local com mídia conforme acima. Use **SQLite descartável** e `APP_ORIGIN` igual a `PREVIEW_URL`. O teste cria contas e uma comunidade locais. É preciso Edge com suporte ao comando CDP `Network.emulateNetworkConditionsByRule` e Playwright local ou `PLAYWRIGHT_MODULE` apontando para o módulo.

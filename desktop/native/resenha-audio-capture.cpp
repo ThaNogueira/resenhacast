@@ -3,6 +3,8 @@
 #endif
 
 #include <windows.h>
+#include <avrt.h>
+#include <future>
 #include <initguid.h>
 #include <objidlbase.h>
 #include <mmdeviceapi.h>
@@ -1106,7 +1108,17 @@ int main(int argc, char** argv) {
     QueryPerformanceCounter(&nextTick);
     const LONGLONG tickCounts = (freq.QuadPart / 100); // 10ms
 
+    // Keep process enumeration and COM session queries off the 10 ms mixer.
+    // Each scan owns its snapshot. Only the mixer touches WASAPI capture slots.
+    struct Scan {
+        ProcSnapshot snapshot;
+        std::vector<DWORD> roots;
+    };
+    std::future<Scan> scan;
     ULONGLONG lastRescanMs = GetTickCount64();
+    DWORD taskIndex = 0;
+    HANDLE audioTask = AvSetMmThreadCharacteristicsW(L"Audio", &taskIndex);
+    if (!audioTask) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 
     while (g_running.load()) {
         // 1. Drain all active slots
@@ -1124,17 +1136,30 @@ int main(int argc, char** argv) {
 
         // 2. Periodically refresh dynamic targets (new audio subprocesses / new apps in ExcludeApps)
         ULONGLONG nowMs = GetTickCount64();
-        if (nowMs - lastRescanMs >= 700) {
+        if (strategy != CaptureStrategy::ExcludePid && !scan.valid() && nowMs - lastRescanMs >= 1200) {
             lastRescanMs = nowMs;
-            if (strategy == CaptureStrategy::IncludeHwnd || strategy == CaptureStrategy::ExcludeApps) {
-                ProcSnapshot curSnap = takeProcessSnapshot();
-                std::vector<AudioSessionPidInfo> curSessions;
-                queryActiveAudioSessionPids(curSessions);
-
-                std::vector<DWORD> desiredRoots = (strategy == CaptureStrategy::IncludeHwnd)
-                    ? resolveIncludeRootsForHwnd(hwndVal, explicitPid, selfPid, curSnap, curSessions)
-                    : resolveExcludedAppsIncludeRoots(selfPid, excludedExeNames, curSnap, curSessions);
-
+            try {
+                scan = std::async(std::launch::async, [=]() {
+                    Scan result;
+                    result.snapshot = takeProcessSnapshot();
+                    std::vector<AudioSessionPidInfo> active;
+                    if (SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {
+                        queryActiveAudioSessionPids(active);
+                        CoUninitialize();
+                    }
+                    result.roots = strategy == CaptureStrategy::IncludeHwnd
+                        ? resolveIncludeRootsForHwnd(hwndVal, explicitPid, selfPid, result.snapshot, active)
+                        : resolveExcludedAppsIncludeRoots(selfPid, excludedExeNames, result.snapshot, active);
+                    return result;
+                });
+            } catch (const std::exception&) { /* Retry next scan, keep playing. */ }
+        }
+        if (scan.valid() && scan.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            Scan result;
+            try { result = scan.get(); } catch (const std::exception&) { /* Keep existing sources. */ }
+            auto& curSnap = result.snapshot;
+            auto& desiredRoots = result.roots;
+            if (!curSnap.byPid.empty()) {
                 // Remove dead/finished slots
                 for (size_t i = 0; i < slots.size();) {
                     DWORD sp = slots[i]->targetPid;
@@ -1208,6 +1233,7 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (audioTask) AvRevertMmThreadCharacteristics(audioTask);
     if (tickTimer) CloseHandle(tickTimer);
     for (auto* slot : slots) {
         slot->close();

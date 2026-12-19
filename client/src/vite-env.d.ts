@@ -17,6 +17,7 @@ export interface DesktopUpdaterState {
 
 export interface ResenhaDesktopBridge {
   isDesktop: boolean;
+  setStreamActive?: (active: boolean) => void;
   setDiscordCall?: (call: { server: string; channel: string; startedAt: number; streaming: boolean } | null) => void;
   platform: string;
   getVersion: () => Promise<string>;
@@ -29,7 +30,7 @@ export interface ResenhaDesktopBridge {
   loopback?: {
     start: (
       sourceId: string,
-      opts?: { audioMode?: 'no-comms' | 'app' | 'system'; audioTargetSourceId?: string },
+      opts?: { audioMode?: 'no-comms' | 'app' | 'system'; audioTargetSourceId?: string; directPCM?: boolean },
     ) => Promise<{ ok: boolean; reason?: string; fallback?: boolean }>;
     stop: () => Promise<boolean>;
     onData: (cb: (chunk: Uint8Array) => void) => () => void;

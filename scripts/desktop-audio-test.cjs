@@ -1,0 +1,102 @@
+// Run with desktop/node_modules/.bin/electron. No real microphone, speaker or screen capture.
+const { app, BrowserWindow, MessageChannelMain } = require('electron');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const sources = process.env.RC_TEST_ASAR
+  ? path.join(process.env.RC_TEST_ASAR, 'src')
+  : path.resolve(__dirname, '../desktop/src');
+const priority = require(path.join(sources, 'stream-priority'))();
+app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'rc-pcm-')));
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+const legacy = process.argv.includes('--legacy');
+const server = http.createServer((req, res) => {
+  if (req.url === '/audio.js') {
+    res.setHeader('Content-Type', 'text/javascript');
+    res.end(fs.readFileSync(path.resolve(__dirname, '../client/public/pcm-capture-worklet.js')));
+  } else res.end('<!doctype html><title>Local audio test</title>');
+});
+setTimeout(() => app.exit(2), 25000);
+
+async function measure() {
+  const ctx = new AudioContext({ sampleRate: 48000 });
+  await ctx.audioWorklet.addModule('/audio.js');
+  const node = new AudioWorkletNode(ctx, 'rc-pcm-capture', {
+    numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
+  });
+  // Count missing frames inside Web Audio, independently of the blocked UI.
+  const script = new Blob([`
+    class Meter extends AudioWorkletProcessor {
+      process(inputs) {
+        for (const sample of inputs[0][0] || []) {
+          if (sample > 0.05) this.on = true;
+          if (this.on) {
+            this.n = (this.n || 0) + 1;
+            if (!sample) this.missing = (this.missing || 0) + 1;
+            if (this.n === 96000) this.port.postMessage(this.missing || 0);
+          }
+        }
+        return true;
+      }
+    }
+    registerProcessor('meter', Meter);
+  `], { type: 'text/javascript' });
+  await ctx.audioWorklet.addModule(URL.createObjectURL(script));
+  const meter = new AudioWorkletNode(ctx, 'meter');
+  node.connect(meter).connect(ctx.destination);
+  const result = new Promise(resolve => { meter.port.onmessage = e => resolve(e.data); });
+  window.addEventListener('message', event => {
+    if (event.source === window && event.origin === location.origin && event.data === 'resenhacast:pcm-port') {
+      node.port.postMessage({port:event.ports[0]}, event.ports);
+    }
+  });
+  window.resenhaDesktop.loopback.onData(chunk => node.port.postMessage(chunk));
+  await ctx.resume();
+  window.ready = true;
+  setTimeout(() => {
+    const until = performance.now() + 350;
+    while (performance.now() < until) { /* simulate a stalled renderer */ }
+  }, 750);
+  return result;
+}
+
+app.whenReady().then(async () => {
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const win = new BrowserWindow({ show:false, webPreferences: {
+    preload: path.join(sources, 'preload.js'), sandbox:false, backgroundThrottling:false,
+  }});
+  const wc = win.webContents;
+  await win.loadURL('http://127.0.0.1:' + server.address().port);
+  const pid = wc.getOSProcessId();
+  const before = [os.getPriority(), os.getPriority(pid)];
+  priority.begin(pid);
+  const during = [os.getPriority(), os.getPriority(pid)];
+  const missing = wc.executeJavaScript('(' + measure.toString() + ')()');
+  while (!(await wc.executeJavaScript('!!window.ready'))) await new Promise(r => setTimeout(r, 30));
+  const {port1,port2} = new MessageChannelMain();
+  if (!legacy) {
+    const ready = new Promise(r => port1.once('message', r));
+    port1.start();
+    wc.postMessage('desktop:pcm-port', null, [port2]);
+    assert.equal((await ready).data, 'ready');
+  }
+  const bytes = Buffer.from(new Float32Array(960).fill(0.25).buffer);
+  const start = performance.now();
+  let blocks = 0;
+  const tick = setInterval(() => {
+    while (blocks * 10 <= performance.now() - start) {
+      blocks++;
+      if (legacy) wc.send('desktop:loopback-pcm', bytes);
+      else port1.postMessage(bytes);
+    }
+  }, 5);
+  const gaps = await missing;
+  clearInterval(tick);
+  priority.end(pid);
+  assert.deepEqual([os.getPriority(), os.getPriority(pid)], before);
+  console.log({ legacy, gaps, total:96000, before, during, restored:true });
+  if (!legacy) assert(gaps < 4800, 'excessive audio starvation');
+  app.exit(0);
+}).catch(err => { console.error(err); app.exit(1); });

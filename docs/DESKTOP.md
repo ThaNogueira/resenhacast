@@ -21,13 +21,17 @@ O cliente desktop em `desktop/` empacota o ResenhaCast em Electron (`electron-bu
 
 ## Captura de áudio no Windows
 
-`desktop/native/resenha-audio-capture.cpp` gera `desktop/src/resenha-audio-capture.exe`, incluído em `resources/` pelo electron-builder. Versione fonte e binário juntos. O processo entrega 480 quadros estéreo float32 a 48 kHz por bloco de 10 ms. A espera usa temporizador de alta resolução com alternativas para Windows sem suporte. Os caminhos são consultados sob demanda por snapshot de processos. O worklet inicia com 30 ms e, acima de 100 ms enfileirados, conserva os 40 ms mais recentes.
+`desktop/native/resenha-audio-capture.cpp` gera `desktop/src/resenha-audio-capture.exe`, incluído em `resources/` pelo electron-builder. Versione fonte e binário juntos. O processo entrega 480 quadros estéreo float32 a 48 kHz por bloco de 10 ms. A espera usa temporizador de alta resolução com alternativas para Windows sem suporte. Os caminhos são consultados sob demanda por snapshot de processos. A thread de mixagem solicita MMCSS Audio e a busca de processos roda separadamente a cada 1,2 s. A criação e a reabertura de fontes WASAPI ainda podem bloquear durante mudanças de dispositivo.
+
+O Electron envia PCM por MessagePort ao AudioWorklet, com o caminho via interface para versões antigas ou sem confirmação do canal direto. A fila começa em 30 ms e pode aumentar até 80 ms após esvaziamentos. Acima de 120 ms acumulados conserva os 40 a 80 ms mais recentes. Ao encerrar, procure `Screen PCM` em `%APPDATA%\resenhacast-desktop\updater.log`. `maxGapMs` mede o maior intervalo entre entregas do helper. A cada 15 s de processamento o worklet atualiza o total de esvaziamentos (`underruns`), descartes de fila antiga (`trims`) e a espera de reposição (`refillMs`). A última amostra pode faltar em sessões curtas. São contadores locais, sem áudio gravado.
+
+Durante a transmissão, `stream-priority.js` tenta passar o processo principal e o renderer de Normal para Acima do normal. Só restaura os que alterou e ainda estão nesse nível. O jogo e a GPU mantêm as configurações do usuário.
 
 Para recompilar na raiz em um terminal de desenvolvimento x64 com Windows SDK recente, MSVC CRT, clang-cl e lld no PATH (build local com LLVM 23), use PowerShell.
 
 ```powershell
 New-Item -ItemType Directory -Force .local | Out-Null
-clang-cl /nologo /std:c++17 /O2 /MT /EHsc /DUNICODE /D_UNICODE /DNOMINMAX /Brepro /clang:-fuse-ld=lld /Fe.local/rc-new.exe /Fo.local/rc-new.obj desktop/native/resenha-audio-capture.cpp /link /Brepro ole32.lib user32.lib uuid.lib mmdevapi.lib psapi.lib
+clang-cl /nologo /std:c++17 /O2 /MT /EHsc /DUNICODE /D_UNICODE /DNOMINMAX /Brepro /clang:-fuse-ld=lld /Fe.local/rc-new.exe /Fo.local/rc-new.obj desktop/native/resenha-audio-capture.cpp /link /Brepro ole32.lib user32.lib uuid.lib mmdevapi.lib psapi.lib avrt.lib
 if ($LASTEXITCODE) { throw 'Falha no build do helper' }
 Copy-Item -LiteralPath .local/rc-new.exe -Destination desktop/src/resenha-audio-capture.exe
 npm --prefix desktop run pack

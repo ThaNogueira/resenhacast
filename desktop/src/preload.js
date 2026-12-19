@@ -1,7 +1,12 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+ipcRenderer.on('desktop:pcm-port', event => {
+  window.postMessage('resenhacast:pcm-port', window.location.origin, event.ports);
+});
+
 contextBridge.exposeInMainWorld('resenhaDesktop', {
   isDesktop: true,
+  setStreamActive: active => ipcRenderer.send('desktop:stream-active', active === true),
   setDiscordCall: call => ipcRenderer.send('desktop:discord-call', call),
   platform: process.platform,
   getVersion: () => ipcRenderer.invoke('desktop:version'),
@@ -18,6 +23,7 @@ contextBridge.exposeInMainWorld('resenhaDesktop', {
         sourceId,
         audioMode: opts?.audioMode,
         audioTargetSourceId: opts?.audioTargetSourceId,
+        directPCM: opts?.directPCM === true,
       }),
     stop: () => ipcRenderer.invoke('desktop:stop-loopback'),
     onData: (cb) => {

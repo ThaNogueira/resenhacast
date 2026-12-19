@@ -529,6 +529,7 @@ export class MediaRoom {
     const rawVideo = capture.getVideoTracks()[0];
     if (!rawVideo) { capture.getTracks().forEach(track => track.stop()); throw new Error("Captura cancelada."); }
     this.screenCapture = capture;
+    window.resenhaDesktop?.setStreamActive?.(true);
     const motion = this.screenFocus === 'motion' || (this.screenFocus === 'auto' && q.frameRate >= 60);
     rawVideo.contentHint = motion ? 'motion' : 'detail';
     // Browsers can ignore picker hints. Trust an audio track only when the
@@ -554,7 +555,7 @@ export class MediaRoom {
             void ctx.resume().catch(() => {});
           }
         };
-        await ctx.audioWorklet.addModule('/pcm-capture-worklet.js?v=3');
+        await ctx.audioWorklet.addModule('/pcm-capture-worklet.js?v=4');
         if (ctx.state === 'suspended') await ctx.resume();
         const node = new AudioWorkletNode(ctx, 'rc-pcm-capture', {
           numberOfInputs: 0,
@@ -583,7 +584,15 @@ export class MediaRoom {
 
         if (generation !== this.generation) throw Error('Compartilhamento cancelado.');
         this.screenAudioGain = gain;
-        this.screenLoopbackUnsub = lb.onData((chunk) => {
+        const attachPCM = (event: MessageEvent) => {
+          if (event.source !== window || event.origin !== location.origin ||
+              event.data !== 'resenhacast:pcm-port' || !event.ports[0] || this.screenCapture !== capture) return;
+          const port = event.ports[0];
+          node.port.postMessage({ port }, [port]);
+          window.removeEventListener('message', attachPCM);
+        };
+        window.addEventListener('message', attachPCM);
+        const unsubscribe = lb.onData((chunk) => {
           const view = chunk instanceof Uint8Array
             ? chunk
             : ArrayBuffer.isView(chunk)
@@ -596,7 +605,13 @@ export class MediaRoom {
           node.port.postMessage(buffer, [buffer]);
         });
 
+        this.screenLoopbackUnsub = () => {
+          window.removeEventListener('message', attachPCM);
+          unsubscribe();
+          node.port.postMessage('stop');
+        };
         const started = await lb.start(options.sourceId, {
+          directPCM: true,
           audioMode: options.audioMode,
           audioTargetSourceId: options.audioTargetSourceId,
         });
@@ -672,8 +687,8 @@ export class MediaRoom {
       }
       if (generation !== this.generation) throw Error('Compartilhamento cancelado.');
       if (audio) await room.localParticipant.publishTrack(audio, {
-        source: Track.Source.ScreenShareAudio, dtx: false, red: false,
-        audioPreset: { maxBitrate: 64_000, priority: 'medium' },
+        source: Track.Source.ScreenShareAudio, dtx: false, red: true,
+        audioPreset: { maxBitrate: 64_000, priority: 'high' },
       });
       if (generation !== this.generation) throw Error('Compartilhamento cancelado.');
     } catch (error) {
@@ -722,6 +737,7 @@ export class MediaRoom {
     this.stopScreenMonitor = undefined;
     const capture = this.screenCapture;
     this.screenCapture = undefined;
+    if (capture) window.resenhaDesktop?.setStreamActive?.(false);
     capture?.getTracks().forEach(track => track.stop());
     if (this.screenLoopbackUnsub) {
       this.screenLoopbackUnsub();

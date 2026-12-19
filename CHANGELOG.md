@@ -1,5 +1,11 @@
 # Histórico
 
+## Em desenvolvimento — estabilidade durante jogos
+
+- Windows entrega o som da transmissão diretamente ao AudioWorklet, com fila adaptativa, agendamento multimídia da mixagem e busca de processos em segundo plano. A prioridade do app sobe temporariamente durante a captura quando estava em Normal.
+- A faixa de tela solicita redundância de áudio e prioridade alta no WebRTC. Sob pressão persistente, o vídeo reduz também a resolução e recupera o perfil ao estabilizar.
+- Teste sintético no Electron e contadores locais para diagnosticar atrasos e interrupções de PCM.
+
 ## 19/12/2026 — Discord Rich Presence • Desktop 1.0.14 e iOS 1.0.6 (7)
 
 - Windows mostra online, chamada ou transmissão de tela no Discord, com canal, servidor, tempo e ícones de atividade. A opção na bandeja permite ocultar a atividade neste PC.

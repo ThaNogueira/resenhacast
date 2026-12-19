@@ -46,7 +46,10 @@ render(1600);
 send(480);
 assert(render(128)[0].every((v) => !v));
 send(16000);
-assert.equal(render(128)[0][0], written - 1920 + 1);
+assert.equal(render(128)[0][96], written - pcm.refill + 97);
+assert.equal(pcm.underruns, 1);
+assert.equal(pcm.trims, 1);
+assert.equal(pcm.refill, 2400);
 
 const output = ts.transpileModule(fs.readFileSync('client/src/screenPerformance.ts', 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -71,6 +74,12 @@ vm.runInNewContext(output.outputText, {
   navigator: { mediaCapabilities: capabilities },
 });
 const budget = new api.ScreenBudget();
+const frozen = new api.ScreenBudget();
+for (let i = 0; i < 5; i++) assert.equal(frozen.observe('none', 0, 0, 60), 0);
+assert.equal(frozen.observe('cpu', 0, 0, 60), 0);
+assert.equal(frozen.observe('cpu', 0, 0, 60), 1);
+assert.equal(frozen.observe('none', 0, 0, 60, true), 1);
+assert.equal(frozen.observe('none', 0, 0, 60, true), 2);
 const normal = () => budget.observe('none', 0.2, 120, 60);
 assert.equal(budget.observe('cpu', 0.1, 120, 60), 0);
 assert.equal(normal(), 0);
@@ -83,12 +92,13 @@ assert.equal(budget.observe('none', 1.8, 120, 60), 1);
 
 async function checkSender() {
   const applied = [];
+  const widths = [];
   const track = {
     readyState: 'live',
     getSettings: () => ({ width: 1920, height: 1080 }),
     getConstraints: () => ({ width: { max: 1920 } }),
     applyConstraints: async ({ width, frameRate }) => {
-      assert.equal(width.max, 1920);
+      widths.push(width.max);
       assert.equal(frameRate.max, frameRate.ideal);
       applied.push(frameRate.max);
     },
@@ -117,6 +127,7 @@ async function checkSender() {
   const stop = api.watchScreen(track, sender, target);
   for (let i = 0; i < 18; i++) await tick();
   assert.deepEqual(applied, [45, 30, 45, 60]);
+  assert.deepEqual(widths, [1920, 1280, 1920, 1920]);
   stop();
   assert.equal(tick, null);
   console.log('PASS: stereo PCM, wraparound, refill, stale data, codec and capture FPS recovery');

@@ -9,7 +9,29 @@ class RcPcmCaptureProcessor extends AudioWorkletProcessor {
     this.read = 0;
     this.write = 0;
     this.playing = false;
+    this.refill = 1440;
+    this.fade = 0;
+    this.lastLeft = this.lastRight = 0;
+    this.underruns = 0;
+    this.trims = 0;
+    this.rendered = 0;
     this.port.onmessage = ({ data }) => {
+      if (data === 'stop') {
+        this.direct?.close();
+        this.direct = null;
+        return;
+      }
+      if (data?.port) {
+        this.direct = data.port;
+        this.direct.onmessage = this.port.onmessage;
+        this.direct.postMessage('ready');
+        return;
+      }
+      if (ArrayBuffer.isView(data)) {
+        if (data.byteOffset || data.byteLength !== data.buffer.byteLength) {
+          data = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+        } else data = data.buffer;
+      }
       if (!(data instanceof ArrayBuffer) || !data.byteLength || data.byteLength % 8) return;
       const pcm = new Float32Array(data);
       const frames = Math.min(pcm.length / 2, this.capacity);
@@ -22,7 +44,11 @@ class RcPcmCaptureProcessor extends AudioWorkletProcessor {
         this.samples.set(pcm.subarray(offset + first), 0);
       }
       this.write += frames;
-      if (this.write - this.read > 4800) this.read = this.write - 1920;
+      if (this.write - this.read > 5760) {
+        this.trims++;
+        this.read = this.write - Math.max(this.refill, 1920);
+        if (this.playing) this.fade = 96;
+      }
     };
   }
 
@@ -30,15 +56,33 @@ class RcPcmCaptureProcessor extends AudioWorkletProcessor {
     const left = outputs[0]?.[0];
     const right = outputs[0]?.[1];
     if (!left) return true;
+    this.rendered += left.length;
+    if (this.rendered >= 48000 * 15) {
+      this.rendered = 0;
+      this.direct?.postMessage({ underruns: this.underruns, trims: this.trims, refillMs: this.refill / 48 });
+    }
     const available = this.write - this.read;
-    // Web Audio supplies zeroed output buffers. Refill 30 ms on underrun.
-    if (!this.playing && available < 1440) return true;
+    // Start at 30 ms. Only increase the cushion after real starvation, up to 80 ms.
+    if (!this.playing && available < this.refill) return true;
     const count = Math.min(available, left.length);
     this.playing = count === left.length;
+    const fadeOut = this.playing ? 0 : Math.min(count, 96);
+    if (!this.playing) this.refill = Math.min(3840, this.refill + 960);
     for (let i = 0; i < count; i++) {
       const pos = ((this.read + i) & this.mask) * 2;
-      left[i] = this.samples[pos];
-      if (right) right[i] = this.samples[pos + 1];
+      const prev = this.fade / 96;
+      const gain = i < count - fadeOut ? 1 : (count - i - 1) / fadeOut;
+      left[i] = (this.samples[pos] * (1 - prev) + this.lastLeft * prev) * gain;
+      if (right) right[i] = (this.samples[pos + 1] * (1 - prev) + this.lastRight * prev) * gain;
+      if (this.fade) this.fade--;
+    }
+    if (!this.playing) {
+      this.underruns++;
+      this.lastLeft = this.lastRight = 0;
+      this.fade = 96;
+    } else if (!this.fade) {
+      this.lastLeft = left[count - 1];
+      this.lastRight = right?.[count - 1] ?? this.lastLeft;
     }
     this.read += count;
     return true;
