@@ -1,6 +1,8 @@
 # Histórico
 
-## Em desenvolvimento — Cineminha com Cinex
+## 19/12/2026 — Cineminha com Cinex • Desktop 1.0.18 e iOS 1.0.10 (11)
+
+- O IPA acompanha a revisão. A interface do Cineminha está disponível na Web e no Windows. O cliente nativo iOS ainda não inclui o Cineminha.
 
 - Na Web e no Windows, o Cinex aparece na lista da chamada e apresenta o vídeo no palco, com câmeras e telas na faixa de participantes. Clicar no Cinex permite voltar ao filme em andamento.
 - A biblioteca ganhou destaques, fileiras por pasta, retomada, busca sem acentos e uma ilustração própria quando vazia.
