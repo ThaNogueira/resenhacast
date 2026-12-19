@@ -1,5 +1,14 @@
 # Estado verificado — 19/12/2026
 
+## Produção de 19/12/2026 — estabilidade durante jogos
+
+Web, Windows 1.0.15 e iOS 1.0.7 (build 8) saíram do commit `a2d770d01884922157dd9f8b08ea0c0f0c03253c`. A captura direta de áudio e as prioridades de processos dependem do app Windows atualizado. O IPA acompanha a revisão sem mudanças no código Swift.
+
+- **VPS.** Web saudável às 12:24:18 UTC. Imagem `sha256:a15092ab0ff2426f09eaa6f7880f76a111c99a0b1ca8a777244437b04a1b1635`, release `/opt/resenhacast-releases/a2d770d01884922157dd9f8b08ea0c0f0c03253c-20261219T122226Z`, build `4a94b41fdc29`. Nenhum participante na troca. Teste isolado, saúde local e HTTPS, volume, LiveKit e Caddy verificados. Página inicial no Edge e bundle com `setStreamActive` confirmados. API de sessão e WebSocket sem credenciais retornaram 401.
+- **Recuperação.** `/opt/resenhacast-backups/20261219T122226Z` contém a imagem anterior `resenhacast:rollback-20261219T122226Z`, configuração, Compose, manifesto anterior, SQLite online e cópia de dados com uploads feita com o app parado. Os dois bancos passaram em `quick_check` com schema 8.
+- **Windows.** Instalador sem assinatura `ResenhaCast-Setup-1.0.15.exe` (82.280.293 bytes). Conferidos o helper nativo no pacote, o SHA-512 dos downloads de instalador, manifesto e blockmap, a rota de download e o worklet v4 contra o conteúdo do Git. Builds, smoke e testes de mídia sintética passaram. A medição de FPS em jogos reais permanece pendente.
+- **iOS.** [A execução da tag](https://github.com/ThaNogueira/resenhacast/actions/runs/50486859149) concluiu com sucesso. A [release ios-v1.0.7](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.7) inclui `ResenhaCast-iOS-1.0.7.ipa` sem assinatura (13.561.198 bytes). Sem teste em iPhone físico.
+
 ## Produção de 19/12/2026 — Discord Rich Presence
 
 O commit `221aede3ce8edbdc262f38f95f47583dbb812b15` gerou a Web, o Windows 1.0.14 e o iOS 1.0.6 (build 7). A integração com o Discord é exclusiva do app Windows. O IPA acompanha a revisão sem alterações no código Swift.
