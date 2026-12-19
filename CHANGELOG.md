@@ -1,6 +1,8 @@
 # Histórico
 
-## Em desenvolvimento — voz e compartilhamento no PC
+## 19/12/2026 — Voz e compartilhamento no PC • Desktop 1.0.13 e iOS 1.0.5 (6)
+
+A Web incorpora também as opções de áudio para jogos da versão 1.0.12. O IPA acompanha a revisão do servidor, sem alteração do código Swift.
 
 - A tela envia uma camada de vídeo. O cliente ajusta os FPS da captura sob pressão sustentada de CPU ou de rede, com recuperação gradual e sem alterar o perfil salvo. A câmera continua com simulcast.
 - A voz usa Opus mono com prioridade alta, redundância e DTX desligado. Isso mantém o fluxo durante pausas e aumenta o tráfego em silêncio. Há recuperação para falha do processador de voz e tentativa limitada de reabrir uma captura interrompida. Mute e sensibilidade manual continuam disponíveis.
