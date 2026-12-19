@@ -1,5 +1,14 @@
 # Estado verificado — 19/12/2026
 
+## Produção de 19/12/2026 — Áudio da chamada e do Cineminha
+
+Web, Windows 1.0.20 e iOS 1.0.12 (13) saíram do commit `d444ab0d50e2722fdcb234eeff4f9e69dd111b8d`. Os ajustes de áudio são da Web e do Windows. A interface do Cineminha continua ausente do app nativo iOS.
+
+- VPS sem participantes na troca às 23:01:52 UTC. Imagem `sha256:8d4b6c0ad413ec577be24c1ce2b9f6bcaf91ac1c1a4066d2d599dca4dd59fb24`, build `3d8ee737eeed`, release `/opt/resenhacast-releases/d444ab0d50e2722fdcb234eeff4f9e69dd111b8d-20261219T230026Z`. Volume preservado, LiveKit e Caddy ativos. Saúde local e HTTPS, login no Edge, recusa do WebSocket anônimo e JS e CSS verificados.
+- Backup `/opt/resenhacast-backups/20261219T230026Z` com imagem anterior, Compose, configuração, manifesto anterior, SQLite online e dados sincronizados com o contêiner pausado. Ambos os bancos passaram no quick_check com schema 9.
+- Instalador sem assinatura de 82.280.692 bytes, manifesto e blockmap conferidos pelas URLs públicas. [Execução da tag](https://github.com/ThaNogueira/resenhacast/actions/runs/50551025310) concluída com [IPA sem assinatura](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.12) de 13.561.200 bytes.
+- Builds, smoke test e imagem isolada passaram. O teste sintético com duas contas passou em `9b3c8a9`, com código idêntico. A repetição durante o build não chegou ao cadastro. Sem teste com dispositivos físicos.
+
 ## Produção de 19/12/2026 — Barra do Cinex e exclusão por administradores
 
 Web, Windows 1.0.19 e iOS 1.0.11 (build 12) saíram do commit `0390663beda36ce7e7127a91e4ad10defb44efb7`. Na Web e no Windows, a barra tem play e pausa sincronizados e tela cheia individual. Só o dono do servidor e administradores podem excluir filmes. O iOS ainda não tem a interface nativa do Cineminha.
