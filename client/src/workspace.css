@@ -5448,6 +5448,28 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 .rc-dp-switch input[type='checkbox']:checked::after {
   transform: translateX(20px);
 }
+.rc-dp-audio-source {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+  animation: rcFadeIn 0.16s ease;
+}
+.rc-dp-select {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-rail);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  outline: none;
+}
+.rc-dp-select:focus {
+  border-color: var(--accent-neon);
+}
 .rc-dp-vol-wrap {
   display: flex;
   align-items: center;

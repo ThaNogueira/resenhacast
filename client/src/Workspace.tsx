@@ -925,7 +925,14 @@ export default function Workspace() {
     socket.current.send({ type: 'voice:join', channelId: channel.id });
   }
 
-  async function startScreenShare(opts?: { withAudio?: boolean; audioOnly?: boolean; sourceId?: string; audioVolume?: number }) {
+  async function startScreenShare(opts?: {
+    withAudio?: boolean;
+    audioOnly?: boolean;
+    sourceId?: string;
+    audioVolume?: number;
+    audioMode?: 'no-comms' | 'app' | 'system';
+    audioTargetSourceId?: string;
+  }) {
     if (local.screenOn && !opts) {
       local.stopScreen(); playSound('screenStop'); publishState(); return;
     }

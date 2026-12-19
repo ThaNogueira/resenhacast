@@ -1,5 +1,14 @@
 # Histórico
 
+## Áudio isolado por janela/jogo, exclusão de Discord/Resenha e modo Tela Cheia gamer • Desktop 1.0.12 e iOS 1.0.4 (5) — 2026-12-18
+
+- **Helper WASAPI multi-processo ([`resenha-audio-capture.cpp`](desktop/native/resenha-audio-capture.cpp)):**
+  - Resolvido o problema de janelas sem áudio em jogos, navegadores (Chrome/Edge/Opera) e apps multi-processo/UWP: o helper agora sobe na árvore do executável, enumera processos irmãos do mesmo app/pasta de jogo e consulta `IAudioSessionManager2` (`GetSessionEnumerator`), capturando dinamicamente todas as sessões de áudio pertencentes ao aplicativo escolhido (mixagem sincronizada em 48 kHz float32 a cada 10ms via `QueryPerformanceCounter`) com re-inicialização automática em troca de dispositivo (`AUDCLNT_E_DEVICE_INVALIDATED`).
+  - Priorizado `WAVE_FORMAT_PCM` 16-bit 48k/44.1k sem `AUTOCONVERTPCM` (alinhado ao sample oficial Microsoft `ApplicationLoopback`) com fallback automático para polling sem `EVENTCALLBACK`.
+  - Adicionado modo `--exclude-apps` que exclui dinamicamente o próprio Resenha Cast (`--self-pid`) e processos do Discord (`discord.exe`, `discordptb.exe`, `discordcanary.exe`) na captura de tela inteira sem subtração de fase/eco.
+- **Desktop e UI Gamer ([`main.js`](desktop/src/main.js), [`preload.js`](desktop/src/preload.js), [`livekit.ts`](client/src/livekit.ts), [`DesktopScreenPicker.tsx`](client/src/DesktopScreenPicker.tsx)):**
+  - Em **Telas inteiras** (recomendado para jogos em Tela Cheia Exclusiva), permite escolher **Sem Resenha e Discord**, **Só um jogo/app** (vídeo do monitor inteiro + áudio isolado só do jogo!) ou **PC todo (sem Resenha)**; na aba **Janelas**, oculta a própria janela do Resenha Cast, faz match resiliente por `window:<hwnd>:` após Alt+Tab e impede suspender o `AudioContext` enquanto o jogo está em foco.
+
 ## Correção do instalador NSIS, atalhos e reinício do auto-updater • Desktop 1.0.11 e iOS 1.0.3 (4) — 2026-12-18
 
 - **Instalador Windows / NSIS ([`installer.nsh`](desktop/build/installer.nsh), [`desktop/package.json`](desktop/package.json)):**

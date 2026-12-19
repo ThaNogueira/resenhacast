@@ -7,6 +7,9 @@
 #include <objidlbase.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+#include <audiopolicy.h>
+#include <tlhelp32.h>
+#include <psapi.h>
 #include <mmreg.h>
 #include <ks.h>
 #include <ksmedia.h>
@@ -16,8 +19,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <cstdint>
-#include <atomic>
+#include <cwctype>
+#include <string>
 #include <vector>
+#include <set>
+#include <map>
+#include <algorithm>
+#include <cmath>
+#include <atomic>
 
 // Official Windows SDK definitions for WASAPI Process Loopback (Win10 20348+ / Win11)
 #ifndef VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK
@@ -52,12 +61,29 @@ typedef struct {
 #ifndef AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
 #define AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY 0x08000000
 #endif
+#ifndef AUDCLNT_E_DEVICE_INVALIDATED
+#define AUDCLNT_E_DEVICE_INVALIDATED ((HRESULT)0x88890004L)
+#endif
 
 static std::atomic<bool> g_running{true};
 
+static std::wstring toLowerW(const std::wstring& s) {
+    std::wstring out = s;
+    for (auto& c : out) c = static_cast<wchar_t>(towlower(c));
+    return out;
+}
+
+static std::wstring utf8ToWide(const char* s) {
+    if (!s || !*s) return L"";
+    int needed = MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0);
+    if (needed <= 1) return L"";
+    std::wstring out(needed - 1, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, &out[0], needed);
+    return out;
+}
+
 // Completion handler MUST support IAgileObject so ActivateAudioInterfaceAsync
-// can invoke ActivateCompleted safely from an MTA worker thread without failing
-// with E_ILLEGAL_METHOD_CALL or stalling.
+// can invoke ActivateCompleted safely from an MTA worker thread.
 class CompletionHandler : public IActivateAudioInterfaceCompletionHandler {
     LONG refCount_ = 1;
     HANDLE event_;
@@ -102,35 +128,342 @@ public:
     }
 };
 
-struct EnumChildCtx {
-    DWORD outerPid;
-    DWORD foundPid;
+struct ProcEntry {
+    DWORD pid = 0;
+    DWORD parentPid = 0;
+    std::wstring exeName; // lowercase basename (e.g. chrome.exe)
+    std::wstring exeDir;  // lowercase directory ending without slash
 };
 
-static BOOL CALLBACK FindChildRealPid(HWND hwnd, LPARAM lParam) {
-    auto* ctx = reinterpret_cast<EnumChildCtx*>(lParam);
+struct ProcSnapshot {
+    std::map<DWORD, ProcEntry> byPid;
+};
+
+static std::wstring queryProcessFullPath(DWORD pid) {
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return L"";
+    wchar_t buf[MAX_PATH * 2] = {};
+    DWORD size = static_cast<DWORD>(sizeof(buf) / sizeof(buf[0]));
+    std::wstring res;
+    if (QueryFullProcessImageNameW(h, 0, buf, &size) && size > 0) {
+        res.assign(buf, size);
+    }
+    CloseHandle(h);
+    return res;
+}
+
+static ProcSnapshot takeProcessSnapshot() {
+    ProcSnapshot snap;
+    HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (hSnap == INVALID_HANDLE_VALUE) return snap;
+
+    PROCESSENTRY32W pe = {};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(hSnap, &pe)) {
+        do {
+            ProcEntry e;
+            e.pid = pe.th32ProcessID;
+            e.parentPid = pe.th32ParentProcessID;
+            e.exeName = toLowerW(pe.szExeFile);
+            std::wstring full = queryProcessFullPath(e.pid);
+            if (!full.empty()) {
+                size_t slash = full.find_last_of(L"\\/");
+                if (slash != std::wstring::npos) {
+                    e.exeDir = toLowerW(full.substr(0, slash));
+                    e.exeName = toLowerW(full.substr(slash + 1));
+                }
+            }
+            snap.byPid[e.pid] = std::move(e);
+        } while (Process32NextW(hSnap, &pe));
+    }
+    CloseHandle(hSnap);
+    return snap;
+}
+
+static bool isGenericSystemOrLauncherExe(const std::wstring& exeLower) {
+    static const wchar_t* kGeneric[] = {
+        L"explorer.exe", L"svchost.exe", L"services.exe", L"wininit.exe",
+        L"csrss.exe", L"smss.exe", L"dwm.exe", L"cmd.exe", L"powershell.exe",
+        L"pwsh.exe", L"conhost.exe", L"taskmgr.exe", L"applicationframehost.exe",
+        L"runtimebroker.exe", L"sihost.exe", L"backgroundtaskhost.exe",
+        L"steam.exe", L"steamwebhelper.exe", L"epicgameslauncher.exe",
+        L"battle.net.exe", L"riotclientservices.exe", L"riotclientux.exe",
+        L"eadesktop.exe", L"upc.exe", L"xboxapp.exe", L"gamingservices.exe",
+        L"audiodg.exe", L"system", L"[system process]"
+    };
+    for (const auto* g : kGeneric) {
+        if (exeLower == g) return true;
+    }
+    return false;
+}
+
+static bool isGenericSystemDir(const std::wstring& dirLower) {
+    if (dirLower.empty()) return true;
+    if (dirLower.find(L"\\windows\\system32") != std::wstring::npos) return true;
+    if (dirLower.find(L"\\windows\\syswow64") != std::wstring::npos) return true;
+    if (dirLower.find(L"\\windows\\immersivecontrolpanel") != std::wstring::npos) return true;
+    return false;
+}
+
+static bool isDescendantOf(const ProcSnapshot& snap, DWORD pid, DWORD ancestorPid) {
+    if (!pid || !ancestorPid) return false;
+    if (pid == ancestorPid) return true;
+    DWORD cur = pid;
+    for (int depth = 0; depth < 32; depth++) {
+        auto it = snap.byPid.find(cur);
+        if (it == snap.byPid.end()) break;
+        DWORD parent = it->second.parentPid;
+        if (!parent || parent == cur) break;
+        if (parent == ancestorPid) return true;
+        cur = parent;
+    }
+    return false;
+}
+
+// Climb parents while the parent belongs to the same executable (or same non-generic game folder).
+static DWORD findAppRootPid(const ProcSnapshot& snap, DWORD pid) {
+    auto itStart = snap.byPid.find(pid);
+    if (itStart == snap.byPid.end()) return pid;
+    const std::wstring baseExe = itStart->second.exeName;
+    const std::wstring baseDir = itStart->second.exeDir;
+
+    DWORD cur = pid;
+    for (int depth = 0; depth < 16; depth++) {
+        auto it = snap.byPid.find(cur);
+        if (it == snap.byPid.end()) break;
+        DWORD parent = it->second.parentPid;
+        if (!parent || parent == cur) break;
+        auto itP = snap.byPid.find(parent);
+        if (itP == snap.byPid.end()) break;
+        const std::wstring& pExe = itP->second.exeName;
+        if (isGenericSystemOrLauncherExe(pExe)) break;
+        bool sameExe = !baseExe.empty() && (pExe == baseExe);
+        bool sameAppDir = !baseDir.empty() && !isGenericSystemDir(baseDir) && (itP->second.exeDir == baseDir);
+        if (!sameExe && !sameAppDir) break;
+        cur = parent;
+    }
+    return cur;
+}
+
+struct EnumHwndPidsCtx {
+    DWORD outerPid = 0;
+    std::vector<DWORD> childPids;
+};
+
+static BOOL CALLBACK EnumChildWindowPids(HWND hwnd, LPARAM lParam) {
+    auto* ctx = reinterpret_cast<EnumHwndPidsCtx*>(lParam);
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
     if (pid != 0 && pid != ctx->outerPid) {
-        ctx->foundPid = pid;
-        return FALSE;
+        if (std::find(ctx->childPids.begin(), ctx->childPids.end(), pid) == ctx->childPids.end()) {
+            ctx->childPids.push_back(pid);
+        }
     }
     return TRUE;
 }
 
-static DWORD resolvePidFromHwnd(uintptr_t hwndVal) {
+static void getWindowCandidatePids(uintptr_t hwndVal, const ProcSnapshot& snap, std::vector<DWORD>& outPids) {
     HWND hwnd = reinterpret_cast<HWND>(hwndVal);
-    if (!hwnd || !IsWindow(hwnd)) return 0;
+    if (!hwnd || !IsWindow(hwnd)) return;
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
-    if (!pid) return 0;
+    if (!pid) return;
+
     wchar_t cls[128] = {};
-    if (GetClassNameW(hwnd, cls, 128) && wcscmp(cls, L"ApplicationFrameWindow") == 0) {
-        EnumChildCtx ctx{ pid, 0 };
-        EnumChildWindows(hwnd, FindChildRealPid, reinterpret_cast<LPARAM>(&ctx));
-        if (ctx.foundPid) return ctx.foundPid;
+    bool isUwpFrame = (GetClassNameW(hwnd, cls, 128) && wcscmp(cls, L"ApplicationFrameWindow") == 0);
+
+    EnumHwndPidsCtx ctx;
+    ctx.outerPid = pid;
+    EnumChildWindows(hwnd, EnumChildWindowPids, reinterpret_cast<LPARAM>(&ctx));
+
+    for (DWORD cp : ctx.childPids) {
+        auto it = snap.byPid.find(cp);
+        if (it != snap.byPid.end() && isGenericSystemOrLauncherExe(it->second.exeName)) continue;
+        if (std::find(outPids.begin(), outPids.end(), cp) == outPids.end()) {
+            outPids.push_back(cp);
+        }
     }
-    return pid;
+    if (!isUwpFrame || outPids.empty()) {
+        auto it = snap.byPid.find(pid);
+        if (it == snap.byPid.end() || it->second.exeName != L"applicationframehost.exe") {
+            if (std::find(outPids.begin(), outPids.end(), pid) == outPids.end()) {
+                outPids.push_back(pid);
+            }
+        }
+    }
+}
+
+struct AudioSessionPidInfo {
+    DWORD pid = 0;
+    bool isActive = false;
+};
+
+static void queryActiveAudioSessionPids(std::vector<AudioSessionPidInfo>& out) {
+    out.clear();
+    IMMDeviceEnumerator* enumerator = nullptr;
+    HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
+    if (FAILED(hr) || !enumerator) return;
+
+    const ERole roles[] = { eConsole, eMultimedia };
+    std::set<std::wstring> seenDeviceIds;
+
+    for (ERole role : roles) {
+        IMMDevice* device = nullptr;
+        if (FAILED(enumerator->GetDefaultAudioEndpoint(eRender, role, &device)) || !device) continue;
+
+        LPWSTR devId = nullptr;
+        std::wstring devIdStr;
+        if (SUCCEEDED(device->GetId(&devId)) && devId) {
+            devIdStr = devId;
+            CoTaskMemFree(devId);
+        }
+        if (!devIdStr.empty() && !seenDeviceIds.insert(devIdStr).second) {
+            device->Release();
+            continue;
+        }
+
+        IAudioSessionManager2* mgr = nullptr;
+        if (SUCCEEDED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&mgr))) && mgr) {
+            IAudioSessionEnumerator* sessEnum = nullptr;
+            if (SUCCEEDED(mgr->GetSessionEnumerator(&sessEnum)) && sessEnum) {
+                int count = 0;
+                if (SUCCEEDED(sessEnum->GetCount(&count))) {
+                    for (int i = 0; i < count; i++) {
+                        IAudioSessionControl* ctrl = nullptr;
+                        if (FAILED(sessEnum->GetSession(i, &ctrl)) || !ctrl) continue;
+                        IAudioSessionControl2* ctrl2 = nullptr;
+                        if (SUCCEEDED(ctrl->QueryInterface(__uuidof(IAudioSessionControl2), reinterpret_cast<void**>(&ctrl2))) && ctrl2) {
+                            DWORD spid = 0;
+                            if (SUCCEEDED(ctrl2->GetProcessId(&spid)) && spid != 0) {
+                                AudioSessionState state = AudioSessionStateInactive;
+                                ctrl->GetState(&state);
+                                if (state == AudioSessionStateActive || state == AudioSessionStateInactive) {
+                                    bool active = (state == AudioSessionStateActive);
+                                    bool found = false;
+                                    for (auto& existing : out) {
+                                        if (existing.pid == spid) {
+                                            existing.isActive = existing.isActive || active;
+                                            found = true;
+                                            break;
+                                        }
+                                    }
+                                    if (!found) out.push_back({ spid, active });
+                                }
+                            }
+                            ctrl2->Release();
+                        }
+                        ctrl->Release();
+                    }
+                }
+                sessEnum->Release();
+            }
+            mgr->Release();
+        }
+        device->Release();
+    }
+    enumerator->Release();
+}
+
+static void addDisjointRootPid(const ProcSnapshot& snap, DWORD candidatePid, DWORD selfPid, std::vector<DWORD>& roots) {
+    if (!candidatePid) return;
+    if (selfPid && isDescendantOf(snap, candidatePid, selfPid)) return;
+    DWORD root = findAppRootPid(snap, candidatePid);
+    if (!root) return;
+    if (selfPid && isDescendantOf(snap, root, selfPid)) return;
+    for (DWORD existing : roots) {
+        if (existing == root) return;
+        if (isDescendantOf(snap, root, existing)) return;
+    }
+    // If new root is an ancestor of an existing root, replace existing
+    for (size_t i = 0; i < roots.size();) {
+        if (isDescendantOf(snap, roots[i], root)) {
+            roots.erase(roots.begin() + i);
+        } else {
+            i++;
+        }
+    }
+    roots.push_back(root);
+}
+
+static std::vector<DWORD> resolveIncludeRootsForHwnd(
+    uintptr_t hwndVal,
+    DWORD explicitPid,
+    DWORD selfPid,
+    const ProcSnapshot& snap,
+    const std::vector<AudioSessionPidInfo>& sessions
+) {
+    std::vector<DWORD> seeds;
+    if (explicitPid) seeds.push_back(explicitPid);
+    if (hwndVal) getWindowCandidatePids(hwndVal, snap, seeds);
+
+    std::vector<DWORD> roots;
+    std::set<std::wstring> targetExeNames;
+    std::set<std::wstring> targetDirs;
+
+    for (DWORD sp : seeds) {
+        if (selfPid && isDescendantOf(snap, sp, selfPid)) {
+            continue;
+        }
+        addDisjointRootPid(snap, sp, selfPid, roots);
+        auto it = snap.byPid.find(sp);
+        if (it != snap.byPid.end()) {
+            if (!it->second.exeName.empty() && !isGenericSystemOrLauncherExe(it->second.exeName)) {
+                targetExeNames.insert(it->second.exeName);
+            }
+            if (!it->second.exeDir.empty() && !isGenericSystemDir(it->second.exeDir)) {
+                targetDirs.insert(it->second.exeDir);
+            }
+        }
+    }
+
+    // Add sibling processes with active audio sessions matching the same exeName or non-generic app folder
+    for (const auto& s : sessions) {
+        if (roots.size() >= 6) break;
+        auto it = snap.byPid.find(s.pid);
+        if (it == snap.byPid.end()) continue;
+        if (selfPid && isDescendantOf(snap, s.pid, selfPid)) continue;
+        bool matchExe = targetExeNames.count(it->second.exeName) > 0;
+        bool matchDir = !it->second.exeDir.empty() && targetDirs.count(it->second.exeDir) > 0;
+        if (matchExe || matchDir) {
+            addDisjointRootPid(snap, s.pid, selfPid, roots);
+        }
+    }
+
+    // Also capture any sibling process of the exact same exeName (e.g., Chrome/Edge/Discord audio utility siblings)
+    // even if its audio session hasn't started playing yet.
+    for (const auto& kv : snap.byPid) {
+        if (roots.size() >= 6) break;
+        const ProcEntry& pe = kv.second;
+        if (selfPid && isDescendantOf(snap, pe.pid, selfPid)) continue;
+        if (targetExeNames.count(pe.exeName) > 0) {
+            addDisjointRootPid(snap, pe.pid, selfPid, roots);
+        }
+    }
+
+    return roots;
+}
+
+static std::vector<DWORD> resolveExcludedAppsIncludeRoots(
+    DWORD selfPid,
+    const std::set<std::wstring>& excludedExeNames,
+    const ProcSnapshot& snap,
+    const std::vector<AudioSessionPidInfo>& sessions
+) {
+    std::vector<DWORD> roots;
+    for (const auto& s : sessions) {
+        if (roots.size() >= 12) break;
+        if (!s.pid) continue;
+        if (selfPid && isDescendantOf(snap, s.pid, selfPid)) continue;
+        auto it = snap.byPid.find(s.pid);
+        if (it != snap.byPid.end()) {
+            if (excludedExeNames.count(it->second.exeName) > 0) continue;
+            DWORD root = findAppRootPid(snap, s.pid);
+            auto itRoot = snap.byPid.find(root);
+            if (itRoot != snap.byPid.end() && excludedExeNames.count(itRoot->second.exeName) > 0) continue;
+        }
+        addDisjointRootPid(snap, s.pid, selfPid, roots);
+    }
+    return roots;
 }
 
 static HRESULT activateProcessLoopbackClient(DWORD targetPid, RC_PROCESS_LOOPBACK_MODE mode, IAudioClient** outClient) {
@@ -189,7 +522,7 @@ struct FormatSpec {
     WORD channels;
     WORD bitsPerSample;
     DWORD flags;
-    REFERENCE_TIME duration;
+    bool useEvent;
     const char* label;
 };
 
@@ -198,31 +531,34 @@ static bool tryInitProcessLoopback(
     RC_PROCESS_LOOPBACK_MODE mode,
     IAudioClient** outClient,
     WAVEFORMATEX* outFmt,
+    bool* outUseEvent,
     const char** outLabel,
     HRESULT* outLastHr
 ) {
-    // Per Microsoft Windows-classic-samples PR #330 and NAudio/win-capture-audio findings:
-    // - hnsBufferDuration MUST be 0 on VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK
-    // - Some Windows builds accept IEEE float 48k, while Microsoft's sample & others use 16-bit PCM 48k/44.1k
+    // Official Microsoft ApplicationLoopback sample uses WAVE_FORMAT_PCM 16-bit
+    // with LOOPBACK | EVENTCALLBACK and hnsBufferDuration = 0 (no AUTOCONVERTPCM).
+    // Some Windows 11 builds / Spatial Audio drivers drop audio or fail when
+    // AUTOCONVERTPCM + SRC_DEFAULT_QUALITY are passed first, so keep plain PCM first.
     static const FormatSpec specs[] = {
-        { WAVE_FORMAT_IEEE_FLOAT, 48000, 2, 32, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 0, "f32-48k-srcq" },
-        { WAVE_FORMAT_IEEE_FLOAT, 48000, 2, 32, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 0, "f32-48k-auto" },
-        { WAVE_FORMAT_PCM,        48000, 2, 16, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 0, "s16-48k-auto" },
-        { WAVE_FORMAT_PCM,        44100, 2, 16, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 0, "s16-44k-auto" },
-        { WAVE_FORMAT_PCM,        48000, 2, 16, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 0, "s16-48k-raw" },
+        { WAVE_FORMAT_PCM,        48000, 2, 16, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK, true,  "s16-48k-evt" },
+        { WAVE_FORMAT_PCM,        44100, 2, 16, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK, true,  "s16-44k-evt" },
+        { WAVE_FORMAT_IEEE_FLOAT, 48000, 2, 32, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK, true,  "f32-48k-evt" },
+        { WAVE_FORMAT_PCM,        48000, 2, 16, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, true, "s16-48k-auto" },
+        { WAVE_FORMAT_IEEE_FLOAT, 48000, 2, 32, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, true, "f32-48k-auto" },
+        { WAVE_FORMAT_PCM,        48000, 2, 16, AUDCLNT_STREAMFLAGS_LOOPBACK, false, "s16-48k-poll" },
+        { WAVE_FORMAT_IEEE_FLOAT, 48000, 2, 32, AUDCLNT_STREAMFLAGS_LOOPBACK, false, "f32-48k-poll" },
     };
 
-    IAudioClient* client = nullptr;
     HRESULT lastHr = E_FAIL;
 
     for (const auto& s : specs) {
-        if (!client) {
-            HRESULT actHr = activateProcessLoopbackClient(targetPid, mode, &client);
-            if (FAILED(actHr) || !client) {
-                *outLastHr = actHr;
-                return false;
-            }
+        IAudioClient* client = nullptr;
+        HRESULT actHr = activateProcessLoopbackClient(targetPid, mode, &client);
+        if (FAILED(actHr) || !client) {
+            *outLastHr = actHr;
+            return false;
         }
+
         WAVEFORMATEX wfx = {};
         wfx.wFormatTag = s.formatTag;
         wfx.nChannels = s.channels;
@@ -231,22 +567,19 @@ static bool tryInitProcessLoopback(
         wfx.nBlockAlign = (wfx.nChannels * wfx.wBitsPerSample) / 8;
         wfx.nAvgBytesPerSec = wfx.nSamplesPerSec * wfx.nBlockAlign;
 
-        HRESULT hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, s.flags, s.duration, 0, &wfx, nullptr);
+        HRESULT hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, s.flags, 0, 0, &wfx, nullptr);
         if (SUCCEEDED(hr)) {
             *outClient = client;
             *outFmt = wfx;
+            *outUseEvent = s.useEvent;
             *outLabel = s.label;
             *outLastHr = S_OK;
             return true;
         }
         lastHr = hr;
-        if (hr == AUDCLNT_E_ALREADY_INITIALIZED) {
-            client->Release();
-            client = nullptr;
-        }
+        client->Release();
     }
 
-    if (client) client->Release();
     *outLastHr = lastHr;
     return false;
 }
@@ -255,6 +588,7 @@ static bool tryInitEndpointFallback(
     IAudioClient** outClient,
     WAVEFORMATEX* outFmt,
     bool* outIsFloat,
+    bool* outUseEvent,
     HRESULT* outLastHr
 ) {
     IMMDeviceEnumerator* enumerator = nullptr;
@@ -287,9 +621,26 @@ static bool tryInitEndpointFallback(
         mixFmt,
         nullptr
     );
+    bool useEvent = true;
     if (FAILED(hr)) {
-        CoTaskMemFree(mixFmt);
+        // Retry endpoint loopback in polling mode
         client->Release();
+        client = nullptr;
+        useEvent = false;
+        HRESULT hrEnum = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
+        if (SUCCEEDED(hrEnum) && enumerator) {
+            if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &endpoint)) && endpoint) {
+                if (SUCCEEDED(endpoint->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client))) && client) {
+                    hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 0, 0, mixFmt, nullptr);
+                }
+                endpoint->Release();
+            }
+            enumerator->Release();
+        }
+    }
+    if (FAILED(hr) || !client) {
+        CoTaskMemFree(mixFmt);
+        if (client) client->Release();
         *outLastHr = hr;
         return false;
     }
@@ -298,8 +649,9 @@ static bool tryInitEndpointFallback(
     if (mixFmt->wFormatTag == WAVE_FORMAT_IEEE_FLOAT) {
         isFloat = true;
     } else if (mixFmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE && mixFmt->cbSize >= 22) {
+        static const GUID kIeeeFloatSub = { 0x00000003, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71 } };
         const auto* ext = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(mixFmt);
-        if (IsEqualGUID(ext->SubFormat, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT)) {
+        if (IsEqualGUID(ext->SubFormat, kIeeeFloatSub)) {
             isFloat = true;
         }
     }
@@ -309,21 +661,30 @@ static bool tryInitEndpointFallback(
     CoTaskMemFree(mixFmt);
     *outClient = client;
     *outIsFloat = isFloat;
+    *outUseEvent = useEvent;
     *outLastHr = S_OK;
     return true;
 }
 
-class PcmNormalizer {
-    DWORD inRate_;
-    WORD inChannels_;
-    WORD inBits_;
-    bool inFloat_;
+// Resamples/converts an arbitrary WASAPI buffer into 48kHz stereo float32 and stores up to ~160ms in a ring queue.
+class SlotPcmQueue {
+    DWORD inRate_ = 48000;
+    WORD inChannels_ = 2;
+    WORD inBits_ = 16;
+    bool inFloat_ = false;
     double pos_ = 0.0;
     bool hasPrev_ = false;
     float prevL_ = 0.0f;
     float prevR_ = 0.0f;
+
     std::vector<float> tmp_;
-    std::vector<float> out_;
+    std::vector<float> resampled_;
+
+    static constexpr size_t kCapFrames = 9600; // 200ms at 48kHz
+    std::vector<float> ring_; // kCapFrames * 2
+    size_t readIdx_ = 0;
+    size_t writeIdx_ = 0;
+    size_t count_ = 0;
 
     void decodeFrame(const BYTE* frame, float& l, float& r) const {
         if (inFloat_ && inBits_ == 32) {
@@ -344,34 +705,65 @@ class PcmNormalizer {
         }
     }
 
-public:
-    PcmNormalizer(DWORD rate, WORD channels, WORD bits, bool isFloat)
-        : inRate_(rate), inChannels_(channels), inBits_(bits), inFloat_(isFloat) {}
-
-    bool writeFrames(const BYTE* data, UINT32 frames, UINT32 blockAlign) {
-        if (frames == 0) return true;
-        if (inRate_ == 48000 && inChannels_ == 2 && inFloat_ && inBits_ == 32) {
-            return fwrite(data, 8, frames, stdout) == frames;
+    void pushRing(const float* lr, size_t frames) {
+        for (size_t i = 0; i < frames; i++) {
+            if (count_ >= kCapFrames) {
+                readIdx_ = (readIdx_ + 1) % kCapFrames;
+                count_--;
+            }
+            ring_[writeIdx_ * 2] = lr[i * 2];
+            ring_[writeIdx_ * 2 + 1] = lr[i * 2 + 1];
+            writeIdx_ = (writeIdx_ + 1) % kCapFrames;
+            count_++;
         }
+    }
 
+public:
+    SlotPcmQueue() : ring_(kCapFrames * 2, 0.0f) {}
+
+    void configure(DWORD rate, WORD channels, WORD bits, bool isFloat) {
+        inRate_ = rate > 0 ? rate : 48000;
+        inChannels_ = channels > 0 ? channels : 2;
+        inBits_ = bits > 0 ? bits : 16;
+        inFloat_ = isFloat;
+        pos_ = 0.0;
+        hasPrev_ = false;
+        readIdx_ = writeIdx_ = count_ = 0;
+    }
+
+    void pushSilence(size_t inFrames) {
+        if (inFrames == 0) return;
+        size_t outFrames = (inRate_ == 48000)
+            ? inFrames
+            : static_cast<size_t>((static_cast<double>(inFrames) * 48000.0) / static_cast<double>(inRate_) + 0.5);
+        if (outFrames > kCapFrames) outFrames = kCapFrames;
+        tmp_.assign(outFrames * 2, 0.0f);
+        pushRing(tmp_.data(), outFrames);
+        hasPrev_ = false;
+        pos_ = 0.0;
+    }
+
+    void pushRaw(const BYTE* data, UINT32 frames, UINT32 blockAlign) {
+        if (!data || frames == 0) return;
+        if (inRate_ == 48000 && inChannels_ == 2 && inFloat_ && inBits_ == 32) {
+            pushRing(reinterpret_cast<const float*>(data), frames);
+            return;
+        }
         tmp_.resize(frames * 2);
         for (UINT32 i = 0; i < frames; i++) {
             decodeFrame(data + i * blockAlign, tmp_[i * 2], tmp_[i * 2 + 1]);
         }
-
         if (inRate_ == 48000) {
-            return fwrite(tmp_.data(), 8, frames, stdout) == frames;
+            pushRing(tmp_.data(), frames);
+            return;
         }
-
-        // Linear resample inRate_ -> 48000 Hz
         const double step = static_cast<double>(inRate_) / 48000.0;
-        out_.clear();
+        resampled_.clear();
         if (!hasPrev_) {
             prevL_ = tmp_[0];
             prevR_ = tmp_[1];
             hasPrev_ = true;
         }
-
         while (pos_ < static_cast<double>(frames)) {
             int idx0 = static_cast<int>(pos_);
             double frac = pos_ - static_cast<double>(idx0);
@@ -381,44 +773,198 @@ public:
             if (idx1 >= static_cast<int>(frames)) idx1 = static_cast<int>(frames) - 1;
             float l1 = tmp_[idx1 * 2];
             float r1 = tmp_[idx1 * 2 + 1];
-            out_.push_back(static_cast<float>(l0 + (l1 - l0) * frac));
-            out_.push_back(static_cast<float>(r0 + (r1 - r0) * frac));
+            resampled_.push_back(static_cast<float>(l0 + (l1 - l0) * frac));
+            resampled_.push_back(static_cast<float>(r0 + (r1 - r0) * frac));
             pos_ += step;
         }
         pos_ -= static_cast<double>(frames);
         prevL_ = tmp_[(frames - 1) * 2];
         prevR_ = tmp_[(frames - 1) * 2 + 1];
-
-        if (out_.empty()) return true;
-        size_t outFrames = out_.size() / 2;
-        return fwrite(out_.data(), 8, outFrames, stdout) == outFrames;
-    }
-};
-
-int main(int argc, char** argv) {
-    DWORD targetPid = 0;
-    RC_PROCESS_LOOPBACK_MODE mode = RC_PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
-    uintptr_t hwndVal = 0;
-
-    for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--include-pid") == 0 && i + 1 < argc) {
-            targetPid = static_cast<DWORD>(strtoul(argv[++i], nullptr, 10));
-            mode = RC_PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
-        } else if (strcmp(argv[i], "--exclude-pid") == 0 && i + 1 < argc) {
-            targetPid = static_cast<DWORD>(strtoul(argv[++i], nullptr, 10));
-            mode = RC_PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE;
-        } else if (strcmp(argv[i], "--include-hwnd") == 0 && i + 1 < argc) {
-            hwndVal = static_cast<uintptr_t>(strtoull(argv[++i], nullptr, 10));
-            mode = RC_PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+        if (!resampled_.empty()) {
+            pushRing(resampled_.data(), resampled_.size() / 2);
         }
     }
 
-    if (!targetPid && hwndVal) {
-        targetPid = resolvePidFromHwnd(hwndVal);
+    size_t availableFrames() const { return count_; }
+
+    void mixAdd(float* outInterleaved, size_t maxFrames) {
+        size_t n = (count_ < maxFrames) ? count_ : maxFrames;
+        for (size_t i = 0; i < n; i++) {
+            outInterleaved[i * 2] += ring_[readIdx_ * 2];
+            outInterleaved[i * 2 + 1] += ring_[readIdx_ * 2 + 1];
+            readIdx_ = (readIdx_ + 1) % kCapFrames;
+            count_--;
+        }
     }
-    if (!targetPid) {
-        fprintf(stderr, "missing valid target pid/hwnd\n");
-        return 2;
+};
+
+struct CaptureSlot {
+    DWORD targetPid = 0;
+    RC_PROCESS_LOOPBACK_MODE mode = RC_PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+    IAudioClient* client = nullptr;
+    IAudioCaptureClient* capture = nullptr;
+    HANDLE evSamples = nullptr;
+    WAVEFORMATEX wfx = {};
+    bool useEvent = true;
+    bool isEndpointFallback = false;
+    std::string fmtLabel;
+    SlotPcmQueue queue;
+    bool active = false;
+    bool invalidated = false;
+
+    void close() {
+        active = false;
+        if (client) {
+            client->Stop();
+        }
+        if (capture) {
+            capture->Release();
+            capture = nullptr;
+        }
+        if (client) {
+            client->Release();
+            client = nullptr;
+        }
+        if (evSamples) {
+            CloseHandle(evSamples);
+            evSamples = nullptr;
+        }
+    }
+
+    bool openProcess(DWORD pid, RC_PROCESS_LOOPBACK_MODE m, HRESULT* outHr) {
+        close();
+        targetPid = pid;
+        mode = m;
+        invalidated = false;
+
+        const char* label = "unknown";
+        if (!tryInitProcessLoopback(pid, m, &client, &wfx, &useEvent, &label, outHr)) {
+            return false;
+        }
+        fmtLabel = label;
+
+        if (useEvent) {
+            evSamples = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+            if (!evSamples || FAILED(*outHr = client->SetEventHandle(evSamples))) {
+                close();
+                return false;
+            }
+        }
+        if (FAILED(*outHr = client->GetService(__uuidof(IAudioCaptureClient), reinterpret_cast<void**>(&capture))) || !capture) {
+            close();
+            return false;
+        }
+        if (FAILED(*outHr = client->Start())) {
+            close();
+            return false;
+        }
+        bool isFloat = (wfx.wFormatTag == WAVE_FORMAT_IEEE_FLOAT);
+        queue.configure(wfx.nSamplesPerSec, wfx.nChannels, wfx.wBitsPerSample, isFloat);
+        active = true;
+        return true;
+    }
+
+    bool openEndpointFallback(HRESULT* outHr) {
+        close();
+        targetPid = 0;
+        isEndpointFallback = true;
+        invalidated = false;
+        bool isFloat = true;
+        if (!tryInitEndpointFallback(&client, &wfx, &isFloat, &useEvent, outHr)) {
+            return false;
+        }
+        fmtLabel = "endpoint-fallback";
+        if (useEvent) {
+            evSamples = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+            if (!evSamples || FAILED(*outHr = client->SetEventHandle(evSamples))) {
+                close();
+                return false;
+            }
+        }
+        if (FAILED(*outHr = client->GetService(__uuidof(IAudioCaptureClient), reinterpret_cast<void**>(&capture))) || !capture) {
+            close();
+            return false;
+        }
+        if (FAILED(*outHr = client->Start())) {
+            close();
+            return false;
+        }
+        queue.configure(wfx.nSamplesPerSec, wfx.nChannels, wfx.wBitsPerSample, isFloat);
+        active = true;
+        return true;
+    }
+
+    void drainPackets() {
+        if (!active || !capture) return;
+        const UINT32 blockAlign = wfx.nBlockAlign > 0 ? wfx.nBlockAlign : 4;
+        for (int iter = 0; iter < 32; iter++) {
+            UINT32 packetFrames = 0;
+            HRESULT hr = capture->GetNextPacketSize(&packetFrames);
+            if (hr == AUDCLNT_E_DEVICE_INVALIDATED) {
+                invalidated = true;
+                break;
+            }
+            if (FAILED(hr) || packetFrames == 0) break;
+
+            BYTE* data = nullptr;
+            UINT32 framesAvail = 0;
+            DWORD bufFlags = 0;
+            hr = capture->GetBuffer(&data, &framesAvail, &bufFlags, nullptr, nullptr);
+            if (hr == AUDCLNT_E_DEVICE_INVALIDATED) {
+                invalidated = true;
+                break;
+            }
+            if (FAILED(hr)) break;
+            if (framesAvail > 0) {
+                if (bufFlags & AUDCLNT_BUFFERFLAGS_SILENT) {
+                    queue.pushSilence(framesAvail);
+                } else if (data) {
+                    queue.pushRaw(data, framesAvail, blockAlign);
+                }
+            }
+            capture->ReleaseBuffer(framesAvail);
+        }
+    }
+};
+
+enum class CaptureStrategy {
+    IncludeHwnd,
+    ExcludePid,
+    ExcludeApps
+};
+
+int main(int argc, char** argv) {
+    DWORD explicitPid = 0;
+    DWORD selfPid = 0;
+    uintptr_t hwndVal = 0;
+    CaptureStrategy strategy = CaptureStrategy::IncludeHwnd;
+    std::set<std::wstring> excludedExeNames;
+
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--include-pid") == 0 && i + 1 < argc) {
+            explicitPid = static_cast<DWORD>(strtoul(argv[++i], nullptr, 10));
+            strategy = CaptureStrategy::IncludeHwnd;
+        } else if (strcmp(argv[i], "--include-hwnd") == 0 && i + 1 < argc) {
+            hwndVal = static_cast<uintptr_t>(strtoull(argv[++i], nullptr, 10));
+            strategy = CaptureStrategy::IncludeHwnd;
+        } else if (strcmp(argv[i], "--exclude-pid") == 0 && i + 1 < argc) {
+            selfPid = static_cast<DWORD>(strtoul(argv[++i], nullptr, 10));
+            strategy = CaptureStrategy::ExcludePid;
+        } else if (strcmp(argv[i], "--exclude-apps") == 0 && i + 2 < argc) {
+            selfPid = static_cast<DWORD>(strtoul(argv[++i], nullptr, 10));
+            std::wstring raw = toLowerW(utf8ToWide(argv[++i]));
+            size_t start = 0;
+            while (start < raw.size()) {
+                size_t comma = raw.find(L',', start);
+                std::wstring tok = (comma == std::wstring::npos) ? raw.substr(start) : raw.substr(start, comma - start);
+                if (!tok.empty()) excludedExeNames.insert(tok);
+                if (comma == std::wstring::npos) break;
+                start = comma + 1;
+            }
+            strategy = CaptureStrategy::ExcludeApps;
+        } else if (strcmp(argv[i], "--self-pid") == 0 && i + 1 < argc) {
+            selfPid = static_cast<DWORD>(strtoul(argv[++i], nullptr, 10));
+        }
     }
 
     _setmode(_fileno(stdout), _O_BINARY);
@@ -430,110 +976,235 @@ int main(int argc, char** argv) {
         return 3;
     }
 
-    HANDLE evSamples = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!evSamples) {
-        CoUninitialize();
-        return 4;
-    }
+    ProcSnapshot snap = takeProcessSnapshot();
+    std::vector<AudioSessionPidInfo> sessions;
+    queryActiveAudioSessionPids(sessions);
 
-    IAudioClient* client = nullptr;
-    WAVEFORMATEX wfx = {};
-    const char* fmtLabel = "unknown";
-    HRESULT lastHr = E_FAIL;
-    bool isFloat = true;
+    std::vector<CaptureSlot*> slots;
     bool usedFallback = false;
+    HRESULT lastHr = E_FAIL;
 
-    if (tryInitProcessLoopback(targetPid, mode, &client, &wfx, &fmtLabel, &lastHr)) {
-        isFloat = (wfx.wFormatTag == WAVE_FORMAT_IEEE_FLOAT);
-    } else if (mode == RC_PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE
-               && tryInitEndpointFallback(&client, &wfx, &isFloat, &lastHr)) {
-        usedFallback = true;
-        fmtLabel = "endpoint-fallback";
+    if (strategy == CaptureStrategy::IncludeHwnd) {
+        std::vector<DWORD> roots = resolveIncludeRootsForHwnd(hwndVal, explicitPid, selfPid, snap, sessions);
+        if (roots.empty()) {
+            fprintf(stderr, "missing valid target pid/hwnd (or self window blocked)\n");
+            CoUninitialize();
+            return 2;
+        }
+        for (DWORD rpid : roots) {
+            auto* slot = new CaptureSlot();
+            HRESULT hr = E_FAIL;
+            if (slot->openProcess(rpid, RC_PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, &hr)) {
+                slots.push_back(slot);
+            } else {
+                lastHr = hr;
+                delete slot;
+            }
+        }
+        if (slots.empty()) {
+            fprintf(stderr, "Process loopback failed: 0x%08lx\n", static_cast<unsigned long>(lastHr));
+            CoUninitialize();
+            return 7;
+        }
+    } else if (strategy == CaptureStrategy::ExcludePid) {
+        if (!selfPid) {
+            fprintf(stderr, "missing selfPid for exclude mode\n");
+            CoUninitialize();
+            return 2;
+        }
+        auto* slot = new CaptureSlot();
+        HRESULT hr = E_FAIL;
+        if (slot->openProcess(selfPid, RC_PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE, &hr)) {
+            slots.push_back(slot);
+        } else if (slot->openEndpointFallback(&hr)) {
+            usedFallback = true;
+            slots.push_back(slot);
+        } else {
+            delete slot;
+            fprintf(stderr, "Process loopback failed: 0x%08lx\n", static_cast<unsigned long>(hr));
+            CoUninitialize();
+            return 7;
+        }
     } else {
-        fprintf(stderr, "Process loopback failed: 0x%08lx\n", static_cast<unsigned long>(lastHr));
-        CloseHandle(evSamples);
-        CoUninitialize();
-        return 7;
+        // ExcludeApps: dynamically capture all active audio app roots except selfPid and excludedExeNames (e.g. Discord)
+        std::vector<DWORD> roots = resolveExcludedAppsIncludeRoots(selfPid, excludedExeNames, snap, sessions);
+        for (DWORD rpid : roots) {
+            auto* slot = new CaptureSlot();
+            HRESULT hr = E_FAIL;
+            if (slot->openProcess(rpid, RC_PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, &hr)) {
+                slots.push_back(slot);
+            } else {
+                lastHr = hr;
+                delete slot;
+            }
+        }
+        // Probe Process_Loopback readiness even if zero non-Discord apps are currently playing audio
+        if (slots.empty()) {
+            DWORD probePid = GetCurrentProcessId();
+            IAudioClient* probeClient = nullptr;
+            WAVEFORMATEX probeFmt = {};
+            bool probeEvt = true;
+            const char* probeLbl = "";
+            HRESULT probeHr = E_FAIL;
+            if (tryInitProcessLoopback(probePid, RC_PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, &probeClient, &probeFmt, &probeEvt, &probeLbl, &probeHr)) {
+                if (probeClient) probeClient->Release();
+            } else {
+                // Process loopback unsupported on this OS -> fallback to exclude-pid or endpoint
+                auto* slot = new CaptureSlot();
+                HRESULT hr = E_FAIL;
+                if (selfPid && slot->openProcess(selfPid, RC_PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE, &hr)) {
+                    slots.push_back(slot);
+                    strategy = CaptureStrategy::ExcludePid;
+                } else if (slot->openEndpointFallback(&hr)) {
+                    usedFallback = true;
+                    slots.push_back(slot);
+                    strategy = CaptureStrategy::ExcludePid;
+                } else {
+                    delete slot;
+                    fprintf(stderr, "Process loopback failed: 0x%08lx\n", static_cast<unsigned long>(probeHr));
+                    CoUninitialize();
+                    return 7;
+                }
+            }
+        }
     }
 
-    HRESULT hr = client->SetEventHandle(evSamples);
-    IAudioCaptureClient* capture = nullptr;
-    if (SUCCEEDED(hr)) {
-        hr = client->GetService(__uuidof(IAudioCaptureClient), reinterpret_cast<void**>(&capture));
+    std::string pidList;
+    for (size_t i = 0; i < slots.size(); i++) {
+        if (i > 0) pidList += ",";
+        pidList += std::to_string(slots[i]->targetPid);
     }
-    if (FAILED(hr) || !capture) {
-        fprintf(stderr, "GetService IAudioCaptureClient failed: 0x%08lx\n", static_cast<unsigned long>(hr));
-        client->Release();
-        CloseHandle(evSamples);
-        CoUninitialize();
-        return 8;
-    }
-
-    hr = client->Start();
-    if (FAILED(hr)) {
-        fprintf(stderr, "IAudioClient::Start failed: 0x%08lx\n", static_cast<unsigned long>(hr));
-        capture->Release();
-        client->Release();
-        CloseHandle(evSamples);
-        CoUninitialize();
-        return 9;
-    }
-
+    const char* firstFmt = slots.empty() ? "dynamic-idle" : slots[0]->fmtLabel.c_str();
     fprintf(
         stderr,
-        "READY pid=%lu mode=%d fmt=%s rate=%lu ch=%u bits=%u fallback=%d\n",
-        static_cast<unsigned long>(targetPid),
-        static_cast<int>(mode),
-        fmtLabel,
-        static_cast<unsigned long>(wfx.nSamplesPerSec),
-        static_cast<unsigned>(wfx.nChannels),
-        static_cast<unsigned>(wfx.wBitsPerSample),
+        "READY strategy=%d slots=%zu pids=[%s] fmt=%s fallback=%d\n",
+        static_cast<int>(strategy),
+        slots.size(),
+        pidList.c_str(),
+        firstFmt,
         usedFallback ? 1 : 0
     );
     fflush(stderr);
 
-    PcmNormalizer normalizer(wfx.nSamplesPerSec, wfx.nChannels, wfx.wBitsPerSample, isFloat);
-    const UINT32 blockAlign = wfx.nBlockAlign > 0 ? wfx.nBlockAlign : 8;
-    BYTE silence[480 * 8] = {};
+    // Paced 10ms / 480-frame 48kHz stereo float32 streaming loop
+    constexpr size_t kTickFrames = 480;
+    std::vector<float> mixBuf(kTickFrames * 2, 0.0f);
+
+    LARGE_INTEGER freq = {};
+    QueryPerformanceFrequency(&freq);
+    LARGE_INTEGER nextTick = {};
+    QueryPerformanceCounter(&nextTick);
+    const LONGLONG tickCounts = (freq.QuadPart / 100); // 10ms
+
+    ULONGLONG lastRescanMs = GetTickCount64();
 
     while (g_running.load()) {
-        DWORD waitRes = WaitForSingleObject(evSamples, 40);
-        if (waitRes == WAIT_OBJECT_0 || waitRes == WAIT_TIMEOUT) {
-            UINT32 packetFrames = 0;
-            while (SUCCEEDED(capture->GetNextPacketSize(&packetFrames)) && packetFrames > 0) {
-                BYTE* data = nullptr;
-                UINT32 framesAvail = 0;
-                DWORD bufFlags = 0;
-                if (FAILED(capture->GetBuffer(&data, &framesAvail, &bufFlags, nullptr, nullptr))) break;
-                if (framesAvail > 0) {
-                    if (bufFlags & AUDCLNT_BUFFERFLAGS_SILENT) {
-                        UINT32 left = framesAvail;
-                        while (left > 0) {
-                            UINT32 chunk = left > 480 ? 480 : left;
-                            if (fwrite(silence, 8, chunk, stdout) != chunk) {
-                                g_running = false;
-                                break;
-                            }
-                            left -= chunk;
+        // 1. Drain all active slots
+        for (auto* slot : slots) {
+            slot->drainPackets();
+            if (slot->invalidated) {
+                HRESULT hrRe = E_FAIL;
+                if (slot->isEndpointFallback) {
+                    slot->openEndpointFallback(&hrRe);
+                } else {
+                    slot->openProcess(slot->targetPid, slot->mode, &hrRe);
+                }
+            }
+        }
+
+        // 2. Periodically refresh dynamic targets (new audio subprocesses / new apps in ExcludeApps)
+        ULONGLONG nowMs = GetTickCount64();
+        if (nowMs - lastRescanMs >= 700) {
+            lastRescanMs = nowMs;
+            if (strategy == CaptureStrategy::IncludeHwnd || strategy == CaptureStrategy::ExcludeApps) {
+                ProcSnapshot curSnap = takeProcessSnapshot();
+                std::vector<AudioSessionPidInfo> curSessions;
+                queryActiveAudioSessionPids(curSessions);
+
+                std::vector<DWORD> desiredRoots = (strategy == CaptureStrategy::IncludeHwnd)
+                    ? resolveIncludeRootsForHwnd(hwndVal, explicitPid, selfPid, curSnap, curSessions)
+                    : resolveExcludedAppsIncludeRoots(selfPid, excludedExeNames, curSnap, curSessions);
+
+                // Remove dead/finished slots
+                for (size_t i = 0; i < slots.size();) {
+                    DWORD sp = slots[i]->targetPid;
+                    bool keep = curSnap.byPid.count(sp) > 0;
+                    if (!keep) {
+                        slots[i]->close();
+                        delete slots[i];
+                        slots.erase(slots.begin() + i);
+                    } else {
+                        i++;
+                    }
+                }
+
+                // Add newly spawned roots (never duplicate an already covered tree)
+                for (DWORD rpid : desiredRoots) {
+                    if (slots.size() >= (strategy == CaptureStrategy::IncludeHwnd ? 6 : 12)) break;
+                    bool covered = false;
+                    for (auto* s : slots) {
+                        if (s->targetPid == rpid || isDescendantOf(curSnap, rpid, s->targetPid)) {
+                            covered = true;
+                            break;
                         }
-                    } else if (data) {
-                        if (!normalizer.writeFrames(data, framesAvail, blockAlign)) {
-                            g_running = false;
+                    }
+                    if (!covered) {
+                        auto* newSlot = new CaptureSlot();
+                        HRESULT hrNew = E_FAIL;
+                        if (newSlot->openProcess(rpid, RC_PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, &hrNew)) {
+                            slots.push_back(newSlot);
+                            fprintf(stderr, "INFO added_slot pid=%lu fmt=%s\n", static_cast<unsigned long>(rpid), newSlot->fmtLabel.c_str());
+                            fflush(stderr);
+                        } else {
+                            delete newSlot;
                         }
                     }
                 }
-                capture->ReleaseBuffer(framesAvail);
-                if (!g_running.load()) break;
             }
-        } else {
+        }
+
+        // 3. Mix 480 frames (10ms at 48kHz stereo float32) and soft-clip
+        std::fill(mixBuf.begin(), mixBuf.end(), 0.0f);
+        for (auto* slot : slots) {
+            slot->queue.mixAdd(mixBuf.data(), kTickFrames);
+        }
+        for (size_t i = 0; i < mixBuf.size(); i++) {
+            float v = mixBuf[i];
+            if (v > 1.0f) v = 1.0f;
+            else if (v < -1.0f) v = -1.0f;
+            mixBuf[i] = v;
+        }
+
+        if (fwrite(mixBuf.data(), 8, kTickFrames, stdout) != kTickFrames) {
+            g_running = false;
             break;
+        }
+
+        // 4. Pace to next 10ms boundary
+        nextTick.QuadPart += tickCounts;
+        LARGE_INTEGER nowQpc = {};
+        QueryPerformanceCounter(&nowQpc);
+        LONGLONG remaining = nextTick.QuadPart - nowQpc.QuadPart;
+        if (remaining > 0) {
+            DWORD sleepMs = static_cast<DWORD>((remaining * 1000) / freq.QuadPart);
+            if (sleepMs >= 2 && sleepMs <= 30) {
+                Sleep(sleepMs - 1);
+            }
+            while (true) {
+                QueryPerformanceCounter(&nowQpc);
+                if (nowQpc.QuadPart >= nextTick.QuadPart) break;
+                Sleep(0);
+            }
+        } else if (remaining < -(tickCounts * 6)) {
+            // Re-sync if thread slept unexpectedly long
+            nextTick.QuadPart = nowQpc.QuadPart;
         }
     }
 
-    client->Stop();
-    capture->Release();
-    client->Release();
-    CloseHandle(evSamples);
+    for (auto* slot : slots) {
+        slot->close();
+        delete slot;
+    }
     CoUninitialize();
     return 0;
 }

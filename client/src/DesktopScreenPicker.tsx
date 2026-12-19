@@ -30,7 +30,13 @@ export function DesktopScreenPicker({
   onChangeFocus: (f: ScreenFocus) => void;
   onChangeScreenAudio?: (on: boolean) => void;
   onChangeScreenVolume: (vol: number) => void;
-  onShare: (opts: { sourceId: string; withAudio: boolean; audioVolume: number }) => void;
+  onShare: (opts: {
+    sourceId: string;
+    withAudio: boolean;
+    audioVolume: number;
+    audioMode?: 'no-comms' | 'app' | 'system';
+    audioTargetSourceId?: string;
+  }) => void;
   onClose: () => void;
 }) {
   const [sources, setSources] = useState<DesktopScreenSource[]>([]);
@@ -40,9 +46,21 @@ export function DesktopScreenPicker({
   // Window defaults to isolated window audio ON; full screen defaults to audio OFF.
   const [windowAudioOn, setWindowAudioOn] = useState(true);
   const [screenAudioOn, setScreenAudioOn] = useState(false);
+  const [screenAudioMode, setScreenAudioMode] = useState<'no-comms' | 'app' | 'system'>('no-comms');
+  const [screenAudioTargetId, setScreenAudioTargetId] = useState('');
 
   const parsed = parseQuality(quality);
   const audioEnabled = tab === 'window' ? windowAudioOn : screenAudioOn;
+
+  const windowSources = useMemo(
+    () => sources.filter(s => s.kind === 'window'),
+    [sources],
+  );
+
+  const nonDiscordWindows = useMemo(
+    () => windowSources.filter(s => !/discord/i.test(s.name)),
+    [windowSources],
+  );
 
   function toggleAudio(next: boolean) {
     if (tab === 'window') setWindowAudioOn(next);
@@ -63,6 +81,8 @@ export function DesktopScreenPicker({
       } else {
         setSelectedId(prev => (prev && list.some(s => s.id === prev) ? prev : (windows[0] || screens[0])?.id || ''));
       }
+      const preferredAudioApp = windows.find(s => !/discord/i.test(s.name)) || windows[0];
+      setScreenAudioTargetId(prev => (prev && windows.some(w => w.id === prev) ? prev : preferredAudioApp?.id || ''));
     } finally {
       setLoading(false);
     }
@@ -94,6 +114,18 @@ export function DesktopScreenPicker({
   const volPct = Math.max(0, Math.min(200, screenVolume));
   const sliderFill = Math.round((volPct / 200) * 100);
 
+  function emitShare(targetId: string) {
+    if (!targetId) return;
+    const isScreen = targetId.startsWith('screen:');
+    onShare({
+      sourceId: targetId,
+      withAudio: audioEnabled,
+      audioVolume: volPct,
+      audioMode: isScreen ? screenAudioMode : undefined,
+      audioTargetSourceId: isScreen && screenAudioMode === 'app' ? screenAudioTargetId : undefined,
+    });
+  }
+
   return createPortal(
     <div className="rc-overlay rc-desktop-picker-backdrop" onClick={onClose}>
       <section
@@ -108,7 +140,7 @@ export function DesktopScreenPicker({
             <span className="rc-dp-badge-ico"><IcScreen size={20} /></span>
             <div>
               <h2>Compartilhar tela</h2>
-              <small>Escolha um aplicativo para áudio isolado ou uma tela inteira</small>
+              <small>Para jogos em tela cheia exclusiva, use Telas inteiras e isole o áudio do jogo</small>
             </div>
           </div>
           <div className="rc-dp-head-actions">
@@ -130,7 +162,7 @@ export function DesktopScreenPicker({
             onClick={() => setTab('window')}
           >
             <span>Janelas</span>
-            <b>{sources.filter(s => s.kind === 'window').length}</b>
+            <b>{windowSources.length}</b>
           </button>
           <button
             type="button"
@@ -158,7 +190,7 @@ export function DesktopScreenPicker({
                   type="button"
                   className={`rc-dp-card ${isSelected ? 'selected' : ''}`}
                   onClick={() => setSelectedId(src.id)}
-                  onDoubleClick={() => onShare({ sourceId: src.id, withAudio: audioEnabled, audioVolume: volPct })}
+                  onDoubleClick={() => emitShare(src.id)}
                 >
                   <div className="rc-dp-thumb">
                     <img src={src.thumbnail} alt={src.name} />
@@ -238,13 +270,13 @@ export function DesktopScreenPicker({
               <span>
                 <strong>
                   {tab === 'window'
-                    ? 'Compartilhar áudio desta janela'
-                    : 'Compartilhar áudio do PC (sem o Resenha Cast)'}
+                    ? 'Compartilhar áudio apenas desta janela'
+                    : 'Compartilhar áudio da tela'}
                 </strong>
                 <small className="rc-toggle-sub">
                   {tab === 'window'
-                    ? 'Isolado: transmite somente o som do aplicativo escolhido.'
-                    : 'Desligado por padrão na tela inteira. Se ativar, exclui a call para não dar eco.'}
+                    ? 'Isolado: transmite somente o som do jogo/app escolhido (sem Resenha Cast e sem Discord).'
+                    : 'Desligado por padrão. Ao ligar, exclui o Resenha Cast e o Discord automaticamente.'}
                 </small>
               </span>
               <input
@@ -253,6 +285,48 @@ export function DesktopScreenPicker({
                 onChange={e => toggleAudio(e.target.checked)}
               />
             </label>
+
+            {audioEnabled && tab === 'screen' && (
+              <div className="rc-dp-audio-source">
+                <div className="rc-pill-row three rc-dp-seg">
+                  <button
+                    type="button"
+                    className={screenAudioMode === 'no-comms' ? 'active' : ''}
+                    onClick={() => setScreenAudioMode('no-comms')}
+                  >
+                    Sem Resenha e Discord
+                  </button>
+                  <button
+                    type="button"
+                    className={screenAudioMode === 'app' ? 'active' : ''}
+                    disabled={windowSources.length === 0}
+                    onClick={() => setScreenAudioMode('app')}
+                  >
+                    Só um jogo/app
+                  </button>
+                  <button
+                    type="button"
+                    className={screenAudioMode === 'system' ? 'active' : ''}
+                    onClick={() => setScreenAudioMode('system')}
+                  >
+                    PC todo (sem Resenha)
+                  </button>
+                </div>
+
+                {screenAudioMode === 'app' && windowSources.length > 0 && (
+                  <select
+                    className="rc-dp-select"
+                    value={screenAudioTargetId}
+                    onChange={e => setScreenAudioTargetId(e.target.value)}
+                    aria-label="Selecionar jogo ou aplicativo para capturar o áudio"
+                  >
+                    {[...nonDiscordWindows, ...windowSources.filter(w => /discord/i.test(w.name))].map(w => (
+                      <option key={w.id} value={w.id}>{w.name}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
 
             {audioEnabled && (
               <div className="rc-dp-vol-wrap">
@@ -281,7 +355,7 @@ export function DesktopScreenPicker({
               type="button"
               className="rc-primary rc-dp-btn-go"
               disabled={!selectedId}
-              onClick={() => onShare({ sourceId: selectedId, withAudio: audioEnabled, audioVolume: volPct })}
+              onClick={() => emitShare(selectedId)}
             >
               <IcScreen size={16} />
               <span>Transmitir agora</span>

@@ -12,7 +12,12 @@ contextBridge.exposeInMainWorld('resenhaDesktop', {
   selectScreenSource: (sourceId, withAudio) =>
     ipcRenderer.invoke('desktop:select-source', { sourceId, withAudio }),
   loopback: {
-    start: (sourceId) => ipcRenderer.invoke('desktop:start-loopback', { sourceId }),
+    start: (sourceId, opts) =>
+      ipcRenderer.invoke('desktop:start-loopback', {
+        sourceId,
+        audioMode: opts?.audioMode,
+        audioTargetSourceId: opts?.audioTargetSourceId,
+      }),
     stop: () => ipcRenderer.invoke('desktop:stop-loopback'),
     onData: (cb) => {
       const handler = (_ev, chunk) => cb(chunk);

@@ -349,7 +349,14 @@ export class MediaRoom {
   }
 
   /** Compartilha com a qualidade escolhida (480/720/1080/1440/nativa, 30/60 fps) ou só o som. */
-  async startScreen(options?: { withAudio?: boolean; audioOnly?: boolean; sourceId?: string; audioVolume?: number }): Promise<string> {
+  async startScreen(options?: {
+    withAudio?: boolean;
+    audioOnly?: boolean;
+    sourceId?: string;
+    audioVolume?: number;
+    audioMode?: 'no-comms' | 'app' | 'system';
+    audioTargetSourceId?: string;
+  }): Promise<string> {
     if (!this.room) throw new Error("Entre na sala antes de compartilhar.");
     const support = MediaRoom.screenShareSupport();
     if (!support.supported) {
@@ -456,65 +463,88 @@ export class MediaRoom {
     let finalAudioTrack = rawAudio;
     if (isDesktopCapture && withAudio && options?.sourceId && window.resenhaDesktop?.loopback) {
       const lb = window.resenhaDesktop.loopback;
-      const started = await lb.start(options.sourceId);
-      if (started.ok) {
-        if (started.fallback) {
-          this.screenAudioWarning = 'Áudio da tela em modo compatível: este Windows não suporta excluir o Resenha Cast.';
-        }
-        try {
-          const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-          if (!AC) throw new Error('AudioContext indisponível');
-          const ctx = new AC({ sampleRate: 48000 });
-          await ctx.audioWorklet.addModule('/pcm-capture-worklet.js');
-          if (ctx.state === 'suspended') await ctx.resume();
-          const node = new AudioWorkletNode(ctx, 'rc-pcm-capture', {
-            numberOfInputs: 0,
-            numberOfOutputs: 1,
-            outputChannelCount: [2],
-          });
-          const gain = ctx.createGain();
-          const vol = typeof options.audioVolume === 'number' ? options.audioVolume : 100;
-          gain.gain.value = Math.max(0, Math.min(2.2, (vol / 100) * 1.4));
-          const limiter = ctx.createDynamicsCompressor();
-          limiter.threshold.value = -3.5;
-          limiter.knee.value = 5;
-          limiter.ratio.value = 14;
-          limiter.attack.value = 0.002;
-          limiter.release.value = 0.08;
-          const dest = ctx.createMediaStreamDestination();
-          const silentKeepalive = ctx.createGain();
-          silentKeepalive.gain.value = 0;
-          node.connect(gain);
-          gain.connect(limiter);
-          limiter.connect(dest);
-          // Keep Chromium's AudioWorklet render quantum pumping continuously
-          limiter.connect(silentKeepalive);
-          silentKeepalive.connect(ctx.destination);
-          if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+      try {
+        const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AC) throw new Error('AudioContext indisponível');
+        const ctx = new AC({ sampleRate: 48000 });
+        ctx.onstatechange = () => {
+          if (ctx.state === 'suspended' && this.screenAudioCtx === ctx) {
+            void ctx.resume().catch(() => {});
+          }
+        };
+        await ctx.audioWorklet.addModule('/pcm-capture-worklet.js?v=2');
+        if (ctx.state === 'suspended') await ctx.resume();
+        const node = new AudioWorkletNode(ctx, 'rc-pcm-capture', {
+          numberOfInputs: 0,
+          numberOfOutputs: 1,
+          outputChannelCount: [2],
+        });
+        const gain = ctx.createGain();
+        const vol = typeof options.audioVolume === 'number' ? options.audioVolume : 100;
+        gain.gain.value = Math.max(0, Math.min(2.2, (vol / 100) * 1.4));
+        const limiter = ctx.createDynamicsCompressor();
+        limiter.threshold.value = -3.5;
+        limiter.knee.value = 5;
+        limiter.ratio.value = 14;
+        limiter.attack.value = 0.002;
+        limiter.release.value = 0.08;
+        const dest = ctx.createMediaStreamDestination();
+        const silentKeepalive = ctx.createGain();
+        silentKeepalive.gain.value = 0;
+        node.connect(gain);
+        gain.connect(limiter);
+        limiter.connect(dest);
+        // Keep Chromium's AudioWorklet render quantum pumping continuously
+        limiter.connect(silentKeepalive);
+        silentKeepalive.connect(ctx.destination);
+        if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
 
-          this.screenAudioCtx = ctx;
-          this.screenAudioGain = gain;
-          this.screenLoopbackUnsub = lb.onData((chunk) => {
-            const view = chunk instanceof Uint8Array
-              ? chunk
-              : ArrayBuffer.isView(chunk)
-                ? new Uint8Array((chunk as ArrayBufferView).buffer, (chunk as ArrayBufferView).byteOffset, (chunk as ArrayBufferView).byteLength)
-                : new Uint8Array(chunk as ArrayBuffer);
-            const usable = view.byteLength - (view.byteLength % 8);
-            if (usable <= 0) return;
-            const copy = new Uint8Array(usable);
-            copy.set(view.subarray(0, usable));
-            node.port.postMessage(copy.buffer, [copy.buffer]);
-          });
+        this.screenAudioCtx = ctx;
+        this.screenAudioGain = gain;
+        this.screenLoopbackUnsub = lb.onData((chunk) => {
+          const view = chunk instanceof Uint8Array
+            ? chunk
+            : ArrayBuffer.isView(chunk)
+              ? new Uint8Array((chunk as ArrayBufferView).buffer, (chunk as ArrayBufferView).byteOffset, (chunk as ArrayBufferView).byteLength)
+              : new Uint8Array(chunk as ArrayBuffer);
+          const usable = view.byteLength - (view.byteLength % 8);
+          if (usable <= 0) return;
+          const copy = new Uint8Array(usable);
+          copy.set(view.subarray(0, usable));
+          node.port.postMessage(copy.buffer, [copy.buffer]);
+        });
+
+        const started = await lb.start(options.sourceId, {
+          audioMode: options.audioMode,
+          audioTargetSourceId: options.audioTargetSourceId,
+        });
+        if (!started.ok) {
+          this.screenLoopbackUnsub();
+          this.screenLoopbackUnsub = null;
+          void ctx.close().catch(() => {});
+          this.screenAudioCtx = null;
+          this.screenAudioGain = null;
+          log('Captura isolada indisponível:', started.reason);
+          this.screenAudioWarning = started.reason || 'Não foi possível capturar o áudio isolado desta fonte.';
+        } else {
+          if (started.fallback) {
+            this.screenAudioWarning = 'Áudio da tela em modo compatível: este Windows não suporta isolamento por processo.';
+          }
           finalAudioTrack = dest.stream.getAudioTracks()[0];
-        } catch (err) {
-          log('Falha ao iniciar AudioWorklet do loopback:', err);
-          this.screenAudioWarning = 'Falha ao iniciar mixer do áudio da tela.';
-          void lb.stop();
         }
-      } else {
-        log('Captura isolada indisponível:', started.reason);
-        this.screenAudioWarning = started.reason || 'Não foi possível capturar o áudio isolado desta fonte.';
+      } catch (err) {
+        log('Falha ao iniciar AudioWorklet do loopback:', err);
+        this.screenAudioWarning = 'Falha ao iniciar mixer do áudio da tela.';
+        if (this.screenLoopbackUnsub) {
+          this.screenLoopbackUnsub();
+          this.screenLoopbackUnsub = null;
+        }
+        if (this.screenAudioCtx) {
+          void this.screenAudioCtx.close().catch(() => {});
+          this.screenAudioCtx = null;
+          this.screenAudioGain = null;
+        }
+        void lb.stop();
       }
     } else if (rawAudio && typeof options?.audioVolume === 'number') {
       try {

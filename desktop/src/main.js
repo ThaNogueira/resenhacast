@@ -205,8 +205,11 @@ function setupPermissionsAndScreenCapture() {
   ses.setDisplayMediaRequestHandler(async (_request, callback) => {
     try {
       const sources = await desktopCapturer.getSources({ types: ['screen', 'window'] });
+      const targetId = pendingScreenSelection.sourceId || '';
+      const targetHwnd = targetId.startsWith('window:') ? targetId.split(':')[1] : '';
       const chosen =
-        sources.find((s) => s.id === pendingScreenSelection.sourceId) ||
+        sources.find((s) => s.id === targetId) ||
+        (targetHwnd ? sources.find((s) => s.id.startsWith(`window:${targetHwnd}:`)) : null) ||
         sources.find((s) => s.id.startsWith('screen:')) ||
         sources[0];
       if (!chosen) return callback({});
@@ -251,16 +254,29 @@ function setupIpc() {
   ipcMain.handle('desktop:get-sources', async () => {
     const sources = await desktopCapturer.getSources({
       types: ['screen', 'window'],
-      thumbnailSize: { width: 240, height: 135 },
+      thumbnailSize: { width: 320, height: 180 },
       fetchWindowIcons: true,
     });
-    return sources.map((s) => ({
-      id: s.id,
-      name: s.name,
-      kind: s.id.startsWith('screen:') ? 'screen' : 'window',
-      thumbnail: s.thumbnail.toDataURL(),
-      appIcon: s.appIcon ? s.appIcon.toDataURL() : '',
-    }));
+    let selfMediaId = '';
+    try {
+      if (mainWindow && !mainWindow.isDestroyed() && typeof mainWindow.getMediaSourceId === 'function') {
+        selfMediaId = mainWindow.getMediaSourceId() || '';
+      }
+    } catch {}
+    const skipTitles = new Set(['Program Manager', 'MSCTFIME UI', 'Default IME', 'Windows Input Experience']);
+    return sources
+      .filter((s) => {
+        if (s.id === selfMediaId) return false;
+        if (s.id.startsWith('window:') && skipTitles.has(String(s.name || '').trim())) return false;
+        return true;
+      })
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        kind: s.id.startsWith('screen:') ? 'screen' : 'window',
+        thumbnail: s.thumbnail.toDataURL(),
+        appIcon: s.appIcon ? s.appIcon.toDataURL() : '',
+      }));
   });
 
   ipcMain.handle('desktop:select-source', (_ev, { sourceId, withAudio }) => {
@@ -276,7 +292,7 @@ function setupIpc() {
     return true;
   });
 
-  ipcMain.handle('desktop:start-loopback', (_ev, { sourceId }) => {
+  ipcMain.handle('desktop:start-loopback', (_ev, payload) => {
     stopAudioCaptureProc();
     if (process.platform !== 'win32') {
       return { ok: false, reason: 'Captura isolada disponível apenas no Windows.' };
@@ -287,16 +303,40 @@ function setupIpc() {
     if (!fs.existsSync(exePath)) {
       return { ok: false, reason: 'Utilitário de captura de áudio não encontrado.' };
     }
-    const src = String(sourceId || '');
+    const sourceId = typeof payload === 'string' ? payload : String(payload?.sourceId || '');
+    const audioMode = typeof payload === 'object' && payload?.audioMode ? String(payload.audioMode) : 'no-comms';
+    const audioTargetSourceId = typeof payload === 'object' && payload?.audioTargetSourceId ? String(payload.audioTargetSourceId) : '';
+
+    let selfMediaId = '';
+    try {
+      if (mainWindow && !mainWindow.isDestroyed() && typeof mainWindow.getMediaSourceId === 'function') {
+        selfMediaId = mainWindow.getMediaSourceId() || '';
+      }
+    } catch {}
+
     const args = [];
-    if (src.startsWith('window:')) {
-      const hwnd = src.split(':')[1] || '';
+    if (sourceId.startsWith('window:')) {
+      if (selfMediaId && sourceId === selfMediaId) {
+        return { ok: false, reason: 'O áudio do próprio Resenha Cast é bloqueado para evitar eco.' };
+      }
+      const hwnd = sourceId.split(':')[1] || '';
       if (!/^\d+$/.test(hwnd)) {
         return { ok: false, reason: 'Janela selecionada inválida para áudio isolado.' };
       }
-      args.push('--include-hwnd', hwnd);
-    } else {
+      args.push('--self-pid', String(process.pid), '--include-hwnd', hwnd);
+    } else if (audioMode === 'app' && audioTargetSourceId.startsWith('window:')) {
+      if (selfMediaId && audioTargetSourceId === selfMediaId) {
+        return { ok: false, reason: 'O áudio do próprio Resenha Cast é bloqueado para evitar eco.' };
+      }
+      const targetHwnd = audioTargetSourceId.split(':')[1] || '';
+      if (!/^\d+$/.test(targetHwnd)) {
+        return { ok: false, reason: 'Aplicativo de áudio selecionado inválido.' };
+      }
+      args.push('--self-pid', String(process.pid), '--include-hwnd', targetHwnd);
+    } else if (audioMode === 'system') {
       args.push('--exclude-pid', String(process.pid));
+    } else {
+      args.push('--exclude-apps', String(process.pid), 'discord.exe,discordptb.exe,discordcanary.exe');
     }
 
     return new Promise((resolve) => {
@@ -311,6 +351,7 @@ function setupIpc() {
           settled = true;
           try { proc.kill(); } catch {}
           if (audioCaptureProc === proc) audioCaptureProc = null;
+          appendUpdaterLog('WARN', `Audio loopback timeout: ${errMsg.trim()}`);
           resolve({
             ok: false,
             reason: `Tempo esgotado ao iniciar captura de áudio isolado (${errMsg.trim() || 'sem resposta'}).`,
@@ -319,10 +360,12 @@ function setupIpc() {
       }, 6500);
 
       proc.stderr.on('data', (d) => {
-        errMsg += d.toString();
+        const txt = d.toString();
+        errMsg += txt;
         if (!settled && errMsg.includes('READY')) {
           settled = true;
           clearTimeout(timer);
+          appendUpdaterLog('INFO', `Audio loopback ${txt.trim()}`);
           resolve({
             ok: true,
             fallback: errMsg.includes('fallback=1'),
@@ -334,7 +377,7 @@ function setupIpc() {
         const merged = leftover.length ? Buffer.concat([leftover, chunk]) : chunk;
         const aligned = merged.length - (merged.length % 8);
         if (aligned > 0 && mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('desktop:loopback-pcm', merged.subarray(0, aligned));
+          mainWindow.webContents.send('desktop:loopback-pcm', Buffer.from(merged.subarray(0, aligned)));
         }
         leftover = aligned < merged.length ? Buffer.from(merged.subarray(aligned)) : Buffer.alloc(0);
       });
@@ -344,9 +387,10 @@ function setupIpc() {
         if (!settled) {
           settled = true;
           clearTimeout(timer);
+          appendUpdaterLog('WARN', `Audio loopback exit(${code}): ${errMsg.trim()}`);
           resolve({
             ok: false,
-            reason: `Áudio isolado indisponível neste sistema (${errMsg.trim() || 'código ' + code}). Requer Windows 10 21H2+ ou Windows 11.`,
+            reason: `Áudio isolado indisponível (${errMsg.trim() || 'código ' + code}). Requer Windows 10 21H2+ ou Windows 11.`,
           });
         }
       });
