@@ -1,5 +1,9 @@
 # Histórico
 
+## Em desenvolvimento — Discord Rich Presence
+
+- Windows mostra online, chamada ou transmissão de tela no Discord, com canal, servidor, tempo e ícones de atividade. A opção na bandeja permite ocultar a atividade neste PC.
+
 ## 19/12/2026 — Voz e compartilhamento no PC • Desktop 1.0.13 e iOS 1.0.5 (6)
 
 A Web incorpora também as opções de áudio para jogos da versão 1.0.12. O IPA acompanha a revisão do servidor, sem alteração do código Swift.

@@ -15,6 +15,8 @@ const {
 const { autoUpdater } = require('electron-updater');
 
 const APP_URL = process.env.RESENHACAST_URL || 'https://app.resenhacast.online';
+const presence = require('./discord-presence').createPresence();
+const presenceDisabled = path.join(app.getPath('userData'), 'discord-presence-disabled');
 const ICON_PATH = path.join(__dirname, 'app-icon.png');
 const TRAY_ICON_PATH = path.join(__dirname, 'tray-icon.png');
 
@@ -140,6 +142,11 @@ function createMainWindow() {
     sendUpdaterState({});
   });
 
+  mainWindow.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
+    if (mainFrame && !inPlace) presence.update(null);
+  });
+  mainWindow.webContents.on('render-process-gone', () => presence.update(null));
+  mainWindow.on('closed', () => presence.update(null));
   mainWindow.loadURL(APP_URL);
 }
 
@@ -157,6 +164,18 @@ function createTray() {
             mainWindow.show();
             mainWindow.focus();
           }
+        },
+      },
+      {
+        label: 'Mostrar atividade e nomes da chamada no Discord',
+        type: 'checkbox',
+        checked: !fs.existsSync(presenceDisabled),
+        click: item => {
+          presence.enable(item.checked);
+          try {
+            if (item.checked) fs.rmSync(presenceDisabled, { force: true });
+            else fs.writeFileSync(presenceDisabled, '1');
+          } catch { console.warn('[Discord] Falha ao salvar preferência de atividade'); }
         },
       },
       {
@@ -228,6 +247,12 @@ function setupPermissionsAndScreenCapture() {
 }
 
 function setupIpc() {
+  ipcMain.on('desktop:discord-call', (event, call) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
+        !event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
+        !event.senderFrame.url.startsWith(new URL(APP_URL).origin + '/')) return;
+    presence.update(call);
+  });
   ipcMain.handle('desktop:version', () => app.getVersion());
   ipcMain.handle('desktop:open-external', async (_ev, url) => {
     const raw = String(url || '');
@@ -606,6 +631,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  presence.enable(false);
   isQuitting = true;
   stopAudioCaptureProc();
   if (tray) {
@@ -625,6 +651,7 @@ app.whenReady().then(async () => {
   }
   setupPermissionsAndScreenCapture();
   setupIpc();
+  if (process.platform === 'win32') presence.enable(!fs.existsSync(presenceDisabled));
   createSplashWindow();
   createTray();
   void runStartupUpdaterThenLaunch();

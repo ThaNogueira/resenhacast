@@ -17,6 +17,7 @@ export interface DesktopUpdaterState {
 
 export interface ResenhaDesktopBridge {
   isDesktop: boolean;
+  setDiscordCall?: (call: { server: string; channel: string; startedAt: number; streaming: boolean } | null) => void;
   platform: string;
   getVersion: () => Promise<string>;
   openExternal?: (url: string) => Promise<boolean>;

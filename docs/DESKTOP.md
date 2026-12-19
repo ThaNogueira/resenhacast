@@ -1,5 +1,13 @@
 # ResenhaCast Desktop (Windows) e Auto-Updater
 
+## Discord Rich Presence
+
+O Electron inicia a presença por padrão no Windows. Em **Bandeja → Mostrar atividade e nomes da chamada no Discord**, desmarque para ocultar a atividade e persistir a escolha em `userData/discord-presence-disabled`. Fechar para a bandeja mantém a atividade. Sair encerra a sessão IPC. O Discord precisa estar aberto com o compartilhamento de atividades permitido.
+
+`Workspace.tsx` acompanha a chamada conectada independentemente da aba visível. A ponte opcional em `preload.js` comunica canal, servidor, início e transmissão à janela principal. `desktop/src/discord-presence.js` usa o Application ID público `1583713485081288767` e os pipes locais do Discord, sem token. Só áudio não aciona o indicador de tela. Os nomes de canais e servidores privados ficam visíveis conforme as preferências do Discord. Nenhum participante, conteúdo de mensagens ou convite é enviado.
+
+O nome exibido vem do Developer Portal. Os ícones de voz e transmissão são PNGs públicos em `client/public/discord-*.png`. Publicar Web e Windows juntos. Execute `node scripts/discord-presence-test.cjs` para simular o protocolo. Com os dois apps abertos, confira o perfil ao entrar, transmitir, trocar de aba, sair, desmarcar a opção e reiniciar o Discord. O app tenta se reconectar após 15 segundos.
+
 ## Visão geral
 
 O cliente desktop em `desktop/` empacota o ResenhaCast em Electron (`electron-builder` + NSIS para Windows x64), com:

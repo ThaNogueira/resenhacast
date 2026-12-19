@@ -483,6 +483,18 @@ export default function Workspace() {
   const media = useRef<MediaRoom>();
   if (!media.current) media.current = new MediaRoom();
   const local = media.current;
+  // Follow the active call even when browsing a different server or a DM.
+  const discordCall = user && call && connection === 'connected' ? call : null;
+  const callDetail = discordCall && (detail?.server.id === discordCall.serverId ? detail : serverDetails[discordCall.serverId]);
+  const discordServer = discordCall && servers.find(s => s.id === discordCall.serverId)?.name;
+  const discordChannel = callDetail?.channels.find(c => c.id === discordCall?.channelId)?.name || discordCall?.name;
+  const discordStreaming = local.screenOn && !local.screenAudioOnly;
+  useEffect(() => {
+    window.resenhaDesktop?.setDiscordCall?.(discordCall && discordServer && discordChannel
+      ? { server: discordServer, channel: discordChannel, streaming: discordStreaming, startedAt: discordCall.startedAt }
+      : null);
+  }, [discordCall, discordServer, discordChannel, discordStreaming]);
+  useEffect(() => () => window.resenhaDesktop?.setDiscordCall?.(null), []);
   const socket = useRef<Signaling<Event> | null>(null);
   const userDockRef = useRef<HTMLDivElement>(null);
   const pendingChannelRef = useRef<{ serverId: string; channelId: string } | null>(null);

@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('resenhaDesktop', {
   isDesktop: true,
+  setDiscordCall: call => ipcRenderer.send('desktop:discord-call', call),
   platform: process.platform,
   getVersion: () => ipcRenderer.invoke('desktop:version'),
   openExternal: (url) => ipcRenderer.invoke('desktop:open-external', url),
