@@ -1,5 +1,11 @@
 # Histórico
 
+## Em desenvolvimento — Cineminha com Cinex
+
+- Na Web e no Windows, o Cinex aparece na lista da chamada e apresenta o vídeo no palco, com câmeras e telas na faixa de participantes. Clicar no Cinex permite voltar ao filme em andamento.
+- A biblioteca ganhou destaques, fileiras por pasta, retomada, busca sem acentos e uma ilustração própria quando vazia.
+- A barra mostra a posição com um marcador circular e antecipa o tempo sob o ponteiro. A aba lateral abre pela seta à direita. Os controles se recolhem após dois segundos sem interação. A sala compartilha os saltos de dez segundos e cada pessoa controla som e resolução.
+
 ## 19/12/2026 — Continuidade de voz • Desktop 1.0.17 e iOS 1.0.9 (10)
 
 - A correção de voz atende à Web e ao Windows. O IPA acompanha a revisão sem alteração no processamento nativo de voz.

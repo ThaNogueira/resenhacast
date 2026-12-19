@@ -14,6 +14,8 @@ No teste sintético do Electron, a produção acompanhou 99,8% do tempo com jane
 
 ## Cineminha
 
+O cenário de `scripts/cinema-test.cjs` cobre a entrada pelo Cinex, painel lateral, silêncio local, arraste, saltos de dez segundos, tela cheia, saída local, sincronização e encerramento. Também testa a biblioteca em 390 e 1366 px. A última etapa simula títulos extras somente na resposta do navegador para exercitar destaques, busca e navegação horizontal. As faixas coloridas nas capturas são o padrão de teste do FFmpeg.
+
 Use FFmpeg com libx264 e ffprobe no PATH ou defina `FFMPEG_PATH` e `FFPROBE_PATH`. Use um SQLite temporário e disco local dedicado. Após os builds, rode `node scripts/cinema-metadata-test.mjs` para testar a identificação com dados simulados e `node scripts/smoke-test.mjs` para migrações e regressão.
 
 Para o teste de duas contas, suba o app e um LiveKit de desenvolvimento em loopback com credenciais locais, `APP_ORIGIN` igual a `PREVIEW_URL` (http://localhost:porta) e banco descartável. Com Edge, Playwright disponível em `PLAYWRIGHT_MODULE` ou instalado e `TEST_RTC=1`, rode `node scripts/cinema-test.cjs`. `CINEMA_SCREEN_DIR` opcional salva capturas em uma pasta local existente. O teste cria contas e um servidor de teste. Nunca execute contra dados reais.

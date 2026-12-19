@@ -54,7 +54,9 @@ Mensagens podem mostrar até três prévias de URL por conteúdo. `LinkEmbeds.ts
 
 ### Cineminha
 
-O cliente Web/Electron abre `Cineminha.tsx` pelo lounge, barra lateral ou menu da chamada. `CinemaPlayer.tsx` usa vídeo HTML, sem recapturar a tela ou transmitir o filme pelo LiveKit. O navegador calcula a posição pela hora do servidor, estima a diferença entre relógios pelo ponto médio de uma requisição e corrige a deriva localmente. A sessão pertence à sala e cada pessoa escolhe volume e resolução. Fechar a janela interrompe só a reprodução local. O Radinho fica suspenso localmente enquanto o player está aberto.
+O cliente Web/Electron abre a biblioteca de `Cineminha.tsx` pelo lounge, barra lateral ou menu da chamada. `Workspace.tsx` mantém a seleção local do Cinex separada da sessão coletiva e do layout anterior. O Cinex é uma representação visual da sessão, sem conta, conexão de mídia ou efeito na contagem de pessoas. A biblioteca monta `CinemaPlayer.tsx` por um portal React no palco de `CallStage.tsx`. O arquivo vem diretamente do servidor por HTTP, sem recaptura de tela ou retransmissão pelo LiveKit.
+
+O navegador calcula a posição pela hora do servidor, estima a diferença entre relógios pelo ponto médio de uma requisição e corrige a deriva localmente. A sala compartilha reprodução, pausa, posição e encerramento. Volume, silêncio do filme, qualidade e tela cheia são individuais. Fechar a biblioteca mantém a reprodução no palco. Voltar à chamada ou trocar o layout desmonta o player local e libera o Radinho. Clicar no Cinex da sala retoma o filme na posição coletiva. O painel lateral e a barra têm temporizadores independentes de dois segundos.
 
 O backend único de `community.ts` injeta autorização e notificações em `cinema.ts`. A migration 9 guarda pastas, vídeos, progresso da sala e conversões. A posição é gravada em comandos, na saída do último participante e a cada 15 segundos de reprodução. A sessão ativa fica em memória. Para escalar horizontalmente seria necessário compartilhar presença, relógio da sessão, fila e arquivos.
 

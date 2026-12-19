@@ -2,7 +2,7 @@ import { memo } from 'react';
 import { Avatar } from './components';
 import { RezenhexLogo } from './Rezenhex';
 import type { RadioState, Voice } from './community';
-import { IcHeadphonesOff, IcMicOff, IcRadio, IcFilm } from './icons';
+import { IcHeadphonesOff, IcMicOff, IcRadio } from './icons';
 import { usePerformancePrefs } from './performance';
 
 /** Floating 3D smoked-glass Y2K Lounge & Holographic CD Radinho Deck. */
@@ -100,10 +100,10 @@ export const CyberLounge = memo(function CyberLounge({
           </span>
         </button>
         <button type="button" className="rc-lounge-player-card" onClick={onOpenCinema} aria-label="Abrir Cineminha">
-          <span className="rc-lounge-cd"><IcFilm size={30} /></span>
+          <span className="rc-lounge-cd"><img src="/cinex.webp" width="38" alt="Cinex" /></span>
           <span className="rc-lounge-player-meta">
             <span className="rc-player-kicker">{cinemaActive ? 'EM EXIBIÇÃO' : 'CINEMINHA'}</span>
-            <strong>{cinemaActive ? 'Voltar à sessão' : 'Assistir juntos'}</strong>
+            <strong>{cinemaActive ? 'Cinex · Ao vivo' : 'Assistir juntos'}</strong>
           </span>
           <span className="rc-lounge-orb-btn" aria-hidden="true">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z" /></svg>

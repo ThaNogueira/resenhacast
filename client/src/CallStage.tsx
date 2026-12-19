@@ -63,7 +63,7 @@ export function CallStage({
   onChangeScreenAudio,
   onOpenRadinho,
   onOpenCinema,
-  cinemaActive,
+  cinemaActive, cinemaFocused, cinemaRef,
   soundboardOpen,
   soundboardNode,
   onToggleSoundboard,
@@ -99,6 +99,8 @@ export function CallStage({
   onOpenRadinho: () => void;
   onOpenCinema: () => void;
   cinemaActive: boolean;
+  cinemaFocused: boolean;
+  cinemaRef: (element: HTMLDivElement | null) => void;
   soundboardOpen: boolean;
   soundboardNode: ReactNode;
   onToggleSoundboard: () => void;
@@ -175,9 +177,11 @@ export function CallStage({
   const anyVisualMedia = screens.length > 0 || cameras.length > 0;
   const focusScreen = screens.find(v => v.userId === watching) || screens[0] || null;
   const focusCamera = cameras.find(v => v.userId === focusedCamera) || cameras[0] || null;
-  const isFocus = (callLayout === 'focus-screen' && !!focusScreen) || (callLayout === 'focus-camera' && !!focusCamera);
+  const isFocus = cinemaFocused || (callLayout === 'focus-screen' && !!focusScreen) || (callLayout === 'focus-camera' && !!focusCamera);
 
-  const layoutTiles: CallTile[] = callLayout === 'screens'
+  const layoutTiles: CallTile[] = cinemaFocused
+    ? [...screens.map(voice => ({ kind: 'screen' as const, voice })), ...callPeers.map(voice => ({ kind: 'camera' as const, voice }))]
+    : callLayout === 'screens'
     ? screens.map(voice => ({ kind: 'screen', voice }))
     : callLayout === 'mixed'
       ? [...screens.map(voice => ({ kind: 'screen' as const, voice })), ...callPeers.filter(v => !v.screen).map(voice => ({ kind: 'camera' as const, voice }))]
@@ -200,7 +204,7 @@ export function CallStage({
   return (
     <div ref={shellRef} className={`rc-call-shell ${isFullscreen ? 'is-fullscreen' : ''} ${theaterMode && isFocus ? 'theater' : ''}`}>
       <div className="rc-call-content" onClickCapture={closePopovers}>
-        {!anyVisualMedia ? (
+        {!anyVisualMedia && !cinemaFocused ? (
           <CyberLounge
             peers={callPeers}
             meId={userId}
@@ -214,7 +218,8 @@ export function CallStage({
           />
         ) : (
           <>
-            {callLayout === 'focus-screen' && focusScreen && (() => {
+            {cinemaFocused && <div className="rc-stream-stage rc-focus-stage cin-stage" ref={cinemaRef} />}
+            {!cinemaFocused && callLayout === 'focus-screen' && focusScreen && (() => {
               const isSelfScreen = focusScreen.userId === userId;
               const stream = local.getScreenStream(focusScreen.userId);
               const prefs = personPrefs(focusScreen.userId);
@@ -290,7 +295,7 @@ export function CallStage({
               );
             })()}
 
-            {callLayout === 'focus-camera' && focusCamera && (
+            {!cinemaFocused && callLayout === 'focus-camera' && focusCamera && (
               <div className="rc-stream-stage rc-focus-stage">
                 <div className="rc-ambient-glow" aria-hidden="true" />
                 {local.getCamStream(focusCamera.userId)
@@ -421,7 +426,7 @@ export function CallStage({
             <strong>Visualização</strong>
             <div className="rc-layout-picker" role="group" aria-label="Layout da chamada">
               {([['mixed', 'Grade'], ['screens', 'Só telas'], ['cameras', 'Só câmeras'], ['focus-screen', 'Destacar tela'], ['focus-camera', 'Destacar câmera'], ['participants', 'Participantes']] as [CallLayout, string][]).map(([layout, label]) => (
-                <button key={layout} className={callLayout === layout ? 'selected' : ''} onClick={() => { onSetLayout(layout); setMoreOpen(false); }}>
+                <button key={layout} className={!cinemaFocused && callLayout === layout ? 'selected' : ''} onClick={() => { onSetLayout(layout); setMoreOpen(false); }}>
                   {label}
                 </button>
               ))}
@@ -436,7 +441,7 @@ export function CallStage({
               setMoreOpen(false);
               if (isFullscreen) await toggleFullscreen();
               onOpenCinema();
-            }}>{cinemaActive ? 'Voltar ao Cineminha' : 'Cineminha'}</button>
+            }}>{cinemaActive ? 'Cineminha · Ao vivo' : 'Cineminha'}</button>
           </section>
         )}
 

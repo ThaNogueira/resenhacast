@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { IcExpand, IcVolume } from './icons';
+import { IcExpand, IcMinimize, IcVolume, IcVolumeOff, IcClose, IcStop, IcChevronDown, IcGrid } from './icons';
 import type { CinemaState, Video } from './Cineminha';
 
 export function clock(seconds: number) {
@@ -8,15 +8,96 @@ export function clock(seconds: number) {
   return (n >= 3600 ? Math.floor(n / 3600) + ':' : '') + pad(Math.floor(n / 60) % 60) + ':' + pad(n % 60);
 }
 
+function JumpIcon({ forward = false }: { forward?: boolean }) {
+  return (
+    <svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true">
+      <g
+        transform={forward ? 'translate(28 0) scale(-1 1)' : undefined}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M10 2 6 6l4 4M6 6h9a10 10 0 1 1-10.1 8" />
+      </g>
+      <path
+        d="m10 15 1.7-1.5V20m5.25-6.5c-2.65 0-2.65 6.5 0 6.5s2.65-6.5 0-6.5Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+const fill = (fraction: number) => ({
+  backgroundImage:
+    'linear-gradient(to right, var(--accent-neon) ' +
+    fraction * 100 +
+    '%, #ffffff52 ' +
+    fraction * 100 +
+    '%)',
+});
 type Props = {
   session: NonNullable<CinemaState['session']>;
   video: Video;
   base: string;
   offset: number;
   control: (command: string, position?: number) => void;
+  onLeave: () => void;
   request: (height: number) => Promise<void>;
 };
-export default function CinemaPlayer({ session: s, video: v, base, offset, control, request }: Props) {
+export default function CinemaPlayer({
+  session: s,
+  video: v,
+  base,
+  offset,
+  control,
+  request,
+  onLeave,
+}: Props) {
+  const [drawer, setDrawer] = useState(false);
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const [visible, setVisible] = useState(true);
+  const idle = useRef<number>();
+  const hideDrawer = useRef<number>();
+  const [hoverTime, setHoverTime] = useState<number>();
+  const [fullscreen, setFullscreen] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [busy, setBusy] = useState(true);
+  const held = useRef(false);
+  const selecting = useRef(false);
+  function wake() {
+    setVisible(true);
+    clearTimeout(idle.current);
+    idle.current = window.setTimeout(() => setVisible(false), 2000);
+  }
+  function delayClose() {
+    clearTimeout(hideDrawer.current);
+    hideDrawer.current = window.setTimeout(() => {
+      if (!held.current && !selecting.current) setDrawer(false);
+    }, 2000);
+  }
+  function toggle() {
+    held.current = false;
+    selecting.current = false;
+    clearTimeout(hideDrawer.current);
+    setConfirmEnd(false);
+    if (!drawer) delayClose();
+    setDrawer(!drawer);
+  }
+  useEffect(() => {
+    wake();
+    const syncFullscreen = () => setFullscreen(frame.current === document.fullscreenElement);
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      clearTimeout(idle.current);
+      clearTimeout(hideDrawer.current);
+    };
+  }, []);
   const media = useRef<HTMLVideoElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const [volume, setVolume] = useState(0.65);
@@ -41,6 +122,7 @@ export default function CinemaPlayer({ session: s, video: v, base, offset, contr
     if (media.current) media.current.volume = volume;
   }, [volume, quality]);
   useEffect(() => {
+    setBusy(true);
     setBlocked(false);
     setError(false);
   }, [quality]);
@@ -101,8 +183,26 @@ export default function CinemaPlayer({ session: s, video: v, base, offset, contr
       void request(Number(value)).catch(() => setPending(undefined));
     }
   }
+  const displayPosition = scrub ?? position;
+  const preview = scrub ?? hoverTime;
+  const playing = s.playing && position < s.duration;
   return (
-    <div className="cin-player" ref={frame}>
+    <div
+      className={
+        'cin-player' + (visible || scrub !== undefined ? ' awake' : '') + (drawer ? ' expanded' : '')
+      }
+      ref={frame}
+      onPointerMove={wake}
+      onPointerEnter={wake}
+      onPointerDown={wake}
+      onKeyDown={(e) => {
+        wake();
+        if (e.key === 'Escape' && drawer) {
+          e.stopPropagation();
+          setDrawer(false);
+        }
+      }}
+    >
       <div className="cin-screen">
         <video
           key={quality}
@@ -110,10 +210,19 @@ export default function CinemaPlayer({ session: s, video: v, base, offset, contr
           src={base + '/' + quality}
           playsInline
           preload="auto"
+          muted={muted}
+          onWaiting={() => setBusy(true)}
+          onCanPlay={() => setBusy(false)}
+          onPlaying={() => setBusy(false)}
           onError={() => setError(true)}
         />
+        {busy && !error && !blocked && (
+          <span className="cin-spinner" role="status" aria-label="Carregando vídeo" />
+        )}
         {error ? (
-          <span>Não foi possível reproduzir. Escolha outra qualidade.</span>
+          <button className="rc-secondary" onClick={toggle}>
+            Falha ao reproduzir · Trocar qualidade
+          </button>
         ) : (
           blocked &&
           s.playing && (
@@ -131,81 +240,258 @@ export default function CinemaPlayer({ session: s, video: v, base, offset, contr
           )
         )}
       </div>
-      <div className="cin-controls">
-        <input
-          aria-label="Posição da sala"
-          type="range"
-          min="0"
-          max={s.duration}
-          step="0.1"
-          value={scrub ?? position}
-          onChange={(e) => setScrub(Number(e.currentTarget.value))}
-          onPointerUp={(e) => {
-            control('seek', Number(e.currentTarget.value));
-            setScrub(undefined);
-          }}
-          onPointerCancel={() => setScrub(undefined)}
-          onBlur={() => setScrub(undefined)}
-          onKeyUp={() => {
-            if (scrub !== undefined) control('seek', scrub);
-            setScrub(undefined);
-          }}
-        />
-        <div className="cin-row">
-          <button className="rc-primary" onClick={() => control(s.playing ? 'pause' : 'play')}>
-            {s.playing ? 'Pausar' : 'Reproduzir'}
-          </button>
-          <time>
-            {clock(scrub ?? position)} / {clock(s.duration)}
-          </time>
-          <span className="cin-grow" />
-          <div className="cin-volume">
-            <IcVolume size={16} />
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step=".01"
-              aria-label="Meu volume"
-              value={volume}
-              onChange={(e) => setVolume(Number(e.target.value))}
-            />
-          </div>
-          <select aria-label="Minha qualidade" value={quality} onChange={(e) => change(e.target.value)}>
-            {v.original && <option value="original">Original · {v.height}p</option>}
-            {v.qualities.map((q) => (
-              <option key={q.height} value={q.height}>
-                {q.height}p
-                {q.status === 'ready'
-                  ? ''
-                  : q.status === 'failed'
-                    ? ' · tentar novamente'
-                    : q.status === 'available'
-                      ? ' · preparar'
-                      : ' · na fila'}
-              </option>
-            ))}
-          </select>
-          {document.fullscreenEnabled && (
-            <button
-              className="rc-icon"
-              aria-label="Tela cheia"
-              onClick={() =>
-                document.fullscreenElement ? document.exitFullscreen() : frame.current?.requestFullscreen()
-              }
-            >
-              <IcExpand size={17} />
-            </button>
-          )}
-        </div>
-        {pending && (
-          <small>
-            {wanted?.status === 'failed'
-              ? 'Falha na conversão. Confira o espaço livre.'
-              : 'Preparando ' + pending + 'p para você. A troca será automática.'}
-          </small>
-        )}
+      <div className="cin-host">
+        <img src="/cinex.webp" alt="" width="30" />
+        <strong>Cinex</strong>
+        <b className="rc-live">{playing ? 'AO VIVO' : position >= s.duration ? 'FIM' : 'PAUSADO'}</b>
+        <span>{v.metadata?.name || v.title}</span>
       </div>
+      {!drawer && (
+        <button className="cin-edge" aria-label="Controles do Cinex" aria-expanded={drawer} onClick={toggle}>
+          <IcChevronDown size={21} />
+        </button>
+      )}
+      <div className="cin-time">
+        <time>{clock(displayPosition)}</time>
+        <div className="cin-track">
+          {preview !== undefined && visible && (
+            <output style={{ left: 'clamp(34px,' + (100 * preview) / s.duration + '%,calc(100% - 34px))' }}>
+              {clock(preview)}
+            </output>
+          )}
+          <input
+            style={fill(displayPosition / s.duration)}
+            aria-valuetext={clock(displayPosition)}
+            onPointerMove={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              setHoverTime(Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)) * s.duration);
+            }}
+            onPointerLeave={() => setHoverTime(undefined)}
+            onPointerDown={(e) => {
+              if (drawer) clearTimeout(hideDrawer.current);
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onLostPointerCapture={() => {
+              if (drawer) delayClose();
+            }}
+            aria-label="Posição da sala"
+            type="range"
+            min="0"
+            max={s.duration}
+            step="0.1"
+            value={scrub ?? position}
+            onChange={(e) => setScrub(Number(e.currentTarget.value))}
+            onPointerUp={(e) => {
+              control('seek', Number(e.currentTarget.value));
+              setScrub(undefined);
+            }}
+            onPointerCancel={() => setScrub(undefined)}
+            onBlur={() => setScrub(undefined)}
+            onKeyUp={() => {
+              if (scrub !== undefined) control('seek', scrub);
+              setScrub(undefined);
+            }}
+          />
+        </div>
+        <time>{clock(s.duration)}</time>
+      </div>
+      {drawer && (
+        <aside
+          className="cin-controls"
+          aria-label="Controles da sessão"
+          onPointerMove={delayClose}
+          onFocus={delayClose}
+          onKeyDown={delayClose}
+          onWheel={delayClose}
+          onPointerDown={(e) => {
+            if (e.target instanceof HTMLInputElement) {
+              held.current = true;
+              e.target.setPointerCapture(e.pointerId);
+            }
+          }}
+          onLostPointerCapture={() => {
+            held.current = false;
+            delayClose();
+          }}
+          onPointerUp={() => {
+            held.current = false;
+            delayClose();
+          }}
+          onPointerCancel={() => {
+            held.current = false;
+            delayClose();
+          }}
+        >
+          {!confirmEnd && (
+            <>
+              {' '}
+              <div className="cin-row">
+                <strong className="cin-grow">Para todos</strong>
+                <button className="rc-icon" aria-label="Fechar controles" onClick={toggle}>
+                  <IcClose size={16} />
+                </button>
+              </div>
+              <div className="cin-row cin-transport">
+                <button
+                  title="Voltar 10 segundos"
+                  aria-label="Voltar 10 segundos"
+                  onClick={() => control('seek', Math.max(0, position - 10))}
+                >
+                  <JumpIcon />
+                </button>
+                <button
+                  className="cin-play"
+                  aria-label={playing ? 'Pausar' : 'Reproduzir'}
+                  onClick={() => control(playing ? 'pause' : 'play')}
+                >
+                  <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
+                    <path d={playing ? 'M4 3h4v14H4zM12 3h4v14h-4z' : 'M5 2v16l13-8z'} />
+                  </svg>
+                </button>
+                <button
+                  title="Avançar 10 segundos"
+                  aria-label="Avançar 10 segundos"
+                  onClick={() => control('seek', Math.min(s.duration, position + 10))}
+                >
+                  <JumpIcon forward />
+                </button>
+              </div>
+              <small className="cin-personal">Só para mim</small>
+              <div className="cin-volume">
+                <button
+                  className="cin-mute"
+                  aria-label={muted || !volume ? 'Ativar som do filme' : 'Silenciar filme'}
+                  onClick={() => {
+                    if (!volume) {
+                      setVolume(0.65);
+                      setMuted(false);
+                    } else setMuted(!muted);
+                  }}
+                >
+                  {muted || !volume ? <IcVolumeOff size={18} /> : <IcVolume size={18} />}
+                </button>
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step=".01"
+                  aria-label="Meu volume"
+                  value={muted ? 0 : volume}
+                  style={fill(muted ? 0 : volume)}
+                  onChange={(e) => {
+                    setMuted(false);
+                    setVolume(Number(e.target.value));
+                  }}
+                />
+                <span>{muted ? 0 : Math.round(volume * 100)}%</span>
+              </div>
+              <label className="cin-quality">
+                <svg
+                  width="17"
+                  height="17"
+                  viewBox="0 0 24 24"
+                  strokeWidth="1.7"
+                  stroke="currentColor"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <rect x="2" y="5" width="20" height="14" rx="2" />
+                  <path d="M6 9v6m4-6v6m-4-3h4m4-3v6h1.4a3 3 0 0 0 0-6Z" />
+                </svg>
+                <select
+                  aria-label="Minha qualidade"
+                  value={quality}
+                  onPointerDown={() => {
+                    selecting.current = true;
+                  }}
+                  onBlur={() => {
+                    held.current = false;
+                    selecting.current = false;
+                    delayClose();
+                  }}
+                  onClick={() => {
+                    held.current = false;
+                    selecting.current = false;
+                    delayClose();
+                  }}
+                  onChange={(e) => {
+                    held.current = false;
+                    selecting.current = false;
+                    delayClose();
+                    change(e.target.value);
+                  }}
+                >
+                  {v.original && <option value="original">Original · {v.height}p</option>}
+                  {v.qualities.map((q) => (
+                    <option key={q.height} value={q.height}>
+                      {q.height}p
+                      {q.status === 'ready'
+                        ? ''
+                        : q.status === 'failed'
+                          ? ' · tentar novamente'
+                          : q.status === 'available'
+                            ? ' · preparar'
+                            : ' · na fila'}
+                    </option>
+                  ))}
+                </select>
+                <IcChevronDown size={15} />
+              </label>
+              <div className="cin-shortcuts">
+                {document.fullscreenEnabled && (
+                  <button
+                    title={fullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
+                    aria-label={fullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
+                    onClick={() =>
+                      fullscreen
+                        ? document.exitFullscreen().catch(() => {})
+                        : frame.current?.requestFullscreen().catch(() => {})
+                    }
+                  >
+                    {fullscreen ? <IcMinimize size={17} /> : <IcExpand size={17} />}
+                    <span>{fullscreen ? 'Sair da tela cheia' : 'Tela cheia'}</span>
+                  </button>
+                )}
+                <button onClick={onLeave} title="Voltar à chamada" aria-label="Voltar à chamada">
+                  <IcGrid size={16} /> <span>Voltar à chamada</span>
+                </button>
+                <button
+                  className="cin-end"
+                  title="Encerrar sessão para todos"
+                  aria-label="Encerrar sessão para todos"
+                  onClick={() => {
+                    setConfirmEnd(true);
+                    delayClose();
+                  }}
+                >
+                  <IcStop size={16} /> <span>Encerrar para todos</span>
+                </button>
+              </div>
+            </>
+          )}
+          {confirmEnd && (
+            <div className="cin-confirm" role="alertdialog" aria-label="Encerrar para todos?">
+              <strong>Encerrar para todos?</strong>
+              <p>O Cinex vai parar o filme na sala.</p>
+              <div className="cin-row">
+                <button autoFocus onClick={() => setConfirmEnd(false)}>
+                  Cancelar
+                </button>
+                <button className="cin-end" onClick={() => control('stop')}>
+                  Encerrar
+                </button>
+              </div>
+            </div>
+          )}
+          {!confirmEnd && pending && (
+            <small>
+              {wanted?.status === 'failed'
+                ? 'Falha na conversão. Confira o espaço livre.'
+                : 'Preparando ' + pending + 'p para você. A troca será automática.'}
+            </small>
+          )}
+        </aside>
+      )}
     </div>
   );
 }

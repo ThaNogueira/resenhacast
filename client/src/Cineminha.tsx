@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { api, apiUpload } from './community';
-import { IcClose, IcFilm, IcFolder, IcPlus, IcTrash } from './icons';
+import { IcClose, IcFilm, IcFolder, IcPlus, IcTrash, IcSearch, IcChevronDown } from './icons';
 import CinemaPlayer, { clock } from './CinemaPlayer';
 import './cineminha.css';
 
@@ -51,6 +52,9 @@ type Library = CinemaState & {
 type Props = {
   channelId: string;
   channelName: string;
+  stage: HTMLDivElement | null;
+  onWatch: () => void;
+  onLeave: () => void;
   open: boolean;
   event: CinemaState | null;
   revision: number;
@@ -74,12 +78,50 @@ async function fingerprint(file: File) {
   const digest = await crypto.subtle.digest('SHA-256', await sample.arrayBuffer());
   return Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, '0')).join('');
 }
-function Cover({ v, url }: { v: Video; url: string }) {
+const normalize = (value: string) =>
+  value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+function displayTitle(v: Video) {
+  // Preserve the episode number even when TMDB returns a series title.
+  const episode = v.title.match(/\bS(\d{1,2})E(\d{1,3})\b/i);
+  if (!v.metadata) return v.title;
+  return episode
+    ? v.metadata.name + ' · T' + Number(episode[1]) + ' E' + Number(episode[2])
+    : v.metadata.name;
+}
+function PlayIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M6 3v18l15-9z" />
+    </svg>
+  );
+}
+function InfoIcon() {
+  return (
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5m0-9v.5" />
+    </svg>
+  );
+}
+function Cover({ v, url, landscape }: { v: Video; url: string; landscape?: boolean }) {
   const [failed, setFailed] = useState('');
-  const poster = v.metadata?.poster;
+  const poster = landscape && v.thumb ? null : v.metadata?.poster;
   const src = poster && poster !== failed ? poster : v.thumb ? url + '/cover' : null;
   return (
-    <div className={'cin-cover' + (src === poster ? ' cin-poster' : '')}>
+    <div className={'cin-cover' + (src && src === poster ? ' cin-poster' : '')}>
       {src && src !== failed ? (
         <img loading="lazy" alt="" src={src} referrerPolicy="no-referrer" onError={() => setFailed(src)} />
       ) : (
@@ -88,13 +130,76 @@ function Cover({ v, url }: { v: Video; url: string }) {
     </div>
   );
 }
-export default function Cineminha({ channelId, channelName, open, event, revision, onClose }: Props) {
+function Shelf({ name, rail, children }: { name: string; rail: boolean; children: ReactNode }) {
+  const track = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ before: false, after: false });
+  useEffect(() => {
+    const el = track.current;
+    if (!rail || !el) return;
+    const measure = () => {
+      const before = el.scrollLeft > 1;
+      const after = el.scrollWidth - el.clientWidth - el.scrollLeft > 1;
+      setEdges((old) => (old.before === before && old.after === after ? old : { before, after }));
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    for (const child of Array.from(el.children)) observer.observe(child);
+    el.addEventListener('scroll', measure);
+    measure();
+    return () => {
+      el.removeEventListener('scroll', measure);
+      observer.disconnect();
+    };
+  }, [rail, Array.isArray(children) ? children.length : 1]);
+  return (
+    <section className="cin-shelf" aria-label={name}>
+      <div className="cin-row">
+        <h3 className="cin-grow">{name}</h3>
+        {rail &&
+          (edges.before || edges.after) &&
+          [-1, 1].map((dir) => (
+            <button
+              key={dir}
+              className="rc-icon"
+              aria-label={dir === 1 ? 'Próximos títulos' : 'Títulos anteriores'}
+              disabled={dir === 1 ? !edges.after : !edges.before}
+              onClick={() => {
+                const el = track.current!;
+                el.scrollBy({
+                  left: dir * el.clientWidth * 0.85,
+                  behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+                });
+              }}
+            >
+              <IcChevronDown size={16} style={{ transform: 'rotate(' + (dir === 1 ? -90 : 90) + 'deg)' }} />
+            </button>
+          ))}
+      </div>
+      <div ref={track} className={rail ? 'cin-grid cin-rail' : 'cin-grid'}>
+        {children}
+      </div>
+    </section>
+  );
+}
+export default function Cineminha({
+  channelId,
+  channelName,
+  open,
+  event,
+  revision,
+  onClose,
+  stage,
+  onWatch,
+  onLeave,
+}: Props) {
+  const connected = open || !!stage;
   const root = '/cinema/' + channelId;
   const videoUrl = (id: string) => '/api' + root + '/videos/' + id;
   const [library, setLibrary] = useState<Library>();
   const [state, setState] = useState<CinemaState>();
   const [offset, setOffset] = useState<number>();
   const [error, setError] = useState('');
+  const [spotlight, setSpotlight] = useState('');
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [active, setActive] = useState('');
@@ -125,10 +230,10 @@ export default function Cineminha({ channelId, channelName, open, event, revisio
     if (event) sync(event);
   }, [event, sync]);
   useEffect(() => {
-    if (open) void reload();
-  }, [open, reload, revision, event?.session?.id]);
+    if (connected) void reload();
+  }, [connected, open, reload, revision, event?.session?.id]);
   useEffect(() => {
-    if (!open) return;
+    if (!connected) return;
     let disposed = false;
     const calibrate = async () => {
       if (document.hidden) return;
@@ -153,7 +258,7 @@ export default function Cineminha({ channelId, channelName, open, event, revisio
       clearInterval(interval);
       document.removeEventListener('visibilitychange', calibrate);
     };
-  }, [root, open, sync, report]);
+  }, [root, connected, sync, report]);
   useEffect(
     () => () => {
       uploading.current = false;
@@ -163,26 +268,27 @@ export default function Cineminha({ channelId, channelName, open, event, revisio
   );
   const session = state?.session;
   useEffect(() => {
-    if (open && session?.id) document.querySelector('.rc-cinema')?.scrollTo(0, 0);
-  }, [open, session?.id]);
+    if (!open) setActive('');
+  }, [open]);
   const folders = library?.folders || [];
   const folder = folders.find((f) => f.id === filter);
   const videos = library?.videos || [];
   const current = videos.find((v) => v.id === session?.id);
   const selected = videos.find((v) => v.id === active);
-  const entries = videos.filter((v) => {
-    if (
-      ![v.title, v.metadata?.name, ...(v.metadata?.cast || [])]
-        .join(' ')
-        .toLowerCase()
-        .includes(search.trim().toLowerCase())
-    )
-      return false;
-    if (folder) return v.folder === folder.id;
-    if (filter === 'recent') return !!v.last_played;
-    if (filter === 'movie' || filter === 'tv') return v.metadata?.kind === filter;
-    return true;
-  });
+  const query = normalize(search.trim());
+  const entries = !open
+    ? []
+    : videos.filter((v) => {
+        if (
+          query &&
+          !normalize([v.title, v.metadata?.name, ...(v.metadata?.cast || [])].join(' ')).includes(query)
+        )
+          return false;
+        if (folder) return v.folder === folder.id;
+        if (filter === 'recent') return !!v.last_played;
+        if (filter === 'movie' || filter === 'tv') return v.metadata?.kind === filter;
+        return true;
+      });
   if (filter === 'recent') entries.sort((a, b) => Number(b.last_played) - Number(a.last_played));
   async function change(path: string, method: string, body?: unknown) {
     setError('');
@@ -213,11 +319,24 @@ export default function Cineminha({ channelId, channelName, open, event, revisio
         }),
       );
       setActive('');
+      if (command === 'start') {
+        setSearch('');
+        setFilter('all');
+        onWatch();
+      }
       if (command === 'start' || command === 'stop') await reload();
     } catch (e) {
       report(e);
       void reload();
     }
+  }
+  function watch(video: Video, resume: boolean) {
+    if (session?.id === video.id) {
+      onWatch();
+      return;
+    }
+    if (session && !confirm('Trocar o vídeo que a sala está assistindo?')) return;
+    void control('start', 0, video.id, resume);
   }
   async function upload(file: File) {
     if (uploading.current) return;
@@ -254,7 +373,7 @@ export default function Cineminha({ channelId, channelName, open, event, revisio
       void reload();
     }
   }
-  if (!open) return null;
+  if (!connected) return null;
   const info = selected?.metadata;
   const tabs = [
     ['all', 'Tudo'],
@@ -266,357 +385,478 @@ export default function Cineminha({ channelId, channelName, open, event, revisio
         ]
       : []),
   ];
+  const home = filter === 'all' && !search.trim();
+  const highlights = home && !selected ? entries.filter(playable).slice(0, 5) : [];
+  const featured = highlights.find((v) => v.id === spotlight) ?? highlights[0];
+  const recent = entries
+    .filter((v) => v.id !== session?.id && playable(v) && v.resume > 0 && v.resume < v.duration)
+    .sort((a, b) => Number(b.last_played) - Number(a.last_played));
+  const shelves: [string, Video[]][] = [];
+  if (open && home) {
+    if (recent.length) shelves.push(['Continuar assistindo', recent]);
+    const grouped = new Map(folders.map((f) => [f.id, [] as Video[]]));
+    const loose: Video[] = [];
+    for (const video of entries) (grouped.get(video.folder ?? '') ?? loose).push(video);
+    if (loose.length) shelves.push(['Na biblioteca', loose]);
+    for (const f of folders) {
+      const items = grouped.get(f.id)!;
+      if (items.length) shelves.push([f.name, items]);
+    }
+  } else {
+    shelves.push([
+      folder?.name || (query ? 'Resultados' : tabs.find((t) => t[0] === filter)?.[1] || 'Biblioteca'),
+      entries,
+    ]);
+  }
   return (
-    <div
-      className="rc-overlay cin-overlay"
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === 'Escape' && !document.fullscreenElement) onClose();
-      }}
-    >
-      <section className="rc-dialog rc-cinema" role="dialog" aria-modal="true" aria-label="Cineminha">
-        <header>
-          <div className="cin-row">
-            <span className="cin-symbol">
-              <IcFilm size={24} />
-            </span>
-            <div>
-              <h2>Cineminha</h2>
-              <small>{channelName} · Sala de voz</small>
-            </div>
-          </div>
-          <button
-            autoFocus
-            className="rc-icon"
-            aria-label="Fechar Cineminha"
-            title="Fechar só para mim"
-            onClick={onClose}
-          >
-            <IcClose size={18} />
-          </button>
-        </header>
-        {error && (
-          <div className="cin-alert" role="alert">
-            {error}
-            <button className="rc-icon" onClick={() => setError('')} aria-label="Dispensar">
-              <IcClose size={14} />
-            </button>
-          </div>
-        )}
-        {session && current && offset !== undefined && (
+    <>
+      {stage &&
+        createPortal(
           <>
-            <CinemaPlayer
-              key={current.id}
-              base={videoUrl(current.id)}
-              video={current}
-              session={session}
-              offset={offset}
-              control={control}
-              request={async (height) => {
-                if (!(await change('/videos/' + current.id + '/quality', 'POST', { height }))) throw Error();
-              }}
-            />
-            <div className="cin-row cin-now">
-              <div className="cin-grow">
-                <span className="rc-player-kicker">EM EXIBIÇÃO</span>
-                <h3>{current.title}</h3>
-                <small>Play, pausa e posição valem para toda a sala.</small>
-              </div>
-              <button
-                className="rc-secondary"
-                onClick={() => {
-                  if (confirm('Encerrar a sessão para todos?')) void control('stop');
+            {session && current && offset !== undefined ? (
+              <CinemaPlayer
+                key={current.id}
+                base={videoUrl(current.id)}
+                video={current}
+                session={session}
+                offset={offset}
+                control={control}
+                request={async (height) => {
+                  if (!(await change('/videos/' + current.id + '/quality', 'POST', { height })))
+                    throw Error();
                 }}
-              >
-                Encerrar sessão
-              </button>
-            </div>
-          </>
-        )}
-        <div className="cin-row cin-actions">
-          <h3 className="cin-grow">Biblioteca</h3>
-          <input
-            ref={input}
-            hidden
-            type="file"
-            accept="video/mp4,video/webm,video/quicktime,.mkv,.m4v"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void upload(file);
-              e.target.value = '';
-            }}
-          />
-          <button className="rc-secondary" onClick={() => setAdding(!adding)}>
-            <IcFolder size={15} /> Nova pasta
-          </button>
-          <button className="rc-primary" disabled={!!progress} onClick={() => input.current?.click()}>
-            <IcPlus size={16} /> Enviar vídeo
-          </button>
-        </div>
-        {progress && (
-          <div className="cin-row cin-progress">
-            <div className="cin-grow">
-              <strong>{progress.name}</strong>
-              <progress max={progress.size} value={progress.sent} />
-              <small>
-                {bytes(progress.sent)} de {bytes(progress.size)}
-              </small>
-            </div>
-            <button
-              className="rc-secondary"
-              onClick={() => {
-                uploading.current = false;
-              }}
-            >
-              Pausar envio
-            </button>
-          </div>
-        )}
-        {adding && (
-          <form
-            className="cin-row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void change('/folders', 'POST', { name: new FormData(e.currentTarget).get('name') });
-            }}
-          >
-            <input
-              autoFocus
-              name="name"
-              required
-              maxLength={60}
-              placeholder="Nome da pasta"
-              aria-label="Nome da pasta"
-            />
-            <button className="rc-primary">Criar</button>
-          </form>
-        )}
-        <div className="cin-tools">
-          <nav>
-            {[...tabs, ...folders.map((f) => [f.id, f.name])].map(([id, name]) => (
-              <button
-                key={id}
-                aria-pressed={filter === id}
-                onClick={() => {
-                  setFilter(id);
-                  setActive('');
-                }}
-              >
-                {folders.some((f) => f.id === id) && <IcFolder size={14} />}
-                {name}
-              </button>
-            ))}
-          </nav>
-          {folder?.editable && (
-            <button
-              aria-label="Excluir pasta"
-              className="rc-icon"
-              onClick={() => {
-                if (confirm('Remover a pasta e manter os vídeos na biblioteca?'))
-                  void change('/folders/' + folder.id, 'DELETE').then((ok) => {
-                    if (ok) setFilter('all');
-                  });
-              }}
-            >
-              <IcTrash size={15} />
-            </button>
-          )}
-          <input
-            type="search"
-            placeholder="Buscar na biblioteca"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            aria-label="Buscar na biblioteca"
-          />
-        </div>
-        {selected && (
-          <section className="cin-detail" key={selected.id}>
-            <Cover v={selected} url={videoUrl(selected.id)} />
-            <div>
-              <div className="cin-row">
-                <h3 className="cin-grow">{info?.name || selected.title}</h3>
-                <button className="rc-icon" aria-label="Fechar detalhes" onClick={() => setActive('')}>
-                  <IcClose size={16} />
+                onLeave={onLeave}
+              />
+            ) : (
+              <div className="cin-loading">
+                {error || 'Conectando ao Cinex…'}
+                <button className="rc-secondary" onClick={onLeave}>
+                  Voltar à chamada
                 </button>
               </div>
-              <small>
-                {[
-                  info?.year,
-                  info && '★ ' + info.rating,
-                  selected.height > 0 && selected.height + 'p',
-                  bytes(selected.size),
-                  label(selected),
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </small>
-              {info && (
-                <>
-                  <p>{info.overview}</p>
-                  <small>{info.cast.join(' · ')}</small>
-                </>
-              )}
-              {selected.status === 'upload' && (
-                <p>Selecione o mesmo arquivo em Enviar vídeo para continuar de onde parou.</p>
-              )}
-              <div className="cin-row">
-                {playable(selected) && (
-                  <>
-                    {selected.resume > 0 && (
-                      <button className="rc-primary" onClick={() => control('start', 0, selected.id, true)}>
-                        Continuar em {clock(selected.resume)}
-                      </button>
-                    )}
-                    <button
-                      className={selected.resume ? 'rc-secondary' : 'rc-primary'}
-                      onClick={() => control('start', 0, selected.id)}
-                    >
-                      {selected.resume ? 'Do início' : 'Assistir juntos'}
-                    </button>
-                  </>
-                )}
-              </div>
-              {selected.status === 'ready' && (
-                <div className="cin-row">
-                  {selected.qualities.map((q) => (
-                    <button
-                      key={q.height}
-                      className="rc-secondary"
-                      disabled={q.status !== 'available' && q.status !== 'failed'}
-                      onClick={() => change('/videos/' + selected.id + '/quality', 'POST', { height: q.height })}
-                    >
-                      {q.status === 'ready'
-                        ? '✓'
-                        : q.status === 'failed'
-                          ? 'Tentar de novo'
-                          : q.status === 'available'
-                            ? 'Preparar'
-                            : 'Na fila'}{' '}
-                      {q.height}p
-                    </button>
-                  ))}
-                </div>
-              )}
-              {selected.editable && (
-                <details>
-                  <summary>Editar e organizar</summary>
-                  <form
-                    className="cin-row"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void change(
-                        '/videos/' + selected.id,
-                        'PATCH',
-                        Object.fromEntries(new FormData(e.currentTarget)),
-                      ).then((ok) => {
-                        if (ok) setActive('');
-                      });
-                    }}
-                  >
-                    <input
-                      name="title"
-                      required
-                      maxLength={180}
-                      aria-label="Título"
-                      defaultValue={selected.title}
-                    />
-                    <select name="folder" aria-label="Pasta" defaultValue={selected.folder || ''}>
-                      <option value="">Sem pasta</option>
-                      {folders.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.name}
-                        </option>
-                      ))}
-                    </select>
-                    <button className="rc-primary">Salvar</button>
-                    <button
-                      className="rc-secondary"
-                      type="button"
-                      onClick={() => {
-                        if (confirm('Excluir o vídeo e todas as qualidades?'))
-                          void change('/videos/' + selected.id, 'DELETE');
-                      }}
-                    >
-                      <IcTrash size={14} /> Excluir
-                    </button>
-                  </form>
-                </details>
-              )}
-            </div>
-          </section>
+            )}
+            {error && current && (
+              <button className="cin-alert" onClick={() => setError('')}>
+                {error} ×
+              </button>
+            )}
+          </>,
+          stage,
         )}
-        {entries.length ? (
-          <div className="cin-grid">
-            {entries.map((v) => (
+      {open && (
+        <div
+          className="rc-overlay cin-overlay"
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === 'Escape' && !document.fullscreenElement) onClose();
+          }}
+        >
+          <section className="rc-dialog rc-cinema" role="dialog" aria-modal="true" aria-label="Cineminha">
+            <header>
+              <div className="cin-row">
+                <img src="/cinex.webp" width="44" alt="Cinex" />
+                <div>
+                  <h2>Cineminha</h2>
+                  <small>{channelName} · Sala de voz</small>
+                </div>
+              </div>
+              <div className="cin-row cin-actions">
+                <span className="cin-grow" />
+                <input
+                  ref={input}
+                  hidden
+                  type="file"
+                  accept="video/mp4,video/webm,video/quicktime,.mkv,.m4v"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void upload(file);
+                    e.target.value = '';
+                  }}
+                />
+                <button className="rc-secondary" onClick={() => setAdding(!adding)}>
+                  <IcFolder size={15} /> Nova pasta
+                </button>
+                <button className="rc-primary" disabled={!!progress} onClick={() => input.current?.click()}>
+                  <IcPlus size={16} /> Enviar vídeo
+                </button>
+              </div>
               <button
-                key={v.id}
-                className="cin-tile"
-                aria-pressed={v.id === selected?.id}
-                onClick={(e) => {
-                  setActive(v.id === selected?.id ? '' : v.id);
-                  const panel = e.currentTarget.closest('.rc-cinema');
-                  requestAnimationFrame(() =>
-                    panel?.querySelector('.cin-detail')?.scrollIntoView({ block: 'nearest' }),
-                  );
+                autoFocus
+                className="rc-icon"
+                aria-label="Fechar Cineminha"
+                title="Fechar só para mim"
+                onClick={onClose}
+              >
+                <IcClose size={18} />
+              </button>
+            </header>
+            {error && (
+              <div className="cin-alert" role="alert">
+                {error}
+                <button className="rc-icon" onClick={() => setError('')} aria-label="Dispensar">
+                  <IcClose size={14} />
+                </button>
+              </div>
+            )}
+            {session && current && (
+              <button className="cin-live" onClick={onWatch}>
+                <img src="/cinex.webp" alt="" width="32" /> Cinex · Ao vivo <strong>{current.title}</strong>
+                <span>Assistir →</span>
+              </button>
+            )}
+            {progress && (
+              <div className="cin-row cin-progress">
+                <div className="cin-grow">
+                  <strong>{progress.name}</strong>
+                  <progress max={progress.size} value={progress.sent} />
+                  <small>
+                    {bytes(progress.sent)} de {bytes(progress.size)}
+                  </small>
+                </div>
+                <button
+                  className="rc-secondary"
+                  onClick={() => {
+                    uploading.current = false;
+                  }}
+                >
+                  Pausar envio
+                </button>
+              </div>
+            )}
+            {adding && (
+              <form
+                className="cin-row"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void change('/folders', 'POST', { name: new FormData(e.currentTarget).get('name') });
                 }}
               >
-                <Cover v={v} url={videoUrl(v.id)} />
-                <span className="cin-tag">{label(v)}</span>
-                {v.resume > 0 && <progress value={v.resume} max={v.duration} />}
-                <strong>{v.title}</strong>
-                <small>
-                  {[
-                    v.metadata?.year,
-                    v.metadata && '★ ' + v.metadata.rating,
-                    v.height ? v.height + 'p' : bytes(v.size),
-                    v.resume > 0 && 'Em ' + clock(v.resume),
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </small>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <div className="cin-empty">
-            <IcFilm size={36} />
-            <h3>
-              {!library
-                ? 'Carregando…'
-                : search
-                  ? 'Nenhum resultado'
-                  : filter === 'recent'
-                    ? 'Ainda não assistiram juntos'
-                    : folder
-                      ? 'Pasta vazia'
-                      : 'Escolha o primeiro vídeo da sala'}
-            </h3>
-            <p>
-              {search
-                ? 'Tente outro título.'
-                : 'Envie um MP4, WebM, MOV ou MKV. Quem está na chamada pode assistir e controlar a sessão.'}
-            </p>
-          </div>
-        )}
-        {library && (
-          <small>
-            {bytes(library.free)} livres para vídeos · Envie apenas conteúdo autorizado. Para retomar, selecione o
-            mesmo arquivo em até 72 h.
-          </small>
-        )}
-        {library?.tmdb && (
-          <details>
-            <summary>Créditos do catálogo</summary>
-            <img
-              width="90"
-              alt="TMDB"
-              referrerPolicy="no-referrer"
-              src="https://www.themoviedb.org/assets/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg"
-            />
-            <p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
-          </details>
-        )}
-      </section>
-    </div>
+                <input
+                  autoFocus
+                  name="name"
+                  required
+                  maxLength={60}
+                  placeholder="Nome da pasta"
+                  aria-label="Nome da pasta"
+                />
+                <button className="rc-primary">Criar</button>
+              </form>
+            )}
+            <div className="cin-tools">
+              <nav>
+                {[...tabs, ...folders.map((f) => [f.id, f.name])].map(([id, name]) => (
+                  <button
+                    key={id}
+                    aria-pressed={filter === id}
+                    onClick={() => {
+                      setFilter(id);
+                      setActive('');
+                    }}
+                  >
+                    {folders.some((f) => f.id === id) && <IcFolder size={14} />}
+                    {name}
+                  </button>
+                ))}
+              </nav>
+              {folder?.editable && (
+                <button
+                  aria-label="Excluir pasta"
+                  className="rc-icon"
+                  onClick={() => {
+                    if (confirm('Remover a pasta e manter os vídeos na biblioteca?'))
+                      void change('/folders/' + folder.id, 'DELETE').then((ok) => {
+                        if (ok) setFilter('all');
+                      });
+                  }}
+                >
+                  <IcTrash size={15} />
+                </button>
+              )}
+              <label className="cin-search">
+                <IcSearch size={16} />
+                <input
+                  type="search"
+                  placeholder="Buscar na biblioteca"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setActive('');
+                  }}
+                  aria-label="Buscar na biblioteca"
+                />
+              </label>
+            </div>
+            {featured && (
+              <section className="cin-hero">
+                <Cover key={featured.id} landscape v={featured} url={videoUrl(featured.id)} />
+                <div className="cin-copy">
+                  <b>{session?.id === featured.id ? 'AGORA COM CINEX' : 'DESTAQUE DA SALA'}</b>
+                  <h3>{displayTitle(featured)}</h3>
+                  <span>
+                    {[
+                      featured.metadata?.year,
+                      clock(featured.duration),
+                      featured.height + 'p',
+                      featured.metadata?.rating && '★ ' + featured.metadata.rating,
+                    ]
+                      .filter(Boolean)
+                      .join('  ·  ')}
+                  </span>
+                  {featured.metadata?.overview && <p>{featured.metadata.overview}</p>}
+                  <div className="cin-row">
+                    <button className="rc-primary" onClick={() => watch(featured, !!featured.resume)}>
+                      <PlayIcon />
+                      {session?.id === featured.id
+                        ? 'Ver ao vivo'
+                        : featured.resume
+                          ? 'Continuar'
+                          : 'Assistir juntos'}
+                    </button>
+                    <button className="rc-secondary" onClick={() => setActive(featured.id)}>
+                      <InfoIcon /> Detalhes
+                    </button>
+                  </div>
+                </div>
+                {highlights.length > 1 && (
+                  <div className="cin-dots" role="group" aria-label="Destaques">
+                    {highlights.map((v) => (
+                      <button
+                        key={v.id}
+                        aria-label={'Destacar ' + displayTitle(v)}
+                        aria-pressed={v === featured}
+                        onClick={() => setSpotlight(v.id)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+            {selected && (
+              <section className="cin-detail" key={selected.id}>
+                <Cover v={selected} url={videoUrl(selected.id)} />
+                <div>
+                  <div className="cin-row">
+                    <h3 className="cin-grow">{displayTitle(selected)}</h3>
+                    <button className="rc-icon" aria-label="Fechar detalhes" onClick={() => setActive('')}>
+                      <IcClose size={16} />
+                    </button>
+                  </div>
+                  <small>
+                    {[
+                      info?.year,
+                      info && '★ ' + info.rating,
+                      selected.height > 0 && selected.height + 'p',
+                      bytes(selected.size),
+                      label(selected),
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </small>
+                  {info && (
+                    <>
+                      <p>{info.overview}</p>
+                      <small>{info.cast.join(' · ')}</small>
+                    </>
+                  )}
+                  {selected.status === 'upload' && (
+                    <p>Selecione o mesmo arquivo em Enviar vídeo para continuar de onde parou.</p>
+                  )}
+                  <div className="cin-row">
+                    {playable(selected) && (
+                      <>
+                        {session?.id === selected.id ? (
+                          <button className="rc-primary" onClick={onWatch}>
+                            <PlayIcon /> Ver ao vivo
+                          </button>
+                        ) : (
+                          <>
+                            {selected.resume > 0 && (
+                              <button className="rc-primary" onClick={() => watch(selected, true)}>
+                                Continuar em {clock(selected.resume)}
+                              </button>
+                            )}
+                            <button
+                              className={selected.resume ? 'rc-secondary' : 'rc-primary'}
+                              onClick={() => watch(selected, false)}
+                            >
+                              <PlayIcon />
+                              {selected.resume ? 'Do início' : 'Assistir juntos'}
+                            </button>
+                          </>
+                        )}
+                      </>
+                    )}
+                  </div>
+                  {selected.status === 'ready' && (
+                    <div className="cin-row">
+                      {selected.qualities.map((q) => (
+                        <button
+                          key={q.height}
+                          className="rc-secondary"
+                          disabled={q.status !== 'available' && q.status !== 'failed'}
+                          onClick={() =>
+                            change('/videos/' + selected.id + '/quality', 'POST', { height: q.height })
+                          }
+                        >
+                          {q.status === 'ready'
+                            ? '✓'
+                            : q.status === 'failed'
+                              ? 'Tentar de novo'
+                              : q.status === 'available'
+                                ? 'Preparar'
+                                : 'Na fila'}{' '}
+                          {q.height}p
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {selected.editable && (
+                    <details>
+                      <summary>Editar e organizar</summary>
+                      <form
+                        className="cin-row"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void change(
+                            '/videos/' + selected.id,
+                            'PATCH',
+                            Object.fromEntries(new FormData(e.currentTarget)),
+                          ).then((ok) => {
+                            if (ok) setActive('');
+                          });
+                        }}
+                      >
+                        <input
+                          name="title"
+                          required
+                          maxLength={180}
+                          aria-label="Título"
+                          defaultValue={selected.title}
+                        />
+                        <select name="folder" aria-label="Pasta" defaultValue={selected.folder || ''}>
+                          <option value="">Sem pasta</option>
+                          {folders.map((f) => (
+                            <option key={f.id} value={f.id}>
+                              {f.name}
+                            </option>
+                          ))}
+                        </select>
+                        <button className="rc-primary">Salvar</button>
+                        <button
+                          className="rc-secondary"
+                          type="button"
+                          onClick={() => {
+                            if (confirm('Excluir o vídeo e todas as qualidades?'))
+                              void change('/videos/' + selected.id, 'DELETE');
+                          }}
+                        >
+                          <IcTrash size={14} /> Excluir
+                        </button>
+                      </form>
+                    </details>
+                  )}
+                </div>
+              </section>
+            )}
+            {entries.length ? (
+              shelves.map(([name, items], index) =>
+                items.length ? (
+                  <Shelf name={name} rail={home} key={name + index}>
+                    {items.map((v) => (
+                      <button
+                        key={v.id}
+                        className="cin-tile"
+                        aria-pressed={v.id === selected?.id}
+                        onClick={(e) => {
+                          setActive(v.id === selected?.id ? '' : v.id);
+                          const panel = e.currentTarget.closest('.rc-cinema');
+                          requestAnimationFrame(() =>
+                            panel?.querySelector('.cin-detail')?.scrollIntoView({ block: 'nearest' }),
+                          );
+                        }}
+                      >
+                        <div className="cin-art">
+                          <Cover
+                            v={v}
+                            url={videoUrl(v.id)}
+                            landscape={home && index === 0 && recent.length > 0}
+                          />
+                          <span className="cin-hover">
+                            <InfoIcon />
+                          </span>
+                          <span className="cin-tag">{session?.id === v.id ? 'AO VIVO' : label(v)}</span>
+                          {v.resume > 0 && <progress value={v.resume} max={v.duration} />}
+                        </div>
+                        <strong title={displayTitle(v)}>{displayTitle(v)}</strong>
+                        <small>
+                          {[
+                            v.metadata?.year,
+                            v.metadata && '★ ' + v.metadata.rating,
+                            v.height ? v.height + 'p' : bytes(v.size),
+                            v.resume > 0 && 'Em ' + clock(v.resume),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </small>
+                      </button>
+                    ))}
+                  </Shelf>
+                ) : null,
+              )
+            ) : library && !query && (home || folder) ? (
+              <section className="cin-welcome">
+                <div className="cin-copy">
+                  <b>CINEX APRESENTA</b>
+                  <h3>{folder ? 'Pasta vazia' : 'O que vamos assistir?'}</h3>
+                  <p>Envie o primeiro vídeo e assista em sincronia com a galera da sala.</p>
+                  <button className="rc-primary" disabled={!!progress} onClick={() => input.current?.click()}>
+                    <IcPlus size={16} /> Escolher vídeo
+                  </button>
+                  <small>MP4, WebM, MOV ou MKV</small>
+                </div>
+              </section>
+            ) : (
+              <div className="cin-empty">
+                <img src="/cinex.webp" alt="Cinex" width="108" />
+                <h3>
+                  {!library
+                    ? 'Carregando…'
+                    : search
+                      ? 'Nenhum resultado'
+                      : filter === 'recent'
+                        ? 'Ainda não assistiram juntos'
+                        : 'Sem títulos nesta categoria'}
+                </h3>
+                <p>
+                  {search
+                    ? 'Tente outro título.'
+                    : library
+                      ? 'Escolha um vídeo na aba Tudo.'
+                      : 'Buscando os vídeos da sala.'}
+                </p>
+              </div>
+            )}
+            {library && (
+              <small>
+                {bytes(library.free)} livres para vídeos · Envie apenas conteúdo autorizado. Para retomar,
+                selecione o mesmo arquivo em até 72 h.
+              </small>
+            )}
+            {library?.tmdb && (
+              <details>
+                <summary>Créditos do catálogo</summary>
+                <img
+                  width="90"
+                  alt="TMDB"
+                  referrerPolicy="no-referrer"
+                  src="https://www.themoviedb.org/assets/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg"
+                />
+                <p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+              </details>
+            )}
+          </section>
+        </div>
+      )}
+    </>
   );
 }

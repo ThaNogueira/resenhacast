@@ -3,7 +3,7 @@ import { applyAppearance, DEFAULT_APPEARANCE, loadAppearance, type AppearancePre
 import { Avatar, LedMeter, ServerTagBadge, RemoteAudio, THEME_OPTIONS, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs, type Theme } from './components';
 import {
   IcBan, IcCam, IcCamOff, IcChat, IcChevronDown, IcClose, IcDesktop, IcDownloadArrow, IcHeadphones, IcHeadphonesOff,
-  IcLink, IcMic, IcMicOff, IcNoiseWave, IcPhoneOff, IcPlus, IcRadio, IcFilm,
+  IcLink, IcMic, IcMicOff, IcNoiseWave, IcPhoneOff, IcPlus, IcRadio,
   IcScreen, IcScreenOff, IcSearch, IcSoundpad, IcSettings, IcSignal, IcSparkles, IcStop,
   IcUser, IcUserCheck, IcUserPlus, IcUsers, IcVolume,
 } from './icons';
@@ -405,9 +405,18 @@ export default function Workspace() {
   const [cinemaOpen, setCinemaOpen] = useState(false);
   const [cinemaState, setCinemaState] = useState<CinemaState | null>(null);
   const [cinemaRevision, setCinemaRevision] = useState(0);
+  const [cinemaStage, setCinemaStage] = useState<HTMLDivElement | null>(null);
+  const [watchCinema, setWatchCinema] = useState(false);
+  function joinCinema() {
+    setSidebarOpen(false);
+    setCinemaOpen(false);
+    setWatchCinema(true);
+    setCallView(true);
+  }
   const cinemaId = useRef<string | null>(null);
   function resetCinema() {
     cinemaId.current = null;
+    setWatchCinema(false);
     setCinemaOpen(false);
     setCinemaState(null);
   }
@@ -936,7 +945,7 @@ export default function Workspace() {
     setSidebarOpen(false);
     if (current.current.call?.channelId === channel.id) {
       setCallView(true); setWatching(watch || null);
-      if (watch) setCallLayout('focus-screen');
+      if (watch) { setWatchCinema(false); setCallLayout('focus-screen'); }
       return;
     }
     if (joining) return;
@@ -1261,7 +1270,8 @@ export default function Workspace() {
     }
     else if (event.type === 'cinema:state' && event.channelId === current.current.call?.channelId) {
       const id = event.session?.id || null;
-      if (id && id !== cinemaId.current) setCinemaOpen(true);
+      if (id && id !== cinemaId.current) { setWatchCinema(true); setCinemaOpen(false); }
+      if (!id) setWatchCinema(false);
       cinemaId.current = id;
       setCinemaState({ session: event.session, version: event.version, now: event.now });
     }
@@ -1416,7 +1426,7 @@ export default function Workspace() {
     return () => window.clearInterval(id);
   }, []);
 
-  const activeRadioUrl = cinemaOpen && cinemaState?.session ? '' : localRadio?.url || roomRadio?.streamUrl || '';
+  const activeRadioUrl = watchCinema && callView && cinemaState?.session ? '' : localRadio?.url || roomRadio?.streamUrl || '';
   useEffect(() => {
     const el = radioAudioRef.current;
     if (!el) return;
@@ -2209,7 +2219,7 @@ export default function Workspace() {
           </button>
         )}
         {call && <button className="rc-server-icon rc-rail-util" title="Cineminha" aria-label="Abrir Cineminha" data-tip="Cineminha" onClick={() => { setSidebarOpen(false); setCinemaOpen(true); }}>
-          <IcFilm size={18} />
+          <img src="/cinex.webp" style={{width:24,height:24}} alt="" />
         </button>}
         <button className={`rc-server-icon rc-rail-util ${radioPlaying ? 'radio-live' : ''}`} title="Radinho" aria-label="Abrir Radinho" data-tip="Radinho" onClick={() => { setSidebarOpen(false); setRadinhoOpen(true); }}>
           <IcRadio size={18} />
@@ -2355,6 +2365,15 @@ export default function Workspace() {
                       </button>
                       {owner && <button className="rc-channel-edit" title={`Editar ${channel.name}`} aria-label={`Editar ${channel.name}`} onClick={() => openModal({ kind: 'rename-channel', channel })}>···</button>}
                     </div>
+                    {call?.channelId === channel.id && cinemaState?.session && (
+                      <div className="rc-voice-person">
+                        <button type="button" onClick={joinCinema} aria-label="Assistir à transmissão do Cinex">
+                          <img src="/cinex.webp" alt="" width="24" height="24" />
+                          <span>Cinex</span>
+                          <span className="rc-live">AO VIVO</span>
+                        </button>
+                      </div>
+                    )}
                     {channel.type === 'voice' && channelVoices.map(v => <div className="rc-voice-person" key={v.userId} onContextMenu={event => { event.preventDefault(); setVoiceContextTarget({ voice: v, x: event.clientX, y: event.clientY }); }}>
                       <button onClick={() => { if (v.userId !== user.id && call?.channelId === v.channelId) setVolumeUser(v.userId); else safe(() => joinVoice(channel)); }} title={v.name}>
                         <Avatar avatar={avatar(v.avatar, v.name)} size={24} speaking={v.speaking} />
@@ -2866,6 +2885,8 @@ export default function Workspace() {
               onOpenRadinho={() => setRadinhoOpen(true)}
               onOpenCinema={() => setCinemaOpen(true)}
               cinemaActive={!!cinemaState?.session}
+              cinemaFocused={!!cinemaState?.session && watchCinema}
+              cinemaRef={setCinemaStage}
               soundboardOpen={soundboardOpen}
               soundboardNode={soundboardNode}
               onToggleSoundboard={() => { closeDockPopovers('soundboard'); setSoundboardOpen(o => !o); }}
@@ -2875,7 +2896,7 @@ export default function Workspace() {
               audioPrefs={audioPrefs}
               reaction={reaction}
               screenAudioDesired={screenAudioDesired}
-              onSetLayout={setCallLayout}
+              onSetLayout={layout => { setWatchCinema(false); setCallLayout(layout); }}
               onSetWatching={setWatching}
               onSetFocusedCamera={setFocusedCamera}
               onSetPeerAudio={(id, patch) => setAudioPrefs(prev => ({ ...prev, [id]: { ...personPrefs(id), ...patch } }))}
@@ -3137,7 +3158,7 @@ export default function Workspace() {
 
     {call && <Suspense fallback={null}>
       <Cineminha key={call.channelId} channelId={call.channelId} channelName={call.name}
-        open={cinemaOpen} event={cinemaState} revision={cinemaRevision} onClose={() => setCinemaOpen(false)} />
+        stage={cinemaStage} onWatch={joinCinema} onLeave={() => setWatchCinema(false)} open={cinemaOpen} event={cinemaState} revision={cinemaRevision} onClose={() => setCinemaOpen(false)} />
     </Suspense>}
     {radinhoOpen && (
       <Suspense fallback={null}>
