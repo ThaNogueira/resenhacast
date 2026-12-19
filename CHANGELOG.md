@@ -1,6 +1,6 @@
 # Histórico
 
-## Em desenvolvimento — Discord Rich Presence
+## 19/12/2026 — Discord Rich Presence • Desktop 1.0.14 e iOS 1.0.6 (7)
 
 - Windows mostra online, chamada ou transmissão de tela no Discord, com canal, servidor, tempo e ícones de atividade. A opção na bandeja permite ocultar a atividade neste PC.
 
