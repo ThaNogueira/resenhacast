@@ -1,4 +1,14 @@
-# Estado verificado — 18/12/2026
+# Estado verificado — 19/12/2026
+
+## Produção sincronizada em 19/12/2026 às 03:54 UTC (00:54 BRT)
+
+A Web, o Windows 1.0.13 e o iOS 1.0.5 (build 6) saíram do commit `b2c27b8361f4b4145aaec6d8484c13df1f5f67f6` da branch `feat/private-communities`. Esta publicação incorpora as mudanças de áudio de jogos de `4dbc6b3` na Web e as otimizações de voz e tela de `8e88d5c`. O app Swift foi recompilado sem mudanças no código nativo.
+
+- **Web.** Imagem `sha256:c32fec8ee8351ba866ab0e1f4d22c3b2d431311ae5b0f2c26afe62566738190d`, release `/opt/resenhacast-releases/b2c27b8361f4b4145aaec6d8484c13df1f5f67f6-20261219T035017Z`. O teste isolado e a produção retornaram `buildId` `c4331c35401f`. Havia três participantes na troca. O serviço voltou a receber conexões. Docker saudável, saúde local e HTTPS OK, LiveKit e Caddy ativos, volume `/opt/resenhacast/data:/app/data` mantido. O Edge abriu a página em 390 e 1366 px e carregou o novo worklet. Sessão e WebSocket sem credenciais retornaram 401.
+- **Recuperação.** Backup privado em `/opt/resenhacast-backups/20261219T035017Z` com imagem `resenhacast:rollback-20261219T035017Z` de `90d7bdc`, config, Compose, manifesto Windows anterior, backup online do SQLite e cópia de `data/` com uploads feita com o app parado. Ambos os bancos passaram em `quick_check`, schema v8. O tar de configuração exclui dados, guardados na cópia separada.
+- **Windows.** Instalador sem assinatura `ResenhaCast-Setup-1.0.13.exe` (82.254.889 bytes) e blockmap (86.278 bytes). Manifesto público idêntico ao local. Downloads validados por SHA-512.
+- **iOS.** [Workflow de tag](https://github.com/ThaNogueira/resenhacast/actions/runs/50439818521) concluído e [release ios-v1.0.5](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.5) com `ResenhaCast-iOS-1.0.5.ipa` sem assinatura (13.561.197 bytes). SHA-256 do download conferido, com app e extensão ReplayKit no pacote.
+- **Validação.** Builds, smoke e testes unitários passaram. Testes de mídia com dois participantes sintéticos no ambiente local estão descritos em [Desenvolvimento](DESENVOLVIMENTO.md). Faltam medir FPS e isolamento de áudio em jogos reais e testar em dispositivos físicos, incluindo iPhone assinado. Não houve teste de voz com contas reais em produção.
 
 ## Produção verificada em 19/12/2026 03:21 UTC (00:21 BRT)
 
