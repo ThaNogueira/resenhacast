@@ -1,6 +1,20 @@
 # Estado verificado — 18/12/2026
 
-## Produção atual — 18/12/2026 21:14 UTC (18:14 BRT)
+## Produção verificada em 19/12/2026 03:21 UTC (00:21 BRT)
+
+A Web estava saudável com a label `90d7bdc6d8deb081a6f1443668f25d0afc562396`, imagem `sha256:9e183c8f549f919aa38d81778e5136b74d1edaaf1983cded847cda4abe1e8f5b` e build `38b01c32b511`. O manifesto Windows já indicava `1.0.12` e o GitHub tinha a release `ios-v1.0.4` (build 5), com tag no commit `4dbc6b36cdf5762a2d455cb3d64e3c6552f9bd45`. Os dois repositórios tinham essa mesma ponta. A label da Web é anterior a esse commit. Incluir os ajustes do seletor e do áudio de jogos na próxima publicação.
+
+## Produção anterior — Web e Windows em 18/12/2026 22:20 UTC (19:20 BRT)
+
+Web, Desktop Windows 1.0.10 e iOS 1.0.2 (build 3) usam o commit `3d8112ac438f4d7966892caa30fb42aaab40602b` da branch `feat/private-communities`. O histórico e o indicador de novas mensagens ficam isolados por conversa. O cliente nativo ganhou ajustes, menções, links e prévias. Consulte o [guia do iPhone](IOS.md) para assinatura, transmissão e roteiro de validação.
+
+- **VPS.** Imagem `resenhacast:3d8112ac438f4d7966892caa30fb42aaab40602b`, ID `sha256:2b49a5e9c6545835281c502995bb25cd2b1bb9ace53d8133212a065bf95c577a`. Release `/opt/resenhacast-releases/3d8112ac438f4d7966892caa30fb42aaab40602b-20261218T220420Z`. Backup em `/opt/resenhacast-backups/20261218T220420Z-sync-3d8112a` com imagem `resenhacast:rollback-20261218T220420Z`, configuração, manifesto anterior e cópia online do SQLite verificada com `quick_check`. Schema v8 preservado em `/opt/resenhacast/data:/app/data`.
+- **Web.** Zero participantes no momento da troca. Após um reset transitório na inicialização, o contêiner ficou `running healthy`. Saúde local e pública OK, `buildId` `f8c0ed640829`, LiveKit e Caddy ativos. Tela inicial e script verificados no Edge a 390 e 1366 px. API de sessão e WebSocket sem sessão devolveram 401.
+- **Windows.** `ResenhaCast-Setup-1.0.10.exe` (82.351.751 bytes), blockmap e manifesto em `/opt/resenhacast/data/desktop-releases/`. Download público validado contra o SHA-512 do manifesto. Instalador sem assinatura de código.
+- **iOS.** [Execução da tag](https://github.com/ThaNogueira/resenhacast/actions/runs/50398775866) e [release ios-v1.0.2](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.2). `ResenhaCast-iOS-1.0.2.ipa` sem assinatura, 13.561.197 bytes, publicado às 22:24 UTC. SHA-256, integridade ZIP, versões e identificadores do app e da extensão ReplayKit conferidos.
+- **Testes.** Builds do cliente e servidor, smoke local e isolado na VPS, rolagem de canais e DMs e seis casos do padrão de menções com ICU passaram. Duas sessões locais do Edge com mídia sintética e LiveKit de desenvolvimento validaram câmera, duas transmissões, recepção e layouts. O roteiro de navegador usou seletores adaptados localmente porque `scripts/browser-test.cjs` ainda busca controles antigos. A assinatura, o compartilhamento entre apps, a reprodução de embeds e a qualidade de voz no iPhone físico permanecem sem validação em aparelho.
+
+## Produção anterior — 18/12/2026 21:14 UTC (18:14 BRT)
 
 Publicado `7d8b6eb2d4f2bcb75064a670aa9a56a229776d3d` na branch `feat/private-communities` (correção definitiva de scroll/posicionamento ao abrir conversas, persistência de leitura `lastReadId`, divisor de não lidas e barra estilo Discord com contagem `9+ mensagens não lidas` em Web, Desktop e iOS). Banco SQLite em **schema v8** (`password_resets`, expressões, moderação/auditoria, Google OAuth, DMs/amizades e perfis).
 

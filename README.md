@@ -6,7 +6,7 @@ Recuperado da VPS em **19/09/2026**. A reestruturação em comunidades foi publi
 
 ## Leitura inicial
 
-Produção em **18/12/2026 21:14 UTC**, commit `7d8b6eb` na branch `feat/private-communities` (**Web + Desktop Windows `1.0.9` + iOS `1.0.1`**). Banco em schema **v8**. Backups precisam incluir também `data/uploads`.
+Última verificação em **19/12/2026 03:21 UTC**. Web em `90d7bdc`, Desktop Windows `1.0.12` e iOS `1.0.4`. A branch `feat/private-communities` já inclui `4dbc6b3`. Consulte [o estado verificado](docs/ESTADO-ATUAL.md) antes de publicar. Banco em schema **v8**. Backups precisam incluir também `data/uploads`.
 
 Antes de qualquer tarefa, leia [AGENTS.md](AGENTS.md), este README, [contexto técnico](docs/ARQUITETURA.md), [estado verificado](docs/ESTADO-ATUAL.md) e [histórico](CHANGELOG.md). Antes de editar ou publicar, confirme sempre a release e o commit mais recentes (ver regra anti-versão antiga em [AGENTS.md](AGENTS.md)). Para executar comandos de desenvolvimento, consulte [DESENVOLVIMENTO.md](docs/DESENVOLVIMENTO.md). Para acessar produção ou publicar nas 3 plataformas (Web, Desktop e iOS), leia [DEPLOY.md](DEPLOY.md) e [DESKTOP.md](docs/DESKTOP.md).
 
@@ -17,6 +17,7 @@ Antes de qualquer tarefa, leia [AGENTS.md](AGENTS.md), este README, [contexto t�
 | [Protocolo](docs/PROTOCOLO.md) | HTTP, WebSocket, permissões, limites e eventos |
 | [Desenvolvimento](docs/DESENVOLVIMENTO.md) | Instalação, configuração, build e testes |
 | [Deploy](DEPLOY.md) | SSH, infraestrutura, releases Web/Desktop/iOS, atualização e rollback |
+| [iPhone](docs/IOS.md) | Ajustes nativos, links e menções, IPA, assinatura, ReplayKit e testes de mídia |
 | [Desktop](docs/DESKTOP.md) | App Electron Windows, auto-updater, WASAPI e geração de `.exe` |
 | [Operação](docs/OPERACAO.md) | Diagnóstico, backups, recuperação e incidentes |
 | [Estado atual](docs/ESTADO-ATUAL.md) | Evidências datadas, diferenças e problemas conhecidos |
