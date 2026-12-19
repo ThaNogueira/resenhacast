@@ -1,6 +1,8 @@
 # Histórico
 
-## Em desenvolvimento — continuidade de voz
+## 19/12/2026 — Continuidade de voz • Desktop 1.0.17 e iOS 1.0.9 (10)
+
+- A correção de voz atende à Web e ao Windows. O IPA acompanha a revisão sem alteração no processamento nativo de voz.
 
 - Em clientes compatíveis, o microfone passa a ditar o ritmo do processamento em blocos de 10 ms. O filtro RNNoise, a sensibilidade manual e o ganho rodam em um worker isolado da interface.
 - Detecção de relógio lento, recuperação progressiva e diagnóstico local separado para captura e transporte. O modo nativo de emergência preserva mute e só entra com sensibilidade automática e entrada de pelo menos 100%. A faixa de tela permanece independente.
