@@ -1,5 +1,14 @@
 # Estado verificado — 19/12/2026
 
+## Produção de 19/12/2026 — Discord Rich Presence
+
+O commit `221aede3ce8edbdc262f38f95f47583dbb812b15` gerou a Web, o Windows 1.0.14 e o iOS 1.0.6 (build 7). A integração com o Discord é exclusiva do app Windows. O IPA acompanha a revisão sem alterações no código Swift.
+
+- **VPS.** Web saudável às 11:43:53 UTC. Imagem `sha256:0eb85972094160d9c5a493b831028bad583dffd19a87493ccb39d7f91a22f143`, release `/opt/resenhacast-releases/221aede3ce8edbdc262f38f95f47583dbb812b15-20261219T114116Z`, build `75e4cc6c411b`. Nenhum participante na troca. Teste isolado, saúde local e HTTPS, volume, LiveKit e Caddy verificados. O Edge carregou a tela inicial e o script com a integração. API de sessão e WebSocket sem credenciais retornaram 401.
+- **Recuperação.** `/opt/resenhacast-backups/20261219T114116Z` contém imagem anterior `resenhacast:rollback-20261219T114116Z`, configuração, Compose, manifesto anterior, SQLite online e snapshot com uploads feito com o app parado. Os dois bancos passaram em `quick_check` com schema 8.
+- **Windows.** Instalador sem assinatura `ResenhaCast-Setup-1.0.14.exe` (82.256.727 bytes). Manifesto, instalador, blockmap e três ícones públicos conferidos por SHA-512. A rota de download serve o mesmo binário. Compilações, smoke e simulação de IPC passaram. O Discord local não expôs o pipe de conexão, então falta conferir a atividade no perfil real. Consulte [Desktop](DESKTOP.md) para desativar a presença.
+- **iOS.** [A execução da tag](https://github.com/ThaNogueira/resenhacast/actions/runs/50483058816) concluiu com sucesso. A [release ios-v1.0.6](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.6) inclui `ResenhaCast-iOS-1.0.6.ipa` sem assinatura (13.561.197 bytes). Sem teste em iPhone físico.
+
 ## Produção sincronizada em 19/12/2026 às 03:54 UTC (00:54 BRT)
 
 A Web, o Windows 1.0.13 e o iOS 1.0.5 (build 6) saíram do commit `b2c27b8361f4b4145aaec6d8484c13df1f5f67f6` da branch `feat/private-communities`. Esta publicação incorpora as mudanças de áudio de jogos de `4dbc6b3` na Web e as otimizações de voz e tela de `8e88d5c`. O app Swift foi recompilado sem mudanças no código nativo.
