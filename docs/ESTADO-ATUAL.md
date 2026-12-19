@@ -1,5 +1,15 @@
 # Estado verificado — 19/12/2026
 
+## Produção de 19/12/2026 — Continuidade de voz
+
+Web, Windows 1.0.17 e iOS 1.0.9 (build 10) saíram do commit `b3717b7c1b192342b641d7f27922367301fd531c`. O novo processamento de microfone se aplica à Web e ao Windows compatíveis. O iOS acompanha a revisão sem alterações no processamento de voz nativo.
+
+- **VPS.** Um participante antes da troca e zero na primeira consulta posterior. Novo contêiner iniciado às 18:02:03 UTC, imagem `sha256:8e39e880c8517d7b3b6a19270112ca37ae19fae03f0ae195cf75c8b4fee8035c`, release `/opt/resenhacast-releases/b3717b7c1b192342b641d7f27922367301fd531c-20261219T180012Z`, build `30901934a784`. Volume preservado, saúde local e HTTPS confirmada, LiveKit e Caddy ativos. Login carregado no Edge, módulo de voz acessível e WebSocket anônimo rejeitado.
+- **Recuperação.** `/opt/resenhacast-backups/20261219T180012Z` guarda imagem anterior `resenhacast:rollback-20261219T180012Z`, configuração, Compose, manifesto do atualizador, SQLite online e cópia dos dados sincronizada com o contêiner pausado. As duas cópias do banco passaram no quick_check com schema 9.
+- **Windows.** Instalador sem assinatura `ResenhaCast-Setup-1.0.17.exe` (82.280.854 bytes). Helper de áudio conferido. SHA-512 do executável, blockmap e latest.yml conferidos pelas URLs públicas.
+- **iOS.** [Execução 50520611688](https://github.com/ThaNogueira/resenhacast/actions/runs/50520611688) concluída. [IPA sem assinatura](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.9) de 13.561.200 bytes. Conferidos SHA-256, integridade do arquivo e versões do app e da extensão ReplayKit.
+- **Validação.** Builds, smoke e testes unitários de mídia passaram. Testes sintéticos anteriores à publicação no Electron e com dois clientes Edge em LiveKit local estão em [Desenvolvimento](DESENVOLVIMENTO.md). Sem chamada autenticada em produção, testes em aparelhos físicos ou validação com jogo pesado. A causa do episódio específico de voz robótica permanece sem confirmação.
+
 ## Produção de 19/12/2026 — Cineminha
 
 Web, Windows 1.0.16 e iOS 1.0.8 (build 9) saíram do commit `1a9482af3f8ce2c9d821e685471b984cd3feb437`. O Cineminha está na Web e no Windows. O app nativo iOS acompanha a versão sem a interface de cinema. O TMDB segue desativado por falta de token. A biblioteca usa títulos e miniaturas locais.
