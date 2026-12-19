@@ -254,6 +254,31 @@ function setupPermissionsAndScreenCapture() {
 }
 
 function setupIpc() {
+  let lastVoiceLog = -Infinity;
+  let lastTransportLog = -Infinity;
+  ipcMain.on('desktop:voice-transport', (event, upstream, lost, concealed, jitter) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
+        !event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
+        !event.senderFrame.url.startsWith(new URL(APP_URL).origin + '/') ||
+        ![upstream, lost, concealed, jitter].every(n => Number.isInteger(n) && n >= 0 && n <= 100000) ||
+        upstream > 100 || concealed > 100 || Date.now() - lastTransportLog < 15000) return;
+    lastTransportLog = Date.now();
+    appendUpdaterLog('INFO', `Voice RTP txLoss=${upstream}% rxLost=${lost} concealed=${concealed}% jitter=${jitter}ms`);
+  });
+  ipcMain.on('desktop:voice-clock', (event, mode, percent, reason) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
+        !event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
+        !event.senderFrame.url.startsWith(new URL(APP_URL).origin + '/') ||
+        !['frames', 'context', 'direct'].includes(mode) ||
+        !['start', 'slow', 'failure', 'recovered'].includes(reason) ||
+        !Number.isInteger(percent) || percent < 0 || percent > 200) return;
+    const now = Date.now();
+    if (now - lastVoiceLog < 500) return;
+    lastVoiceLog = now;
+    const state = mainWindow.isMinimized() ? 'minimized' : !mainWindow.isVisible() ? 'hidden' :
+      mainWindow.isFocused() ? 'focused' : 'background';
+    appendUpdaterLog('INFO', 'Voice clock ' + [mode, reason, percent + '%', state].join(' '));
+  });
   ipcMain.on('desktop:stream-active', (event, active) => {
     if (process.platform !== 'win32' || !mainWindow || mainWindow.isDestroyed() ||
         event.sender !== mainWindow.webContents || !event.senderFrame ||

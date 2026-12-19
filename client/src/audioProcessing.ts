@@ -4,6 +4,7 @@ import {
   RnnoiseWorkletNode,
 } from '@sapphi-red/web-noise-suppressor';
 import type { AudioProcessorOptions } from 'livekit-client';
+import { canProcessFrames, VoiceFrames } from './voiceFrames';
 import noiseGateWorkletUrl from '@sapphi-red/web-noise-suppressor/noiseGateWorklet.js?url';
 import rnnoiseWorkletUrl from '@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url';
 import rnnoiseWasmUrl from '@sapphi-red/web-noise-suppressor/rnnoise.wasm?url';
@@ -86,7 +87,7 @@ async function ensureWorkletsLoaded(ctx: BaseAudioContext): Promise<void> {
 export function createAudioContext48k(): AudioContext {
   const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   try {
-    return new AC({ sampleRate: 48000 });
+    return new AC({ sampleRate: 48000, latencyHint: 0.02 });
   } catch {
     return new AC();
   }
@@ -125,6 +126,22 @@ export class InputAudioProcessor {
   private lifecycle = 0;
   private failedWorklet?: 'rnnoise' | 'gate';
   private input?: MediaStreamTrack;
+  private frames?: VoiceFrames;
+  private useCompatibilityPath = false;
+  get clock() { return this.frames ? this.frames.frames / 100 : this.ctx?.currentTime; }
+  get framePath() { return !!this.frames; }
+  framesFailed = false;
+  async switchToWebAudio() {
+    if (!this.input || !this.ctx || !this.frames) return;
+    const current = this.frames;
+    this.useCompatibilityPath = true;
+    this.frames = undefined;
+    this.framesFailed = false;
+    // Keep the existing microphone and LiveKit publication. Never let the SDK
+    // substitute the raw input while the manual gate is being constructed.
+    current.dispose();
+    await this.initGraph(this.ctx, this.input);
+  }
   get captureMuted() {
     return !!this.input?.muted && this.input.readyState === 'live';
   }
@@ -135,7 +152,7 @@ export class InputAudioProcessor {
   // Device changes can restart the processor without an audioContext in the SDK.
   // Keep one context per call and only resume a live, deliberately enabled input.
   resume() {
-    if (this.input?.enabled && this.ctx?.state === 'suspended') void this.ctx.resume().catch(() => {});
+    if (!this.frames && this.input?.enabled && this.ctx?.state === 'suspended') void this.ctx.resume().catch(() => {});
   }
 
   private handleProcessorError = (event: Event) => {
@@ -163,8 +180,36 @@ export class InputAudioProcessor {
     const ctx = options?.audioContext ?? this.ctx ?? createAudioContext48k();
     this.ctx = ctx;
     this.input = options.track;
+    this.framesFailed = false;
     this.failedWorklet = undefined;
-    this.source = ctx.createMediaStreamSource(new MediaStream([options.track]));
+    if (!this.useCompatibilityPath && canProcessFrames(options.track)) {
+      const lifecycle = this.lifecycle;
+      try {
+        const binary = await getRnnoiseBinary();
+        if (this.lifecycle !== lifecycle) return;
+        const frames = new VoiceFrames();
+        this.frames = frames;
+        await frames.start(options.track, this.prefs, binary, () => {
+          if (this.frames === frames) this.framesFailed = true;
+        });
+        if (this.lifecycle !== lifecycle) return;
+        this.processedTrack = frames.track;
+        if (ctx.state === 'running') await ctx.suspend().catch(() => {});
+        if (this.lifecycle !== lifecycle) return;
+        this.rnnoiseActive = effectiveNoiseEngine(this.prefs) === 'rnnoise';
+        this.fallbackReason = '';
+        return;
+      } catch {
+        if (this.lifecycle !== lifecycle) return;
+        this.frames?.dispose();
+        this.frames = undefined;
+      }
+    }
+    await this.initGraph(ctx, options.track);
+  }
+
+  private async initGraph(ctx: AudioContext, input: MediaStreamTrack) {
+    this.source = ctx.createMediaStreamSource(new MediaStream([input]));
     this.gain = ctx.createGain();
     this.destination = ctx.createMediaStreamDestination();
     this.destination.channelCount = 1;
@@ -184,6 +229,11 @@ export class InputAudioProcessor {
   async updatePreferences(next: AudioPreferences) {
     const prev = this.prefs;
     this.prefs = { ...next };
+    if (this.frames) {
+      this.frames.configure(this.prefs);
+      this.rnnoiseActive = effectiveNoiseEngine(this.prefs) === 'rnnoise';
+      return;
+    }
     if (this.gain) {
       this.gain.gain.setTargetAtTime(Math.max(0, Math.min(2, next.inputVolume / 100)), this.gain.context.currentTime, 0.008);
     }
@@ -290,6 +340,8 @@ export class InputAudioProcessor {
 
   async destroy() {
     this.lifecycle++;
+    this.frames?.dispose();
+    this.frames = undefined;
     this.input = undefined;
     this.source?.disconnect();
     this.rnnoise?.disconnect();

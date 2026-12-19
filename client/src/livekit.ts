@@ -30,6 +30,7 @@ import {
 } from "./audioProcessing";
 
 import { screenCodec, watchScreen } from './screenPerformance';
+import { VoiceClock, watchVoiceTransport } from './voiceClock';
 
 export type { AudioPreferences, InputProfile, NoiseEngine };
 export { DEFAULT_AUDIO_PREFERENCES };
@@ -104,6 +105,10 @@ export class MediaRoom {
   private room: Room | null = null;
   private myId = "";
   private micTimer?: number;
+  private stopVoiceTransport?: () => void;
+  private readonly micClock = new VoiceClock();
+  private directMic = false;
+  private switchingMic = false;
   private screenStarting = false;
   private screenCapture?: MediaStream;
   private stopScreenMonitor?: () => void;
@@ -199,6 +204,8 @@ export class MediaRoom {
 
     await room.connect(url, token);
     if (generation !== this.generation) { await room.disconnect(); throw new Error('Conexão cancelada.'); }
+    this.stopVoiceTransport?.();
+    this.stopVoiceTransport = watchVoiceTransport(room, Track.Source.Microphone);
     void room.startAudio().catch(() => {});
     log("mídia conectada ao SFU");
 
@@ -225,6 +232,7 @@ export class MediaRoom {
   }
 
   warmupAudio() {
+    if (this.inputProcessor?.framePath || this.directMic) return;
     try {
       this.audioContext ??= createAudioContext48k();
       if (this.audioContext.state === "suspended") void this.audioContext.resume();
@@ -239,27 +247,135 @@ export class MediaRoom {
   }
 
   // ---------------------------------------------------------------- mic
+  private micDiagnostic(path: 'frames'|'context'|'direct', rate: number, reason: 'start'|'slow'|'failure'|'recovered') {
+    const value = Math.round(rate * 100);
+    log('mic', path, reason, value);
+    window.resenhaDesktop?.reportVoiceClock?.(path, value, reason);
+  }
+
+  private async attachMicProcessor(track: LocalAudioTrack) {
+    this.audioContext ??= createAudioContext48k();
+    track.setAudioContext(this.audioContext);
+    const processor = new InputAudioProcessor(this.audioPreferences);
+    processor.onFailure = () => {
+      if (this.micTrackLK !== track || this.inputProcessor !== processor) return;
+      void track.applyConstraints(this.micConstraints(true)).catch(() => {});
+      this.onMicIssue('O filtro de voz falhou. O microfone passou a usar o processamento do navegador.');
+    };
+    try {
+      await track.setProcessor(processor);
+    } catch (error) {
+      await processor.destroy();
+      throw error;
+    }
+    if (this.micTrackLK !== track) { await processor.destroy(); return; }
+    this.inputProcessor = processor;
+    this.directMic = false;
+    this.micClock.reset();
+    this.micDiagnostic(processor.framePath ? 'frames' : 'context', 1, 'start');
+    if (effectiveNoiseEngine(this.audioPreferences) === 'rnnoise' && !processor.rnnoiseActive) {
+      await track.applyConstraints(this.micConstraints(true)).catch(() => {});
+    }
+  }
+
+  private micConstraints(native: boolean) {
+    const prefs = this.audioPreferences;
+    return {
+      echoCancellation: prefs.echoCancellation,
+      noiseSuppression: native ? effectiveNoiseEngine(prefs) !== 'off' : browserNoiseConstraint(prefs),
+      autoGainControl: prefs.autoGainControl,
+    };
+  }
+
+  private async recoverClock(track: LocalAudioTrack, processor: InputAudioProcessor, ratio: number) {
+    if (this.switchingMic || processor.captureUnavailable || !this.micOn || track.isMuted) return;
+    const previous = track.mediaStreamTrack;
+    this.switchingMic = true;
+    try {
+      this.micDiagnostic(processor.framePath ? 'frames' : 'context', ratio, processor.framesFailed ? 'failure' : 'slow');
+      if (processor.framePath) {
+        await processor.switchToWebAudio();
+        const next = processor.processedTrack;
+        if (this.micTrackLK !== track || this.inputProcessor !== processor || !next) return;
+        next.enabled = this.micOn && !track.isMuted;
+        if (!track.isUpstreamPaused) await track.sender?.replaceTrack(next);
+        if (effectiveNoiseEngine(this.audioPreferences) === 'rnnoise' && !processor.rnnoiseActive) {
+          await track.applyConstraints(this.micConstraints(true));
+        }
+      } else {
+        // Never bypass a manual gate or a reduced/zero microphone level.
+        if (!this.audioPreferences.autoSensitivity || this.audioPreferences.inputVolume < 100) {
+          this.onMicIssue('Áudio lento. Confira o dispositivo e a sensibilidade do microfone.');
+          return;
+        }
+        await track.applyConstraints(this.micConstraints(true));
+        if (this.micTrackLK !== track || !this.micOn || track.isMuted ||
+            !this.audioPreferences.autoSensitivity || this.audioPreferences.inputVolume < 100) return;
+        await track.stopProcessor();
+        if (this.micTrackLK !== track) return;
+        this.inputProcessor = null;
+        this.directMic = true;
+        this.micDiagnostic('direct', 1, 'recovered');
+        this.onMicIssue('Áudio lento. Nesta chamada, o microfone passou a usar o navegador com volume de entrada em 100%.');
+      }
+    } finally {
+      if (this.micTrackLK === track) {
+        this.mediaStream.removeTrack(previous);
+        this.mediaStream.addTrack(track.mediaStreamTrack);
+        this.micClock.reset();
+      }
+      this.switchingMic = false;
+    }
+  }
+
   private watchMicrophone(track: LocalAudioTrack) {
     window.clearInterval(this.micTimer);
-    let stalled = 0, lastTime = -1, retries = 0, busy = false;
+    let stalled = 0, retries = 0, busy = false, warned = false;
+    this.micClock.reset();
     this.micTimer = window.setInterval(async () => {
-      if (busy || this.micTrackLK !== track || !this.micOn || track.isMuted || !this.room || !this.audioPreferences.inputVolume) {
+      if (busy || this.switchingMic || this.micTrackLK !== track || !this.micOn || track.isMuted || !this.room || !this.audioPreferences.inputVolume) {
         stalled = 0;
-        lastTime = -1;
+        this.micClock.reset();
         return;
       }
-      this.inputProcessor?.resume();
+      const processor = this.inputProcessor;
+      processor?.resume();
       const ctx = this.audioContext;
-      const broken = this.inputProcessor?.captureUnavailable || track.mediaStreamTrack.readyState === 'ended'
-        || (this.inputProcessor && ctx && (ctx.state !== 'running' || ctx.currentTime === lastTime));
-      lastTime = ctx?.currentTime ?? -1;
+      const suspended = processor && !processor.framePath && ctx && ctx.state !== 'running';
+      const broken = processor?.captureUnavailable || (!processor && (track.mediaStreamTrack.muted ||
+        track.mediaStreamTrack.readyState === 'ended')) || suspended;
+      if (broken) this.micClock.reset();
+      const audioTime = processor?.clock;
+      if (!broken && processor && audioTime !== undefined) {
+        const ratio = this.micClock.observe(performance.now()/1000, audioTime);
+        if (ratio !== undefined && ratio >= 0.90) warned = false;
+        if (!warned && (processor.framesFailed || track.mediaStreamTrack.readyState === 'ended' ||
+            (ratio !== undefined && ratio < 0.84))) {
+          busy = true;
+          warned = true;
+          const previousTrack = track.mediaStreamTrack;
+          try {
+            await this.recoverClock(track, processor, ratio ?? 0);
+            if (this.inputProcessor !== processor || track.mediaStreamTrack !== previousTrack) warned = false;
+          }
+          catch {
+            if (this.micTrackLK === track) {
+              this.onMicIssue('Falha ao recuperar o áudio. Confira o microfone em Voz e vídeo.');
+              if (this.micOn && !track.isMuted && !processor.captureUnavailable)
+                await this.setMicDevice(this.micDeviceId ?? '').catch(() => {});
+            }
+          }
+          finally { busy = false; }
+          return;
+        }
+      }
       // Quiet speech, DTX, a manual gate or a slow network are NOT device failures.
       if (!broken) { stalled = 0; retries = 0; return; }
       if (++stalled < 3 || retries > 0) return;
       retries++;
       busy = true;
       try {
-        if (this.inputProcessor?.captureMuted || (ctx && ctx.state !== 'running')) {
+        if (processor?.captureMuted || (!processor && track.mediaStreamTrack.muted) || suspended) {
           // A live input silenced by the OS must not be reopened behind the user's back.
           throw Error('Microphone paused');
         }
@@ -279,11 +395,7 @@ export class MediaRoom {
   async toggleMic(): Promise<boolean> {
     const generation = this.generation;
     if (!this.micTrackLK) {
-      const baseAudio = {
-        echoCancellation: this.audioPreferences.echoCancellation,
-        noiseSuppression: browserNoiseConstraint(this.audioPreferences),
-        autoGainControl: this.audioPreferences.autoGainControl,
-      };
+      const baseAudio = { ...this.micConstraints(false), channelCount: 1, sampleRate: 48000 };
       let t: LocalAudioTrack;
       try {
         t = await createLocalAudioTrack({
@@ -303,28 +415,16 @@ export class MediaRoom {
       if (generation !== this.generation) { t.stop(); return false; }
       this.micTrackLK = t;
       try {
-        this.audioContext ??= createAudioContext48k();
-        if (this.audioContext.state === "suspended") await this.audioContext.resume();
-        t.setAudioContext(this.audioContext);
-        this.inputProcessor = new InputAudioProcessor(this.audioPreferences);
-        this.inputProcessor.onFailure = () => {
-          if (this.micTrackLK !== t) return;
-          void t.applyConstraints({ noiseSuppression: effectiveNoiseEngine(this.audioPreferences) !== 'off',
-            echoCancellation: this.audioPreferences.echoCancellation, autoGainControl: this.audioPreferences.autoGainControl }).catch(() => {});
-          this.onMicIssue('O filtro de voz falhou. O microfone passou a usar o processamento do navegador.');
-        };
-        await t.setProcessor(this.inputProcessor);
-        if (effectiveNoiseEngine(this.audioPreferences) === "rnnoise" && !this.inputProcessor.rnnoiseActive) {
-          log("RNNoise fallback para supressão do navegador:", this.inputProcessor.fallbackReason);
-          await t.applyConstraints({
-            echoCancellation: this.audioPreferences.echoCancellation,
-            noiseSuppression: true,
-            autoGainControl: this.audioPreferences.autoGainControl,
-          }).catch(() => {});
-        }
+        await this.attachMicProcessor(t);
       } catch (err) {
         log("InputAudioProcessor fallback (usando áudio direto do microfone):", err);
+        if (this.micTrackLK !== t) { t.stop(); return false; }
+        if (!this.audioPreferences.autoSensitivity || this.audioPreferences.inputVolume < 100) {
+          t.stop(); this.micTrackLK = null; throw err;
+        }
         this.inputProcessor = null;
+        this.directMic = true;
+        await t.applyConstraints(this.micConstraints(true)).catch(() => {});
       }
       if (generation !== this.generation) { t.stop(); return false; }
       this.mediaStream.addTrack(t.mediaStreamTrack);
@@ -340,11 +440,17 @@ export class MediaRoom {
       this.micOn = true;
       this.watchMicrophone(t);
     } else if (this.micOn) {
+      this.micClock.reset();
+      this.micTrackLK.mediaStreamTrack.enabled = false;
       await this.micTrackLK.mute();
       this.micOn = false;
     } else {
       this.warmupAudio();
-      await this.micTrackLK.unmute();
+      this.micClock.reset();
+      const mic = this.micTrackLK;
+      await mic.unmute();
+      if (mic !== this.micTrackLK || mic.isMuted) return false;
+      mic.mediaStreamTrack.enabled = true;
       this.micOn = true;
     }
     return this.micOn;
@@ -352,6 +458,7 @@ export class MediaRoom {
 
   muteMic() {
     if (this.micTrackLK && this.micOn) {
+      this.micTrackLK.mediaStreamTrack.enabled = false;
       void this.micTrackLK.mute();
       this.micOn = false;
     }
@@ -774,14 +881,13 @@ export class MediaRoom {
   }
 
   async setMicDevice(deviceId: string) {
+    this.micClock.reset();
     this.micDeviceId = deviceId;
     if (this.micTrackLK) {
       const mic = this.micTrackLK;
       const previous = mic.mediaStreamTrack;
       await mic.restartTrack({
-        echoCancellation: this.audioPreferences.echoCancellation,
-        noiseSuppression: browserNoiseConstraint(this.audioPreferences),
-        autoGainControl: this.audioPreferences.autoGainControl,
+        ...this.micConstraints(this.directMic), channelCount: 1, sampleRate: 48000,
         deviceId: deviceId ? { exact: deviceId } : undefined,
       });
       if (this.micTrackLK !== mic) return;
@@ -801,6 +907,17 @@ export class MediaRoom {
     const oldBrowserNs = browserNoiseConstraint(old) ||
       (effectiveNoiseEngine(old) === 'rnnoise' && !this.inputProcessor?.rnnoiseActive);
     this.audioPreferences = prefs;
+    const mic = this.micTrackLK;
+    if (mic && this.directMic && (old.inputVolume !== prefs.inputVolume || old.autoSensitivity !== prefs.autoSensitivity ||
+        old.noiseEngine !== prefs.noiseEngine || old.noiseSuppression !== prefs.noiseSuppression)) {
+      const previous = mic.mediaStreamTrack;
+      previous.enabled = false;
+      await this.attachMicProcessor(mic);
+      if (this.micTrackLK !== mic) return;
+      this.mediaStream.removeTrack(previous);
+      this.mediaStream.addTrack(mic.mediaStreamTrack);
+      previous.enabled = this.micOn && !mic.isMuted;
+    }
     await this.inputProcessor?.updatePreferences(prefs);
     const wantsRnnoise = effectiveNoiseEngine(prefs) === "rnnoise";
     const fallbackBrowserNs = wantsRnnoise && !this.inputProcessor?.rnnoiseActive;
@@ -877,6 +994,8 @@ export class MediaRoom {
 
   // ---------------------------------------------------------------- limpeza
   closeAll() {
+    this.stopVoiceTransport?.();
+    this.stopVoiceTransport = undefined;
     this.generation++;
     void this.room?.disconnect();
     this.room = null;
@@ -888,6 +1007,8 @@ export class MediaRoom {
   }
 
   stopAll() {
+    this.directMic = false;
+    this.micClock.reset();
     window.clearInterval(this.micTimer);
     this.stopScreen();
     if (this.camTrackLK) {

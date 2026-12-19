@@ -18,6 +18,8 @@ export interface DesktopUpdaterState {
 export interface ResenhaDesktopBridge {
   isDesktop: boolean;
   setStreamActive?: (active: boolean) => void;
+  reportVoiceClock?: (path: string, percent: number, reason: string) => void;
+  reportVoiceTransport?: (upstream: number, lost: number, concealed: number, jitter: number) => void;
   setDiscordCall?: (call: { server: string; channel: string; startedAt: number; streaming: boolean } | null) => void;
   platform: string;
   getVersion: () => Promise<string>;

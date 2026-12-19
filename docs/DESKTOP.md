@@ -40,6 +40,15 @@ Get-FileHash desktop/src/resenha-audio-capture.exe, desktop/dist/win-unpacked/re
 
 Confira se os hashes são iguais. Valide o isolamento com duas fontes sonoras distinguíveis no Windows e um receptor separado. Compare FPS e tempo por quadro do mesmo jogo sem transmissão e com o mesmo perfil antes e depois, observando CPU, GPU, motor de codificação e voz no receptor.
 
+## Diagnóstico de voz robótica
+
+No aplicativo atualizado, filtre `%APPDATA%\resenhacast-desktop\updater.log` por `Voice clock` e `Voice RTP`. Os horários são UTC. Não são gravados áudio, nomes, IDs ou dispositivos nessas linhas. O diagnóstico fica local.
+
+- `Voice clock` indica caminho (frames, context, direct), motivo e janela (focused, background, minimized, hidden). Apenas `slow` expressa uma proporção medida de áudio produzido sobre tempo real. Em `start` e `recovered`, 100% é a referência nominal. `failure` pode ter valor zero sem amostra recente. Um aviso de lentidão pode ter várias causas e não comprova falta de CPU.
+- `Voice RTP` resume anomalias dos [contadores WebRTC](https://www.w3.org/TR/webrtc-stats/). txLoss é a fração de perda informada pelo receptor remoto sobre o envio do microfone. rxLost soma acréscimos de perdas de entrada. concealed e jitter são os maiores percentuais de amostras reconstruídas e variações em ms observados entre as entradas verificadas. Verifica até quatro microfones por rodada de cinco segundos, em rodízio, com intervalo mínimo de 15 s entre registros. Ausência de anomalia registrada não exclui cortes.
+
+O [Electron](https://www.electronjs.org/docs/latest/api/browser-window) com backgroundThrottling desativado pode manter a página visível mesmo minimizada. A [Microsoft](https://learn.microsoft.com/en-us/windows/win32/api/timeapi/nf-timeapi-timebeginperiod) descreve limitações de temporizadores em janelas ocultas no Windows 11. Por isso o estado da janela é lido do processo principal apenas para diagnóstico. O aplicativo não altera o temporizador global.
+
 ## Como gerar e publicar uma nova versão do Desktop
 
 1. Atualize `"version"` em `desktop/package.json` (ex.: `"1.0.1"`).

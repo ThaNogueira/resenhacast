@@ -4,6 +4,28 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('../client/node_modules/typescript');
 
+const clockApi = {};
+vm.runInNewContext(
+  ts.transpileModule(fs.readFileSync('client/src/voiceClock.ts', 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText,
+  { exports: clockApi },
+);
+const clock = new clockApi.VoiceClock();
+// Reproduce the proportions of the two RTP samples 97.21s apart.
+const rate = (10503360 - 7490880) / 48000 / (254.598783242 - 157.385525134);
+assert.equal(clock.observe(0, 0), undefined);
+assert.equal(clock.observe(1.5, 1.5 * rate), undefined);
+assert(Math.abs(clock.observe(3, 3 * rate) - 0.646) < 0.002);
+assert.equal(clock.observe(10, 10), undefined, 'ignore system sleep');
+clock.reset();
+assert.equal(clock.observe(11, 0), undefined);
+assert.equal(clock.observe(12.5, 1.25), undefined);
+assert(clock.observe(14, 2.75) > 0.9, 'quantized worker progress is healthy');
+assert.equal(clock.observe(15, 0), undefined, 'ignore device changes');
+assert.equal(clock.observe(18, 0), 0);
+console.log('PASS: slow, stalled, quantized, sleep and device reset clocks');
+
 let Processor;
 vm.runInNewContext(fs.readFileSync('client/public/pcm-capture-worklet.js', 'utf8'), {
   AudioWorkletProcessor: class {

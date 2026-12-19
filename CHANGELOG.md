@@ -1,5 +1,10 @@
 # Histórico
 
+## Em desenvolvimento — continuidade de voz
+
+- Em clientes compatíveis, o microfone passa a ditar o ritmo do processamento em blocos de 10 ms. O filtro RNNoise, a sensibilidade manual e o ganho rodam em um worker isolado da interface.
+- Detecção de relógio lento, recuperação progressiva e diagnóstico local separado para captura e transporte. O modo nativo de emergência preserva mute e só entra com sensibilidade automática e entrada de pelo menos 100%. A faixa de tela permanece independente.
+
 ## 19/12/2026 — Cineminha • Desktop 1.0.16 e iOS 1.0.8 (9)
 
 - O IPA acompanha a revisão. A interface nativa do iPhone ainda não inclui o Cineminha.

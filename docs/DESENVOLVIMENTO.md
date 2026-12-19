@@ -1,5 +1,17 @@
 # Desenvolvimento local
 
+## Testes de continuidade do microfone
+
+Após os builds, rode `node scripts/media-unit-test.cjs` e, no Windows, `desktop\node_modules\.bin\electron.cmd scripts/voice-clock-test.cjs`. Este último usa dispositivos sintéticos e o worker compilado. As três primeiras razões são relógios Web Audio de referência, seguidas pela leitura da saída e pela produção do worker.
+
+Com o ambiente descartável de duas contas descrito abaixo, rode `node scripts/media-load-test.cjs`. O teste exige Edge com suporte a processamento de áudio em faixas e emulação de perdas. Valida envio sob carga, perda induzida, mute, fim da entrada, parada forçada do worker e simulação do relógio a 64,6%. A simulação altera a leitura do relógio para testar a recuperação. Não reproduz a causa física da lentidão. Para validar em campo compare os registros locais de quem fala e de quem ouve no mesmo intervalo UTC.
+
+### Evidência local de 19/12/2026
+
+Entre dois relatórios de um microfone do Windows, o contador RTP avançou 3.012.480 unidades a 48 kHz em 97,21 s, cerca de 64,6% do esperado. A perda acumulada de pacotes ficou em zero nos dois pontos. Era uma sessão anterior à entrada do segundo cliente. A sessão com dois clientes registrou retomada de conexão. Não foi possível determinar se o relato corresponde a um desses intervalos. O log anterior não continha estado da janela.
+
+No teste sintético do Electron, a produção acompanhou 99,8% do tempo com janela minimizada e 99,4% com carga na interface, em janelas curtas de 5,5 s. Minimizar também não bastou para reproduzir a lentidão nos contextos de referência. Com dois clientes Edge e LiveKit em loopback, ambas as faixas receberam 300 pacotes em 6 s sob carga e nenhuma amostra precisou ser reconstruída. Ao injetar 7% de perda, houve reconstrução e alerta de transporte. A parada forçada do worker e a leitura artificial de 64,6% no Web Audio acionaram os caminhos de recuperação. Esses testes não medem a inteligibilidade da fala de uma pessoa ou o efeito de um jogo específico.
+
 ## Cineminha
 
 Use FFmpeg com libx264 e ffprobe no PATH ou defina `FFMPEG_PATH` e `FFPROBE_PATH`. Use um SQLite temporário e disco local dedicado. Após os builds, rode `node scripts/cinema-metadata-test.mjs` para testar a identificação com dados simulados e `node scripts/smoke-test.mjs` para migrações e regressão.

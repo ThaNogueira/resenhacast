@@ -24,9 +24,39 @@ const suffix = Date.now().toString(36);
   second.setDefaultTimeout(10000);
   for (const context of [owner, friend])
     await context.addInitScript(() => {
+      window.voiceWorkers = [];
+      window.voiceEvents = [];
+      window.transportEvents = [];
+      window.resenhaDesktop = {
+        isDesktop: false,
+        reportVoiceClock: (...args) => window.voiceEvents.push(args),
+        reportVoiceTransport: (...args) => window.transportEvents.push(args),
+      };
+      const WorkerBase = window.Worker;
+      window.Worker = class extends WorkerBase {
+        constructor(url, options) {
+          super(url, options);
+          if (String(url).includes('voiceFrames.worker')) {
+            window.voiceWorkers.push(this);
+            this.addEventListener('message', (e) => {
+              if (e.data?.type === 'progress') this.frames = e.data.count;
+            });
+          }
+        }
+      };
       const PC = window.RTCPeerConnection;
       const AW = window.AudioWorkletNode;
       window.worklets = [];
+      window.slowVoiceClock = () => {
+        const ctx = window.worklets.at(-1).context;
+        const get = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'currentTime').get;
+        const start = get.call(ctx);
+        Object.defineProperty(ctx, 'currentTime', {
+          get() {
+            return start + (get.call(ctx) - start) * 0.646;
+          },
+        });
+      };
       window.AudioWorkletNode = class extends AW {
         constructor(...args) {
           super(...args);
@@ -184,6 +214,8 @@ const suffix = Date.now().toString(36);
       );
 
       const stats = async () => Promise.all([page, second].map((p) => p.evaluate(() => window.metrics())));
+      await page.waitForFunction(() => window.voiceWorkers.at(-1)?.frames > 25);
+      console.log('PASS: capture-driven processor running');
       for (const run of ['clean', 'cpu', 'loss']) {
         if (run === 'cpu') {
           await session.send('Emulation.setCPUThrottlingRate', { rate: 4 });
@@ -212,6 +244,7 @@ const suffix = Date.now().toString(36);
           });
         }
         const [before, oldRx] = await stats();
+        const produced = await page.evaluate(() => [performance.now(), window.voiceWorkers.at(-1).frames]);
         await page.waitForTimeout(6000);
         const [after, rx] = await stats();
         const enc = after
@@ -237,7 +270,17 @@ const suffix = Date.now().toString(36);
               r.total - (prev.total || 0),
             ];
           });
-        console.log(JSON.stringify({ run, enc, audio }));
+        const ratio = await page.evaluate(
+          ([start, frames]) => ((window.voiceWorkers.at(-1).frames - frames) * 10) / (performance.now() - start),
+          produced,
+        );
+        console.log(JSON.stringify({ run, enc, audio, ratio }));
+        assert(ratio > 0.9, 'slow microphone frame production');
+        if (run !== 'loss')
+          assert(
+            audio.every(([rx]) => rx > 255),
+            'audio packet cadence degraded',
+          );
         assert(enc.some((r) => r[2] > 0));
         assert.equal(enc.filter((r) => r[2] > 0).length, 1, 'only one active screen encoder');
         assert.equal(audio.filter((r) => r[0] > 0).length, 2, 'microphone and shared audio');
@@ -251,6 +294,8 @@ const suffix = Date.now().toString(36);
         offline: false,
         matchedNetworkConditions: [],
       });
+      await second.waitForFunction(() => window.transportEvents.length > 0, null, { timeout: 6000 });
+      console.log('PASS: remote voice loss reported', await second.evaluate(() => window.transportEvents));
       await page.getByRole('button', { name: 'Parar compartilhamento', exact: true }).first().click();
       await page.getByRole('button', { name: 'Parar transmissão', exact: true }).first().click();
       await second.locator('.rc-voice-person button.rc-live').waitFor({ state: 'hidden' });
@@ -273,6 +318,21 @@ const suffix = Date.now().toString(36);
       );
       console.log('PASS: intentional mute respected and stopped capture recovered');
       await page.waitForTimeout(1200);
+      const worker = await page.evaluate(() => window.voiceWorkers.at(-1)?.frames);
+      assert(worker > 0, 'worker restarted after device recovery');
+      if (worker) {
+        const original = await page.evaluate(() => window.mics.length);
+        await page.evaluate(() => window.voiceWorkers.at(-1).terminate());
+        await page.waitForFunction(() => window.worklets.some((w) => w.context.state === 'running'), null, {
+          timeout: 10000,
+        });
+        assert.equal(
+          await page.evaluate(() => window.mics.length),
+          original,
+          'no new capture permission on clock recovery',
+        );
+        console.log('PASS: stalled worker recovered on the existing input');
+      }
       const filters = await page.evaluate(() => window.worklets.length);
       assert(filters > 0, 'microphone processor loaded');
       {
@@ -295,6 +355,32 @@ const suffix = Date.now().toString(36);
         { timeout: 5000 },
       );
       console.log('PASS: peer received non-silent microphone audio after recovery with sharing stopped');
+      const deviceCount = await page.evaluate(() => window.mics.length);
+      await page.evaluate(() => window.slowVoiceClock());
+      await page
+        .getByText(/Áudio lento.*navegador/)
+        .first()
+        .waitFor({ state: 'attached', timeout: 10500 });
+      await page.waitForFunction(() =>
+        window.pcs.some((pc) => pc.getSenders().some((s) => s.track === window.mics.at(-1))),
+      );
+      assert.equal(await page.evaluate(() => window.mics.length), deviceCount);
+      const previous = await second.evaluate(() => window.metrics());
+      await second.waitForFunction(
+        async (prev) =>
+          (await window.metrics()).some((row) => {
+            const last = prev.find((b) => b.id === row.id);
+            return last && row.received > last.received + 60 && row.energy > last.energy;
+          }),
+        previous,
+        { timeout: 5000 },
+      );
+      await mute.click();
+      await page.waitForFunction(() => !window.mics.at(-1).enabled);
+      console.log('PASS: 64.6% clock switched to native, non-silent peer audio, mute restored');
+      const voiceEvents = await page.evaluate(() => window.voiceEvents);
+      console.log(voiceEvents);
+      assert(voiceEvents.some(([path, rate, reason]) => path === 'context' && rate < 84 && reason === 'slow'));
       assert.deepEqual(errors, []);
     }
   } finally {
