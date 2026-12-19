@@ -1,5 +1,15 @@
 # Estado verificado — 19/12/2026
 
+## Produção de 19/12/2026 — Cineminha
+
+Web, Windows 1.0.16 e iOS 1.0.8 (build 9) saíram do commit `1a9482af3f8ce2c9d821e685471b984cd3feb437`. O Cineminha está na Web e no Windows. O app nativo iOS acompanha a versão sem a interface de cinema. O TMDB segue desativado por falta de token. A biblioteca usa títulos e miniaturas locais.
+
+- **VPS.** Troca sem participantes às 17:10:59 UTC. Imagem `sha256:0495f7444182273082424beb2558d841dcdf1d3768fe3aa02d8f82b56aa7ff86`, release `/opt/resenhacast-releases/1a9482af3f8ce2c9d821e685471b984cd3feb437-20261219T170828Z`, build `1e677096fb7f`. Volume preservado, 123 GiB livres, banco em schema 9 com quick_check OK, contêiner saudável, LiveKit e Caddy ativos. Saúde local e HTTPS, login no Edge, módulo Cineminha e rejeição de acessos anônimos na API e no WebSocket verificados. FFmpeg e ffprobe 8.1.4 validados com conversão isolada de 1080p para 720p H.264/AAC.
+- **Recuperação.** `/opt/resenhacast-backups/20261219T170828Z` guarda a imagem anterior `resenhacast:rollback-20261219T170828Z`, configuração, Compose, manifesto anterior, SQLite online e snapshot do volume com o contêiner pausado. Os dois bancos de backup passaram em quick_check com schema 8. A reversão para essa imagem exige um banco compatível. Preserve dados recentes antes de qualquer restauração.
+- **Windows.** Instalador sem assinatura `ResenhaCast-Setup-1.0.16.exe` (82.280.272 bytes), helper nativo, SHA-512 dos três arquivos públicos do updater e rota de download verificados.
+- **iOS.** [Execução 50515267459](https://github.com/ThaNogueira/resenhacast/actions/runs/50515267459) concluída. [IPA sem assinatura](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.8) de 13.561.200 bytes. Conferidos SHA-256, integridade do arquivo e versões do app e da extensão ReplayKit.
+- **Testes.** Builds Web e servidor, smoke e metadados simulados passaram. Antes da publicação, dois usuários sintéticos validaram sincronização e conversão locais. Upload local de 10 GiB com cena curta 4K e preenchimento MP4. Sem teste de longa-metragem completo, sessão autenticada em produção ou instalação em dispositivo físico.
+
 ## Produção de 19/12/2026 — estabilidade durante jogos
 
 Web, Windows 1.0.15 e iOS 1.0.7 (build 8) saíram do commit `a2d770d01884922157dd9f8b08ea0c0f0c03253c`. A captura direta de áudio e as prioridades de processos dependem do app Windows atualizado. O IPA acompanha a revisão sem mudanças no código Swift.
