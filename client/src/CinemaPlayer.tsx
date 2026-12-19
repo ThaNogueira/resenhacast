@@ -65,6 +65,7 @@ export default function CinemaPlayer({
   const hideDrawer = useRef<number>();
   const [hoverTime, setHoverTime] = useState<number>();
   const [fullscreen, setFullscreen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [muted, setMuted] = useState(false);
   const [busy, setBusy] = useState(true);
   const held = useRef(false);
@@ -90,7 +91,10 @@ export default function CinemaPlayer({
   }
   useEffect(() => {
     wake();
-    const syncFullscreen = () => setFullscreen(frame.current === document.fullscreenElement);
+    const syncFullscreen = () => {
+      setFullscreen(frame.current === document.fullscreenElement);
+      wake();
+    };
     document.addEventListener('fullscreenchange', syncFullscreen);
     return () => {
       document.removeEventListener('fullscreenchange', syncFullscreen);
@@ -186,10 +190,47 @@ export default function CinemaPlayer({
   const displayPosition = scrub ?? position;
   const preview = scrub ?? hoverTime;
   const playing = s.playing && position < s.duration;
+  const playbackLabel = playing ? 'Pausar' : 'Reproduzir';
+  const playbackButton = (
+    <button
+      className="cin-play"
+      title={playbackLabel + ' para todos'}
+      aria-label={playbackLabel}
+      onClick={() => control(playing ? 'pause' : 'play')}
+    >
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+        <path d={playing ? 'M4 3h4v14H4zM12 3h4v14h-4z' : 'M5 2v16l13-8z'} />
+      </svg>
+    </button>
+  );
+  const maximized = fullscreen || expanded;
+  const fullscreenLabel = maximized ? 'Sair da tela cheia' : 'Tela cheia';
+  async function toggleFullscreen() {
+    const el = frame.current;
+    if (!el) return;
+    if (expanded) return setExpanded(false);
+    if (document.fullscreenElement === el) return document.exitFullscreen();
+    // Keep the room controls available even without native element fullscreen.
+    if (!document.fullscreenEnabled) return setExpanded(true);
+    try {
+      await el.requestFullscreen();
+    } catch {
+      setExpanded(true);
+    }
+  }
+  const fullscreenButton = (
+    <button title={fullscreenLabel} aria-label={fullscreenLabel} onClick={toggleFullscreen}>
+      {maximized ? <IcMinimize size={19} /> : <IcExpand size={19} />}
+      <span>{fullscreenLabel}</span>
+    </button>
+  );
   return (
     <div
       className={
-        'cin-player' + (visible || scrub !== undefined ? ' awake' : '') + (drawer ? ' expanded' : '')
+        'cin-player' +
+        (visible || scrub !== undefined ? ' awake' : '') +
+        (drawer ? ' expanded' : '') +
+        (expanded ? ' cin-maximized' : '')
       }
       ref={frame}
       onPointerMove={wake}
@@ -200,6 +241,9 @@ export default function CinemaPlayer({
         if (e.key === 'Escape' && drawer) {
           e.stopPropagation();
           setDrawer(false);
+        } else if (e.key === 'Escape' && expanded) {
+          e.stopPropagation();
+          setExpanded(false);
         }
       }}
     >
@@ -251,7 +295,8 @@ export default function CinemaPlayer({
           <IcChevronDown size={21} />
         </button>
       )}
-      <div className="cin-time">
+      <div className="cin-time" role="group" aria-label="Reprodução do Cineminha">
+        {playbackButton}
         <time>{clock(displayPosition)}</time>
         <div className="cin-track">
           {preview !== undefined && visible && (
@@ -294,6 +339,7 @@ export default function CinemaPlayer({
           />
         </div>
         <time>{clock(s.duration)}</time>
+        {fullscreenButton}
       </div>
       {drawer && (
         <aside
@@ -339,15 +385,7 @@ export default function CinemaPlayer({
                 >
                   <JumpIcon />
                 </button>
-                <button
-                  className="cin-play"
-                  aria-label={playing ? 'Pausar' : 'Reproduzir'}
-                  onClick={() => control(playing ? 'pause' : 'play')}
-                >
-                  <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
-                    <path d={playing ? 'M4 3h4v14H4zM12 3h4v14h-4z' : 'M5 2v16l13-8z'} />
-                  </svg>
-                </button>
+                {playbackButton}
                 <button
                   title="Avançar 10 segundos"
                   aria-label="Avançar 10 segundos"
@@ -438,20 +476,7 @@ export default function CinemaPlayer({
                 <IcChevronDown size={15} />
               </label>
               <div className="cin-shortcuts">
-                {document.fullscreenEnabled && (
-                  <button
-                    title={fullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
-                    aria-label={fullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
-                    onClick={() =>
-                      fullscreen
-                        ? document.exitFullscreen().catch(() => {})
-                        : frame.current?.requestFullscreen().catch(() => {})
-                    }
-                  >
-                    {fullscreen ? <IcMinimize size={17} /> : <IcExpand size={17} />}
-                    <span>{fullscreen ? 'Sair da tela cheia' : 'Tela cheia'}</span>
-                  </button>
-                )}
+                {fullscreenButton}
                 <button onClick={onLeave} title="Voltar à chamada" aria-label="Voltar à chamada">
                   <IcGrid size={16} /> <span>Voltar à chamada</span>
                 </button>

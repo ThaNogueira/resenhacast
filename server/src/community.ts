@@ -834,7 +834,12 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     const row = channel(user.id,id);
     if (row.type !== 'voice' || ![...clients].some(c => c.voice?.channelId === id && c.session.hash === hash && c.ws.readyState === WebSocket.OPEN))
       fail(403,'Entre neste canal de voz para acessar o Cineminha.');
-    return {uid:user.id,admin:hasPerm(user.id,row.server_id,PERM.MANAGE_CHANNELS)};
+    const permissions = userPermissions(user.id, row.server_id);
+    return {
+      uid: user.id,
+      manageChannels: Boolean(permissions & PERM.MANAGE_CHANNELS),
+      canDeleteVideos: Boolean(permissions & PERM.ADMINISTRATOR),
+    };
   }, (id,event) => {
     for (const c of clients) if (c.voice?.channelId === id && membership(c.session.user.id,c.voice.serverId)) send(c,event);
   },fail,singleLineText,limit);

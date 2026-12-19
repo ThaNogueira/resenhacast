@@ -170,6 +170,31 @@
 .cin-detail .cin-row:first-child {
   margin-top: 0;
 }
+.cin-detail .cin-delete {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--danger);
+  font-size: 13px;
+  background: transparent;
+  padding: 8px 0;
+  border: 0;
+}
+.cin-detail .cin-delete:hover {
+  text-decoration: underline;
+}
+.cin-delete-confirm {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  margin-top: 14px;
+  font-size: 14px;
+}
+.cin-delete-confirm p {
+  margin: 6px 0 10px;
+}
+.cin-delete-confirm .cin-row {
+  gap: 16px;
+}
 .rc-cinema details {
   font-size: 13px;
   margin-top: 14px;
@@ -274,9 +299,36 @@
 .cin-time {
   bottom: 0;
   background: linear-gradient(transparent, #000e);
-  padding-top: 28px;
+  padding: 26px 10px 8px;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
+}
+.cin-time button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: white;
+}
+.cin-time button span {
+  display: none;
+}
+.cin-time button:hover,
+.cin-time button:focus-visible {
+  color: var(--accent-neon);
+  background: #ffffff16;
+}
+.cin-time button:active svg {
+  transform: scale(0.9);
+}
+.cin-player.cin-maximized {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
 }
 .cin-player input[type='range'] {
   flex: 1;
@@ -581,10 +633,13 @@
   .cin-host img {
     width: 24px;
   }
+  .cin-time {
+    padding: 18px 3px 3px;
+    gap: 4px;
+  }
   .expanded .cin-time,
   .expanded .cin-host {
-    opacity: 0;
-    pointer-events: none;
+    display: none;
   }
   .cin-controls {
     right: 6px;

@@ -1,5 +1,10 @@
 # Histórico
 
+## Em desenvolvimento — Controles e exclusão no Cineminha
+
+- A barra de progresso ganhou play e pausa para a sala à esquerda e tela cheia individual à direita. Os mesmos controles continuam na aba lateral.
+- Só o dono do servidor e quem tem a permissão Administrador podem excluir filmes. A confirmação nos detalhes avisa quando a exclusão encerra a sessão. O autor e quem gerencia canais continuam podendo editar título e pasta.
+
 ## 19/12/2026 — Cineminha com Cinex • Desktop 1.0.18 e iOS 1.0.10 (11)
 
 - O IPA acompanha a revisão. A interface do Cineminha está disponível na Web e no Windows. O cliente nativo iOS ainda não inclui o Cineminha.

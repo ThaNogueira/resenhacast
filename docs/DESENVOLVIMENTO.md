@@ -14,6 +14,8 @@ No teste sintético do Electron, a produção acompanhou 99,8% do tempo com jane
 
 ## Cineminha
 
+Para validar os atalhos da barra, o teste usa os botões dentro de `.cin-time` e verifica a pausa no outro cliente e a tela cheia local. O cenário de exclusão verifica dono, autor sem cargo, gestão de canais, gestão do servidor, Administrador e revogação do cargo durante a confirmação.
+
 O cenário de `scripts/cinema-test.cjs` cobre a entrada pelo Cinex, painel lateral, silêncio local, arraste, saltos de dez segundos, tela cheia, saída local, sincronização e encerramento. Também testa a biblioteca em 390 e 1366 px. A última etapa simula títulos extras somente na resposta do navegador para exercitar destaques, busca e navegação horizontal. As faixas coloridas nas capturas são o padrão de teste do FFmpeg.
 
 Use FFmpeg com libx264 e ffprobe no PATH ou defina `FFMPEG_PATH` e `FFPROBE_PATH`. Use um SQLite temporário e disco local dedicado. Após os builds, rode `node scripts/cinema-metadata-test.mjs` para testar a identificação com dados simulados e `node scripts/smoke-test.mjs` para migrações e regressão.

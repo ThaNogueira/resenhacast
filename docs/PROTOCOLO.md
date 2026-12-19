@@ -2,11 +2,11 @@
 
 ## Cineminha (migration 9)
 
-Prefixo `/api/cinema/:channel`. Exige sessão válida, participação no servidor e conexão de voz no canal com a mesma sessão. Mantém a verificação de origem e o header `X-ResenhaCast: 1` nas mutações. Apenas o autor ou quem gerencia canais pode editar/excluir itens.
+Prefixo `/api/cinema/:channel`. Exige sessão válida, participação no servidor e conexão de voz no canal com a mesma sessão. Mantém a verificação de origem e o header `X-ResenhaCast: 1` nas mutações. O autor e quem gerencia canais podem editar itens e excluir pastas. Para apagar um vídeo é preciso ser dono do servidor ou ter a permissão Administrador.
 
 - `GET /` entrega pastas, vídeos, qualidades, disponibilidade do TMDB, bytes livres e estado. `POST /folders` recebe name. `DELETE /folders/:id` mantém os vídeos sem pasta.
 - `POST /uploads` recebe title, folder, size em bytes e fingerprint. Retorna id, offset e block. `POST /uploads/:id/:offset` recebe octet-stream com Content-Length exato do próximo bloco ou resto e devolve o próximo offset. Repetir a abertura com a mesma identificação retoma o envio do mesmo usuário e canal. 409 indica conflito, 507 indica espaço insuficiente.
-- `PATCH /videos/:id` recebe title e folder. `DELETE /videos/:id` remove os arquivos. `POST /videos/:id/quality` recebe height. `GET /videos/:id/{cover|original|altura}` aceita Range.
+- `PATCH /videos/:id` recebe title e folder. O catálogo retorna `canDeleteVideos` para exibir a ação de exclusão separadamente de `editable`. `DELETE /videos/:id` revalida a permissão Administrador no servidor do canal e responde 403 sem ela, inclusive ao autor. Se aprovado, encerra a sessão desse vídeo, remove o registro e solicita a remoção dos arquivos. `POST /videos/:id/quality` recebe height. `GET /videos/:id/{cover|original|altura}` aceita Range.
 - `GET /state` e o evento WS `cinema:state` entregam now em ms, version e session nula ou contendo id do vídeo, position e duration em segundos, playing, at em ms e version. `POST /control` aceita command=start, id e resume opcional. Para play, pause, seek ou stop, envie id e version atuais. Seek exige position. Comando desatualizado recebe 409. O WS entrega o estado ao entrar, após comandos e durante a execução. `cinema:library` sinaliza atualização de catálogo. Ambos incluem channelId.
 
 Fonte: `server/src/community.ts`. API JSON em `/api`, autenticação por cookie HttpOnly. Mutações exigem `Content-Type: application/json`, `X-ResenhaCast: 1` e mesma origem (ou `APP_ORIGIN` exata). Respostas de erro: `{error}` com status 400/401/403/404/409/429/500.

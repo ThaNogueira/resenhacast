@@ -186,14 +186,24 @@ const suffix = Date.now().toString(36);
         await page.locator('.cin-track output').waitFor();
         await page.waitForTimeout(300);
         await shot(page, 'cinema-progress');
+        const barButton = (p, name) => p.locator('.cin-time').getByRole('button', { name, exact: true });
+        await barButton(page, 'Pausar').click();
+        await second.waitForFunction(() => document.querySelector('.cin-screen video').paused);
+        await barButton(page, 'Reproduzir').click();
+        await ready(second);
+        await barButton(page, 'Tela cheia').click();
+        await page.waitForFunction(() => document.fullscreenElement?.classList.contains('cin-player'));
+        assert.ok(await second.evaluate(() => !document.fullscreenElement));
+        await barButton(page, 'Sair da tela cheia').click();
+        await page.waitForFunction(() => !document.fullscreenElement);
         await drawer(second);
         await second.getByRole('button', { name: 'Silenciar filme' }).click();
         assert.ok(await second.locator('.cin-screen video').evaluate((el) => el.muted));
         assert.ok(await page.locator('.cin-screen video').evaluate((el) => !el.muted));
         await second.getByRole('button', { name: 'Ativar som do filme' }).click();
-        await second.getByRole('button', { name: 'Pausar', exact: true }).click();
+        await second.locator('.cin-controls').getByRole('button', { name: 'Pausar', exact: true }).click();
         await drawer(page);
-        await page.getByRole('button', { name: 'Reproduzir', exact: true }).waitFor();
+        await barButton(page, 'Reproduzir').waitFor();
         const stale = await page.request.post(root + '/control', {
           headers: requestHeaders,
           data: { command: 'play', id: film.id, version: oldSession.version },
@@ -224,7 +234,7 @@ const suffix = Date.now().toString(36);
         await page.getByLabel('Posição da sala').press('End');
         await second.waitForFunction(() => document.querySelector('.cin-screen video').currentTime > 39);
         await compare();
-        await page.getByRole('button', { name: 'Reproduzir', exact: true }).click();
+        await page.locator('.cin-controls').getByRole('button', { name: 'Reproduzir', exact: true }).click();
         await ready(second);
         await drawer(second);
         await second.getByLabel('Minha qualidade').selectOption('360');
@@ -243,7 +253,7 @@ const suffix = Date.now().toString(36);
         await shot(page, 'cinema-desktop');
         await page.locator('.cin-controls').getByRole('button', { name: 'Tela cheia', exact: true }).click();
         await page.waitForFunction(() => document.fullscreenElement?.classList.contains('cin-player'));
-        await page.getByRole('button', { name: 'Sair da tela cheia' }).click();
+        await page.locator('.cin-controls').getByRole('button', { name: 'Sair da tela cheia' }).click();
         await page.waitForFunction(() => !document.fullscreenElement);
         await page.getByRole('button', { name: 'Voltar à chamada', exact: true }).click();
         await page.locator('.cin-screen').waitFor({ state: 'detached' });
@@ -251,8 +261,31 @@ const suffix = Date.now().toString(36);
         await ready(page);
         await compare();
         await second.setViewportSize({ width: 390, height: 844 });
+        await second.locator('.cin-controls').waitFor({ state: 'detached' });
+        await second.locator('.cin-screen').hover();
         await second.waitForTimeout(400);
         await shot(second, 'cinema-mobile');
+        await barButton(second, 'Pausar').click();
+        await page.waitForFunction(() => document.querySelector('.cin-screen video').paused);
+        await barButton(second, 'Reproduzir').click();
+        await ready(page);
+        await barButton(second, 'Tela cheia').click();
+        await second.waitForFunction(() => !!document.fullscreenElement);
+        await barButton(second, 'Sair da tela cheia').click();
+        await second.waitForFunction(() => !document.fullscreenElement);
+        await second.evaluate(() =>
+          Object.defineProperty(document, 'fullscreenEnabled', { value: false, configurable: true }),
+        );
+        await barButton(second, 'Tela cheia').click();
+        await second.locator('.cin-maximized').waitFor();
+        assert.ok(
+          await second.locator('.cin-player').evaluate((el) => {
+            const rect = el.getBoundingClientRect();
+            return rect.width === innerWidth && rect.height === innerHeight;
+          }),
+        );
+        await barButton(second, 'Sair da tela cheia').click();
+        await second.evaluate(() => delete document.fullscreenEnabled);
         await drawer(second);
         await second.waitForTimeout(300);
         await shot(second, 'cinema-mobile-controls');
@@ -321,11 +354,70 @@ const suffix = Date.now().toString(36);
         await page.getByRole('button', { name: 'Últimos assistidos' }).click();
         await page.locator('.cin-tile').click();
         await page.getByRole('button', { name: /Continuar em/ }).waitFor();
-        await page.locator('.cin-detail summary').click();
-        page.once('dialog', (d) => d.accept());
-        await page.locator('.cin-detail').getByRole('button', { name: 'Excluir' }).click();
+        const deleteButton = (p) => p.locator('.cin-detail').getByRole('button', { name: 'Excluir filme' });
+        await deleteButton(page).click();
+        await page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar' }).click();
+        assert.equal((await page.request.get(url + '/cover')).status(), 200);
+        await deleteButton(page).click();
+        await page.getByRole('button', { name: 'Confirmar exclusão' }).click();
         await page.locator('.cin-tile').waitFor({ state: 'detached' });
         assert.equal((await page.request.get(url + '/original')).status(), 404);
+        // A member uploads a real file, then receives and loses roles while viewing its details.
+        await second.setViewportSize({ width: 1366, height: 768 });
+        await second.getByRole('button', { name: 'Abrir Cineminha' }).first().click();
+        await second.locator('.rc-cinema input[type=file]').setInputFiles(videoPath);
+        await second.locator('.cin-tile', { hasText: /00:4/ }).first().click({ timeout: 25000 });
+        await second.locator('.cin-detail summary').waitFor();
+        const ownUrl = root + '/videos/' + (await uploaded()).id;
+        const headers = requestHeaders;
+        assert.equal(await deleteButton(second).count(), 0);
+        assert.equal((await second.request.delete(ownUrl, { headers })).status(), 403);
+        const serverId = (await (await page.request.get(base + '/api/servers')).json()).servers[0].id;
+        const memberId = (await (await second.request.get(base + '/api/auth/me')).json()).user.id;
+        const serverUrl = base + '/api/servers/' + serverId;
+        async function setRole(permissions) {
+          const result = await page.request.post(serverUrl + '/roles', {
+            headers,
+            data: { name: 'Teste ' + permissions, permissions },
+          });
+          assert.equal(result.status(), 201);
+          const role = (await result.json()).role;
+          const update = await page.request.put(serverUrl + '/members/' + memberId + '/roles', {
+            headers,
+            data: { roleIds: [role.id] },
+          });
+          assert.equal(update.status(), 200);
+        }
+        await setRole(4);
+        assert.equal((await second.request.delete(ownUrl, { headers })).status(), 403);
+        await setRole(128);
+        await deleteButton(second).waitFor();
+        await deleteButton(second).click();
+        await second.getByRole('button', { name: 'Confirmar exclusão' }).waitFor();
+        await setRole(1);
+        await second.getByRole('button', { name: 'Confirmar exclusão' }).waitFor({ state: 'detached' });
+        assert.equal((await second.request.delete(ownUrl, { headers })).status(), 403);
+        await setRole(132);
+        await second.locator('.cin-detail').getByRole('button', { name: 'Assistir juntos' }).click();
+        await ready(second);
+        await ready(page);
+        await second.getByRole('button', { name: 'Abrir Cineminha' }).first().click();
+        await second.locator('.cin-tile').first().click();
+        await deleteButton(second).click();
+        await second
+          .getByRole('alertdialog')
+          .getByText(/A sessão vai terminar para todos/)
+          .waitFor();
+        await shot(second, 'cinema-delete');
+        await second.getByRole('button', { name: 'Confirmar exclusão' }).click();
+        await second.locator('.cin-tile').waitFor({ state: 'detached' });
+        await page.locator('.cin-screen').waitFor({ state: 'detached' });
+        await second.locator('.cin-screen').waitFor({ state: 'detached' });
+        assert.equal((await (await page.request.get(root + '/state')).json()).session, null);
+        assert.equal((await page.request.get(ownUrl + '/original')).status(), 404);
+        console.log(
+          'PASS: timeline controls, owner/admin deletion, uploader and managers denied, role revocation',
+        );
         if (process.env.TEST_CINEMA_LARGE === '1') {
           const headers = { 'X-ResenhaCast': '1', Origin: base };
           const size = 10 * 1024 ** 3;

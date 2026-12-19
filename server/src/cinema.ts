@@ -6,7 +6,7 @@ import { all, one, run } from './database.js';
 import { createProcessor, metadata, space, tmdb, videoPath } from './cinemaMedia.js';
 
 type Session = { id: string; position: number; playing: boolean; at: number; duration: number; version: number };
-type Access = { uid: string; admin: boolean };
+type Access = { uid: string; manageChannels: boolean; canDeleteVideos: boolean };
 const BLOCK = 4 * 1024 ** 2;
 const heights = (h: number, original: boolean) => [
   ...new Set([360, 480, 720, 1080, 1440].filter((n) => n < h).concat(original ? [] : [h])),
@@ -41,7 +41,7 @@ export function createCinema(
     return v;
   }
   function editable(v: Record<string, any>, a: Access) {
-    if (!a.admin && v.owner !== a.uid) fail(403, 'Apenas quem enviou ou a moderação pode editar.');
+    if (!a.manageChannels && v.owner !== a.uid) fail(403, 'Apenas quem enviou ou a moderação pode editar.');
   }
   function folder(c: string, id: unknown) {
     if (!id) return null;
@@ -154,10 +154,10 @@ export function createCinema(
         "SELECT * FROM cinema_videos WHERE channel_id=? AND (status!='upload' OR owner=? OR ?=1) ORDER BY updated DESC",
         c,
         a.uid,
-        +a.admin,
+        +a.manageChannels,
       ).map(({ owner, fingerprint, channel_id, metadata, ...v }) => ({
         ...v,
-        editable: a.admin || owner === a.uid,
+        editable: a.manageChannels || owner === a.uid,
         metadata: metadata ? JSON.parse(metadata) : null,
         qualities: heights(v.height, !!v.original).map((height) => ({
           height,
@@ -165,9 +165,9 @@ export function createCinema(
         })),
       }));
       const folders = all('SELECT id,name,owner FROM cinema_folders WHERE channel_id=? ORDER BY name', c).map(
-        (f) => ({ id: f.id, name: f.name, editable: a.admin || f.owner === a.uid }),
+        (f) => ({ id: f.id, name: f.name, editable: a.manageChannels || f.owner === a.uid }),
       );
-      res.json({ videos, folders, tmdb, free: space(), ...snapshot(c) });
+      res.json({ videos, folders, canDeleteVideos: a.canDeleteVideos, tmdb, free: space(), ...snapshot(c) });
     }),
   );
   router.post(
@@ -307,8 +307,8 @@ export function createCinema(
   router.delete(
     '/:channel/videos/:id',
     action((req, res, c, a) => {
+      if (!a.canDeleteVideos) return fail(403, 'Somente administradores do servidor podem excluir vídeos.');
       const v = video(c, req.params.id);
-      editable(v, a);
       if (busy.has(v.id)) return fail(409, 'Pause o envio primeiro.');
       if (sessions.get(c)?.id === v.id) {
         clear(c);

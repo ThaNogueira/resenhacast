@@ -1192,6 +1192,7 @@ export default function Workspace() {
           outgoing: prev.outgoing.map(f => f.id === event.userId ? { ...f, online: event.online } : f),
         }));
       } else if (event.type === 'server:update') {
+        if (event.serverId && event.serverId === current.current.call?.serverId) setCinemaRevision(n => n + 1);
         if (event.server) {
           setServers(prev => prev.map(s => s.id === event.serverId ? { ...s, ...event.server } : s));
           updateDetail(d => ({ ...d, server: { ...d.server, ...event.server } }));

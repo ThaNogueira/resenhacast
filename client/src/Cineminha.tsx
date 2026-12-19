@@ -44,6 +44,7 @@ export type Video = {
   };
 };
 type Library = CinemaState & {
+  canDeleteVideos: boolean;
   videos: Video[];
   folders: { id: string; name: string; editable: boolean }[];
   tmdb: boolean;
@@ -127,6 +128,50 @@ function Cover({ v, url, landscape }: { v: Video; url: string; landscape?: boole
       ) : (
         <IcFilm size={38} />
       )}
+    </div>
+  );
+}
+function DeleteFilm({ live, onDelete }: { live: boolean; onDelete: () => Promise<boolean> }) {
+  const [confirming, setConfirming] = useState(false);
+  const [pending, setPending] = useState(false);
+  if (!confirming)
+    return (
+      <button type="button" className="cin-delete" onClick={() => setConfirming(true)}>
+        <IcTrash size={15} /> Excluir filme
+      </button>
+    );
+  return (
+    <div
+      className="cin-delete-confirm"
+      role="alertdialog"
+      aria-label="Excluir filme?"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && !pending) {
+          e.stopPropagation();
+          setConfirming(false);
+        }
+      }}
+    >
+      <strong>Excluir filme?</strong>
+      <p>
+        {live && 'A sessão vai terminar para todos. '}O original e todas as versões serão apagados da
+        biblioteca. Essa ação é permanente.
+      </p>
+      <div className="cin-row">
+        <button autoFocus className="rc-secondary" disabled={pending} onClick={() => setConfirming(false)}>
+          Cancelar
+        </button>
+        <button
+          className="cin-delete"
+          disabled={pending}
+          onClick={async () => {
+            setPending(true);
+            if (!(await onDelete())) setPending(false);
+          }}
+        >
+          <IcTrash size={15} /> {pending ? 'Excluindo…' : 'Confirmar exclusão'}
+        </button>
+      </div>
     </div>
   );
 }
@@ -742,18 +787,18 @@ export default function Cineminha({
                           ))}
                         </select>
                         <button className="rc-primary">Salvar</button>
-                        <button
-                          className="rc-secondary"
-                          type="button"
-                          onClick={() => {
-                            if (confirm('Excluir o vídeo e todas as qualidades?'))
-                              void change('/videos/' + selected.id, 'DELETE');
-                          }}
-                        >
-                          <IcTrash size={14} /> Excluir
-                        </button>
                       </form>
                     </details>
+                  )}
+                  {library?.canDeleteVideos && (
+                    <DeleteFilm
+                      live={session?.id === selected.id}
+                      onDelete={async () => {
+                        const ok = await change('/videos/' + selected.id, 'DELETE');
+                        if (ok) setActive((id) => (id === selected.id ? '' : id));
+                        return ok;
+                      }}
+                    />
                   )}
                 </div>
               </section>
