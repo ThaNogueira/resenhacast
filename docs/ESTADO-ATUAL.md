@@ -1,5 +1,15 @@
 # Estado verificado — 19/12/2026
 
+## Produção de 19/12/2026 — Barra do Cinex e exclusão por administradores
+
+Web, Windows 1.0.19 e iOS 1.0.11 (build 12) saíram do commit `0390663beda36ce7e7127a91e4ad10defb44efb7`. Na Web e no Windows, a barra tem play e pausa sincronizados e tela cheia individual. Só o dono do servidor e administradores podem excluir filmes. O iOS ainda não tem a interface nativa do Cineminha.
+
+- **VPS.** O contêiner iniciou às 22:47:25 UTC com a imagem `sha256:43d2bc17419ce45fbe26b27fac90b2913e3fe8f1f8a60f436e8ebccb49de57d5`, release `/opt/resenhacast-releases/0390663beda36ce7e7127a91e4ad10defb44efb7-20261219T224516Z` e build `f1739e76bce8`. Havia uma conexão em chamada antes da troca, zero logo após e uma na última conferência. Volume preservado, contêiner saudável e LiveKit e Caddy ativos.
+- **Backup.** `/opt/resenhacast-backups/20261219T224516Z` inclui imagem `resenhacast:rollback-20261219T224516Z`, configuração, Compose, manifesto anterior, SQLite online e dados sincronizados com o contêiner pausado. Os bancos passaram no quick_check com schema 9.
+- **Windows.** Instalador sem assinatura `ResenhaCast-Setup-1.0.19.exe` (82.280.641 bytes). Helper nativo conferido. Manifesto, instalador e blockmap públicos idênticos aos locais.
+- **iOS.** [Execução da tag](https://github.com/ThaNogueira/resenhacast/actions/runs/50549596917) concluída com [IPA sem assinatura](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.11) de 13.561.201 bytes.
+- **Verificações.** Builds e smoke test passaram. Duas sessões locais do Edge com mídia sintética validaram sincronização, tela cheia, permissões e exclusão durante a reprodução. A imagem isolada passou em saúde, FFmpeg, FFprobe e libx264. Em produção, saúde local e HTTPS, login no Edge, recusa de WebSocket anônimo e arquivos JS e CSS do Cineminha, palco e aplicação conferidos. Sem teste com dispositivos físicos ou reprodução em produção.
+
 ## Produção de 19/12/2026 — Cineminha com Cinex
 
 Web, Windows 1.0.18 e iOS 1.0.10 (build 11) saíram do commit `520a4ffcb279abfa7d6c1781d3288634440b816c`. A biblioteca renovada, o Cinex e o filme no palco da chamada estão disponíveis na Web e no Windows. O app nativo para iOS acompanha a revisão sem a interface do Cineminha.
