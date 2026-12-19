@@ -80,6 +80,28 @@ O smoke test usa servidor/SQLite temporários, valida cadastro/login, cookies, C
 
 `DATABASE_PATH` controla o arquivo SQLite; executar em `server` sem variável cria `server/data/resenhacast.sqlite`. Não excluir esse diretório para resolver erros: contém contas/mensagens. `APP_ORIGIN` em dev pode ficar ausente (validação usa Host), em produção deve ser a origem HTTPS. `npm run backup -- CAMINHO_NOVO.sqlite` dentro de `server` faz backup consistente após build.
 
+## Testes de voz e transmissão sob carga
+
+Após instalar as dependências de cliente, rode `node scripts/media-unit-test.cjs` na raiz para validar a ordem dos canais estéreo, a recuperação da fila PCM, o descarte de áudio antigo e a adaptação de FPS.
+
+Para o teste integrado, faça os dois builds, inicie o LiveKit de desenvolvimento e o servidor local com mídia conforme acima. Use **SQLite descartável** e `APP_ORIGIN` igual a `PREVIEW_URL`. O teste cria contas e uma comunidade locais. É preciso Edge com suporte ao comando CDP `Network.emulateNetworkConditionsByRule` e Playwright local ou `PLAYWRIGHT_MODULE` apontando para o módulo.
+
+```powershell
+$env:PREVIEW_URL = 'http://localhost:3100'
+$env:TEST_RTC = '1'
+node scripts/media-load-test.cjs
+```
+
+Dois contextos de navegador usam dispositivos sintéticos e canvas de 1080p a 60 FPS. Cada fase dura 6 s. A primeira mede a referência local, a segunda aplica desaceleração de CPU 4× e ocupa a thread principal por 32 ms a cada 60 ms. A terceira restaura a CPU e injeta 60 ms de latência, 7% de perda e limite de upload de 400.000 bytes/s. A linha `enc` traz largura, altura, quadros, tempo acumulado de codificação em ms no intervalo e motivo da limitação. Cada linha de `audio` traz pacotes recebidos, perdas, amostras reconstruídas e amostras totais por fluxo. A ordem dos fluxos pode variar.
+
+O teste verifica uma codificação de tela, duas faixas de áudio, desligamento da captura, mute, recuperação do microfone e falha do filtro. Não extrapole os resultados para FPS de jogos reais ou drivers WASAPI. Para isso, siga também `docs/DESKTOP.md`.
+
+### Medições locais de 19/12/2026
+
+Com dois participantes sintéticos, o teste inicial observou codificações de 540p e 1080p na mesma janela de referência. Após a mudança, houve uma codificação de 1080p. Na última rodada de 6 s sob carga, cada faixa teve zero pacotes perdidos. Uma precisou reconstruir 872 amostras (cerca de 18 ms a 48 kHz) e a outra zero. Na fase de rede degradada houve 26 pacotes perdidos por faixa. O receptor voltou a registrar energia de áudio com a tela desligada após interromper o microfone e simular erro do filtro. As amostras variam entre rodadas e não identificam a causa de um incidente real.
+
+Em uma medição separada do temporizador do helper, sem sessões WASAPI, três execuções de 500 blocos produziram mediana de 55 intervalos acima de 16 ms antes e 1 depois, medidos na leitura do pipe. O teste isola a cadência da saída e não mede o custo total de um jogo ou de uma transmissão.
+
 ## Rolagem de canais e mensagens diretas
 
 Após `npm --prefix client run build`, execute `node scripts/chat-scroll-test.cjs` com Edge e Playwright disponíveis. Use `PLAYWRIGHT_MODULE` para apontar para a instalação local do Playwright se necessário. O teste serve os arquivos do build pelo navegador com HTTP e WebSocket simulados. Não precisa de backend ou contas reais.

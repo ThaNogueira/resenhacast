@@ -6,7 +6,7 @@ import type { IncomingMessage, Server } from 'node:http';
 import express, { type Express, type Request, type Response, type NextFunction } from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
-import { all, one, run, transaction } from './database.js';
+import { all, db, one, run, transaction } from './database.js';
 import {
   attachServerExtras, canManageExpressions, hasPerm, indexGifBytes, isBannedFromServer,
   logAudit, memberRoleIdsMap, PERM, serverRolesList, userPermissions,
@@ -460,17 +460,28 @@ export function createCommunity(app: Express) {
     if (!entry || entry.until < now) { limits.set(key, { count: 1, until: now + windowMs }); return; }
     if (++entry.count > max) fail(429, 'Muitas tentativas. Aguarde um pouco e tente novamente.');
   }
+  const liveSession = db.prepare('SELECT 1 FROM sessions WHERE token_hash=? AND expires_at>?');
+  // Fetch only connected members. Re-evaluate membership on every event, including after a kick.
+  const onlineMembers = db.prepare(`SELECT user_id FROM server_members
+    WHERE server_id=? AND user_id IN (SELECT value FROM json_each(?))`);
   function send(client: Client, value: unknown) {
+    sendEncoded(client, JSON.stringify(value));
+  }
+  function sendEncoded(client: Client, payload: string) {
     if (client.ws.readyState === WebSocket.OPEN) {
       if (client.ws.bufferedAmount > 1024 * 1024) { client.ws.close(1013, 'Slow connection'); return; }
-      client.ws.send(JSON.stringify(value));
+      client.ws.send(payload);
     }
   }
   function sendToUser(userId: string, value: Record<string, unknown>) {
     for (const client of clients) if (client.session.user.id === userId) send(client, value);
   }
   function broadcast(serverId: string, value: Record<string, unknown>) {
-    for (const client of clients) if (membership(client.session.user.id, serverId)) send(client, { ...value, serverId });
+    if (!clients.size) return;
+    const ids = Array.from(clients, c => c.session.user.id);
+    const members = new Set(onlineMembers.all(serverId, JSON.stringify(ids)).map(row => row.user_id));
+    const payload = JSON.stringify({ ...value, serverId });
+    for (const client of clients) if (members.has(client.session.user.id)) sendEncoded(client, payload);
   }
   function relatedPeerIds(userId: string): Set<string> {
     const peers = new Set<string>();
@@ -1796,7 +1807,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
           client.times.push(now);
           client.queue = client.queue.then(async () => {
             if (ws.readyState !== WebSocket.OPEN) return;
-            if (!one('SELECT user_id FROM sessions WHERE token_hash=? AND expires_at>?', session.hash, Date.now())) { ws.close(4001); return; }
+            if (!liveSession.get(session.hash, Date.now())) { ws.close(4001); return; }
             let msg: any;
             try { msg = JSON.parse(raw.toString()); } catch { fail(400, 'Mensagem inválida.'); }
             if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') fail(400, 'Mensagem inválida.');
@@ -1838,8 +1849,13 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
             } else if (msg.type === 'voice:leave') { await leaveVoice(client); send(client, { type: 'voice:ended' }); }
             else if (msg.type === 'voice:update' && client.voice) {
               const v = client.voice;
-              for (const key of ['mic','cam','screen','deafened','speaking'] as const) if (typeof msg[key] === 'boolean') v[key] = msg[key];
-              broadcast(v.serverId, { type: 'voice:update', voice: v });
+              let changed = false;
+              for (const key of ['mic','cam','screen','deafened','speaking'] as const) {
+                if (typeof msg[key] !== 'boolean' || v[key] === msg[key]) continue;
+                v[key] = msg[key];
+                changed = true;
+              }
+              if (changed) broadcast(v.serverId, { type: 'voice:update', voice: v });
             } else if (msg.type === 'radio:set' && client.voice) {
               limit(`radio:${session.user.id}`, 10, 10_000);
               const streamUrl = typeof msg.streamUrl === 'string' ? msg.streamUrl.trim() : '';

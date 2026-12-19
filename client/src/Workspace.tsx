@@ -682,7 +682,7 @@ export default function Workspace() {
     renderMedia(n => n + 1);
   }
   function endLocalCall() {
-    callGeneration.current++; current.current.call = null; local.stopAll();
+    callGeneration.current++; current.current.call = null; speakingSent.current = false; local.stopAll();
     setCall(null); setCallView(false); setWatching(null); setFocusedCamera(null);
     closeDockPopovers(); setJoining(false); setConnection('disconnected');
     setDeafened(false); setRoomRadio(null); setAudioBlocked(false);
@@ -1213,7 +1213,16 @@ export default function Workspace() {
       if (event.type === 'voice:join' && event.voice.channelId === current.current.call?.channelId && event.voice.userId !== current.current.user?.id && !current.current.deafened) {
         playSound('peerJoin');
       }
-      setVoices(previous => [...previous.filter(v => v.userId !== event.voice.userId), event.voice]);
+      const voice: Voice = event.voice;
+      setVoices(previous => {
+        const i = previous.findIndex(v => v.userId === voice.userId);
+        if (i < 0) return [...previous, voice];
+        const old = previous[i];
+        if ((Object.keys(voice) as (keyof Voice)[]).every(k => voice[k] === old[k])) return previous;
+        const next = previous.slice();
+        next[i] = voice;
+        return next;
+      });
     }
     else if (event.type === 'voice:leave') {
       if (event.channelId === current.current.call?.channelId && event.userId !== current.current.user?.id && !current.current.deafened) {
@@ -1455,14 +1464,25 @@ export default function Workspace() {
 
   useEffect(() => {
     local.onchange = () => renderMedia(n => n + 1);
+    local.onMicIssue = setNotice;
     local.onconnection = state => { setConnection(state); if (state === 'disconnected' && current.current.call) { socket.current?.send({ type: 'voice:leave' }); endLocalCall(); } };
     local.onScreenEnded = () => { playSound('screenStop'); publishState(); };
     local.onspeakers = ids => {
       const me = current.current.user?.id;
-      setVoices(previous => previous.map(v => v.channelId === current.current.call?.channelId ? { ...v, speaking: ids.has(v.userId) } : v));
+      const channel = current.current.call?.channelId;
+      if (!channel) return;
+      setVoices(previous => {
+        let next: Voice[] | undefined;
+        previous.forEach((voice, i) => {
+          if (voice.channelId !== channel || voice.speaking === ids.has(voice.userId)) return;
+          next ??= previous.slice();
+          next[i] = { ...voice, speaking: !voice.speaking };
+        });
+        return next ?? previous;
+      });
       if (me && speakingSent.current !== ids.has(me)) { speakingSent.current = ids.has(me); socket.current?.send({ type: 'voice:update', speaking: ids.has(me) }); }
     };
-    return () => { local.onchange = () => {}; local.onconnection = () => {}; local.onspeakers = () => {}; local.stopAll(); };
+    return () => { local.onMicIssue = () => {}; local.onchange = () => {}; local.onconnection = () => {}; local.onspeakers = () => {}; local.stopAll(); };
   }, []);
 
   // Load channel or DM messages whenever active conversation changes

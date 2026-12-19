@@ -103,7 +103,7 @@ public:
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
         if (!ppv) return E_POINTER;
         if (riid == IID_IUnknown
-            || riid == IID_IActivateAudioInterfaceCompletionHandler
+            || riid == __uuidof(IActivateAudioInterfaceCompletionHandler)
             || riid == IID_IAgileObject) {
             *ppv = static_cast<IActivateAudioInterfaceCompletionHandler*>(this);
             AddRef();
@@ -132,7 +132,9 @@ struct ProcEntry {
     DWORD pid = 0;
     DWORD parentPid = 0;
     std::wstring exeName; // lowercase basename (e.g. chrome.exe)
-    std::wstring exeDir;  // lowercase directory ending without slash
+    mutable std::wstring exeDir;
+    mutable bool checkedDir = false;
+    const std::wstring& directory() const;
 };
 
 struct ProcSnapshot {
@@ -152,6 +154,18 @@ static std::wstring queryProcessFullPath(DWORD pid) {
     return res;
 }
 
+// Only look up paths for window candidates, their parents and active audio sessions.
+// A new snapshot invalidates all path data, including recycled process IDs.
+const std::wstring& ProcEntry::directory() const {
+    if (!checkedDir) {
+        checkedDir = true;
+        const auto full = queryProcessFullPath(pid);
+        const size_t slash = full.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) exeDir = toLowerW(full.substr(0, slash));
+    }
+    return exeDir;
+}
+
 static ProcSnapshot takeProcessSnapshot() {
     ProcSnapshot snap;
     HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -165,14 +179,6 @@ static ProcSnapshot takeProcessSnapshot() {
             e.pid = pe.th32ProcessID;
             e.parentPid = pe.th32ParentProcessID;
             e.exeName = toLowerW(pe.szExeFile);
-            std::wstring full = queryProcessFullPath(e.pid);
-            if (!full.empty()) {
-                size_t slash = full.find_last_of(L"\\/");
-                if (slash != std::wstring::npos) {
-                    e.exeDir = toLowerW(full.substr(0, slash));
-                    e.exeName = toLowerW(full.substr(slash + 1));
-                }
-            }
             snap.byPid[e.pid] = std::move(e);
         } while (Process32NextW(hSnap, &pe));
     }
@@ -225,7 +231,7 @@ static DWORD findAppRootPid(const ProcSnapshot& snap, DWORD pid) {
     auto itStart = snap.byPid.find(pid);
     if (itStart == snap.byPid.end()) return pid;
     const std::wstring baseExe = itStart->second.exeName;
-    const std::wstring baseDir = itStart->second.exeDir;
+    const std::wstring baseDir = itStart->second.directory();
 
     DWORD cur = pid;
     for (int depth = 0; depth < 16; depth++) {
@@ -238,7 +244,7 @@ static DWORD findAppRootPid(const ProcSnapshot& snap, DWORD pid) {
         const std::wstring& pExe = itP->second.exeName;
         if (isGenericSystemOrLauncherExe(pExe)) break;
         bool sameExe = !baseExe.empty() && (pExe == baseExe);
-        bool sameAppDir = !baseDir.empty() && !isGenericSystemDir(baseDir) && (itP->second.exeDir == baseDir);
+        bool sameAppDir = !baseDir.empty() && !isGenericSystemDir(baseDir) && (itP->second.directory() == baseDir);
         if (!sameExe && !sameAppDir) break;
         cur = parent;
     }
@@ -410,8 +416,8 @@ static std::vector<DWORD> resolveIncludeRootsForHwnd(
             if (!it->second.exeName.empty() && !isGenericSystemOrLauncherExe(it->second.exeName)) {
                 targetExeNames.insert(it->second.exeName);
             }
-            if (!it->second.exeDir.empty() && !isGenericSystemDir(it->second.exeDir)) {
-                targetDirs.insert(it->second.exeDir);
+            if (!it->second.directory().empty() && !isGenericSystemDir(it->second.directory())) {
+                targetDirs.insert(it->second.directory());
             }
         }
     }
@@ -423,7 +429,7 @@ static std::vector<DWORD> resolveIncludeRootsForHwnd(
         if (it == snap.byPid.end()) continue;
         if (selfPid && isDescendantOf(snap, s.pid, selfPid)) continue;
         bool matchExe = targetExeNames.count(it->second.exeName) > 0;
-        bool matchDir = !it->second.exeDir.empty() && targetDirs.count(it->second.exeDir) > 0;
+        bool matchDir = !it->second.directory().empty() && targetDirs.count(it->second.directory()) > 0;
         if (matchExe || matchDir) {
             addDisjointRootPid(snap, s.pid, selfPid, roots);
         }
@@ -1090,6 +1096,10 @@ int main(int argc, char** argv) {
     constexpr size_t kTickFrames = 480;
     std::vector<float> mixBuf(kTickFrames * 2, 0.0f);
 
+    // A one-shot timer follows the QPC schedule without spinning or changing global timer resolution.
+    HANDLE tickTimer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                              TIMER_MODIFY_STATE | SYNCHRONIZE);
+    if (!tickTimer) tickTimer = CreateWaitableTimerW(nullptr, FALSE, nullptr);
     LARGE_INTEGER freq = {};
     QueryPerformanceFrequency(&freq);
     LARGE_INTEGER nextTick = {};
@@ -1186,14 +1196,11 @@ int main(int argc, char** argv) {
         QueryPerformanceCounter(&nowQpc);
         LONGLONG remaining = nextTick.QuadPart - nowQpc.QuadPart;
         if (remaining > 0) {
-            DWORD sleepMs = static_cast<DWORD>((remaining * 1000) / freq.QuadPart);
-            if (sleepMs >= 2 && sleepMs <= 30) {
-                Sleep(sleepMs - 1);
-            }
-            while (true) {
-                QueryPerformanceCounter(&nowQpc);
-                if (nowQpc.QuadPart >= nextTick.QuadPart) break;
-                Sleep(0);
+            LARGE_INTEGER due = {};
+            due.QuadPart = -std::max<LONGLONG>(1, remaining * 10000000LL / freq.QuadPart);
+            if (!tickTimer || !SetWaitableTimer(tickTimer, &due, 0, nullptr, nullptr, FALSE)
+                || WaitForSingleObject(tickTimer, 30) == WAIT_FAILED) {
+                Sleep(static_cast<DWORD>((remaining * 1000 + freq.QuadPart - 1) / freq.QuadPart));
             }
         } else if (remaining < -(tickCounts * 6)) {
             // Re-sync if thread slept unexpectedly long
@@ -1201,6 +1208,7 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (tickTimer) CloseHandle(tickTimer);
     for (auto* slot : slots) {
         slot->close();
         delete slot;

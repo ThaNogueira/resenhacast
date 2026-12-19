@@ -68,7 +68,7 @@ Servidor → cliente:
 - `category:create`, `category:update`, `category:delete {categoryId}`.
 - `channel:create`, `channel:update`, `channel:delete {channelId}`.
 - `voice:joined {channelId,serverId,channelName,userId,lkUrl,lkToken}` somente para quem entrou.
-- `voice:join {voice}`, `voice:update {voice}`, `voice:leave {userId,channelId}`, `voice:snapshot {voices}`, `voice:ended {reason?}`.
+- `voice:join {voice}`, `voice:update {voice}`, `voice:leave {userId,channelId}`, `voice:snapshot {voices}`, `voice:ended {reason?}`. O servidor só redistribui `voice:update` quando algum booleano muda. O cliente não deve depender de eco para valores repetidos.
 - `radio:update {channelId,radio}` (sincronia em memória do Radinho na sala de voz).
 - `soundboard:play {channelId,serverId,soundId,soundName,emoji,volume,url,userId,displayName}`.
 - `reaction {userId,channelId,emoji}`, `error {message}`.

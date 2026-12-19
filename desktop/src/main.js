@@ -204,14 +204,17 @@ function setupPermissionsAndScreenCapture() {
 
   ses.setDisplayMediaRequestHandler(async (_request, callback) => {
     try {
-      const sources = await desktopCapturer.getSources({ types: ['screen', 'window'] });
       const targetId = pendingScreenSelection.sourceId || '';
+      // The picker already has thumbnails. Enumerate only the selected source type here.
+      const sources = await desktopCapturer.getSources({
+        types: [targetId.startsWith('window:') ? 'window' : 'screen'],
+        thumbnailSize: { width: 0, height: 0 },
+      });
       const targetHwnd = targetId.startsWith('window:') ? targetId.split(':')[1] : '';
       const chosen =
         sources.find((s) => s.id === targetId) ||
         (targetHwnd ? sources.find((s) => s.id.startsWith(`window:${targetHwnd}:`)) : null) ||
-        sources.find((s) => s.id.startsWith('screen:')) ||
-        sources[0];
+        (!targetId ? sources[0] : undefined);
       if (!chosen) return callback({});
       // Audio is handled exclusively via isolated WASAPI process loopback helper
       callback({
@@ -341,7 +344,7 @@ function setupIpc() {
 
     return new Promise((resolve) => {
       let settled = false;
-      let leftover = Buffer.alloc(0);
+      let leftover = null;
       let errMsg = '';
       const proc = spawn(exePath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       audioCaptureProc = proc;
@@ -374,12 +377,13 @@ function setupIpc() {
       });
 
       proc.stdout.on('data', (chunk) => {
-        const merged = leftover.length ? Buffer.concat([leftover, chunk]) : chunk;
+        if (audioCaptureProc !== proc) return;
+        const merged = leftover ? Buffer.concat([leftover, chunk]) : chunk;
         const aligned = merged.length - (merged.length % 8);
         if (aligned > 0 && mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('desktop:loopback-pcm', Buffer.from(merged.subarray(0, aligned)));
+          mainWindow.webContents.send('desktop:loopback-pcm', aligned === merged.length ? merged : merged.subarray(0, aligned));
         }
-        leftover = aligned < merged.length ? Buffer.from(merged.subarray(aligned)) : Buffer.alloc(0);
+        leftover = aligned < merged.length ? Buffer.from(merged.subarray(aligned)) : null;
       });
 
       proc.on('exit', (code) => {

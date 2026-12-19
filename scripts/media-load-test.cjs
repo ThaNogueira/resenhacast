@@ -1,0 +1,306 @@
+// Optional UI smoke test. Supply PLAYWRIGHT_MODULE if it is not installed globally.
+const assert = require('node:assert/strict');
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const base = process.env.PREVIEW_URL || 'http://localhost:3100';
+assert.equal(new URL(base).hostname, 'localhost', 'Only run against a dedicated localhost database');
+assert.equal(process.env.TEST_RTC, '1', 'Requires synthetic devices');
+const suffix = Date.now().toString(36);
+(async () => {
+  const browser = await chromium.launch({
+    headless: true,
+    channel: 'msedge',
+    args: [
+      '--allow-loopback-in-peer-connection',
+      '--use-fake-ui-for-media-stream',
+      '--use-fake-device-for-media-stream',
+      '--autoplay-policy=no-user-gesture-required',
+    ],
+  });
+  const owner = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+  const friend = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+  const page = await owner.newPage(),
+    second = await friend.newPage();
+  page.setDefaultTimeout(10000);
+  second.setDefaultTimeout(10000);
+  for (const context of [owner, friend])
+    await context.addInitScript(() => {
+      const PC = window.RTCPeerConnection;
+      const AW = window.AudioWorkletNode;
+      window.worklets = [];
+      window.AudioWorkletNode = class extends AW {
+        constructor(...args) {
+          super(...args);
+          window.worklets.push(this);
+        }
+      };
+      const gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      window.mics = [];
+      navigator.mediaDevices.getUserMedia = async (opts) => {
+        const stream = await gum(opts);
+        if (opts.audio) window.mics.push(...stream.getAudioTracks());
+        return stream;
+      };
+      window.pcs = [];
+      window.RTCPeerConnection = class extends PC {
+        constructor(...args) {
+          super(...args);
+          window.pcs.push(this);
+        }
+      };
+      window.metrics = async () => {
+        const rows = [];
+        for (const pc of window.pcs)
+          if (pc.connectionState === 'connected') {
+            for (const report of (await pc.getStats()).values()) {
+              if (report.type === 'outbound-rtp' && report.kind === 'video' && report.frameWidth >= 600)
+                rows.push({
+                  id: report.ssrc,
+                  w: report.frameWidth,
+                  h: report.frameHeight,
+                  frames: report.framesEncoded,
+                  sec: report.totalEncodeTime,
+                  reason: report.qualityLimitationReason,
+                });
+              if (report.type === 'inbound-rtp' && report.kind === 'audio')
+                rows.push({
+                  id: report.ssrc,
+                  energy: report.totalAudioEnergy,
+                  received: report.packetsReceived,
+                  lost: report.packetsLost,
+                  concealed: report.concealedSamples,
+                  total: report.totalSamplesReceived,
+                });
+            }
+          }
+        return rows;
+      };
+      // Synthetic test pattern only; does not capture the user's desktop or microphone.
+      navigator.mediaDevices.getDisplayMedia = async (options) => {
+        window.__resenhaDisplayOptions = options;
+        const canvas = document.createElement('canvas');
+        canvas.width = 1920;
+        canvas.height = 1080;
+        const paint = () => {
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#252038';
+          ctx.fillRect(0, 0, 1280, 720);
+          ctx.fillStyle = '#a694ff';
+          ctx.font = '48px sans-serif';
+          ctx.fillText('ResenhaCast · transmissão de teste', 80, 220);
+          ctx.font = '30px monospace';
+          ctx.fillText(String(Date.now()), 80, 320);
+          ctx.fillStyle = '#83BD22';
+          ctx.fillRect((Date.now() / 3) % 1700, 350, 170, 600);
+        };
+        paint();
+        const timer = setInterval(paint, 17);
+        const stream = canvas.captureStream(60);
+        window.fakeDisplay = stream;
+        const video = stream.getVideoTracks()[0],
+          videoSettings = video.getSettings.bind(video);
+        video.getSettings = () => ({
+          ...videoSettings(),
+          displaySurface: window.__resenhaDisplaySurface || 'browser',
+        });
+        const audio = new AudioContext();
+        const oscillator = audio.createOscillator();
+        const gain = audio.createGain();
+        gain.gain.value = 0.03;
+        const output = audio.createMediaStreamDestination();
+        oscillator.connect(gain).connect(output);
+        oscillator.start();
+        stream.addTrack(output.stream.getAudioTracks()[0]);
+        stream.getVideoTracks()[0].addEventListener('ended', () => {
+          clearInterval(timer);
+          oscillator.stop();
+          audio.close();
+        });
+        return stream;
+      };
+    });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  second.on('pageerror', (e) => errors.push(e.message));
+  async function register(p, name) {
+    await p.goto(base);
+    await p.getByRole('button', { name: 'Criar conta', exact: true }).click();
+    await p.getByLabel('Nome de usuário').fill(name);
+    await p.getByLabel('Email', { exact: true }).fill(`${name}@example.test`);
+    await p.getByLabel('Senha', { exact: true }).fill(require('node:crypto').randomUUID());
+    await p.getByRole('button', { name: 'Criar minha conta' }).click();
+    await p.getByRole('heading', { name: 'Junta a galera.' }).waitFor({ state: 'visible' });
+  }
+  try {
+    const session = await owner.newCDPSession(page);
+    await session.send('Network.enable');
+    await session.send('Network.emulateNetworkConditionsByRule', {
+      offline: false,
+      matchedNetworkConditions: [
+        { urlPattern: '', latency: 1, downloadThroughput: -1, uploadThroughput: -1, packetLoss: 0.01 },
+      ],
+    });
+    await register(page, `owner_${suffix}`);
+    await page.getByRole('button', { name: 'Criar servidor', exact: true }).click();
+    await page.getByRole('dialog').getByLabel('Nome', { exact: true }).fill('Teste de mídia local');
+    await page.getByRole('dialog').getByRole('button', { name: 'Continuar' }).click();
+    await page.getByRole('heading', { name: 'Bem-vindo a #geral' }).waitFor();
+    await page.getByRole('button', { name: 'Convidar', exact: true }).click();
+    const invite = await page.getByLabel('Link de convite').inputValue();
+    await page.getByRole('button', { name: 'Fechar', exact: true }).click();
+    await register(second, `friend_${suffix}`);
+    assert.equal(new URL(invite).origin, new URL(base).origin);
+    await second.goto(invite);
+    await second.getByRole('button', { name: 'Entrar no servidor', exact: true }).click();
+    await second.getByRole('heading', { name: 'Bem-vindo a #geral' }).waitFor();
+    console.log('PASS: chat with two test users');
+    {
+      await page.getByRole('button', { name: /^Geral(?:\s*\d+)?$/ }).click();
+      await page.getByRole('button', { name: '● Voz conectada', exact: true }).waitFor({ timeout: 20000 });
+      await page.getByRole('button', { name: 'Mutar microfone', exact: true }).first().waitFor({ timeout: 18000 });
+      await second.getByRole('button', { name: /^Geral(?:\s*\d+)?$/ }).click();
+      await second.getByRole('button', { name: '● Voz conectada', exact: true }).waitFor({ timeout: 20000 });
+      await page.getByRole('button', { name: 'Mais opções da chamada', exact: true }).click();
+      await page.getByLabel('Qualidade da próxima transmissão').selectOption('1080-60');
+      await page.getByRole('button', { name: 'Transmitir tela', exact: true }).first().click();
+      await page.getByRole('button', { name: 'Começar a transmitir', exact: true }).click();
+      assert.deepEqual(await page.evaluate(() => window.__resenhaDisplayOptions.audio), {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      });
+      assert.equal(await page.evaluate(() => window.__resenhaDisplayOptions.suppressLocalAudioPlayback), false);
+      assert.equal(await page.evaluate(() => window.__resenhaDisplayOptions.systemAudio), 'exclude');
+      assert.equal(await page.evaluate(() => window.__resenhaDisplayOptions.windowAudio), 'window');
+      assert.equal(await page.evaluate(() => window.__resenhaDisplayOptions.video.width.ideal), 1920);
+      assert.equal(await page.evaluate(() => window.__resenhaDisplayOptions.video.frameRate.ideal), 60);
+      await second.locator('.rc-voice-person button.rc-live').click();
+      await second.waitForFunction(
+        () => {
+          const video = document.querySelector('.rc-stream-stage video');
+          return video?.videoWidth >= 640 && video.currentTime > 1;
+        },
+        null,
+        { timeout: 15000 },
+      );
+
+      const stats = async () => Promise.all([page, second].map((p) => p.evaluate(() => window.metrics())));
+      for (const run of ['clean', 'cpu', 'loss']) {
+        if (run === 'cpu') {
+          await session.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+          await page.evaluate(() => {
+            window.loadTimer = setInterval(() => {
+              const end = performance.now() + 32;
+              while (performance.now() < end) {}
+            }, 60);
+          });
+        }
+        if (run === 'loss') {
+          await page.evaluate(() => clearInterval(window.loadTimer));
+          await session.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+          await session.send('Network.emulateNetworkConditionsByRule', {
+            offline: false,
+            matchedNetworkConditions: [
+              {
+                urlPattern: '',
+                latency: 60,
+                downloadThroughput: 3000000,
+                uploadThroughput: 400000,
+                packetLoss: 7,
+                packetQueueLength: 20,
+              },
+            ],
+          });
+        }
+        const [before, oldRx] = await stats();
+        await page.waitForTimeout(6000);
+        const [after, rx] = await stats();
+        const enc = after
+          .filter((r) => r.frames && r.w)
+          .map((r) => {
+            const prev = before.find((b) => b.id === r.id);
+            return [
+              r.w,
+              r.h,
+              r.frames - (prev?.frames || 0),
+              Math.round(1000 * (r.sec - (prev?.sec || 0))),
+              r.reason,
+            ];
+          });
+        const audio = rx
+          .filter((r) => r.total)
+          .map((r) => {
+            const prev = oldRx.find((b) => b.id === r.id) || {};
+            return [
+              r.received - (prev.received || 0),
+              r.lost - (prev.lost || 0),
+              r.concealed - (prev.concealed || 0),
+              r.total - (prev.total || 0),
+            ];
+          });
+        console.log(JSON.stringify({ run, enc, audio }));
+        assert(enc.some((r) => r[2] > 0));
+        assert.equal(enc.filter((r) => r[2] > 0).length, 1, 'only one active screen encoder');
+        assert.equal(audio.filter((r) => r[0] > 0).length, 2, 'microphone and shared audio');
+        if (run === 'loss')
+          assert(
+            audio.some((r) => r[1] > 0),
+            'loss injection not active',
+          );
+      }
+      await session.send('Network.emulateNetworkConditionsByRule', {
+        offline: false,
+        matchedNetworkConditions: [],
+      });
+      await page.getByRole('button', { name: 'Parar compartilhamento', exact: true }).first().click();
+      await page.getByRole('button', { name: 'Parar transmissão', exact: true }).first().click();
+      await second.locator('.rc-voice-person button.rc-live').waitFor({ state: 'hidden' });
+      assert(
+        await page.evaluate(() => window.fakeDisplay.getTracks().every((t) => t.readyState === 'ended')),
+        'all screen sources released',
+      );
+      const mute = page.getByRole('button', { name: 'Mutar microfone', exact: true }).first();
+      await mute.click();
+      const number = await page.evaluate(() => window.mics.length);
+      await page.waitForTimeout(5100);
+      assert.equal(await page.evaluate(() => window.mics.length), number, 'muted microphone must not restart');
+      await page.getByRole('button', { name: 'Ativar microfone', exact: true }).first().click();
+      await mute.waitFor();
+      await page.evaluate(() => window.mics.at(-1).stop());
+      await page.waitForFunction(
+        (n) => window.mics.length > n && window.mics.at(-1).readyState === 'live',
+        number,
+        { timeout: 11000 },
+      );
+      console.log('PASS: intentional mute respected and stopped capture recovered');
+      await page.waitForTimeout(1200);
+      const filters = await page.evaluate(() => window.worklets.length);
+      assert(filters > 0, 'microphone processor loaded');
+      {
+        await page.evaluate(() => window.worklets.at(-1).dispatchEvent(new Event('processorerror')));
+        await page
+          .getByText(/O filtro de voz falhou/)
+          .first()
+          .waitFor({ state: 'attached' });
+        console.log('PASS: worklet fallback');
+      }
+      const before = await second.evaluate(() => window.metrics());
+      await second.waitForFunction(
+        async (prev) =>
+          (await window.metrics()).some(
+            (row) =>
+              row.received > (prev.find((b) => b.id === row.id)?.received ?? 0) + 25 &&
+              row.energy > (prev.find((b) => b.id === row.id)?.energy ?? 0),
+          ),
+        before,
+        { timeout: 5000 },
+      );
+      console.log('PASS: peer received non-silent microphone audio after recovery with sharing stopped');
+      assert.deepEqual(errors, []);
+    }
+  } finally {
+    await browser.close();
+  }
+})().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

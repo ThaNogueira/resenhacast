@@ -171,16 +171,18 @@ export const RemoteAudio = memo(function RemoteAudio({
         limiter.ratio.value = 16;
         limiter.attack.value = 0.002;
         limiter.release.value = 0.08;
-        const dest = ctx.createMediaStreamDestination();
+        // Default device can play directly from the shared context. Avoid a
+        // second MediaStream, clock and playout buffer per remote participant.
+        const dest = outputDevice || ctx.state !== 'running' ? ctx.createMediaStreamDestination() : null;
         source.connect(gain);
         gain.connect(limiter);
-        limiter.connect(dest);
+        limiter.connect(dest ?? ctx.destination);
         gainRef.current = gain;
 
         el.volume = 1;
         el.muted = muted;
-        el.srcObject = dest.stream;
-        void el.play()
+        el.srcObject = dest?.stream ?? null;
+        if (dest) void el.play()
           .then(() => { if (!muted) onPlaying?.(); })
           .catch((err: unknown) => {
             const name = (err as { name?: string } | null)?.name;
@@ -189,6 +191,7 @@ export const RemoteAudio = memo(function RemoteAudio({
 
         cleanup = () => {
           gainRef.current = null;
+          dest?.stream.getTracks().forEach(t => t.stop());
           try { source.disconnect(); } catch {}
           try { gain.disconnect(); } catch {}
           try { limiter.disconnect(); } catch {}
@@ -213,13 +216,22 @@ export const RemoteAudio = memo(function RemoteAudio({
 
     return () => {
       cleanup?.();
+      el.pause();
+      el.srcObject = null;
+      if (kick) { kick.pause(); kick.srcObject = null; }
     };
-  }, [stream, onBlocked, onPlaying]);
+  }, [stream, onBlocked, onPlaying, outputDevice]);
 
   useEffect(() => {
     const el = elRef.current;
     if (gainRef.current) {
-      gainRef.current.gain.value = muted ? 0 : remoteGainValue(volume);
+      const gain = gainRef.current;
+      if (muted || volume <= 0) {
+        gain.gain.cancelScheduledValues(gain.context.currentTime);
+        gain.gain.value = 0;
+      } else {
+        gain.gain.setTargetAtTime(remoteGainValue(volume), gain.context.currentTime, 0.008);
+      }
     }
     if (el) {
       if (!gainRef.current) el.volume = Math.max(0, Math.min(1, volume / 100));

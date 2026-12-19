@@ -122,6 +122,29 @@ export class InputAudioProcessor {
   fallbackReason = '';
 
   private ctx?: AudioContext;
+  private lifecycle = 0;
+  private failedWorklet?: 'rnnoise' | 'gate';
+  private input?: MediaStreamTrack;
+  get captureMuted() {
+    return !!this.input?.muted && this.input.readyState === 'live';
+  }
+  get captureUnavailable() {
+    return !!this.input && (this.input.muted || this.input.readyState === 'ended');
+  }
+
+  // Device changes can restart the processor without an audioContext in the SDK.
+  // Keep one context per call and only resume a live, deliberately enabled input.
+  resume() {
+    if (this.input?.enabled && this.ctx?.state === 'suspended') void this.ctx.resume().catch(() => {});
+  }
+
+  private handleProcessorError = (event: Event) => {
+    if (event.target !== this.rnnoise && event.target !== this.noiseGate) return;
+    this.failedWorklet = event.target === this.noiseGate ? 'gate' : 'rnnoise';
+    this.fallbackReason = 'O processador de áudio parou. Usando supressão do navegador quando habilitada.';
+    void this.rebuildChain().then(() => this.onFailure?.());
+  };
+  onFailure?: () => void;
   private source?: MediaStreamAudioSourceNode;
   private rnnoise?: RnnoiseWorkletNode;
   private noiseGate?: NoiseGateWorkletNode;
@@ -139,9 +162,12 @@ export class InputAudioProcessor {
   async init(options: AudioProcessorOptions) {
     const ctx = options?.audioContext ?? this.ctx ?? createAudioContext48k();
     this.ctx = ctx;
+    this.input = options.track;
+    this.failedWorklet = undefined;
     this.source = ctx.createMediaStreamSource(new MediaStream([options.track]));
     this.gain = ctx.createGain();
     this.destination = ctx.createMediaStreamDestination();
+    this.destination.channelCount = 1;
     this.gain.gain.value = Math.max(0, Math.min(2, this.prefs.inputVolume / 100));
     this.processedTrack = this.destination.stream.getAudioTracks()[0];
     this.source.connect(this.gain).connect(this.destination);
@@ -150,18 +176,20 @@ export class InputAudioProcessor {
   }
 
   async restart(options: AudioProcessorOptions) {
+    const audioContext = options.audioContext ?? this.ctx;
     await this.destroy();
-    await this.init(options);
+    await this.init({ ...options, audioContext });
   }
 
   async updatePreferences(next: AudioPreferences) {
     const prev = this.prefs;
     this.prefs = { ...next };
     if (this.gain) {
-      this.gain.gain.value = Math.max(0, Math.min(2, next.inputVolume / 100));
+      this.gain.gain.setTargetAtTime(Math.max(0, Math.min(2, next.inputVolume / 100)), this.gain.context.currentTime, 0.008);
     }
     const engineChanged = effectiveNoiseEngine(prev) !== effectiveNoiseEngine(next);
     const gateChanged = prev.autoSensitivity !== next.autoSensitivity || prev.sensitivityDb !== next.sensitivityDb;
+    if (engineChanged || gateChanged) this.failedWorklet = undefined;
     if (this.ctx && (engineChanged || gateChanged)) {
       await this.rebuildChain();
     }
@@ -175,8 +203,9 @@ export class InputAudioProcessor {
     }
     this.configuring = true;
     try {
-      const wantRnnoise = effectiveNoiseEngine(this.prefs) === 'rnnoise';
-      const wantGate = !this.prefs.autoSensitivity;
+      const lifecycle = this.lifecycle;
+      const wantRnnoise = !this.failedWorklet && effectiveNoiseEngine(this.prefs) === 'rnnoise';
+      const wantGate = this.failedWorklet !== 'gate' && !this.prefs.autoSensitivity;
       const targetGateDb = Math.max(-80, Math.min(0, this.prefs.sensitivityDb));
 
       let nextRnnoise = this.rnnoise;
@@ -189,9 +218,12 @@ export class InputAudioProcessor {
             throw new Error(`Taxa ${this.ctx.sampleRate}Hz diferente de 48kHz.`);
           }
           await ensureWorkletsLoaded(this.ctx);
+          if (this.lifecycle !== lifecycle) return;
           if (wantRnnoise && !nextRnnoise) {
             const wasmBinary = await getRnnoiseBinary();
+            if (this.lifecycle !== lifecycle) return;
             nextRnnoise = new RnnoiseWorkletNode(this.ctx, { maxChannels: 1, wasmBinary });
+            nextRnnoise.onprocessorerror = this.handleProcessorError;
           }
           if (wantGate && (!nextGate || this.currentGateDb !== targetGateDb)) {
             nextGate?.disconnect();
@@ -201,6 +233,7 @@ export class InputAudioProcessor {
               holdMs: 180,
               maxChannels: 1,
             });
+            nextGate.onprocessorerror = this.handleProcessorError;
             this.currentGateDb = targetGateDb;
           }
           rnReady = wantRnnoise && !!nextRnnoise;
@@ -256,6 +289,8 @@ export class InputAudioProcessor {
   }
 
   async destroy() {
+    this.lifecycle++;
+    this.input = undefined;
     this.source?.disconnect();
     this.rnnoise?.disconnect();
     this.rnnoise?.destroy();

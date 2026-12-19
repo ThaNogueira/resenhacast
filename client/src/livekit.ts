@@ -29,6 +29,8 @@ import {
   type NoiseEngine,
 } from "./audioProcessing";
 
+import { screenCodec, watchScreen } from './screenPerformance';
+
 export type { AudioPreferences, InputProfile, NoiseEngine };
 export { DEFAULT_AUDIO_PREFERENCES };
 
@@ -91,9 +93,21 @@ export function loadScreenFocus(): ScreenFocus {
 
 const log = (...a: unknown[]) => console.log("[resenhacast]", ...a);
 
+// A steady mono Opus stream avoids speech onset clipping from DTX after a quiet
+// interval. Keep redundancy for voice and let video give way under congestion.
+const micPublish = {
+  source: Track.Source.Microphone, dtx: false, red: true, forceStereo: false,
+  audioPreset: { maxBitrate: 32_000, priority: 'high' as const },
+};
+
 export class MediaRoom {
   private room: Room | null = null;
   private myId = "";
+  private micTimer?: number;
+  private screenStarting = false;
+  private screenCapture?: MediaStream;
+  private stopScreenMonitor?: () => void;
+  onMicIssue: (message: string) => void = () => {};
   private micTrackLK: LocalAudioTrack | null = null;
   private camTrackLK: LocalVideoTrack | null = null;
   private screenTrackLK: LocalVideoTrack | null = null;
@@ -159,7 +173,10 @@ export class MediaRoom {
 
     const bump = () => this.onchange();
     room.on(RoomEvent.TrackSubscribed, bump);
-    room.on(RoomEvent.TrackUnsubscribed, bump);
+    room.on(RoomEvent.TrackUnsubscribed, track => {
+      this.streamCache.delete(track.mediaStreamTrack.id);
+      bump();
+    });
     room.on(RoomEvent.TrackMuted, bump);
     room.on(RoomEvent.TrackUnmuted, bump);
     room.on(RoomEvent.ParticipantConnected, bump);
@@ -172,6 +189,7 @@ export class MediaRoom {
       bump();
     });
     room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
+      if (generation !== this.generation) return;
       this.onspeakers(new Set(speakers.map((s) => s.identity)));
     });
     room.on(RoomEvent.ConnectionQualityChanged, (q, participant) => {
@@ -186,9 +204,7 @@ export class MediaRoom {
 
     // publica o que o usuário já tinha ligado no lobby
     if (this.micTrackLK) {
-      await room.localParticipant.publishTrack(this.micTrackLK, {
-        source: Track.Source.Microphone,
-      });
+      await room.localParticipant.publishTrack(this.micTrackLK, micPublish);
       if (!this.micOn) await this.micTrackLK.mute();
     }
     if (this.camTrackLK) {
@@ -223,6 +239,43 @@ export class MediaRoom {
   }
 
   // ---------------------------------------------------------------- mic
+  private watchMicrophone(track: LocalAudioTrack) {
+    window.clearInterval(this.micTimer);
+    let stalled = 0, lastTime = -1, retries = 0, busy = false;
+    this.micTimer = window.setInterval(async () => {
+      if (busy || this.micTrackLK !== track || !this.micOn || track.isMuted || !this.room || !this.audioPreferences.inputVolume) {
+        stalled = 0;
+        lastTime = -1;
+        return;
+      }
+      this.inputProcessor?.resume();
+      const ctx = this.audioContext;
+      const broken = this.inputProcessor?.captureUnavailable || track.mediaStreamTrack.readyState === 'ended'
+        || (this.inputProcessor && ctx && (ctx.state !== 'running' || ctx.currentTime === lastTime));
+      lastTime = ctx?.currentTime ?? -1;
+      // Quiet speech, DTX, a manual gate or a slow network are NOT device failures.
+      if (!broken) { stalled = 0; retries = 0; return; }
+      if (++stalled < 3 || retries > 0) return;
+      retries++;
+      busy = true;
+      try {
+        if (this.inputProcessor?.captureMuted || (ctx && ctx.state !== 'running')) {
+          // A live input silenced by the OS must not be reopened behind the user's back.
+          throw Error('Microphone paused');
+        }
+        await this.setMicDevice(this.micDeviceId ?? '');
+        if (track === this.micTrackLK && this.micOn && !track.isMuted) {
+          if (this.inputProcessor?.captureUnavailable || track.mediaStreamTrack.readyState !== 'live') throw Error('Microphone unavailable');
+          this.onMicIssue('A captura do microfone foi reiniciada.');
+        }
+      } catch {
+        if (track === this.micTrackLK && this.micOn && !track.isMuted) {
+          this.onMicIssue('Microfone sem captura. Confira o dispositivo em Voz e vídeo.');
+        }
+      } finally { busy = false; }
+    }, 1500);
+  }
+
   async toggleMic(): Promise<boolean> {
     const generation = this.generation;
     if (!this.micTrackLK) {
@@ -254,6 +307,12 @@ export class MediaRoom {
         if (this.audioContext.state === "suspended") await this.audioContext.resume();
         t.setAudioContext(this.audioContext);
         this.inputProcessor = new InputAudioProcessor(this.audioPreferences);
+        this.inputProcessor.onFailure = () => {
+          if (this.micTrackLK !== t) return;
+          void t.applyConstraints({ noiseSuppression: effectiveNoiseEngine(this.audioPreferences) !== 'off',
+            echoCancellation: this.audioPreferences.echoCancellation, autoGainControl: this.audioPreferences.autoGainControl }).catch(() => {});
+          this.onMicIssue('O filtro de voz falhou. O microfone passou a usar o processamento do navegador.');
+        };
         await t.setProcessor(this.inputProcessor);
         if (effectiveNoiseEngine(this.audioPreferences) === "rnnoise" && !this.inputProcessor.rnnoiseActive) {
           log("RNNoise fallback para supressão do navegador:", this.inputProcessor.fallbackReason);
@@ -269,13 +328,22 @@ export class MediaRoom {
       }
       if (generation !== this.generation) { t.stop(); return false; }
       this.mediaStream.addTrack(t.mediaStreamTrack);
-      if (this.room)
-        await this.room.localParticipant.publishTrack(t, { source: Track.Source.Microphone });
+      try {
+        if (this.room) await this.room.localParticipant.publishTrack(t, micPublish);
+      } catch (error) {
+        this.mediaStream.removeTrack(t.mediaStreamTrack);
+        t.stop();
+        if (this.micTrackLK === t) { this.micTrackLK = null; this.inputProcessor = null; }
+        throw error;
+      }
+      if (this.micTrackLK !== t || generation !== this.generation) return false;
       this.micOn = true;
+      this.watchMicrophone(t);
     } else if (this.micOn) {
       await this.micTrackLK.mute();
       this.micOn = false;
     } else {
+      this.warmupAudio();
       await this.micTrackLK.unmute();
       this.micOn = true;
     }
@@ -357,6 +425,17 @@ export class MediaRoom {
     audioMode?: 'no-comms' | 'app' | 'system';
     audioTargetSourceId?: string;
   }): Promise<string> {
+    if (this.screenStarting || this.screenOn) throw new Error('Já existe uma transmissão em andamento.');
+    this.screenStarting = true;
+    try {
+      return await this.captureScreen(options);
+    } catch (error) {
+      this.releaseScreenCapture();
+      throw error;
+    } finally { this.screenStarting = false; }
+  }
+
+  private async captureScreen(options?: Parameters<MediaRoom['startScreen']>[0]): Promise<string> {
     if (!this.room) throw new Error("Entre na sala antes de compartilhar.");
     const support = MediaRoom.screenShareSupport();
     if (!support.supported) {
@@ -368,8 +447,8 @@ export class MediaRoom {
     const withAudio = options?.withAudio !== false;
     const audioOnly = !!options?.audioOnly;
     const videoConstraints: MediaTrackConstraints = q.width > 0
-      ? { width: { ideal: q.width }, height: { ideal: q.height }, frameRate: { ideal: q.frameRate } }
-      : { frameRate: { ideal: q.frameRate } };
+      ? { width: { ideal: q.width, max: q.width }, height: { ideal: q.height, max: q.height }, frameRate: { ideal: q.frameRate, max: q.frameRate } }
+      : { frameRate: { ideal: q.frameRate, max: q.frameRate } };
 
     // Capture directly because the LiveKit helper in the installed SDK does
     // not forward suppressLocalAudioPlayback to the browser. System audio is
@@ -449,7 +528,9 @@ export class MediaRoom {
     }
     const rawVideo = capture.getVideoTracks()[0];
     if (!rawVideo) { capture.getTracks().forEach(track => track.stop()); throw new Error("Captura cancelada."); }
-    rawVideo.contentHint = this.screenFocus === 'motion' ? 'motion' : 'detail';
+    this.screenCapture = capture;
+    const motion = this.screenFocus === 'motion' || (this.screenFocus === 'auto' && q.frameRate >= 60);
+    rawVideo.contentHint = motion ? 'motion' : 'detail';
     // Browsers can ignore picker hints. Trust an audio track only when the
     // selected surface identifies itself as a browser tab or one application
     // window; discard it before publishing for a monitor or unknown surface.
@@ -467,12 +548,13 @@ export class MediaRoom {
         const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
         if (!AC) throw new Error('AudioContext indisponível');
         const ctx = new AC({ sampleRate: 48000 });
+        this.screenAudioCtx = ctx;
         ctx.onstatechange = () => {
           if (ctx.state === 'suspended' && this.screenAudioCtx === ctx) {
             void ctx.resume().catch(() => {});
           }
         };
-        await ctx.audioWorklet.addModule('/pcm-capture-worklet.js?v=2');
+        await ctx.audioWorklet.addModule('/pcm-capture-worklet.js?v=3');
         if (ctx.state === 'suspended') await ctx.resume();
         const node = new AudioWorkletNode(ctx, 'rc-pcm-capture', {
           numberOfInputs: 0,
@@ -499,7 +581,7 @@ export class MediaRoom {
         silentKeepalive.connect(ctx.destination);
         if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
 
-        this.screenAudioCtx = ctx;
+        if (generation !== this.generation) throw Error('Compartilhamento cancelado.');
         this.screenAudioGain = gain;
         this.screenLoopbackUnsub = lb.onData((chunk) => {
           const view = chunk instanceof Uint8Array
@@ -509,15 +591,16 @@ export class MediaRoom {
               : new Uint8Array(chunk as ArrayBuffer);
           const usable = view.byteLength - (view.byteLength % 8);
           if (usable <= 0) return;
-          const copy = new Uint8Array(usable);
-          copy.set(view.subarray(0, usable));
-          node.port.postMessage(copy.buffer, [copy.buffer]);
+          const buffer = view.byteOffset === 0 && view.buffer.byteLength === usable && view.buffer instanceof ArrayBuffer
+            ? view.buffer : view.slice(0, usable).buffer;
+          node.port.postMessage(buffer, [buffer]);
         });
 
         const started = await lb.start(options.sourceId, {
           audioMode: options.audioMode,
           audioTargetSourceId: options.audioTargetSourceId,
         });
+        if (generation !== this.generation) throw Error('Compartilhamento cancelado.');
         if (!started.ok) {
           this.screenLoopbackUnsub();
           this.screenLoopbackUnsub = null;
@@ -551,18 +634,23 @@ export class MediaRoom {
         const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
         if (!AC) throw new Error('no AudioContext');
         const ctx = new AC();
+        this.screenAudioCtx = ctx;
         const src = ctx.createMediaStreamSource(new MediaStream([rawAudio]));
         const gain = ctx.createGain();
         gain.gain.value = Math.max(0, Math.min(2.0, options.audioVolume / 100));
         const dest = ctx.createMediaStreamDestination();
         src.connect(gain);
         gain.connect(dest);
-        this.screenAudioCtx = ctx;
         this.screenAudioGain = gain;
         finalAudioTrack = dest.stream.getAudioTracks()[0] || rawAudio;
-      } catch {}
+      } catch {
+        if (this.screenAudioCtx) void this.screenAudioCtx.close().catch(() => {});
+        this.screenAudioCtx = null;
+        this.screenAudioGain = null;
+      }
     }
 
+    if (generation !== this.generation || this.room !== room) throw Error('Compartilhamento cancelado.');
     if (audioOnly && !finalAudioTrack) {
       capture.getTracks().forEach(track => track.stop());
       throw new Error('Para transmitir só o som, escolha uma aba ou janela e habilite o áudio dela.');
@@ -573,10 +661,30 @@ export class MediaRoom {
     const audio = finalAudioTrack ? new LocalAudioTrack(finalAudioTrack, undefined, false) : null;
     if (audio) audio.source = Track.Source.ScreenShareAudio;
     try {
-      if (video) await room.localParticipant.publishTrack(video, { source: Track.Source.ScreenShare, screenShareEncoding: { maxBitrate: q.maxBitrate, maxFramerate: q.frameRate } });
-      if (audio) await room.localParticipant.publishTrack(audio, { source: Track.Source.ScreenShareAudio, dtx: false, red: false });
-    } catch (error) { video?.stop(); audio?.stop(); throw error; }
-    if (generation !== this.generation) { video?.stop(); audio?.stop(); throw new Error('Compartilhamento cancelado.'); }
+      if (video) {
+        const videoCodec = await screenCodec(rawVideo, q);
+        if (generation !== this.generation) throw Error('Compartilhamento cancelado.');
+        await room.localParticipant.publishTrack(video, {
+          source: Track.Source.ScreenShare, videoCodec, simulcast: false,
+          degradationPreference: motion ? 'balanced' : 'maintain-resolution',
+          screenShareEncoding: { maxBitrate: q.maxBitrate, maxFramerate: q.frameRate, priority: 'low' },
+        });
+      }
+      if (generation !== this.generation) throw Error('Compartilhamento cancelado.');
+      if (audio) await room.localParticipant.publishTrack(audio, {
+        source: Track.Source.ScreenShareAudio, dtx: false, red: false,
+        audioPreset: { maxBitrate: 64_000, priority: 'medium' },
+      });
+      if (generation !== this.generation) throw Error('Compartilhamento cancelado.');
+    } catch (error) {
+      for (const track of [video, audio]) {
+        if (!track) continue;
+        void room.localParticipant.unpublishTrack(track).catch(() => {});
+        track.stop();
+      }
+      throw error;
+    }
+    if (video?.sender) this.stopScreenMonitor = watchScreen(rawVideo, video.sender, q);
     this.screenTrackLK = video;
     this.screenAudioTrackLK = audio;
     this.screenOn = true;
@@ -584,8 +692,9 @@ export class MediaRoom {
     this.screenHasAudio = !!audio;
     this.screenAudioOn = this.screenHasAudio;
     this.screenStream = video ? new MediaStream([video.mediaStreamTrack]) : null;
-    const endedSource = audioOnly ? rawAudio! : rawVideo;
+    const endedSource = audioOnly ? (rawAudio ?? finalAudioTrack!) : rawVideo;
     endedSource.addEventListener("ended", () => {
+        if (this.screenCapture !== capture) return;
         this.stopScreen();
         this.onScreenEnded?.();
       });
@@ -594,7 +703,7 @@ export class MediaRoom {
   }
 
   stopScreen() {
-    if (!this.screenOn) return;
+    if (!this.screenOn) { this.releaseScreenCapture(); return; }
     const video = this.screenTrackLK, audio = this.screenAudioTrackLK;
     this.screenTrackLK = null; this.screenAudioTrackLK = null;
     this.screenOn = false;
@@ -604,10 +713,22 @@ export class MediaRoom {
     this.screenStream = null;
     if (video) { void this.room?.localParticipant.unpublishTrack(video.mediaStreamTrack); video.stop(); }
     if (audio) { void this.room?.localParticipant.unpublishTrack(audio.mediaStreamTrack); audio.stop(); }
-    if (this.screenLoopbackUnsub) { this.screenLoopbackUnsub(); this.screenLoopbackUnsub = null; }
-    void window.resenhaDesktop?.loopback?.stop?.().catch?.(() => {});
-    if (this.screenAudioCtx) { void this.screenAudioCtx.close().catch(() => {}); this.screenAudioCtx = null; this.screenAudioGain = null; }
+    this.releaseScreenCapture();
     this.onchange();
+  }
+
+  private releaseScreenCapture() {
+    this.stopScreenMonitor?.();
+    this.stopScreenMonitor = undefined;
+    const capture = this.screenCapture;
+    this.screenCapture = undefined;
+    capture?.getTracks().forEach(track => track.stop());
+    if (this.screenLoopbackUnsub) {
+      this.screenLoopbackUnsub();
+      this.screenLoopbackUnsub = null;
+      void window.resenhaDesktop?.loopback?.stop?.().catch?.(() => {});
+    }
+    if (this.screenAudioCtx) { void this.screenAudioCtx.close().catch(() => {}); this.screenAudioCtx = null; this.screenAudioGain = null; }
   }
 
   setScreenAudio(on: boolean) {
@@ -639,22 +760,34 @@ export class MediaRoom {
   async setMicDevice(deviceId: string) {
     this.micDeviceId = deviceId;
     if (this.micTrackLK) {
-      await this.micTrackLK.restartTrack({
+      const mic = this.micTrackLK;
+      const previous = mic.mediaStreamTrack;
+      await mic.restartTrack({
         echoCancellation: this.audioPreferences.echoCancellation,
         noiseSuppression: browserNoiseConstraint(this.audioPreferences),
         autoGainControl: this.audioPreferences.autoGainControl,
         deviceId: deviceId ? { exact: deviceId } : undefined,
+      });
+      if (this.micTrackLK !== mic) return;
+      this.mediaStream.removeTrack(previous);
+      this.mediaStream.addTrack(mic.mediaStreamTrack);
+      // The SDK can reacquire the default device with browser defaults.
+      await mic.applyConstraints({
+        noiseSuppression: browserNoiseConstraint(this.audioPreferences) ||
+          (effectiveNoiseEngine(this.audioPreferences) === 'rnnoise' && !this.inputProcessor?.rnnoiseActive),
+        echoCancellation: this.audioPreferences.echoCancellation, autoGainControl: this.audioPreferences.autoGainControl,
       });
     }
   }
 
   async setAudioPreferences(prefs: AudioPreferences) {
     const old = this.audioPreferences;
+    const oldBrowserNs = browserNoiseConstraint(old) ||
+      (effectiveNoiseEngine(old) === 'rnnoise' && !this.inputProcessor?.rnnoiseActive);
     this.audioPreferences = prefs;
     await this.inputProcessor?.updatePreferences(prefs);
     const wantsRnnoise = effectiveNoiseEngine(prefs) === "rnnoise";
-    const fallbackBrowserNs = wantsRnnoise && this.inputProcessor && !this.inputProcessor.rnnoiseActive;
-    const oldBrowserNs = browserNoiseConstraint(old);
+    const fallbackBrowserNs = wantsRnnoise && !this.inputProcessor?.rnnoiseActive;
     const nextBrowserNs = browserNoiseConstraint(prefs) || !!fallbackBrowserNs;
     if (this.micTrackLK && (oldBrowserNs !== nextBrowserNs || old.echoCancellation !== prefs.echoCancellation || old.autoGainControl !== prefs.autoGainControl)) {
       await this.micTrackLK.applyConstraints({
@@ -684,7 +817,7 @@ export class MediaRoom {
     if (!track) return null;
     const key = track.mediaStreamTrack.id;
     let s = this.streamCache.get(key);
-    if (!s) {
+    if (!s || s.getTracks()[0] !== track.mediaStreamTrack) {
       s = new MediaStream([track.mediaStreamTrack]);
       this.streamCache.set(key, s);
     }
@@ -739,6 +872,7 @@ export class MediaRoom {
   }
 
   stopAll() {
+    window.clearInterval(this.micTimer);
     this.stopScreen();
     if (this.camTrackLK) {
       this.mediaStream.removeTrack(this.camTrackLK.mediaStreamTrack);

@@ -1,5 +1,13 @@
 # Histórico
 
+## Em desenvolvimento — voz e compartilhamento no PC
+
+- A tela envia uma camada de vídeo. O cliente ajusta os FPS da captura sob pressão sustentada de CPU ou de rede, com recuperação gradual e sem alterar o perfil salvo. A câmera continua com simulcast.
+- A voz usa Opus mono com prioridade alta, redundância e DTX desligado. Isso mantém o fluxo durante pausas e aumenta o tráfego em silêncio. Há recuperação para falha do processador de voz e tentativa limitada de reabrir uma captura interrompida. Mute e sensibilidade manual continuam disponíveis.
+- O áudio recebido pela saída padrão usa diretamente o contexto compartilhado quando ativo. A transmissão libera as fontes de áudio e vídeo ao encerrar ou falhar.
+- Windows usa temporizador de alta resolução, consulta seletiva de caminhos de processos, menos cópias de PCM e fila limitada. Se a janela escolhida sumir, a captura é cancelada.
+- A sinalização elimina atualizações de voz repetidas e agrupa consultas de participação no SQLite. Novos testes cobrem a fila de áudio, adaptação, falhas de captura e dois participantes sob carga e perda de pacotes.
+
 ## Áudio isolado por janela/jogo, exclusão de Discord/Resenha e modo Tela Cheia gamer • Desktop 1.0.12 e iOS 1.0.4 (5) — 2026-12-18
 
 - **Helper WASAPI multi-processo ([`resenha-audio-capture.cpp`](desktop/native/resenha-audio-capture.cpp)):**

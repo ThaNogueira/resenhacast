@@ -7,9 +7,26 @@ O cliente desktop em `desktop/` empacota o ResenhaCast em Electron (`electron-bu
 - **Aceleração de hardware e baixa latência**: flags `enable-gpu-rasterization`, `disable-renderer-backgrounding` e `disable-background-timer-throttling` para manter voz, vídeo e WebSocket ativos mesmo com jogos em tela cheia.
 - **Splash / Updater na inicialização (`desktop/src/splash.html`)**: ao abrir o aplicativo, verifica `https://app.resenhacast.online/desktop-updates/latest.yml`. Se houver atualização, baixa com barra de progresso e reinicia já atualizado.
 - **Seta verde piscante no app**: verificações periódicas em segundo plano (a cada 5 min) baixam atualizações silenciosamente e exibem uma seta verde piscante na barra superior do app. Ao clicar, o app fecha, aplica o update e reabre na nova versão.
-- **Compartilhamento de tela exclusivo de PC (`DesktopScreenPicker`)**: usa `desktopCapturer` + `setDisplayMediaRequestHandler` com áudio loopback do sistema no Windows, abas **Telas** e **Janelas**, resolução (`720p`/`1080p`/`1440p`/`Nativa`), FPS (`30`/`60`), foco e slider de volume do áudio compartilhado.
+- **Compartilhamento de tela exclusivo de PC (`DesktopScreenPicker`)**: usa `desktopCapturer` + `setDisplayMediaRequestHandler` com áudio WASAPI do processo escolhido ou do modo selecionado no Windows, abas **Telas** e **Janelas**, resolução (`720p`/`1080p`/`1440p`/`Nativa`), FPS (`30`/`60`), foco e slider de volume do áudio compartilhado.
 - **Bandeja do sistema (Tray)**: fechar a janela minimiza para a bandeja; menu com Abrir, Verificar atualizações e Sair.
 - **Instalador NSIS customizado**: ícone `.ico`, bitmaps `installerHeader.bmp` / `installerSidebar.bmp` e `installer.nsh` na estética escura/ciano do ResenhaCast.
+
+## Captura de áudio no Windows
+
+`desktop/native/resenha-audio-capture.cpp` gera `desktop/src/resenha-audio-capture.exe`, incluído em `resources/` pelo electron-builder. Versione fonte e binário juntos. O processo entrega 480 quadros estéreo float32 a 48 kHz por bloco de 10 ms. A espera usa temporizador de alta resolução com alternativas para Windows sem suporte. Os caminhos são consultados sob demanda por snapshot de processos. O worklet inicia com 30 ms e, acima de 100 ms enfileirados, conserva os 40 ms mais recentes.
+
+Para recompilar na raiz em um terminal de desenvolvimento x64 com Windows SDK recente, MSVC CRT, clang-cl e lld no PATH (build local com LLVM 23), use PowerShell.
+
+```powershell
+New-Item -ItemType Directory -Force .local | Out-Null
+clang-cl /nologo /std:c++17 /O2 /MT /EHsc /DUNICODE /D_UNICODE /DNOMINMAX /Brepro /clang:-fuse-ld=lld /Fe.local/rc-new.exe /Fo.local/rc-new.obj desktop/native/resenha-audio-capture.cpp /link /Brepro ole32.lib user32.lib uuid.lib mmdevapi.lib psapi.lib
+if ($LASTEXITCODE) { throw 'Falha no build do helper' }
+Copy-Item -LiteralPath .local/rc-new.exe -Destination desktop/src/resenha-audio-capture.exe
+npm --prefix desktop run pack
+Get-FileHash desktop/src/resenha-audio-capture.exe, desktop/dist/win-unpacked/resources/resenha-audio-capture.exe
+```
+
+Confira se os hashes são iguais. Valide o isolamento com duas fontes sonoras distinguíveis no Windows e um receptor separado. Compare FPS e tempo por quadro do mesmo jogo sem transmissão e com o mesmo perfil antes e depois, observando CPU, GPU, motor de codificação e voz no receptor.
 
 ## Como gerar e publicar uma nova versão do Desktop
 
