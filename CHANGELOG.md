@@ -1,6 +1,8 @@
 # Histórico
 
-## Em desenvolvimento — Cineminha
+## 19/12/2026 — Cineminha • Desktop 1.0.16 e iOS 1.0.8 (9)
+
+- O IPA acompanha a revisão. A interface nativa do iPhone ainda não inclui o Cineminha.
 
 - Biblioteca privada por canal de voz na Web e no cliente Windows. Pastas, busca, últimos assistidos, retomada, metadados opcionais do TMDB, capa local e player sincronizado. Volume e resolução são individuais.
 - Upload retomável em blocos de 4 MiB, original preservado, reprodução por intervalos HTTP e conversões locais sob demanda. A imagem Docker inclui FFmpeg. A migration 9 requer snapshot compatível para rollback.
