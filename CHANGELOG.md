@@ -1,5 +1,10 @@
 # Histórico
 
+## Em desenvolvimento — Cineminha
+
+- Biblioteca privada por canal de voz na Web e no cliente Windows. Pastas, busca, últimos assistidos, retomada, metadados opcionais do TMDB, capa local e player sincronizado. Volume e resolução são individuais.
+- Upload retomável em blocos de 4 MiB, original preservado, reprodução por intervalos HTTP e conversões locais sob demanda. A imagem Docker inclui FFmpeg. A migration 9 requer snapshot compatível para rollback.
+
 ## 19/12/2026 — Estabilidade durante jogos • Desktop 1.0.15 e iOS 1.0.7 (8)
 
 - Windows entrega o som da transmissão diretamente ao AudioWorklet, com fila adaptativa, agendamento multimídia da mixagem e busca de processos em segundo plano. A prioridade do app sobe temporariamente durante a captura quando estava em Normal.

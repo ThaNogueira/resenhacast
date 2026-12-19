@@ -3,7 +3,7 @@ import { applyAppearance, DEFAULT_APPEARANCE, loadAppearance, type AppearancePre
 import { Avatar, LedMeter, ServerTagBadge, RemoteAudio, THEME_OPTIONS, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs, type Theme } from './components';
 import {
   IcBan, IcCam, IcCamOff, IcChat, IcChevronDown, IcClose, IcDesktop, IcDownloadArrow, IcHeadphones, IcHeadphonesOff,
-  IcLink, IcMic, IcMicOff, IcNoiseWave, IcPhoneOff, IcPlus, IcRadio,
+  IcLink, IcMic, IcMicOff, IcNoiseWave, IcPhoneOff, IcPlus, IcRadio, IcFilm,
   IcScreen, IcScreenOff, IcSearch, IcSoundpad, IcSettings, IcSignal, IcSparkles, IcStop,
   IcUser, IcUserCheck, IcUserPlus, IcUsers, IcVolume,
 } from './icons';
@@ -39,6 +39,8 @@ const SettingsModal = lazy(() => import('./SettingsModal').then(m => ({ default:
 const ServerSettingsModal = lazy(() => import('./ServerSettingsModal').then(m => ({ default: m.ServerSettingsModal })));
 const TransmitMenu = lazy(() => import('./TransmitMenu').then(m => ({ default: m.TransmitMenu })));
 const DesktopScreenPicker = lazy(() => import('./DesktopScreenPicker').then(m => ({ default: m.DesktopScreenPicker })));
+import type { CinemaState } from './Cineminha';
+const Cineminha = lazy(() => import('./Cineminha'));
 const RadinhoModal = lazy(() => import('./RadinhoModal').then(m => ({ default: m.RadinhoModal })));
 const CallStage = lazy(() => import('./CallStage').then(m => ({ default: m.CallStage })));
 const FriendsView = lazy(() => import('./FriendsView').then(m => ({ default: m.FriendsView })));
@@ -400,6 +402,15 @@ export default function Workspace() {
   const lastPrefetchRef = useRef<Record<string, number>>({});
   const lastBadgeLabelRef = useRef('');
   const [radinhoOpen, setRadinhoOpen] = useState(false);
+  const [cinemaOpen, setCinemaOpen] = useState(false);
+  const [cinemaState, setCinemaState] = useState<CinemaState | null>(null);
+  const [cinemaRevision, setCinemaRevision] = useState(0);
+  const cinemaId = useRef<string | null>(null);
+  function resetCinema() {
+    cinemaId.current = null;
+    setCinemaOpen(false);
+    setCinemaState(null);
+  }
   const [roomRadio, setRoomRadio] = useState<RadioState | null>(null);
   const [localRadio, setLocalRadio] = useState<{ name: string; url: string } | null>(null);
   const [radioVolume, setRadioVolume] = useState(35);
@@ -695,6 +706,7 @@ export default function Workspace() {
   }
   function endLocalCall() {
     callGeneration.current++; current.current.call = null; speakingSent.current = false; local.stopAll();
+    resetCinema();
     setCall(null); setCallView(false); setWatching(null); setFocusedCamera(null);
     closeDockPopovers(); setJoining(false); setConnection('disconnected');
     setDeafened(false); setRoomRadio(null); setAudioBlocked(false);
@@ -930,6 +942,7 @@ export default function Workspace() {
     if (joining) return;
     current.current.call = null; local.stopAll(); callGeneration.current++;
     local.warmupAudio();
+    resetCinema();
     setCall(null); setJoining(true); setConnection('connecting'); setCallView(true);
     setWatching(watch || null); setFocusedCamera(null); setTransmitOpen(false);
     if (watch) setCallLayout('focus-screen');
@@ -1243,6 +1256,15 @@ export default function Workspace() {
       setVoices(previous => previous.filter(v => !(v.userId === event.userId && v.channelId === event.channelId)));
     }
     else if (event.type === 'voice:snapshot') setVoices(previous => [...previous.filter(v => !event.voices.some((next: Voice) => next.userId === v.userId)), ...event.voices]);
+    else if (event.type === 'cinema:library' && event.channelId === current.current.call?.channelId) {
+      setCinemaRevision(n => n + 1);
+    }
+    else if (event.type === 'cinema:state' && event.channelId === current.current.call?.channelId) {
+      const id = event.session?.id || null;
+      if (id && id !== cinemaId.current) setCinemaOpen(true);
+      cinemaId.current = id;
+      setCinemaState({ session: event.session, version: event.version, now: event.now });
+    }
     else if (event.type === 'radio:update') {
       if (event.channelId === current.current.call?.channelId) setRoomRadio(event.radio || null);
     }
@@ -1394,7 +1416,7 @@ export default function Workspace() {
     return () => window.clearInterval(id);
   }, []);
 
-  const activeRadioUrl = localRadio?.url || roomRadio?.streamUrl || '';
+  const activeRadioUrl = cinemaOpen && cinemaState?.session ? '' : localRadio?.url || roomRadio?.streamUrl || '';
   useEffect(() => {
     const el = radioAudioRef.current;
     if (!el) return;
@@ -2186,6 +2208,9 @@ export default function Workspace() {
             <IcDownloadArrow size={18} className="rc-dl-arrow" />
           </button>
         )}
+        {call && <button className="rc-server-icon rc-rail-util" title="Cineminha" aria-label="Abrir Cineminha" data-tip="Cineminha" onClick={() => { setSidebarOpen(false); setCinemaOpen(true); }}>
+          <IcFilm size={18} />
+        </button>}
         <button className={`rc-server-icon rc-rail-util ${radioPlaying ? 'radio-live' : ''}`} title="Radinho" aria-label="Abrir Radinho" data-tip="Radinho" onClick={() => { setSidebarOpen(false); setRadinhoOpen(true); }}>
           <IcRadio size={18} />
         </button>
@@ -2839,6 +2864,8 @@ export default function Workspace() {
               radioPlaying={radioPlaying}
               roomRadio={roomRadio}
               onOpenRadinho={() => setRadinhoOpen(true)}
+              onOpenCinema={() => setCinemaOpen(true)}
+              cinemaActive={!!cinemaState?.session}
               soundboardOpen={soundboardOpen}
               soundboardNode={soundboardNode}
               onToggleSoundboard={() => { closeDockPopovers('soundboard'); setSoundboardOpen(o => !o); }}
@@ -3108,6 +3135,10 @@ export default function Workspace() {
       </Dialog>
     )}
 
+    {call && <Suspense fallback={null}>
+      <Cineminha key={call.channelId} channelId={call.channelId} channelName={call.name}
+        open={cinemaOpen} event={cinemaState} revision={cinemaRevision} onClose={() => setCinemaOpen(false)} />
+    </Suspense>}
     {radinhoOpen && (
       <Suspense fallback={null}>
         <RadinhoModal

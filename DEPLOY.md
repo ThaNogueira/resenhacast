@@ -1,5 +1,9 @@
 # Deploy e rollback — VPS existente
 
+### Requisito adicional para a primeira publicação do Cineminha
+
+Antes de migrar para schema 9, confirme espaço para o snapshot completo, originais e derivados. A imagem final instala FFmpeg. No teste isolado valide `ffmpeg -version`, `ffprobe -version` e a disponibilidade de libx264. Use dados temporários e mantenha `CINEMA_DIR` do teste isolado da produção. O diretório padrão de produção é `/app/data/cinema` no volume existente. Consulte [operação](docs/OPERACAO.md) para disco e TMDB. Preserve uma cópia consistente de SQLite, uploads e cinema com o serviço parado antes da troca. Para voltar a uma versão de schema 8 é necessário restaurar o snapshot compatível, após preservar os dados novos.
+
 Este runbook foi preparado a partir da inspeção de 19/09/2026. O primeiro deploy foi executado em 20/09/2026, às 04:07 UTC, com autorização do usuário: commit `47ec310`. Registro e backup em `docs/ESTADO-ATUAL.md`. O primeiro curl durante a troca recebeu reset transitório; verificações posteriores e healthcheck Docker passaram.
 
 Atualização 20/09: a versão de comunidades agora usa SQLite. O manifesto monta `/opt/resenhacast/data` em `/app/data` e define `DATABASE_PATH=/app/data/resenhacast.sqlite`, `APP_ORIGIN=https://app.resenhacast.online`. Não publicar sem esse volume. O primeiro início aplica migrations e cria um banco vazio: não há contas/histórico persistente na versão anterior que possam ser convertidos automaticamente. A nova interface exige cadastro e não aceita os convites `?s=` de salas antigas.

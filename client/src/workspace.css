@@ -722,7 +722,7 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 /* ======================== 3D GLASS Y2K STUDIO LOUNGE ======================== */
 .rc-lounge {
   position: relative; flex: 1; min-height: 360px; display: grid; place-items: center;
-  overflow: hidden; border-radius: 4px; border: 1px solid var(--border);
+  overflow: auto; border-radius: 4px; border: 1px solid var(--border);
   background:
     radial-gradient(circle at 50% 44%, rgba(var(--accent-rgb), .16), transparent 62%),
     rgba(0,0,0,.22);

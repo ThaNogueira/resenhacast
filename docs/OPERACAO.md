@@ -1,5 +1,12 @@
 # Operação, diagnóstico e recuperação
 
+## Armazenamento e processamento do Cineminha
+
+- O diretório cinema fica junto ao SQLite, com um subdiretório por vídeo. Para acervos grandes prefira volume persistente dedicado com espaço para originais, versões e backups. Se configurar `CINEMA_DIR`, monte esse caminho também no contêiner e inclua-o no snapshot conjunto. O backup SQLite sozinho não contém vídeos.
+- `CINEMA_RESERVE_GIB` reserva 5 GiB por padrão, mínimo 2. É uma margem operacional, não uma cota por comunidade. Confira espaço e inodes antes de receber vídeos grandes. Conversões dependem de CPU e disco livre. Monitore CPU, latência da chamada e saída de rede. Um filme em 4K pode levar horas para converter. Envios parciais expiram após 72 horas de inatividade na limpeza horária.
+- Falha ao analisar um vídeo pode indicar arquivo inválido ou FFmpeg ausente. Verifique binários, espaço e codecs. Tente gerar novamente pelo painel do vídeo. A fila retoma trabalhos interrompidos ao reiniciar o app. A última posição da sala fica disponível no histórico.
+- O token de leitura v4 `TMDB_READ_TOKEN` é opcional e deve ficar exclusivamente no ambiente do servidor. Habilitá-lo envia o título tratado ao TMDB e permite carregar pôsteres externos. Confirme as condições de uso e os créditos do provedor antes da ativação. Não registrar o valor no Git ou em logs.
+
 Leia `DEPLOY.md` antes de acessar a VPS. Os exemplos a seguir rodam no shell SSH; use sudo para Docker/configuração. São verificações sem alteração da aplicação.
 
 ## Recuperação de senha local

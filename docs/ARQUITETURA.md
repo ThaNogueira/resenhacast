@@ -52,6 +52,16 @@ Mensagens podem mostrar até três prévias de URL por conteúdo. `LinkEmbeds.ts
 
 ## Mídia
 
+### Cineminha
+
+O cliente Web/Electron abre `Cineminha.tsx` pelo lounge, barra lateral ou menu da chamada. `CinemaPlayer.tsx` usa vídeo HTML, sem recapturar a tela ou transmitir o filme pelo LiveKit. O navegador calcula a posição pela hora do servidor, estima a diferença entre relógios pelo ponto médio de uma requisição e corrige a deriva localmente. A sessão pertence à sala e cada pessoa escolhe volume e resolução. Fechar a janela interrompe só a reprodução local. O Radinho fica suspenso localmente enquanto o player está aberto.
+
+O backend único de `community.ts` injeta autorização e notificações em `cinema.ts`. A migration 9 guarda pastas, vídeos, progresso da sala e conversões. A posição é gravada em comandos, na saída do último participante e a cada 15 segundos de reprodução. A sessão ativa fica em memória. Para escalar horizontalmente seria necessário compartilhar presença, relógio da sessão, fila e arquivos.
+
+`cinemaMedia.ts` examina o contêiner e extrai uma capa numa fila independente da conversão. Há no máximo uma inspeção e uma conversão simultâneas. O original compatível é servido diretamente. Para os demais, o player aguarda MP4 H.264/AAC. Fontes maiores que 720p recebem uma versão 720p, as outras resoluções são geradas a pedido e reutilizadas. O gasto de banda da VPS cresce com a soma das taxas escolhidas pelos espectadores. Não há transcodificação por espectador.
+
+Com `TMDB_READ_TOKEN`, o backend consulta [TMDB](https://developer.themoviedb.org/docs/authentication-application) em pt-BR usando o título tratado. O vídeo fica no servidor. Título e ano ajudam a distinguir filmes, e S01E02 seleciona séries. O resultado pode estar incorreto. Renomear refaz a consulta. As imagens externas carregam de image.tmdb.org e a marca dos [créditos](https://developer.themoviedb.org/docs/faq) de themoviedb.org. Sem token a biblioteca usa título e miniatura locais, sem consulta.
+
 ### Voz e custo da transmissão no cliente Web/Electron
 
 O servidor Node autoriza a conexão e distribui estado. A mídia passa pelo LiveKit. A voz sai em Opus mono com teto de 32 kbit/s para o codec, prioridade alta, RED habilitado e DTX desligado. Redundância e cabeçalhos somam tráfego. A faixa de tela tem áudio Opus de até 64 kbit/s com RED solicitado e prioridade alta. O vídeo de tela tem prioridade baixa no orçamento de rede. As prioridades WebRTC são independentes das classes de processo do Windows.

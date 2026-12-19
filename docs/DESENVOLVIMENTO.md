@@ -1,5 +1,13 @@
 # Desenvolvimento local
 
+## Cineminha
+
+Use FFmpeg com libx264 e ffprobe no PATH ou defina `FFMPEG_PATH` e `FFPROBE_PATH`. Use um SQLite temporário e disco local dedicado. Após os builds, rode `node scripts/cinema-metadata-test.mjs` para testar a identificação com dados simulados e `node scripts/smoke-test.mjs` para migrações e regressão.
+
+Para o teste de duas contas, suba o app e um LiveKit de desenvolvimento em loopback com credenciais locais, `APP_ORIGIN` igual a `PREVIEW_URL` (http://localhost:porta) e banco descartável. Com Edge, Playwright disponível em `PLAYWRIGHT_MODULE` ou instalado e `TEST_RTC=1`, rode `node scripts/cinema-test.cjs`. `CINEMA_SCREEN_DIR` opcional salva capturas em uma pasta local existente. O teste cria contas e um servidor de teste. Nunca execute contra dados reais.
+
+Opcionalmente use `TEST_CINEMA_LARGE=1` com pelo menos 10 GiB livres além da reserva e espaço para conversão. O teste transmite 10 GiB de dados em blocos reais. A amostra contém 3 segundos de vídeo 4K e preenchimento MP4. Não mede a conversão de um longa inteiro.
+
 ## Ferramentas e dependências
 
 Use Node 22.16+ ou 24 e npm 10. SQLite usa a API nativa do Node. Cliente e servidor possuem `package-lock.json` independentes. Use `npm ci` dentro de cada diretório. Não existe `package.json` na raiz ou monorepo npm workspace.

@@ -1,0 +1,414 @@
+import express, { type Request, type Response, type NextFunction } from 'express';
+import { randomUUID } from 'node:crypto';
+import { mkdir, open } from 'node:fs/promises';
+import path from 'node:path';
+import { all, one, run } from './database.js';
+import { createProcessor, metadata, space, tmdb, videoPath } from './cinemaMedia.js';
+
+type Session = { id: string; position: number; playing: boolean; at: number; duration: number; version: number };
+type Access = { uid: string; admin: boolean };
+const BLOCK = 4 * 1024 ** 2;
+const heights = (h: number, original: boolean) => [
+  ...new Set([360, 480, 720, 1080, 1440].filter((n) => n < h).concat(original ? [] : [h])),
+];
+
+export function createCinema(
+  access: (res: Response, channel: string) => Access,
+  notify: (channel: string, event: object) => void,
+  fail: (status: number, message: string) => never,
+  text: (value: unknown, min: number, max: number, label: string) => string,
+  limit: (key: string, max: number, ms: number) => void,
+) {
+  const router = express.Router();
+  const sessions = new Map<string, Session>();
+  const busy = new Set<string>();
+  let serial = 0;
+  const refresh = (channel: string) => notify(channel, { type: 'cinema:library', channelId: channel });
+  const worker = createProcessor(refresh);
+  const action =
+    (fn: (req: Request, res: Response, c: string, a: Access) => unknown) =>
+    (req: Request, res: Response, next: NextFunction) => {
+      Promise.resolve()
+        .then(() => {
+          const c = String(req.params.channel);
+          return fn(req, res, c, access(res, c));
+        })
+        .catch(next);
+    };
+  function video(c: string, id: unknown) {
+    const v = one('SELECT * FROM cinema_videos WHERE channel_id=? AND id=?', c, text(id, 1, 64, 'Vídeo'));
+    if (!v) return fail(404, 'Vídeo não encontrado.');
+    return v;
+  }
+  function editable(v: Record<string, any>, a: Access) {
+    if (!a.admin && v.owner !== a.uid) fail(403, 'Apenas quem enviou ou a moderação pode editar.');
+  }
+  function folder(c: string, id: unknown) {
+    if (!id) return null;
+    const row = one('SELECT id FROM cinema_folders WHERE channel_id=? AND id=?', c, text(id, 1, 64, 'Pasta'));
+    if (!row) return fail(404, 'Pasta não encontrada.');
+    return row.id as string;
+  }
+  function save(s: Session) {
+    const p = Math.min(s.duration, s.position + (s.playing ? (Date.now() - s.at) / 1000 : 0));
+    run('UPDATE cinema_videos SET resume=? WHERE id=?', p >= s.duration - 1 ? 0 : p, s.id);
+  }
+  function clear(c: string) {
+    const s = sessions.get(c);
+    if (s) {
+      save(s);
+      serial++;
+    }
+    sessions.delete(c);
+  }
+  function snapshot(c: string) {
+    const s = sessions.get(c);
+    if (s?.playing && s.position + (Date.now() - s.at) / 1000 >= s.duration) {
+      s.playing = false;
+      s.position = s.duration;
+      s.version = ++serial;
+      save(s);
+    }
+    return { session: s || null, version: s?.version ?? serial, now: Date.now() };
+  }
+  function publish(c: string) {
+    notify(c, { type: 'cinema:state', channelId: c, ...snapshot(c) });
+  }
+  function enrich(id: string, c: string, title: string) {
+    if (!tmdb) return;
+    void metadata(title)
+      .then((info) => {
+        run(
+          'UPDATE cinema_videos SET metadata=? WHERE id=? AND title=?',
+          info ? JSON.stringify(info) : null,
+          id,
+          title,
+        );
+        refresh(c);
+      })
+      .catch(() => console.warn('[cinema] TMDB indisponível'));
+  }
+  router.get(
+    '/:channel/state',
+    action((_req, res, c) => res.json(snapshot(c))),
+  );
+  router.post(
+    '/:channel/control',
+    action((req, res, c, a) => {
+      limit('cinema-control:' + a.uid, 40, 10000);
+      const { command, id, position, version } = req.body || {};
+      const s = sessions.get(c);
+      if (command === 'start') {
+        const v = video(c, id);
+        if (
+          v.status !== 'ready' ||
+          (!v.original && !one("SELECT 1 FROM cinema_variants WHERE video=? AND status='ready'", v.id))
+        )
+          return fail(409, 'Aguarde o processamento.');
+        if (s) save(s);
+        const now = Date.now();
+        const p = req.body.resume === true ? v.resume : 0;
+        sessions.set(c, {
+          id: v.id,
+          position: p,
+          playing: true,
+          duration: v.duration,
+          at: now,
+          version: ++serial,
+        });
+        run('UPDATE cinema_videos SET last_played=?,resume=? WHERE id=?', now, p, v.id);
+      } else {
+        if (!s || s.id !== id || version !== s.version) return fail(409, 'A sessão mudou. Tente de novo.');
+        if (command === 'stop') {
+          clear(c);
+        } else {
+          if (!['play', 'pause', 'seek'].includes(command)) return fail(400, 'Comando inválido.');
+          const now = Date.now();
+          const p = s.position + (s.playing ? (now - s.at) / 1000 : 0);
+          if (command === 'seek') {
+            if (!Number.isFinite(position) || position < 0 || position > s.duration)
+              return fail(400, 'Posição inválida.');
+            s.position = position;
+          } else {
+            s.position = command === 'play' && p >= s.duration ? 0 : Math.min(p, s.duration);
+            s.playing = command === 'play';
+          }
+          s.at = now;
+          s.version = ++serial;
+          save(s);
+        }
+      }
+      publish(c);
+      res.json(snapshot(c));
+    }),
+  );
+  router.get(
+    '/:channel',
+    action((_req, res, c, a) => {
+      const variants = new Map(
+        all('SELECT q.* FROM cinema_variants q JOIN cinema_videos v ON q.video=v.id WHERE v.channel_id=?', c).map(
+          (q) => [q.video + ':' + q.height, q.status],
+        ),
+      );
+      const videos = all(
+        "SELECT * FROM cinema_videos WHERE channel_id=? AND (status!='upload' OR owner=? OR ?=1) ORDER BY updated DESC",
+        c,
+        a.uid,
+        +a.admin,
+      ).map(({ owner, fingerprint, channel_id, metadata, ...v }) => ({
+        ...v,
+        editable: a.admin || owner === a.uid,
+        metadata: metadata ? JSON.parse(metadata) : null,
+        qualities: heights(v.height, !!v.original).map((height) => ({
+          height,
+          status: variants.get(v.id + ':' + height) || 'available',
+        })),
+      }));
+      const folders = all('SELECT id,name,owner FROM cinema_folders WHERE channel_id=? ORDER BY name', c).map(
+        (f) => ({ id: f.id, name: f.name, editable: a.admin || f.owner === a.uid }),
+      );
+      res.json({ videos, folders, tmdb, free: space(), ...snapshot(c) });
+    }),
+  );
+  router.post(
+    '/:channel/folders',
+    action((req, res, c, a) => {
+      limit('cinema-folder:' + a.uid, 20, 60000);
+      const name = text(req.body?.name, 1, 60, 'Pasta');
+      const id = randomUUID();
+      if (!run('INSERT OR IGNORE INTO cinema_folders VALUES(?,?,?,?)', id, c, name, a.uid).changes)
+        return fail(409, 'Esta pasta já existe.');
+      refresh(c);
+      res.json({ id });
+    }),
+  );
+  router.delete(
+    '/:channel/folders/:id',
+    action((req, res, c, a) => {
+      const id = folder(c, req.params.id);
+      editable(one('SELECT owner FROM cinema_folders WHERE id=?', id)!, a);
+      run('DELETE FROM cinema_folders WHERE id=?', id);
+      refresh(c);
+      res.json({ ok: true });
+    }),
+  );
+  router.post(
+    '/:channel/uploads',
+    action(async (req, res, c, a) => {
+      limit('cinema-upload:' + a.uid, 30, 60000);
+      const title = text(req.body?.title, 1, 180, 'Título');
+      const fingerprint = text(req.body?.fingerprint, 1, 128, 'Identificador');
+      const size = req.body?.size;
+      if (!Number.isSafeInteger(size) || size <= 0) return fail(400, 'Tamanho inválido.');
+      const old = one(
+        'SELECT id,size,status,received FROM cinema_videos WHERE channel_id=? AND owner=? AND fingerprint=?',
+        c,
+        a.uid,
+        fingerprint,
+      );
+      if (old) {
+        if (old.size !== size || old.status !== 'upload') return fail(409, 'Este arquivo já está na biblioteca.');
+        return res.json({ id: old.id, offset: old.received, block: BLOCK });
+      }
+      if (size > space()) return fail(507, 'Espaço insuficiente para o original e a reserva do servidor.');
+      const id = randomUUID(),
+        f = folder(c, req.body?.folder);
+      run(
+        'INSERT INTO cinema_videos(id,channel_id,owner,title,fingerprint,size,updated,folder) VALUES(?,?,?,?,?,?,?,?)',
+        id,
+        c,
+        a.uid,
+        title,
+        fingerprint,
+        size,
+        Date.now(),
+        f,
+      );
+      res.json({ id, offset: 0, block: BLOCK });
+    }),
+  );
+  router.post(
+    '/:channel/uploads/:id/:offset',
+    action(async (req, res, c, a) => {
+      const v = video(c, req.params.id);
+      if (a.uid !== v.owner) return fail(403, 'Envio de outra pessoa.');
+      const offset = Number(req.params.offset);
+      if (v.status !== 'upload' || busy.has(v.id) || v.received !== offset)
+        return fail(409, 'Posição de envio desatualizada. Selecione novamente o arquivo.');
+      const length = Number(req.get('Content-Length'));
+      if (!req.is('application/octet-stream') || length !== Math.min(BLOCK, v.size - offset))
+        return fail(400, 'Bloco inválido.');
+      if (busy.size >= 6) return fail(429, 'Há muitos envios em curso. Tente novamente.');
+      if (space() < length + busy.size * BLOCK) return fail(507, 'Sem espaço para continuar.');
+      busy.add(v.id);
+      try {
+        const data = Buffer.allocUnsafe(length);
+        let count = 0;
+        for await (const chunk of req) {
+          if (count + chunk.length > length) return fail(400, 'Bloco excedido.');
+          chunk.copy(data, count);
+          count += chunk.length;
+        }
+        if (count !== length) return fail(400, 'Bloco incompleto.');
+        access(res, c);
+        await mkdir(videoPath(v.id), { recursive: true, mode: 0o700 });
+        const handle = await open(path.join(videoPath(v.id), 'source'), offset ? 'r+' : 'w', 0o600);
+        try {
+          let pos = 0;
+          while (pos < length) {
+            const { bytesWritten } = await handle.write(data, pos, length - pos, offset + pos);
+            if (!bytesWritten) throw Error('write');
+            pos += bytesWritten;
+          }
+        } finally {
+          await handle.close();
+        }
+        const end = offset + length,
+          done = end === v.size;
+        if (
+          !run(
+            'UPDATE cinema_videos SET received=?,status=?,updated=? WHERE id=?',
+            end,
+            done ? 'queued' : 'upload',
+            Date.now(),
+            v.id,
+          ).changes
+        ) {
+          worker.remove(v.id);
+          return fail(404, 'Envio removido.');
+        }
+        if (done) {
+          refresh(c);
+          worker.wake();
+          enrich(v.id, c, v.title);
+        }
+        res.json({ offset: end });
+      } finally {
+        busy.delete(v.id);
+      }
+    }),
+  );
+  router.patch(
+    '/:channel/videos/:id',
+    action((req, res, c, a) => {
+      limit('cinema-edit:' + a.uid, 20, 60000);
+      const v = video(c, req.params.id);
+      editable(v, a);
+      const title = text(req.body?.title, 1, 180, 'Título');
+      run('UPDATE cinema_videos SET title=?,folder=? WHERE id=?', title, folder(c, req.body.folder), v.id);
+      if (title !== v.title || !v.metadata) {
+        run('UPDATE cinema_videos SET metadata=NULL WHERE id=?', v.id);
+        enrich(v.id, c, title);
+      }
+      refresh(c);
+      res.json({ ok: true });
+    }),
+  );
+  router.delete(
+    '/:channel/videos/:id',
+    action((req, res, c, a) => {
+      const v = video(c, req.params.id);
+      editable(v, a);
+      if (busy.has(v.id)) return fail(409, 'Pause o envio primeiro.');
+      if (sessions.get(c)?.id === v.id) {
+        clear(c);
+        publish(c);
+      }
+      run('DELETE FROM cinema_videos WHERE id=?', v.id);
+      worker.remove(v.id);
+      refresh(c);
+      res.json({ ok: true });
+    }),
+  );
+  router.post(
+    '/:channel/videos/:id/quality',
+    action((req, res, c, a) => {
+      limit('cinema-quality:' + a.uid, 12, 60000);
+      const v = video(c, req.params.id),
+        h = req.body?.height;
+      if (v.status !== 'ready' || !heights(v.height, !!v.original).includes(h))
+        return fail(400, 'Qualidade indisponível.');
+      run(
+        "INSERT INTO cinema_variants(video,height) VALUES(?,?) ON CONFLICT(video,height) DO UPDATE SET status='queued' WHERE status='failed'",
+        v.id,
+        h,
+      );
+      worker.wake();
+      refresh(c);
+      res.json({ ok: true });
+    }),
+  );
+  router.get(
+    '/:channel/videos/:id/:format',
+    action((req, res, c) => {
+      const v = video(c, req.params.id),
+        q = String(req.params.format);
+      if (v.status !== 'ready') return fail(404, 'Vídeo ainda indisponível.');
+      let name: string, mime: string;
+      if (q === 'cover' && v.thumb) {
+        name = 'cover.jpg';
+        mime = 'image/jpeg';
+      } else if (q === 'original' && v.original) {
+        name = 'source';
+        mime = v.original;
+      } else if (
+        /^\d{1,5}$/.test(q) &&
+        one("SELECT 1 FROM cinema_variants WHERE video=? AND height=? AND status='ready'", v.id, Number(q))
+      ) {
+        name = Number(q) + '.mp4';
+        mime = 'video/mp4';
+      } else return fail(404, 'Qualidade indisponível.');
+      res.set({
+        'Content-Type': mime,
+        'X-Content-Type-Options': 'nosniff',
+        'Cross-Origin-Resource-Policy': 'same-origin',
+      });
+      res.set({ 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'private, no-store' });
+      // Recheck long responses even when a player never asks for another range.
+      const check = setInterval(() => {
+        try {
+          access(res, c);
+          if (!one('SELECT 1 FROM cinema_videos WHERE id=?', v.id)) res.destroy();
+        } catch {
+          res.destroy();
+        }
+      }, 5000);
+      res.once('close', () => clearInterval(check));
+      res.sendFile(name, { root: videoPath(v.id), cacheControl: false }, (err) => {
+        clearInterval(check);
+        if (err && res.headersSent && !res.writableEnded) res.destroy();
+        if (err && !res.headersSent) res.status('statusCode' in err && err.statusCode === 416 ? 416 : 404).end();
+      });
+    }),
+  );
+  const tick = setInterval(() => {
+    for (const [c, s] of sessions) {
+      if (!s.playing) continue;
+      snapshot(c);
+      save(s);
+      publish(c);
+    }
+  }, 15000);
+  tick.unref();
+  const expire = setInterval(() => {
+    for (const v of all(
+      "SELECT id FROM cinema_videos WHERE status='upload' AND updated<?",
+      Date.now() - 86400000 * 3,
+    )) {
+      if (!busy.has(v.id)) {
+        run('DELETE FROM cinema_videos WHERE id=?', v.id);
+        worker.remove(v.id);
+      }
+    }
+  }, 3600000);
+  expire.unref();
+  return {
+    router,
+    clear,
+    snapshot,
+    removeChannel(c: string) {
+      clear(c);
+      for (const v of all('SELECT id FROM cinema_videos WHERE channel_id=?', c)) worker.remove(v.id);
+    },
+  };
+}

@@ -7,6 +7,7 @@ import express, { type Express, type Request, type Response, type NextFunction }
 import { WebSocketServer, WebSocket } from 'ws';
 import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
 import { all, db, one, run, transaction } from './database.js';
+import { createCinema } from './cinema.js';
 import {
   attachServerExtras, canManageExpressions, hasPerm, indexGifBytes, isBannedFromServer,
   logAudit, memberRoleIdsMap, PERM, serverRolesList, userPermissions,
@@ -507,6 +508,7 @@ export function createCommunity(app: Express) {
     const voice = client.voice;
     if (!voice) return;
     client.voice = undefined;
+    if (![...clients].some(c => c.voice?.channelId === voice.channelId)) cinema.clear(voice.channelId);
     broadcast(voice.serverId, { type: 'voice:leave', userId: voice.userId, channelId: voice.channelId });
     if (![...clients].some(c => c.voice?.channelId === voice.channelId) && channelRadios.delete(voice.channelId)) {
       broadcast(voice.serverId, { type: 'radio:update', channelId: voice.channelId, radio: null });
@@ -827,6 +829,16 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     next();
   });
   const me = (res: Response): Session => res.locals.session;
+  const cinema = createCinema((res, id) => {
+    const {hash,user} = me(res);
+    const row = channel(user.id,id);
+    if (row.type !== 'voice' || ![...clients].some(c => c.voice?.channelId === id && c.session.hash === hash && c.ws.readyState === WebSocket.OPEN))
+      fail(403,'Entre neste canal de voz para acessar o Cineminha.');
+    return {uid:user.id,admin:hasPerm(user.id,row.server_id,PERM.MANAGE_CHANNELS)};
+  }, (id,event) => {
+    for (const c of clients) if (c.voice?.channelId === id && membership(c.session.user.id,c.voice.serverId)) send(c,event);
+  },fail,singleLineText,limit);
+  api.use('/cinema', cinema.router);
   api.get('/auth/me', route((_req, res) => { const u = me(res).user; res.json({ user: { ...u, server_tag: serverTagOf(u.id, u.server_tag_id) } }); }));
   api.put('/auth/me/server-tag', route((req, res) => {
     const user = me(res).user;
@@ -1149,6 +1161,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     const row = channel(actorId, String(req.params.id));
     if (!hasPerm(actorId, row.server_id, PERM.MANAGE_CHANNELS)) fail(403, 'Sem permissão para excluir canais.');
     const files = all('SELECT a.id FROM attachments a JOIN messages m ON m.id=a.message_id WHERE m.channel_id=?', row.id);
+    cinema.removeChannel(row.id);
     run('DELETE FROM channels WHERE id=?', row.id);
     removeUploads(files.map(file => file.id));
     logAudit(row.server_id, actorId, 'channel.delete', row.name);
@@ -1845,6 +1858,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
               broadcast(row.server_id, { type: 'voice:join', voice: client.voice });
               send(client, { type: 'voice:snapshot', voices: [...clients].flatMap(c => c.voice?.channelId === row.id ? [c.voice] : []) });
               const activeRadio = channelRadios.get(row.id) || null;
+              send(client, {type:'cinema:state',channelId:row.id,...cinema.snapshot(row.id)});
               if (activeRadio) send(client, { type: 'radio:update', channelId: row.id, radio: activeRadio });
             } else if (msg.type === 'voice:leave') { await leaveVoice(client); send(client, { type: 'voice:ended' }); }
             else if (msg.type === 'voice:update' && client.voice) {

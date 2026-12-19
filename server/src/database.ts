@@ -240,6 +240,27 @@ const migrations = [
     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     token_hash TEXT NOT NULL UNIQUE,
     expires_at INTEGER NOT NULL
+  );`,
+  `CREATE TABLE cinema_folders (
+    id TEXT PRIMARY KEY, channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    name TEXT NOT NULL COLLATE NOCASE, owner TEXT NOT NULL REFERENCES users(id),
+    UNIQUE(channel_id,name)
+  );
+  CREATE TABLE cinema_videos (
+    id TEXT PRIMARY KEY, channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    folder TEXT REFERENCES cinema_folders(id) ON DELETE SET NULL,
+    owner TEXT NOT NULL REFERENCES users(id), title TEXT NOT NULL, fingerprint TEXT NOT NULL,
+    size INTEGER NOT NULL, received INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'upload', duration REAL NOT NULL DEFAULT 0,
+    width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0,
+    original TEXT, thumb INTEGER DEFAULT 0, metadata TEXT, error TEXT,
+    last_played INTEGER, resume REAL NOT NULL DEFAULT 0,
+    UNIQUE(channel_id,owner,fingerprint)
+  );
+  CREATE INDEX cinema_by_channel ON cinema_videos(channel_id,updated DESC);
+  CREATE TABLE cinema_variants (
+    video TEXT NOT NULL REFERENCES cinema_videos(id) ON DELETE CASCADE,
+    height INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'queued', PRIMARY KEY(video,height)
   );`
 ];
 const version = Number((db.prepare('PRAGMA user_version').get() as {user_version: number}).user_version);

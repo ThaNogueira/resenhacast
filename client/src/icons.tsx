@@ -379,6 +379,12 @@ export const IcReply = (p: IconProps) => (
   </I>
 );
 
+export const IcFilm = (p: IconProps) => (
+  <I {...p}>
+    <rect x="2" y="4" width="20" height="16" rx="2" />
+    <path d="M6 4v16M18 4v16M2 9h4m12 0h4M2 15h4m12 0h4M10 9l5 3-5 3z" />
+  </I>
+);
 export const IcTheater = (p: IconProps) => (
   <I {...p}>
     <rect x="2.5" y="4.5" width="19" height="15" rx="2.5" />

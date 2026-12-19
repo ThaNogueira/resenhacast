@@ -62,6 +62,8 @@ export function CallStage({
   onStopScreen,
   onChangeScreenAudio,
   onOpenRadinho,
+  onOpenCinema,
+  cinemaActive,
   soundboardOpen,
   soundboardNode,
   onToggleSoundboard,
@@ -95,6 +97,8 @@ export function CallStage({
   onStopScreen: () => void;
   onChangeScreenAudio: (on: boolean) => void;
   onOpenRadinho: () => void;
+  onOpenCinema: () => void;
+  cinemaActive: boolean;
   soundboardOpen: boolean;
   soundboardNode: ReactNode;
   onToggleSoundboard: () => void;
@@ -205,6 +209,8 @@ export function CallStage({
             roomRadio={roomRadio}
             onSelectPeer={onOpenVolumeModal}
             onOpenRadinho={onOpenRadinho}
+            onOpenCinema={onOpenCinema}
+            cinemaActive={cinemaActive}
           />
         ) : (
           <>
@@ -426,6 +432,11 @@ export function CallStage({
               </select>
             </label>
             <small>Escolha antes de compartilhar a tela.</small>
+            <button className="rc-secondary" onClick={async () => {
+              setMoreOpen(false);
+              if (isFullscreen) await toggleFullscreen();
+              onOpenCinema();
+            }}>{cinemaActive ? 'Voltar ao Cineminha' : 'Cineminha'}</button>
           </section>
         )}
 
