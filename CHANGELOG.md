@@ -1,5 +1,10 @@
 # Histórico
 
+## Em desenvolvimento — Áudio da chamada e do Cineminha na Web e no Windows
+
+- O filme inicia em 100% com ganho de 1,5× e permite até 200% com ganho de 3× e suavização dos picos. Um clique no vídeo esconde os controles até o próximo clique.
+- As vozes recebidas ganham mais volume com limitação de picos por participante. Ensurdecer silencia as vozes e o próprio microfone, mantendo o Radinho, o Cineminha e o áudio das telas.
+
 ## 19/12/2026 — Controles e exclusão no Cineminha • Desktop 1.0.19 e iOS 1.0.11 (12)
 
 - Os controles e a exclusão estão disponíveis na Web e no Windows. O IPA acompanha a revisão sem a interface nativa do Cineminha.

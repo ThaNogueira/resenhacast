@@ -1432,11 +1432,9 @@ export default function Workspace() {
     const el = radioAudioRef.current;
     if (!el) return;
     el.volume = Math.max(0, Math.min(1, radioVolume / 100));
-    el.muted = deafened;
     if (!activeRadioUrl) { el.pause(); el.removeAttribute('src'); el.load(); return; }
-    if (deafened) { el.pause(); return; }
     if (el.src !== activeRadioUrl || el.paused) { el.src = activeRadioUrl; void el.play().catch(() => setAudioBlocked(true)); }
-  }, [activeRadioUrl, radioVolume, deafened]);
+  }, [activeRadioUrl, radioVolume]);
 
   useEffect(() => {
     let cancelled = false;
@@ -3087,7 +3085,7 @@ export default function Workspace() {
       )}
     </div>
 
-    {callPeers.filter(v => v.userId !== user.id).map(v => <div key={v.userId} className="rc-audio-only">{local.getMicStream(v.userId) && <RemoteAudio stream={local.getMicStream(v.userId)!} volume={prefs.outputVolume * personPrefs(v.userId).voiceVol / 100} muted={deafened || personPrefs(v.userId).voiceMuted} onBlocked={blocked} onPlaying={unblocked} outputDevice={prefs.outputDevice} />} {local.getScreenAudioStream(v.userId) && <RemoteAudio stream={local.getScreenAudioStream(v.userId)!} volume={prefs.outputVolume * personPrefs(v.userId).screenVol / 100} muted={personPrefs(v.userId).screenMuted} onBlocked={blocked} onPlaying={unblocked} outputDevice={prefs.outputDevice} />}</div>)}
+    {callPeers.filter(v => v.userId !== user.id).map(v => <div key={v.userId} className="rc-audio-only">{local.getMicStream(v.userId) && <RemoteAudio voice stream={local.getMicStream(v.userId)!} volume={prefs.outputVolume * personPrefs(v.userId).voiceVol / 100} muted={deafened || personPrefs(v.userId).voiceMuted} onBlocked={blocked} onPlaying={unblocked} outputDevice={prefs.outputDevice} />} {local.getScreenAudioStream(v.userId) && <RemoteAudio stream={local.getScreenAudioStream(v.userId)!} volume={prefs.outputVolume * personPrefs(v.userId).screenVol / 100} muted={personPrefs(v.userId).screenMuted} onBlocked={blocked} onPlaying={unblocked} outputDevice={prefs.outputDevice} />}</div>)}
     <audio ref={radioAudioRef} hidden />
 
     {desktopPickerOpen && call && (

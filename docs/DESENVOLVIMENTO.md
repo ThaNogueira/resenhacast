@@ -1,5 +1,7 @@
 # Desenvolvimento local
 
+O teste `scripts/cinema-test.cjs` usa duas sessões do Edge e áudio sintético. Verifica o nível do tom do filme a 100% e 200%, o clique que oculta e restaura os controles e o comportamento de ensurdecer com filme, rádio local e transmissão. Verifique também com fones físicos em volume baixo e duas vozes simultâneas. A limitação de picos atua por participante. Na Web e no Windows, com saída geral em 100%, a voz recebe ganho de 2,5× em 100% e 6× em 200% antes do limitador. A transmissão mantém sua curva própria.
+
 ## Testes de continuidade do microfone
 
 Após os builds, rode `node scripts/media-unit-test.cjs` e, no Windows, `desktop\node_modules\.bin\electron.cmd scripts/voice-clock-test.cjs`. Este último usa dispositivos sintéticos e o worker compilado. As três primeiras razões são relógios Web Audio de referência, seguidas pela leitura da saída e pela produção do worker.

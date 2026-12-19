@@ -378,6 +378,13 @@
 .cin-player {
   container-type: size;
 }
+.cin-player.cin-hidden :is(.cin-edge, .cin-time, .cin-host) {
+  opacity: 0;
+  pointer-events: none;
+}
+.cin-spinner {
+  pointer-events: none;
+}
 .cin-controls {
   position: absolute;
   z-index: 5;

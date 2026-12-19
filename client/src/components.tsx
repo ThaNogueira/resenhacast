@@ -119,14 +119,16 @@ function getRemoteAudioCtx(): AudioContext | null {
   return sharedRemoteAudioCtx;
 }
 
-function remoteGainValue(volume: number): number {
+function remoteGainValue(volume: number, voice: boolean): number {
   const v = Math.max(0, Number.isFinite(volume) ? volume : 100);
   if (v <= 0) return 0;
+  if (voice) return Math.min(6, v <= 100 ? v * 0.025 : 2.5 + (v - 100) * 0.035);
   if (v <= 100) return (v / 100) * 1.85;
   return Math.min(5.0, 1.85 + ((v - 100) / 100) * 2.35);
 }
 
 export const RemoteAudio = memo(function RemoteAudio({
+  voice = false,
   stream,
   volume,
   muted,
@@ -134,6 +136,7 @@ export const RemoteAudio = memo(function RemoteAudio({
   onPlaying,
   outputDevice = '',
 }: {
+  voice?: boolean;
   stream: MediaStream;
   volume: number; // 0–200+ (with gain boost + limiter)
   muted: boolean;
@@ -164,13 +167,13 @@ export const RemoteAudio = memo(function RemoteAudio({
         }
         const source = ctx.createMediaStreamSource(stream);
         const gain = ctx.createGain();
-        gain.gain.value = muted ? 0 : remoteGainValue(volume);
+        gain.gain.value = muted ? 0 : remoteGainValue(volume, voice);
         const limiter = ctx.createDynamicsCompressor();
-        limiter.threshold.value = -3.5;
+        limiter.threshold.value = voice ? -6 : -3.5;
         limiter.knee.value = 5;
-        limiter.ratio.value = 16;
+        limiter.ratio.value = voice ? 20 : 16;
         limiter.attack.value = 0.002;
-        limiter.release.value = 0.08;
+        limiter.release.value = voice ? 0.14 : 0.08;
         // Default device can play directly from the shared context. Avoid a
         // second MediaStream, clock and playout buffer per remote participant.
         const dest = outputDevice || ctx.state !== 'running' ? ctx.createMediaStreamDestination() : null;
@@ -220,7 +223,7 @@ export const RemoteAudio = memo(function RemoteAudio({
       el.srcObject = null;
       if (kick) { kick.pause(); kick.srcObject = null; }
     };
-  }, [stream, onBlocked, onPlaying, outputDevice]);
+  }, [stream, onBlocked, onPlaying, outputDevice, voice]);
 
   useEffect(() => {
     const el = elRef.current;
@@ -230,14 +233,14 @@ export const RemoteAudio = memo(function RemoteAudio({
         gain.gain.cancelScheduledValues(gain.context.currentTime);
         gain.gain.value = 0;
       } else {
-        gain.gain.setTargetAtTime(remoteGainValue(volume), gain.context.currentTime, 0.008);
+        gain.gain.setTargetAtTime(remoteGainValue(volume, voice), gain.context.currentTime, 0.008);
       }
     }
     if (el) {
       if (!gainRef.current) el.volume = Math.max(0, Math.min(1, volume / 100));
       el.muted = muted;
     }
-  }, [volume, muted]);
+  }, [volume, muted, voice]);
 
   useEffect(() => {
     const el = elRef.current as (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }) | null;
@@ -257,7 +260,7 @@ export const RemoteAudio = memo(function RemoteAudio({
   return (
     <>
       <audio ref={kickRef} autoPlay playsInline muted hidden />
-      <audio ref={elRef} autoPlay playsInline onPlaying={() => { if (!muted) onPlaying?.(); }} />
+      <audio ref={elRef} data-source={voice ? 'voice' : 'screen'} autoPlay playsInline onPlaying={() => { if (!muted) onPlaying?.(); }} />
     </>
   );
 });

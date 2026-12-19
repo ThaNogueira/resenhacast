@@ -2,6 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { IcExpand, IcMinimize, IcVolume, IcVolumeOff, IcClose, IcStop, IcChevronDown, IcGrid } from './icons';
 import type { CinemaState, Video } from './Cineminha';
 
+const filmGain = 1.5;
+// Leave quiet samples linear and round off peaks above 80% of full scale.
+const peakCurve = Float32Array.from({ length: 4097 }, (_, i) => {
+  const x = (i / 2048 - 1) * 3;
+  return Math.abs(x) <= 0.8 ? x : Math.sign(x) * (0.8 + 0.2 * Math.tanh((Math.abs(x) - 0.8) / 0.2));
+});
+
 export function clock(seconds: number) {
   const n = Math.max(0, Math.floor(seconds));
   const pad = (v: number) => String(v).padStart(2, '0');
@@ -61,6 +68,7 @@ export default function CinemaPlayer({
   const [drawer, setDrawer] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [visible, setVisible] = useState(true);
+  const [hidden, setHidden] = useState(false);
   const idle = useRef<number>();
   const hideDrawer = useRef<number>();
   const [hoverTime, setHoverTime] = useState<number>();
@@ -74,6 +82,18 @@ export default function CinemaPlayer({
     setVisible(true);
     clearTimeout(idle.current);
     idle.current = window.setTimeout(() => setVisible(false), 2000);
+  }
+  function toggleInterface() {
+    if (hidden || (!visible && !drawer)) {
+      setHidden(false);
+      wake();
+      return;
+    }
+    if (drawer) toggle();
+    clearTimeout(idle.current);
+    setHoverTime(undefined);
+    setVisible(false);
+    setHidden(true);
   }
   function delayClose() {
     clearTimeout(hideDrawer.current);
@@ -104,7 +124,10 @@ export default function CinemaPlayer({
   }, []);
   const media = useRef<HTMLVideoElement>(null);
   const frame = useRef<HTMLDivElement>(null);
-  const [volume, setVolume] = useState(0.65);
+  const [volume, setVolume] = useState(1);
+  const currentVolume = useRef(1);
+  const [boostFailed, setBoostFailed] = useState(false);
+  const gain = useRef<GainNode>();
   const [quality, setQuality] = useState(() => {
     const lighter = v.qualities.find((q) => q.height === 720 && q.status === 'ready');
     if (lighter && (!v.original || v.height > 1080 || window.innerWidth < 700)) return '720';
@@ -123,7 +146,54 @@ export default function CinemaPlayer({
     }
   }, [wanted]);
   useEffect(() => {
-    if (media.current) media.current.volume = volume;
+    const el = media.current!;
+    let context: AudioContext;
+    try {
+      context = new AudioContext();
+    } catch {
+      setBoostFailed(true);
+      return;
+    }
+    // Don't redirect native audio into a suspended context. Defer attachment
+    // through the first effect cleanup when running in React StrictMode.
+    let disposed = false;
+    function connect() {
+      if (disposed || context.state !== 'running' || gain.current) return;
+      try {
+        const level = context.createGain();
+        const limiter = context.createWaveShaper();
+        limiter.curve = peakCurve;
+        level.gain.value = currentVolume.current * filmGain / 3;
+        level.connect(limiter).connect(context.destination);
+        context.createMediaElementSource(el).connect(level);
+        gain.current = level;
+        el.volume = 1;
+      } catch {
+        setBoostFailed(true);
+        void context.close();
+      }
+    }
+    function resume() {
+      if (context.state === 'suspended') void context.resume().then(connect).catch(() => {});
+    }
+    queueMicrotask(connect);
+    context.addEventListener('statechange', connect);
+    document.addEventListener('pointerdown', resume);
+    document.addEventListener('keydown', resume);
+    return () => {
+      disposed = true;
+      document.removeEventListener('pointerdown', resume);
+      document.removeEventListener('keydown', resume);
+      context.removeEventListener('statechange', connect);
+      gain.current = undefined;
+      if (context.state !== 'closed') void context.close();
+    };
+  }, []);
+  useEffect(() => {
+    currentVolume.current = volume;
+    const level = gain.current;
+    if (level) level.gain.setTargetAtTime(volume * filmGain / 3, level.context.currentTime, 0.01);
+    else if (media.current) media.current.volume = Math.min(1, volume);
   }, [volume, quality]);
   useEffect(() => {
     setBusy(true);
@@ -228,15 +298,19 @@ export default function CinemaPlayer({
     <div
       className={
         'cin-player' +
-        (visible || scrub !== undefined ? ' awake' : '') +
+        (hidden ? ' cin-hidden' : visible || scrub !== undefined ? ' awake' : '') +
         (drawer ? ' expanded' : '') +
         (expanded ? ' cin-maximized' : '')
       }
       ref={frame}
-      onPointerMove={wake}
-      onPointerEnter={wake}
-      onPointerDown={wake}
+      onPointerMove={hidden ? undefined : wake}
+      onPointerEnter={hidden ? undefined : wake}
+      onFocus={() => {
+        setHidden(false);
+        wake();
+      }}
       onKeyDown={(e) => {
+        setHidden(false);
         wake();
         if (e.key === 'Escape' && drawer) {
           e.stopPropagation();
@@ -249,7 +323,7 @@ export default function CinemaPlayer({
     >
       <div className="cin-screen">
         <video
-          key={quality}
+          onClick={toggleInterface}
           ref={media}
           src={base + '/' + quality}
           playsInline
@@ -401,7 +475,7 @@ export default function CinemaPlayer({
                   aria-label={muted || !volume ? 'Ativar som do filme' : 'Silenciar filme'}
                   onClick={() => {
                     if (!volume) {
-                      setVolume(0.65);
+                      setVolume(1);
                       setMuted(false);
                     } else setMuted(!muted);
                   }}
@@ -411,11 +485,12 @@ export default function CinemaPlayer({
                 <input
                   type="range"
                   min="0"
-                  max="1"
+                  max={boostFailed ? 1 : 2}
                   step=".01"
                   aria-label="Meu volume"
                   value={muted ? 0 : volume}
-                  style={fill(muted ? 0 : volume)}
+                  aria-valuetext={Math.round((muted ? 0 : volume) * 100) + '%'}
+                  style={fill(muted ? 0 : volume / (boostFailed ? 1 : 2))}
                   onChange={(e) => {
                     setMuted(false);
                     setVolume(Number(e.target.value));
@@ -423,6 +498,7 @@ export default function CinemaPlayer({
                 />
                 <span>{muted ? 0 : Math.round(volume * 100)}%</span>
               </div>
+              {boostFailed && <small role="status">Amplificação indisponível neste dispositivo.</small>}
               <label className="cin-quality">
                 <svg
                   width="17"
