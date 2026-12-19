@@ -1,6 +1,6 @@
 # Histórico
 
-## Em desenvolvimento — estabilidade durante jogos
+## 19/12/2026 — Estabilidade durante jogos • Desktop 1.0.15 e iOS 1.0.7 (8)
 
 - Windows entrega o som da transmissão diretamente ao AudioWorklet, com fila adaptativa, agendamento multimídia da mixagem e busca de processos em segundo plano. A prioridade do app sobe temporariamente durante a captura quando estava em Normal.
 - A faixa de tela solicita redundância de áudio e prioridade alta no WebRTC. Sob pressão persistente, o vídeo reduz também a resolução e recupera o perfil ao estabilizar.
