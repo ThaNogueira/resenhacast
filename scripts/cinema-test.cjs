@@ -294,7 +294,11 @@ const suffix = Date.now().toString(36);
           () => Math.abs(document.querySelector('.cin-screen video').currentTime - 20) < 0.5,
         );
         await page.getByLabel('Posição da sala').press('End');
-        await second.waitForFunction(() => document.querySelector('.cin-screen video').currentTime > 39);
+        // Both clients receive the seek asynchronously, in either order.
+        await Promise.all([page, second].map(p => p.waitForFunction(
+          () => document.querySelector('.cin-screen video').currentTime > 39,
+          null, { timeout: 2000 },
+        )));
         await compare();
         await page.locator('.cin-controls').getByRole('button', { name: 'Reproduzir', exact: true }).click();
         await ready(second);

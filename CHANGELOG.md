@@ -1,6 +1,8 @@
 # Histórico
 
-## Em desenvolvimento — Chamadas e Cinex na Web e no Windows
+## 20/12/2026 — Chamadas e Cinex • Desktop 1.0.22 e iOS 1.0.14 (15)
+
+- A interface atualizada atende à Web e ao Windows. O IPA acompanha a revisão sem mudanças na interface nativa.
 
 - Figurinhas com som mantêm o indicador visível. O painel de voz ganhou atalhos de efeitos e Cineminha, ícones mais legíveis e indicação simultânea de microfone silenciado e áudio desativado.
 - A barra de chamada tem controles maiores e uma alça para recolher e expandir. Os três pontos mostram seis prévias de layout. A qualidade continua no menu de transmissão.
