@@ -1,4 +1,13 @@
-# Estado verificado — 19/12/2026
+# Estado verificado — 20/12/2026
+
+## Produção de 20/12/2026 — Figurinhas com som
+
+Web, Windows 1.0.21 e iOS 1.0.13 (14) saíram de `b64ce5afdddec5250483ccbb584c8c9713442dcf`. Inclui também o modo Auto do Cineminha na Web e no Windows.
+
+- VPS às 06:02:59 UTC, build `ed0aec66cedd`, imagem `sha256:2b30d67c27e1cf9fd7338e9f096882de547e3f546b64d0535837beeae9fb44de`, release `/opt/resenhacast-releases/b64ce5afdddec5250483ccbb584c8c9713442dcf-20261220T055948Z`. Duas conexões antes da troca, zero logo após e uma na última consulta. Volume preservado, saúde local e HTTPS confirmada, LiveKit e Caddy ativos.
+- Backup `/opt/resenhacast-backups/20261220T055948Z` com imagem anterior, configuração, Compose, manifesto anterior, SQLite online e dados sincronizados com o contêiner pausado. Ambos os bancos passaram no quick_check com schema 9.
+- Instalador sem assinatura de 82.280.628 bytes. Helper conferido, manifesto, instalador, blockmap, JS e CSS conferidos pelas URLs públicas. [Execução iOS](https://github.com/ThaNogueira/resenhacast/actions/runs/50588692091) concluída com [IPA sem assinatura](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.13) de 13.598.461 bytes.
+- Builds e smoke test passaram. O Edge local confirmou o limite, rejeição de vídeo sem áudio, exclusividade, três ciclos e retorno ao chat. A imagem isolada converteu um vídeo de oito segundos. Em produção, login carregado no Edge e WebSocket anônimo recusado. Sem teste físico no iPhone.
 
 ## Produção de 19/12/2026 — Áudio da chamada e do Cineminha
 
