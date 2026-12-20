@@ -50,7 +50,7 @@ Fonte: `server/src/community.ts`. API JSON em `/api`, autenticação por cookie 
 | `POST /auth/me/media?kind=avatar\|banner` | Autenticado; upload binário (até 5 MB) de GIF animado ou imagem para avatar/banner (`/api/user-media/:id`) |
 | `GET /expressions` | Autenticado; lista todos os emojis, figurinhas e efeitos sonoros dos servidores dos quais o usuário participa |
 | `POST /servers/:id/emojis`, `PATCH/DELETE /servers/:id/emojis/:emojiId` | Membro autorizado (`MANAGE_EXPRESSIONS` ou `allow_member_expressions`); upload (até 2 MB), renomeação e remoção de emojis (`/api/emojis/:id`) |
-| `POST /servers/:id/stickers`, `DELETE /servers/:id/stickers/:stickerId` | Membro autorizado; upload (até 4 MB) e remoção de figurinhas (`/api/stickers/:id`) |
+| `POST /servers/:id/stickers`, `DELETE /servers/:id/stickers/:stickerId` | Membro autorizado. Imagens até 4 MB ou MP4, MOV e WebM com áudio até 8 segundos e 25 MB. Vídeos viram MP4 H.264/AAC de até 320 px e usam `[sticker-sound:uuid:nome]`. Leitura por `/api/stickers/:id`. |
 | `POST /servers/:id/sounds`, `DELETE /servers/:id/sounds/:soundId` | Membro autorizado; upload (MP3/OGG/WAV até 3 MB) e remoção de efeitos sonoros (`/api/sounds/:id`) |
 | `GET /gifs/search`, `GET /gifs/trending`, `GET/POST /gifs/favorites`, `POST /gifs/upload` | Autenticado; busca multi-fonte (ResenhaCast, Tenor, GIPHY, Klipy), favoritos por usuário e upload na biblioteca comunitária (`/api/gifs/file/:id`) |
 | `GET/POST/PATCH/DELETE /servers/:id/roles`, `PUT /servers/:id/members/:userId/roles` | Membro lê; `MANAGE_ROLES` cria/edita/exclui cargos com cor, hoist e permissões granulares e atribui cargos a membros |

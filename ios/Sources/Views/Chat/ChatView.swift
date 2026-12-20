@@ -274,6 +274,7 @@ struct ChatView: View {
                             }
                         }
                         .onChange(of: convoKey) { _ in
+                            StickerPlayback.audible?.silence()
                             resetScrollStateForConvoSwitch()
                             attemptInitialScroll(proxy: proxy)
                         }
@@ -876,10 +877,15 @@ private struct MessageBubbleRow: View {
     private func messageContentView(_ formatted: MessageText) -> some View {
         let trimmed = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
         if let stickerId = parseStickerId(trimmed) {
+            if trimmed.hasPrefix("[sticker-sound:") || store.expressions.stickers.contains(where: { $0.id == stickerId && $0.mime == "video/mp4" }) {
+                SoundSticker(path: "/api/stickers/\(stickerId)")
+                    .frame(width: 140, height: 140).id(stickerId)
+            } else {
             CachedAsyncImage(urlString: "/api/stickers/\(stickerId)", maxPixelSize: 280, animated: animateGifs, contentMode: .fit) {
                 RoundedRectangle(cornerRadius: 10).fill(RCTheme.bgSurface).frame(width: 130, height: 130)
             }
             .frame(width: 140, height: 140)
+            }
         } else if isGifURL(trimmed) {
             Button {
                 onOpenMedia(trimmed)
@@ -903,10 +909,12 @@ private struct MessageBubbleRow: View {
     }
 
     private func parseStickerId(_ s: String) -> String? {
-        guard s.hasPrefix("[sticker:"), s.hasSuffix("]") else { return nil }
-        let inner = s.dropFirst(9).dropLast(1)
+        let prefix = s.hasPrefix("[sticker-sound:") ? "[sticker-sound:" : "[sticker:"
+        guard s.hasPrefix(prefix), s.hasSuffix("]") else { return nil }
+        let inner = s.dropFirst(prefix.count).dropLast(1)
         let parts = inner.split(separator: ":", maxSplits: 1)
-        return parts.first.map(String.init)
+        guard let first = parts.first, UUID(uuidString: String(first)) != nil else { return nil }
+        return String(first)
     }
 
     private func isGifURL(_ s: String) -> Bool {

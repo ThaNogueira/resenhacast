@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { soundSticker } from './soundSticker.js';
 import fs from 'node:fs';
 import type { Router, Request, Response, NextFunction } from 'express';
 import { all, one, run, transaction } from './database.js';
@@ -287,13 +288,19 @@ export function attachServerExtras(api: Router, ctx: ExtrasContext) {
     if (count >= 60) return fail(400, 'Limite de 60 figurinhas atingido neste servidor.');
     const name = singleLineText(req.query.name, 2, 32, 'Nome da figurinha');
     const tags = req.query.tags ? singleLineText(req.query.tags, 0, 80, 'Tags') : '';
-    const bytes = await readBinaryBody(req, 4 * 1024 * 1024, fail);
-    const mime = mediaType(bytes);
-    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(mime)) {
-      return fail(400, 'Envie PNG, JPG, WebP ou GIF animado.');
-    }
+    let bytes = await readBinaryBody(req, 25 * 1024 * 1024, fail);
+    let mime = mediaType(bytes);
+    if (mime === 'video/webm' || bytes.toString('ascii', 4, 8) === 'ftyp') {
+      bytes = await soundSticker(bytes, mime === 'video/webm', fail);
+      mime = 'video/mp4';
+    } else if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(mime)) {
+      return fail(400, 'Envie uma imagem, GIF ou vídeo com áudio de até 8 segundos.');
+    } else if (bytes.length > 4 * 1024 ** 2) return fail(413, 'Imagens devem ter até 4 MB.');
+    if (!canManageExpressions(myId, serverId)) return fail(403, 'Sem permissão para enviar figurinhas.');
+    if (Number(one('SELECT COUNT(*) AS n FROM server_stickers WHERE server_id=?', serverId)?.n) >= 60)
+      return fail(400, 'Limite de 60 figurinhas atingido neste servidor.');
     const stickerId = uuid();
-    const animated = mime === 'image/gif' ? 1 : 0;
+    const animated = mime === 'image/gif' || mime === 'video/mp4' ? 1 : 0;
     const now = Date.now();
     fs.writeFileSync(uploadPath(stickerId), bytes, { flag: 'wx', mode: 0o600 });
     try {

@@ -1,3 +1,4 @@
+import { StickerPreview } from './SoundSticker';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   api, apiUpload, type ExpressionsState, type GifItem, type ServerEmoji, type ServerSticker,
@@ -612,7 +613,7 @@ export function ExpressionPicker({
                               onMouseEnter={() => setHoveredSticker(st)}
                               onClick={() => { onPickSticker?.(st); onClose(); }}
                             >
-                              <img src={st.url} alt={st.name} loading="lazy" />
+                              <StickerPreview st={st} />
                             </button>
                           ))}
                         </div>
@@ -625,7 +626,7 @@ export function ExpressionPicker({
           <footer className="rc-expr-footer">
             {hoveredSticker ? (
               <>
-                <img src={hoveredSticker.url} alt="" />
+                <StickerPreview st={hoveredSticker} />
                 <div>
                   <strong>{hoveredSticker.name}</strong>
                   <small>de {hoveredSticker.server_name}</small>

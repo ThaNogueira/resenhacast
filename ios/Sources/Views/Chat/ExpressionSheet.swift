@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 struct ExpressionSheet: View {
     @EnvironmentObject var store: AppStore
@@ -13,6 +14,9 @@ struct ExpressionSheet: View {
     @State private var favorites: [GifItem] = []
     @State private var showFavoritesOnly = false
     @State private var loadingGifs = false
+    @State private var clip: PhotosPickerItem?
+    @State private var uploadingClip = false
+    @State private var clipError = ""
 
     enum ExprTab: String, CaseIterable {
         case gifs = "GIFs"
@@ -124,6 +128,33 @@ struct ExpressionSheet: View {
 
     private var stickersTab: some View {
         ScrollView {
+            if let server = store.selectedChannel?.server_id {
+                PhotosPicker(selection: $clip, matching: .videos) {
+                    Label(uploadingClip ? "Preparando…" : "Figurinha com som · até 8 s", systemImage: "speaker.wave.2")
+                }
+                .disabled(uploadingClip)
+                .padding(.top)
+                .onChange(of: clip) { item in
+                    guard let item else { return }
+                    uploadingClip = true
+                    clipError = ""
+                    Task {
+                        defer { uploadingClip = false; clip = nil }
+                        do {
+                            guard let data = try await item.loadTransferable(type: Data.self),
+                                  data.count <= 25 * 1024 * 1024 else {
+                                clipError = "Selecione um vídeo de até 25 MB."
+                                return
+                            }
+                            struct Uploaded: Decodable { let sticker: ServerSticker }
+                            let _: Uploaded = try await APIClient.shared.uploadBinary(
+                                "/servers/\(server)/stickers?name=Som-\(UUID().uuidString.prefix(6))", data: data)
+                            await store.refreshExpressions()
+                        } catch { clipError = error.localizedDescription }
+                    }
+                }
+                if !clipError.isEmpty { Text(clipError).font(.caption).foregroundColor(.red) }
+            }
             if store.expressions.stickers.isEmpty {
                 VStack(spacing: 10) {
                     Image("MascotChat").resizable().scaledToFit().frame(width: 56, height: 56)
@@ -137,14 +168,19 @@ struct ExpressionSheet: View {
                     ForEach(store.expressions.stickers) { st in
                         Button {
                             Haptics.impact(.light)
-                            onSendText("[sticker:\(st.id):\(st.name)]")
+                            let kind = st.mime == "video/mp4" ? "sticker-sound" : "sticker"
+                            onSendText("[\(kind):\(st.id):\(st.name.replacingOccurrences(of: "]", with: ""))]")
                             dismiss()
                         } label: {
                             VStack(spacing: 4) {
+                                if st.mime == "video/mp4" {
+                                    SoundSticker(path: st.url, preview: true).frame(width: 76, height: 76)
+                                } else {
                                 CachedAsyncImage(urlString: st.url, maxPixelSize: 220, animated: !store.options.economical, contentMode: .fit) {
                                     RoundedRectangle(cornerRadius: 8).fill(RCTheme.bgSurface)
                                 }
                                 .frame(width: 76, height: 76)
+                                }
                                 Text(st.name)
                                     .font(.caption2)
                                     .foregroundColor(RCTheme.textSecondary)

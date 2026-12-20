@@ -1,6 +1,9 @@
 # Histórico
 
-## Em desenvolvimento — Qualidades do Cineminha
+## 20/12/2026 — Figurinhas com som e qualidades do Cineminha • Desktop 1.0.21 e iOS 1.0.13 (14)
+
+- Web, Windows e iOS aceitam figurinhas de vídeo com áudio de até 8 segundos. O som começa desligado, é exclusivo e para após três reproduções ou ao sair da conversa. Na Web e no Windows, use as configurações de figurinhas do servidor. No iOS, use a aba Figurinhas do canal de texto.
+- As melhorias abaixo do Cineminha se aplicam à Web e ao Windows.
 
 - O player em Auto procura uma versão pronta pelo menos 10% menor após 3,5 segundos de espera. A seleção manual continua individual. O player espaça correções por salto para evitar buscas seguidas durante o carregamento.
 - Novos vídeos acima de 360p recebem uma opção leve. Conversões de até cinco minutos podem ser repetidas uma vez em caso de falha. O catálogo volta a consultar o servidor durante o processamento.

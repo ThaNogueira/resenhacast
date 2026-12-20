@@ -3427,7 +3427,7 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   background: rgba(255, 255, 255, 0.09);
   border-color: var(--accent-neon);
 }
-.rc-sticker-btn img {
+.rc-sticker-btn :is(img, video) {
   width: 100%;
   height: 100%;
   object-fit: contain;
@@ -3443,7 +3443,7 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   gap: 10px;
   font-size: 12px;
 }
-.rc-expr-footer img {
+.rc-expr-footer :is(img, video) {
   width: 28px;
   height: 28px;
   object-fit: contain;
@@ -3496,7 +3496,29 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   cursor: pointer;
   border-radius: 10px;
 }
-.rc-chat-sticker-btn img {
+.rc-sticker-sound {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  color: white;
+  background: #090b10c9;
+  border: 0;
+  border-radius: 50%;
+  opacity: 0;
+  transition: opacity .15s;
+  cursor: pointer;
+}
+.rc-chat-sticker-wrap:hover .rc-sticker-sound,
+.rc-sticker-sound:focus-visible,
+.rc-sticker-sound[aria-pressed=true] { opacity: .85; }
+@media (hover: none), (pointer: coarse) {
+  .rc-sticker-sound { opacity: .75; }
+}
+.rc-chat-sticker-btn :is(img, video) {
   width: 160px;
   height: 160px;
   object-fit: contain;
@@ -4252,7 +4274,7 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   gap: 5px;
   text-align: center;
 }
-.rc-srv-sticker-card img {
+.rc-srv-sticker-card :is(img, video) {
   width: 88px;
   height: 88px;
   object-fit: contain;

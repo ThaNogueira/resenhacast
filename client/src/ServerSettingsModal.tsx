@@ -1,3 +1,4 @@
+import { StickerPreview } from './SoundSticker';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   api, apiUpload, hasPermMask, PERM,
@@ -904,7 +905,7 @@ export function ServerSettingsModal({
             {tab === 'stickers' && (
               <div className="rc-srv-expr-panel">
                 <p className="rc-muted">
-                  Figurinhas aparecem grandes (160×160) no chat! Envie PNG, WebP, JPG ou GIF animado (até 4 MB, máximo 60 por servidor).
+                  PNG, WebP, JPG ou GIF até 4 MB. Para figurinhas com som, envie MP4, MOV ou WebM com áudio de até 8 segundos e 25 MB. Limite de 60 figurinhas por servidor.
                 </p>
                 {canManageExpr && (
                   <div className="rc-srv-upload-bar">
@@ -931,7 +932,7 @@ export function ServerSettingsModal({
                     <input
                       ref={stickerFileRef}
                       type="file"
-                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/webm"
                       hidden
                       onChange={(e) => {
                         const f = e.target.files?.[0];
@@ -949,7 +950,7 @@ export function ServerSettingsModal({
                       const canDel = canModerateExpr || st.uploaded_by === meId;
                       return (
                         <div key={st.id} className="rc-srv-sticker-card">
-                          <img src={st.url} alt={st.name} />
+                          <StickerPreview st={st} />
                           <strong>{st.name}</strong>
                           <small>por {st.uploader_name}</small>
                           {canDel && (

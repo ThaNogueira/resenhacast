@@ -1,5 +1,6 @@
 import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { Avatar, ServerTagBadge } from './components';
+import { SoundSticker, stickerText } from './SoundSticker';
 import { RezenhexLogo } from './Rezenhex';
 import type { Channel, ExpressionsState, GifItem, Member, Message, ServerRole, ServerSticker } from './community';
 import { Attachment } from './ChatExtras';
@@ -21,7 +22,7 @@ const DATE_FMT = new Intl.DateTimeFormat('pt-BR');
 const time = (ts: number) => TIME_FMT.format(ts);
 const dayStr = (ts: number) => DATE_FMT.format(ts);
 
-const STICKER_RE = /^\[sticker:([0-9a-f-]{36}):([^\]]{1,64})\]$/i;
+const STICKER_RE = /^\[sticker(?:-sound)?:([0-9a-f-]{36}):([^\]]{1,64})\]$/i;
 const CUSTOM_EMOJI_RE = /<:([A-Za-z0-9_]{2,32}):([0-9a-f-]{36})>/g;
 const ROLE_MENTION_RE = /^<@&([0-9a-f-]{36})>$/i;
 
@@ -329,6 +330,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   const stickerMatch = STICKER_RE.exec(trimmedContent);
   const pureGifUrl = !stickerMatch && !message.attachment_id && isGifMediaUrl(trimmedContent) ? trimmedContent : '';
   const stickerMeta = stickerMatch ? safeExpressions.stickers.find((s) => s.id === stickerMatch[1]) : undefined;
+  const soundSticker = stickerMeta ? stickerMeta.mime === 'video/mp4' : /^\[sticker-sound:/i.test(trimmedContent);
   const isMentioned = !stickerMatch && !pureGifUrl && isMessageMentioningMe(
     message.content || '',
     mentionCtx.myUsername,
@@ -392,6 +394,8 @@ const ChatMessageRow = memo(function ChatMessageRow({
               </form>
             ) : stickerMatch ? (
               <div className="rc-chat-sticker-wrap">
+                {soundSticker ? <SoundSticker key={stickerMatch[1]} src={`/api/stickers/${stickerMatch[1]}`} name={stickerMatch[2]}
+                  info={() => dispatchRef.current.onToggleStickerInfo(message.id)} /> :
                 <button
                   type="button"
                   className="rc-chat-sticker-btn"
@@ -399,10 +403,10 @@ const ChatMessageRow = memo(function ChatMessageRow({
                   onClick={() => dispatchRef.current.onToggleStickerInfo(message.id)}
                 >
                   <img src={`/api/stickers/${stickerMatch[1]}`} alt={stickerMatch[2]} loading="lazy" decoding="async" />
-                </button>
+                </button>}
                 {stickerInfoOpen && (
                   <div className="rc-sticker-info-pop">
-                    <img src={`/api/stickers/${stickerMatch[1]}`} alt={stickerMatch[2]} decoding="async" />
+                    {!soundSticker && <img src={`/api/stickers/${stickerMatch[1]}`} alt={stickerMatch[2]} decoding="async" />}
                     <div>
                       <strong>{stickerMeta?.name || stickerMatch[2]}</strong>
                       <small>{stickerMeta ? `Figurinha de ${stickerMeta.server_name}` : 'Figurinha personalizada'}</small>
@@ -1073,7 +1077,7 @@ export const ChatPanel = memo(function ChatPanel({
                 currentServerId={currentServerId}
                 canManageCurrentServer={canManageExpressions}
                 onPickEmoji={(token) => insertAtCursor(token)}
-                onPickSticker={(st: ServerSticker) => handleSendInstant(`[sticker:${st.id}:${st.name}]`)}
+                onPickSticker={(st: ServerSticker) => handleSendInstant(stickerText(st))}
                 onPickGif={(gif: GifItem) => handleSendInstant(gif.url)}
                 onOpenServerExpressions={onOpenServerExpressions}
                 onClose={() => setExprPickerTab(null)}

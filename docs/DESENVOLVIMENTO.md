@@ -1,5 +1,7 @@
 # Desenvolvimento local
 
+Com servidor local descartável, Edge, Playwright e FFmpeg/FFprobe no PATH ou nos caminhos configurados, execute `node scripts/sticker-test.cjs`. O teste cria dois canais, verifica o limite de oito segundos, rejeita vídeo sem áudio e exercita o botão de som, as três repetições e o retorno à conversa. No iPhone, verifique também o seletor de vídeos em Figurinhas e o retorno do segundo plano.
+
 O teste `scripts/cinema-test.cjs` usa duas sessões do Edge e áudio sintético. Verifica o nível do tom do filme a 100% e 200%, o clique que oculta e restaura os controles e o comportamento de ensurdecer com filme, rádio local e transmissão. Verifique também com fones físicos em volume baixo e duas vozes simultâneas. A limitação de picos atua por participante. Na Web e no Windows, com saída geral em 100%, a voz recebe ganho de 2,5× em 100% e 6× em 200% antes do limitador. A transmissão mantém sua curva própria.
 
 ## Testes de continuidade do microfone
