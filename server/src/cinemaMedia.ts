@@ -171,6 +171,8 @@ export function createProcessor(notify: (channel: string) => void) {
     );
     if (!original || v.height > 720)
       run('INSERT OR IGNORE INTO cinema_variants(video,height) VALUES(?,?)', id, Math.min(720, v.height));
+    if (v.height > 360)
+      run('INSERT OR IGNORE INTO cinema_variants(video,height) VALUES(?,360)', id);
   }
   async function transcode(id: string, height: number, duration: number, controller: AbortController) {
     const { args } = await source(id);
@@ -204,6 +206,8 @@ export function createProcessor(notify: (channel: string) => void) {
           'libx264',
           '-preset',
           'veryfast',
+          '-force_key_frames',
+          'expr:gte(t,n_forced*2)',
           '-threads',
           '1',
           '-crf',
@@ -250,13 +254,28 @@ export function createProcessor(notify: (channel: string) => void) {
         try {
           if (height) {
             run("UPDATE cinema_variants SET status='encoding' WHERE video=? AND height=?", id, height);
-            await transcode(id, height, row.duration, controller);
+            try {
+              await transcode(id, height, row.duration, controller);
+            } catch (err: any) {
+              if (controller.signal.aborted || err.message === 'space' || err.code === 'ENOENT') throw err;
+              // Only retry short jobs automatically. Never repeat a multi-hour encode.
+              if (row.duration > 300) throw err;
+              await new Promise((resolve) => setTimeout(resolve, 1500));
+              if (controller.signal.aborted) throw err;
+              await transcode(id, height, row.duration, controller);
+            }
           } else {
             run("UPDATE cinema_videos SET status='probing' WHERE id=?", id);
             await inspect(id, controller.signal);
           }
         } catch (err: any) {
-          if (height) run("UPDATE cinema_variants SET status='failed' WHERE video=? AND height=?", id, height);
+          if (height) {
+            if (!controller.signal.aborted || one('SELECT 1 FROM cinema_videos WHERE id=?', id)) {
+              const reason = err.message === 'space' ? 'space' : err.signal || err.code || 'unknown';
+              console.warn('[cinema] conversion failed', { height, reason });
+            }
+            run("UPDATE cinema_variants SET status='failed' WHERE video=? AND height=?", id, height);
+          }
           else
             run(
               "UPDATE cinema_videos SET status='failed',error=? WHERE id=?",

@@ -2,6 +2,9 @@
 
 ## Armazenamento e processamento do Cineminha
 
+- Em 19/12/2026, as três variantes de um vídeo vertical de 480 × 852 estavam em estado failed. A mesma imagem de produção gerou os três MP4 isoladamente. Após conferir duração, áudio, resolução e igualdade do original com o backup, os arquivos foram adicionados e as três variantes marcadas como prontas sem reiniciar a chamada. A cópia SQLite prévia está em `/opt/resenhacast-backups/20261219T230026Z/recovery-iD8VV2/before.sqlite`. A causa inicial não ficou registrada.
+- Na próxima versão, procure por `[cinema] conversion failed` e confira altura e código de saída. O modo Auto compara tamanhos por HEAD autenticado entre arquivos prontos do mesmo vídeo. A troca recarrega o MP4 na posição da sala. Ainda não há segmentos HLS ou DASH.
+
 - O diretório cinema fica junto ao SQLite, com um subdiretório por vídeo. Para acervos grandes prefira volume persistente dedicado com espaço para originais, versões e backups. Se configurar `CINEMA_DIR`, monte esse caminho também no contêiner e inclua-o no snapshot conjunto. O backup SQLite sozinho não contém vídeos.
 - `CINEMA_RESERVE_GIB` reserva 5 GiB por padrão, mínimo 2. É uma margem operacional, não uma cota por comunidade. Confira espaço e inodes antes de receber vídeos grandes. Conversões dependem de CPU e disco livre. Monitore CPU, latência da chamada e saída de rede. Um filme em 4K pode levar horas para converter. Envios parciais expiram após 72 horas de inatividade na limpeza horária.
 - Falha ao analisar um vídeo pode indicar arquivo inválido ou FFmpeg ausente. Verifique binários, espaço e codecs. Tente gerar novamente pelo painel do vídeo. A fila retoma trabalhos interrompidos ao reiniciar o app. A última posição da sala fica disponível no histórico.

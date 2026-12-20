@@ -134,11 +134,43 @@ export default function CinemaPlayer({
     return v.original ? 'original' : String(v.qualities.find((q) => q.status === 'ready')?.height);
   });
   const [pending, setPending] = useState<number>();
+  const [automatic, setAutomatic] = useState(true);
+  const lastSwitch = useRef(0);
   const [blocked, setBlocked] = useState(false);
   const [error, setError] = useState(false);
   const [position, setPosition] = useState(s.position);
   const [scrub, setScrub] = useState<number>();
   const wanted = v.qualities.find((q) => q.height === pending);
+  const readyFormats = v.qualities.filter(q => q.status === 'ready').map(q => q.height).join(',');
+  useEffect(() => {
+    if (!automatic || !busy || !s.playing || error || blocked) return;
+    const controller = new AbortController();
+    const formats = readyFormats.split(',').filter(Boolean);
+    if (v.original) formats.push('original');
+    if (formats.length < 2) return;
+    const timer = window.setTimeout(async () => {
+      const size = async (format: string) => {
+        if (format === 'original') return v.size;
+        try {
+          const r = await fetch(base + '/' + format, { method: 'HEAD', signal: controller.signal });
+          return r.ok ? Number(r.headers.get('content-length')) : 0;
+        } catch {
+          return 0;
+        }
+      };
+      const choices = await Promise.all(formats.map(async format => ({ format, bytes: await size(format) })));
+      const current = choices.find(c => c.format === quality)?.bytes;
+      const smaller = choices.filter(c => c.bytes > 0).sort((a, b) => a.bytes - b.bytes)[0];
+      if (!controller.signal.aborted && current && smaller && smaller.bytes < current * 0.9) {
+        lastSwitch.current = Date.now();
+        setQuality(smaller.format);
+      }
+    }, Math.max(3500, lastSwitch.current + 15000 - Date.now()));
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [automatic, busy, s.playing, error, blocked, readyFormats, quality, base, v.original, v.size]);
   useEffect(() => {
     if (wanted?.status === 'ready') {
       setQuality(String(wanted.height));
@@ -202,6 +234,7 @@ export default function CinemaPlayer({
   }, [quality]);
   useEffect(() => {
     const el = media.current!;
+    let lastSeek = -Infinity;
     let disposed = false,
       starting = false;
     function align() {
@@ -214,8 +247,12 @@ export default function CinemaPlayer({
       if (!el.readyState || el.seeking || el.error) return;
       const delta = target - el.currentTime;
       const ended = target >= s.duration;
-      if (Math.abs(delta) > (s.playing ? 0.65 : 0.08) && (!s.playing || el.paused || el.readyState >= 3))
+      if (Math.abs(delta) > (s.playing ? 0.65 : 0.08) &&
+          (!s.playing || performance.now() - lastSeek > 3000) &&
+          (!s.playing || el.paused || el.readyState >= 3)) {
         el.currentTime = target;
+        lastSeek = performance.now();
+      }
       const speed =
         s.playing && Math.abs(delta) > 0.12 && Math.abs(delta) < 0.65 ? 1 + Math.sign(delta) * 0.045 : 1;
       if (el.playbackRate !== speed) el.playbackRate = speed;
@@ -249,6 +286,12 @@ export default function CinemaPlayer({
     };
   }, [s, offset, quality, blocked]);
   function change(value: string) {
+    setAutomatic(value === 'auto');
+    if (value === 'auto') {
+      setPending(undefined);
+      if (v.original) setQuality('original');
+      return;
+    }
     if (value === 'original' || v.qualities.some((q) => String(q.height) === value && q.status === 'ready')) {
       setQuality(value);
       setPending(undefined);
@@ -514,7 +557,7 @@ export default function CinemaPlayer({
                 </svg>
                 <select
                   aria-label="Minha qualidade"
-                  value={quality}
+                  value={automatic ? 'auto' : quality}
                   onPointerDown={() => {
                     selecting.current = true;
                   }}
@@ -535,6 +578,7 @@ export default function CinemaPlayer({
                     change(e.target.value);
                   }}
                 >
+                  <option value="auto">Auto · {quality === 'original' ? v.height : quality}p</option>
                   {v.original && <option value="original">Original · {v.height}p</option>}
                   {v.qualities.map((q) => (
                     <option key={q.height} value={q.height}>

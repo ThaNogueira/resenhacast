@@ -1,5 +1,10 @@
 # Histórico
 
+## Em desenvolvimento — Qualidades do Cineminha
+
+- O player em Auto procura uma versão pronta pelo menos 10% menor após 3,5 segundos de espera. A seleção manual continua individual. O player espaça correções por salto para evitar buscas seguidas durante o carregamento.
+- Novos vídeos acima de 360p recebem uma opção leve. Conversões de até cinco minutos podem ser repetidas uma vez em caso de falha. O catálogo volta a consultar o servidor durante o processamento.
+
 ## 19/12/2026 — Áudio da chamada e do Cineminha • Desktop 1.0.20 e iOS 1.0.12 (13)
 
 - Os ajustes atendem à Web e ao Windows. O IPA acompanha a revisão sem mudanças no áudio nativo.

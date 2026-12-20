@@ -318,6 +318,16 @@ export default function Cineminha({
   const folders = library?.folders || [];
   const folder = folders.find((f) => f.id === filter);
   const videos = library?.videos || [];
+  const processing = videos.some((video) =>
+    video.qualities.some((q) => q.status === 'queued' || q.status === 'encoding'),
+  );
+  useEffect(() => {
+    if (!processing || !connected || (!stage && !open)) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void reload();
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [processing, connected, stage, open, reload]);
   const current = videos.find((v) => v.id === session?.id);
   const selected = videos.find((v) => v.id === active);
   const query = normalize(search.trim());
