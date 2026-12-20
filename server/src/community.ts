@@ -841,6 +841,11 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
       canDeleteVideos: Boolean(permissions & PERM.ADMINISTRATOR),
     };
   }, (id,event) => {
+    if ('type' in event && event.type === 'cinema:presence') {
+      const row = one<{server_id: string}>('SELECT server_id FROM channels WHERE id=?', id);
+      if (row) broadcast(row.server_id, { ...event });
+      return;
+    }
     for (const c of clients) if (c.voice?.channelId === id && membership(c.session.user.id,c.voice.serverId)) send(c,event);
   },fail,singleLineText,limit);
   api.use('/cinema', cinema.router);
@@ -1024,6 +1029,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
       members: all('SELECT u.id,u.username,u.display_name,u.avatar,u.bio,u.custom_status,u.banner,u.pronouns,u.profile_color,u.profile_tag,u.created_at,m.role,m.joined_at FROM server_members m JOIN users u ON u.id=m.user_id WHERE m.server_id=? ORDER BY m.role DESC,u.display_name', serverId)
         .map(u => ({ ...u, server_tag: serverTagOf(u.id), joined_at: Number(u.joined_at || 0), role_ids: roleMap.get(u.id) || [], online: online.has(u.id) })),
       voices: [...clients].flatMap(c => c.voice?.serverId === serverId ? [c.voice] : []),
+      cinemaChannels: cinema.activeChannels().filter(id => one('SELECT 1 FROM channels WHERE id=? AND server_id=?', id, serverId)),
     });
   }));
   api.patch('/servers/:id', route((req, res) => {
@@ -1874,6 +1880,8 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
                 v[key] = msg[key];
                 changed = true;
               }
+              if (v.deafened) v.mic = false;
+              if (!v.mic) v.speaking = false;
               if (changed) broadcast(v.serverId, { type: 'voice:update', voice: v });
             } else if (msg.type === 'radio:set' && client.voice) {
               limit(`radio:${session.user.id}`, 10, 10_000);

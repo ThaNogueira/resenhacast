@@ -3,7 +3,7 @@ import { applyAppearance, DEFAULT_APPEARANCE, loadAppearance, type AppearancePre
 import { Avatar, LedMeter, ServerTagBadge, RemoteAudio, THEME_OPTIONS, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs, type Theme } from './components';
 import {
   IcBan, IcCam, IcCamOff, IcChat, IcChevronDown, IcClose, IcDesktop, IcDownloadArrow, IcHeadphones, IcHeadphonesOff,
-  IcLink, IcMic, IcMicOff, IcNoiseWave, IcPhoneOff, IcPlus, IcRadio,
+  IcFilm, IcLink, IcMic, IcMicOff, IcNoiseWave, IcPhoneOff, IcPlus, IcRadio,
   IcScreen, IcScreenOff, IcSearch, IcSoundpad, IcSettings, IcSignal, IcSparkles, IcStop,
   IcUser, IcUserCheck, IcUserPlus, IcUsers, IcVolume,
 } from './icons';
@@ -154,7 +154,7 @@ function VoiceContextMenu({
   return <div ref={menu} className="rc-voice-context" role="menu" aria-label={`Opções para ${target.voice.name}`} style={{ left, top }} onContextMenu={event => event.preventDefault()}>
     {isSelf ? <>
       <button type="button" role="menuitem" onClick={() => closeThen(onProfile)}>Meu perfil</button>
-      <button type="button" role="menuitem" onClick={() => closeThen(onToggleMic)}>{target.voice.mic ? 'Mutar microfone' : 'Ativar microfone'}</button>
+      <button type="button" role="menuitem" disabled={target.voice.deafened} onClick={() => closeThen(onToggleMic)}>{target.voice.mic ? 'Mutar microfone' : 'Ativar microfone'}</button>
       <button type="button" role="menuitem" onClick={() => closeThen(onToggleDeafen)}>{target.voice.deafened ? 'Reativar áudio' : 'Ensurdecer'}</button>
       <div className="rc-context-separator" />
       <button type="button" role="menuitem" className="danger" onClick={() => closeThen(onDisconnect)}>Sair da chamada</button>
@@ -403,6 +403,8 @@ export default function Workspace() {
   const lastBadgeLabelRef = useRef('');
   const [radinhoOpen, setRadinhoOpen] = useState(false);
   const [cinemaOpen, setCinemaOpen] = useState(false);
+  const [cinexProfile, setCinexProfile] = useState(false);
+  const changingAudio = useRef(false);
   const [cinemaState, setCinemaState] = useState<CinemaState | null>(null);
   const [cinemaRevision, setCinemaRevision] = useState(0);
   const [cinemaStage, setCinemaStage] = useState<HTMLDivElement | null>(null);
@@ -721,7 +723,12 @@ export default function Workspace() {
     setDeafened(false); setRoomRadio(null); setAudioBlocked(false);
   }
   function disconnect() { if (current.current.call) playSound('leave'); socket.current?.send({ type: 'voice:leave' }); endLocalCall(); }
-  async function toggleMicWithSound() { await local.toggleMic(); playSound(local.micOn ? 'unmute' : 'mute'); publishState(); }
+  async function toggleMicWithSound() {
+    if (current.current.deafened || changingAudio.current) return;
+    changingAudio.current = true;
+    try { await local.toggleMic(); playSound(local.micOn ? 'unmute' : 'mute'); publishState(); }
+    finally { changingAudio.current = false; }
+  }
   async function toggleCamWithSound() { await local.toggleCam(); playSound(local.camOn ? 'camOn' : 'camOff'); publishState(); }
 
   function selectServer(target: string, opts?: { channelId?: string; homeMode?: 'hub' | 'friends'; skipTabSync?: boolean; keepDrawer?: boolean }) {
@@ -1173,7 +1180,7 @@ export default function Workspace() {
       }));
     }
     else if (
-      event.type === 'presence:update' || event.type === 'server:update'
+      event.type === 'presence:update' || event.type === 'server:update' || event.type === 'cinema:presence'
       || event.type === 'category:create' || event.type === 'category:update' || event.type === 'category:delete'
       || event.type === 'channel:create' || event.type === 'channel:update' || event.type === 'channel:delete'
       || event.type === 'member:join' || event.type === 'member:leave' || event.type === 'member:update'
@@ -1182,7 +1189,14 @@ export default function Workspace() {
         setDetail(prev => (prev && prev.server.id === event.serverId ? fn(prev) : prev));
         setServerDetails(prev => (prev[event.serverId] ? { ...prev, [event.serverId]: fn(prev[event.serverId]) } : prev));
       };
-      if (event.type === 'presence:update') {
+      if (event.type === 'cinema:presence') {
+        updateDetail(d => {
+          const ids = new Set(d.cinemaChannels);
+          if (event.active) ids.add(event.channelId);
+          else ids.delete(event.channelId);
+          return { ...d, cinemaChannels: [...ids] };
+        });
+      } else if (event.type === 'presence:update') {
         if (event.serverId) updateDetail(d => ({ ...d, members: d.members.map(m => m.id === event.userId ? { ...m, online: event.online } : m) }));
         setDmThreads(prev => prev.map(t => t.peer.id === event.userId ? { ...t, peer: { ...t.peer, online: event.online } } : t));
         setFriendsState(prev => ({
@@ -1290,7 +1304,10 @@ export default function Workspace() {
         local.camDeviceId = current.current.prefs.camDevice || null;
         await local.connect(event.lkUrl, event.lkToken, event.userId);
         if (generation !== callGeneration.current) return;
-        try { if (!local.micOn) await local.toggleMic(); } catch (err) {
+        try {
+          if (!local.micOn && !current.current.deafened && !changingAudio.current) await local.toggleMic();
+          if (current.current.deafened) local.muteMic();
+        } catch (err) {
           console.warn('[resenhacast] mic auto-start:', err);
           const name = (err as { name?: string })?.name;
           if (name === 'NotFoundError' || name === 'DevicesNotFoundError') setNotice('Você entrou sem microfone: nenhum microfone foi encontrado.');
@@ -1763,10 +1780,15 @@ export default function Workspace() {
     setNotice('Preferências de voz restauradas aos padrões.');
   }
   async function toggleDeafen() {
-    const next = !deafened;
-    if (next) { deafenRestore.current = local.micOn; if (local.micOn) await local.toggleMic(); }
-    else if (deafenRestore.current && !local.micOn) await local.toggleMic();
-    setDeafened(next); current.current.deafened = next; playSound(next ? 'deafen' : 'undeafen'); publishState();
+    if (changingAudio.current) return;
+    changingAudio.current = true;
+    try {
+      const next = !current.current.deafened;
+      if (next) { deafenRestore.current = local.micOn; if (local.micOn) await local.toggleMic(); }
+      setDeafened(next); current.current.deafened = next;
+      playSound(next ? 'deafen' : 'undeafen'); publishState();
+      if (!next && deafenRestore.current && !local.micOn) { await local.toggleMic(); publishState(); }
+    } finally { changingAudio.current = false; }
   }
   const stopMicTest = useCallback(() => {
     micTestGeneration.current++;
@@ -1840,6 +1862,14 @@ export default function Workspace() {
   if (!user) return <Auth onLogin={setUser} />;
 
   const owner = detail?.server.owner_id === user.id;
+  const liveCinemas = detail?.channels.filter(ch => ch.type === 'voice' &&
+    (call?.channelId === ch.id ? !!cinemaState?.session : detail.cinemaChannels?.includes(ch.id))) || [];
+  function watchCinex(channel: Channel) {
+    setCinexProfile(false);
+    setMembersOpen(false);
+    if (call?.channelId === channel.id) joinCinema();
+    else safe(() => joinVoice(channel));
+  }
   const ownedServers = servers.filter(s => s.owner_id === user.id);
   const callPeers = voices.filter(v => v.channelId === call?.channelId).sort(compareVoiceParticipants);
   const personPrefs = (id: string) => audioPrefs[id] || DEFAULT_PREFS;
@@ -2364,20 +2394,20 @@ export default function Workspace() {
                       </button>
                       {owner && <button className="rc-channel-edit" title={`Editar ${channel.name}`} aria-label={`Editar ${channel.name}`} onClick={() => openModal({ kind: 'rename-channel', channel })}>···</button>}
                     </div>
-                    {call?.channelId === channel.id && cinemaState?.session && (
+                    {liveCinemas.some(ch => ch.id === channel.id) && (
                       <div className="rc-voice-person">
-                        <button type="button" onClick={joinCinema} aria-label="Assistir à transmissão do Cinex">
+                        <button type="button" onClick={() => setCinexProfile(true)} aria-label="Perfil do Cinex">
                           <img src="/cinex.webp" alt="" width="24" height="24" />
                           <span>Cinex</span>
-                          <span className="rc-live">AO VIVO</span>
                         </button>
+                        <button className="rc-live" onClick={() => watchCinex(channel)} aria-label="Assistir à transmissão do Cinex">AO VIVO</button>
                       </div>
                     )}
                     {channel.type === 'voice' && channelVoices.map(v => <div className="rc-voice-person" key={v.userId} onContextMenu={event => { event.preventDefault(); setVoiceContextTarget({ voice: v, x: event.clientX, y: event.clientY }); }}>
                       <button onClick={() => { if (v.userId !== user.id && call?.channelId === v.channelId) setVolumeUser(v.userId); else safe(() => joinVoice(channel)); }} title={v.name}>
                         <Avatar avatar={avatar(v.avatar, v.name)} size={24} speaking={v.speaking} />
                         <span>{v.name}{v.userId === user.id ? ' (você)' : ''}</span>
-                        {v.deafened ? <IcHeadphonesOff size={12} /> : !v.mic ? <IcMicOff size={12} /> : null}{v.cam && <IcCam size={12} />}
+                        {(!v.mic || v.deafened) && <IcMicOff size={17} />}{v.deafened && <IcHeadphonesOff size={17} />}{v.cam && <IcCam size={16} />}
                       </button>
                       {v.screen && <button className="rc-live" title={`Assistir transmissão de ${v.name}`} onClick={() => safe(() => joinVoice(channel, v.userId))}>AO VIVO</button>}
                     </div>)}
@@ -2660,6 +2690,9 @@ export default function Workspace() {
                 >
                   <IcSoundpad size={18} />
                 </button>
+                <IconButton title="Abrir Cineminha" active={cinemaOpen} onClick={() => { closeDockPopovers(); setSidebarOpen(false); setCinemaOpen(true); }}>
+                  <IcFilm size={18} />
+                </IconButton>
               </div>
             </div>
           )}
@@ -3035,9 +3068,19 @@ export default function Workspace() {
       ) : membersOpen && !activeDmThread && (
         <aside className="rc-members" aria-label="Membros">
           <header>
-            <span>MEMBROS — {detail?.members.length || 0}</span>
+            <span>MEMBROS — {detail ? detail.members.length + 1 : 0}</span>
             <IconButton className="rc-drawer-close" title="Fechar membros" onClick={() => setMembersOpen(false)}><IcClose size={15} /></IconButton>
           </header>
+          {detail && <section>
+            <h3>BOTS — 1</h3>
+            <div className="rc-member">
+              <button onClick={() => setCinexProfile(true)}>
+                <span className="rc-member-avatar"><img width="32" height="32" src="/cinex.webp" alt="" /><i className="rc-presence online" /></span>
+                <span><strong>Cinex</strong><small>{liveCinemas.length ? 'Transmitindo · ' + liveCinemas.map(c => c.name).join(', ') : 'Online · Cineminha'}</small></span>
+              </button>
+              {liveCinemas.length > 0 && <button className="rc-live" onClick={() => liveCinemas.length === 1 ? watchCinex(liveCinemas[0]) : setCinexProfile(true)}>AO VIVO</button>}
+            </div>
+          </section>}
           {detail && (() => {
             const hoistedRoles = [...(detail.roles || [])].filter(r => r.hoist).sort((a, b) => b.position - a.position);
             const assignedOnline = new Set<string>();
@@ -3278,6 +3321,12 @@ export default function Workspace() {
 
     {inviteLink && <Dialog title="Chama a galera" onClose={() => setInviteLink('')}><p>Quem receber este link pode entrar no servidor depois de criar uma conta. Válido por 7 dias.</p><label>Link de convite<input readOnly value={inviteLink} onFocus={e => e.target.select()} /></label><button className="rc-primary" onClick={() => safe(async () => { await navigator.clipboard.writeText(inviteLink); setNotice('Convite copiado!'); })}>Copiar convite</button></Dialog>}
     {invitation && <Dialog title="Você recebeu um convite" onClose={() => { setInvitation(null); setInviteCode(''); history.replaceState(null, '', '/'); }}><div className="rc-invitation"><Avatar avatar={avatar(invitation.icon, invitation.name)} size={64} /><p>Você foi convidado para</p><h2>{invitation.name}</h2><small>Servidor privado · ResenhaCast</small></div><button className="rc-primary" disabled={formBusy} onClick={() => safe(acceptInvite)}>Entrar no servidor</button></Dialog>}
+    {cinexProfile && detail && <Dialog title="Cinex" className="rc-cinex-profile" onClose={() => setCinexProfile(false)}>
+      <div className="rc-cinex-portrait"><img src="/cinex.webp" alt="" width="96" height="96" /><strong>● Online · Bot do Cineminha</strong></div>
+      <p>Eu passo o filme e mantenho a sala em sincronia. Entre em um canal de voz e abra o Cineminha para começar uma sessão.</p>
+      {liveCinemas.map(ch => <button key={ch.id} className="rc-secondary" onClick={() => watchCinex(ch)}><IcFilm size={18} /> Assistir em {ch.name} <span className="rc-live">AO VIVO</span></button>)}
+      {call?.serverId === detail.server.id && <button className="rc-primary" onClick={() => { setCinexProfile(false); setMembersOpen(false); setCinemaOpen(true); }}>Abrir Cineminha</button>}
+    </Dialog>}
     {selectedVoice && <Dialog title={selectedVoice.name} onClose={() => setVolumeUser(null)}><p>Estes volumes mudam apenas o que você ouve.</p><VolumeDuo prefs={personPrefs(selectedVoice.userId)} hasScreenAudio={!!local.getScreenAudioStream(selectedVoice.userId)} onChange={patch => setAudioPrefs(previous => ({ ...previous, [selectedVoice.userId]: { ...personPrefs(selectedVoice.userId), ...patch } }))} /></Dialog>}
     {voiceContextTarget && <VoiceContextMenu
       target={voiceContextTarget}

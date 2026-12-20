@@ -6,12 +6,33 @@ import {
   IcMinimize, IcMore, IcPhoneOff, IcPip, IcScreen, IcSoundpad, IcTheater,
   IcVolume,
 } from './icons';
-import { QUALITIES, type MediaRoom, type Quality, type ScreenFocus } from './livekit';
+import { type MediaRoom, type Quality, type ScreenFocus } from './livekit';
 import { CyberLounge } from './CyberLounge';
 import { TransmitMenu } from './TransmitMenu';
 
 export type CallLayout = 'cameras' | 'screens' | 'mixed' | 'focus-screen' | 'focus-camera' | 'participants';
 type CallTile = { kind: 'camera' | 'screen'; voice: Voice };
+
+function LayoutPreview({ layout }: { layout: CallLayout }) {
+  const focus = layout.startsWith('focus');
+  const screen = layout === 'screens' || layout === 'focus-screen';
+  const people = layout === 'participants';
+  const tiles = focus ? [[2,2,60,39],[65,2,23,18],[65,23,23,18]]
+    : people ? [[2,2],[32,2],[62,2],[2,23],[32,23],[62,23]].map(([x,y]) => [x,y,26,18])
+    : [[2,2,41,18],[46,2,41,18],[2,23,41,18],[46,23,41,18]];
+  return <svg viewBox="0 0 90 43" width="80" height="39" aria-hidden="true">
+    {tiles.map(([x,y,w,h],i) => {
+      const display = (screen && (!focus || i === 0)) || (layout === 'mixed' && i === 0);
+      return <g key={i}>
+        <rect x={x} y={y} width={w} height={h} rx="3" fill="currentColor" opacity={i === 0 ? .32 : .14} />
+        <g transform={`translate(${x+w/2} ${y+h/2}) scale(${h/20})`} fill="currentColor" opacity=".88">
+          {display ? <path fill="none" stroke="currentColor" strokeWidth="1.6" d="M-8 -5h16v9H-8zM-3 7h6" />
+            : people ? <circle r="5" /> : <path d="M0 0a3 3 0 1 0 0-6 3 3 0 1 0 0 6M-6 6a6 5 0 0 1 12 0Z" />}
+        </g>
+      </g>;
+    })}
+  </svg>;
+}
 
 function StageIcon({
   title, children, onClick, active = false, disabled = false, danger = false,
@@ -130,6 +151,7 @@ export function CallStage({
       }
     };
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setMoreOpen(false); setTransmitOpen(false); }
       if (e.key === 'Escape' && !document.fullscreenElement) setExpandedFullscreen(false);
     };
     document.addEventListener('fullscreenchange', syncFs);
@@ -179,17 +201,23 @@ export function CallStage({
   const focusCamera = cameras.find(v => v.userId === focusedCamera) || cameras[0] || null;
   const isFocus = cinemaFocused || (callLayout === 'focus-screen' && !!focusScreen) || (callLayout === 'focus-camera' && !!focusCamera);
 
+  const supports = (layout: CallLayout) => {
+    if (layout === 'screens' || layout === 'focus-screen') return screens.length > 0;
+    if (layout === 'cameras' || layout === 'focus-camera') return cameras.length > 0;
+    return true;
+  };
+  const effectiveLayout = supports(callLayout) ? callLayout : 'mixed';
   const layoutTiles: CallTile[] = cinemaFocused
     ? [...screens.map(voice => ({ kind: 'screen' as const, voice })), ...callPeers.map(voice => ({ kind: 'camera' as const, voice }))]
-    : callLayout === 'screens'
+    : effectiveLayout === 'screens'
     ? screens.map(voice => ({ kind: 'screen', voice }))
-    : callLayout === 'mixed'
-      ? [...screens.map(voice => ({ kind: 'screen' as const, voice })), ...callPeers.filter(v => !v.screen).map(voice => ({ kind: 'camera' as const, voice }))]
-      : callLayout === 'focus-screen'
+    : effectiveLayout === 'mixed'
+      ? [...screens.map(voice => ({ kind: 'screen' as const, voice })), ...callPeers.filter(v => !v.screen || v.cam).map(voice => ({ kind: 'camera' as const, voice }))]
+      : effectiveLayout === 'focus-screen'
         ? [...screens.filter(v => v.userId !== focusScreen?.userId).map(voice => ({ kind: 'screen' as const, voice })), ...callPeers.map(voice => ({ kind: 'camera' as const, voice }))]
-        : callLayout === 'focus-camera'
+        : effectiveLayout === 'focus-camera'
           ? [...screens.map(voice => ({ kind: 'screen' as const, voice })), ...callPeers.filter(v => v.userId !== focusCamera?.userId).map(voice => ({ kind: 'camera' as const, voice }))]
-          : callPeers.map(voice => ({ kind: 'camera', voice }));
+          : (effectiveLayout === 'cameras' ? cameras : callPeers).map(voice => ({ kind: 'camera', voice }));
 
   const personPrefs = (id: string) => audioPrefs[id] || DEFAULT_PREFS;
   const gridColsClass = !isFocus && layoutTiles.length === 1 ? 'single-tile' : !isFocus && layoutTiles.length === 2 ? 'two-tiles' : '';
@@ -203,8 +231,8 @@ export function CallStage({
 
   return (
     <div ref={shellRef} className={`rc-call-shell ${isFullscreen ? 'is-fullscreen' : ''} ${theaterMode && isFocus ? 'theater' : ''}`}>
-      <div className="rc-call-content" onClickCapture={closePopovers}>
-        {!anyVisualMedia && !cinemaFocused ? (
+      <div className={`rc-call-content ${controlsHidden ? 'controls-folded' : ''}`} onClickCapture={closePopovers}>
+        {!anyVisualMedia && !cinemaFocused && callLayout !== 'participants' ? (
           <CyberLounge
             peers={callPeers}
             meId={userId}
@@ -339,7 +367,7 @@ export function CallStage({
             )}
 
             {(!isFocus || !theaterMode) && (
-              <div className={`rc-video-grid rc-layout-${callLayout} ${isFocus ? 'with-stream' : gridColsClass}`}>
+              <div className={`rc-video-grid rc-layout-${effectiveLayout} ${isFocus ? 'with-stream' : gridColsClass}`}>
                 {layoutTiles.map(item => {
                   const v = item.voice;
                   const screen = item.kind === 'screen';
@@ -376,7 +404,7 @@ export function CallStage({
                       {v.userId === userId && v.cam && !screen && <div className="rc-self-cam-pill">Sua câmera tá ligada</div>}
                       <div className="rc-tile-label">
                         <span>{screen ? 'Tela de ' : ''}{v.name}{v.userId === userId ? ' (você)' : ''}</span>
-                        {!screen && (v.deafened ? <IcHeadphonesOff size={13} /> : !v.mic ? <IcMicOff size={13} /> : null)}
+                        {!screen && (<>{(!v.mic || v.deafened) && <IcMicOff size={17} />}{v.deafened && <IcHeadphonesOff size={17} />}</>)}
                       </div>
                       {v.screen && !screen && (
                         <button className="rc-tile-live" onClick={e => { e.stopPropagation(); onSetWatching(v.userId); onSetLayout('focus-screen'); }}>
@@ -426,28 +454,31 @@ export function CallStage({
             <strong>Visualização</strong>
             <div className="rc-layout-picker" role="group" aria-label="Layout da chamada">
               {([['mixed', 'Grade'], ['screens', 'Só telas'], ['cameras', 'Só câmeras'], ['focus-screen', 'Destacar tela'], ['focus-camera', 'Destacar câmera'], ['participants', 'Participantes']] as [CallLayout, string][]).map(([layout, label]) => (
-                <button key={layout} className={!cinemaFocused && callLayout === layout ? 'selected' : ''} onClick={() => { onSetLayout(layout); setMoreOpen(false); }}>
-                  {label}
+                <button key={layout} type="button" aria-pressed={!cinemaFocused && effectiveLayout === layout}
+                  disabled={!supports(layout)}
+                  className={!cinemaFocused && effectiveLayout === layout ? 'selected' : ''}
+                  onClick={() => { setTheaterMode(false); onSetLayout(layout); setMoreOpen(false); }}>
+                  <LayoutPreview layout={layout} />{label}
                 </button>
               ))}
             </div>
-            <label>Qualidade da próxima transmissão
-              <select aria-label="Qualidade da próxima transmissão" value={local.quality} onChange={e => { local.setQuality(e.target.value as Quality); onRenderMedia(); }}>
-                {Object.entries(QUALITIES).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
-              </select>
-            </label>
-            <small>Escolha antes de compartilhar a tela.</small>
-            <button className="rc-secondary" onClick={async () => {
-              setMoreOpen(false);
-              if (isFullscreen) await toggleFullscreen();
-              onOpenCinema();
-            }}>{cinemaActive ? 'Cineminha · Ao vivo' : 'Cineminha'}</button>
           </section>
         )}
 
+        <button type="button" className="rc-call-grip" aria-expanded={!controlsHidden}
+          title={controlsHidden ? 'Mostrar controles da chamada' : 'Esconder controles'}
+          aria-label={controlsHidden ? 'Mostrar controles da chamada' : 'Esconder controles'}
+          onClick={() => {
+            closePopovers();
+            if (soundboardOpen) onToggleSoundboard();
+            setControlsHidden(hidden => !hidden);
+          }}><span /></button>
         <footer className="rc-call-controls" aria-label="Controles da chamada">
           <StageIcon title={local.micOn ? 'Mutar microfone' : 'Ativar microfone'} disabled={deafened} active={!local.micOn} onClick={onToggleMic}>
             {local.micOn ? <IcMic size={19} /> : <IcMicOff size={19} />}
+          </StageIcon>
+          <StageIcon title={deafened ? 'Reativar áudio' : 'Ensurdecer'} active={deafened} onClick={onToggleDeafen}>
+            {deafened ? <IcHeadphonesOff size={19} /> : <IcHeadphones size={19} />}
           </StageIcon>
           <StageIcon title={local.camOn ? 'Desligar câmera' : 'Ligar câmera'} active={local.camOn} onClick={onToggleCam}>
             <IcCam size={19} />
@@ -463,9 +494,6 @@ export function CallStage({
               {isFullscreen ? <IcMinimize size={19} /> : <IcExpand size={19} />}
             </StageIcon>
           )}
-          <StageIcon title={deafened ? 'Reativar áudio' : 'Ensurdecer'} active={deafened} onClick={onToggleDeafen}>
-            {deafened ? <IcHeadphonesOff size={19} /> : <IcHeadphones size={19} />}
-          </StageIcon>
           <StageIcon title="Mais opções da chamada" active={moreOpen} onClick={() => { setMoreOpen(o => !o); setTransmitOpen(false); }}>
             <IcMore size={19} />
           </StageIcon>
@@ -474,13 +502,7 @@ export function CallStage({
               <IcPhoneOff size={19} />
             </StageIcon>
           </span>
-          <button type="button" className="rc-call-controls-hide" title="Esconder controles" aria-label="Esconder controles" onClick={() => { closePopovers(); setControlsHidden(true); }}>
-            ⌄
-          </button>
         </footer>
-        <button type="button" className="rc-call-controls-show" aria-label="Mostrar controles da chamada" onClick={() => setControlsHidden(false)}>
-          ⌃ Mostrar controles
-        </button>
       </div>
     </div>
   );

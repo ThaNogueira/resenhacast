@@ -53,6 +53,8 @@ assert.equal(new URL(base).hostname, 'localhost');
     const button = p.locator('.rc-sticker-sound');
     const muted = () => video.evaluateAll(els => els.map(el => el.muted));
     assert.deepEqual(await muted(), [true, true]);
+    await p.mouse.move(1, 1);
+    assert.ok(await button.first().evaluate(el => Number(getComputedStyle(el).opacity) > 0.5));
     await video.first().hover();
     await button.first().click();
     assert.deepEqual(await muted(), [false, true]);

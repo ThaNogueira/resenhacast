@@ -58,8 +58,9 @@ export function createCinema(
     if (s) {
       save(s);
       serial++;
+      sessions.delete(c);
+      notify(c, { type: 'cinema:presence', channelId: c, active: false });
     }
-    sessions.delete(c);
   }
   function snapshot(c: string) {
     const s = sessions.get(c);
@@ -117,6 +118,7 @@ export function createCinema(
           version: ++serial,
         });
         run('UPDATE cinema_videos SET last_played=?,resume=? WHERE id=?', now, p, v.id);
+        if (!s) notify(c, { type: 'cinema:presence', channelId: c, active: true });
       } else {
         if (!s || s.id !== id || version !== s.version) return fail(409, 'A sessão mudou. Tente de novo.');
         if (command === 'stop') {
@@ -406,6 +408,7 @@ export function createCinema(
     router,
     clear,
     snapshot,
+    activeChannels: () => [...sessions.keys()],
     removeChannel(c: string) {
       clear(c);
       for (const v of all('SELECT id FROM cinema_videos WHERE channel_id=?', c)) worker.remove(v.id);

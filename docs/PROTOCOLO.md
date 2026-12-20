@@ -1,5 +1,9 @@
 # API e realtime — comunidades
 
+O detalhe de servidor inclui `cinemaChannels`, uma lista dos IDs de canais com sessão. O evento `cinema:presence` informa apenas `serverId`, `channelId` e `active` aos membros quando uma sessão começa ou termina, inclusive na saída do último participante. O Cinex é um bot visual, sem conta, token de voz ou privilégios. O catálogo e o estado de reprodução continuam restritos à chamada. Uma pausa mantém o bot no canal.
+
+O servidor normaliza o estado de voz antes de distribuí-lo. Com `deafened` ativo, `mic` é falso. Com microfone desligado, `speaking` é falso.
+
 ## Cineminha (migration 9)
 
 Prefixo `/api/cinema/:channel`. Exige sessão válida, participação no servidor e conexão de voz no canal com a mesma sessão. Mantém a verificação de origem e o header `X-ResenhaCast: 1` nas mutações. O autor e quem gerencia canais podem editar itens e excluir pastas. Para apagar um vídeo é preciso ser dono do servidor ou ter a permissão Administrador.

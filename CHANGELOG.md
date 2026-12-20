@@ -1,5 +1,11 @@
 # Histórico
 
+## Em desenvolvimento — Chamadas e Cinex na Web e no Windows
+
+- Figurinhas com som mantêm o indicador visível. O painel de voz ganhou atalhos de efeitos e Cineminha, ícones mais legíveis e indicação simultânea de microfone silenciado e áudio desativado.
+- A barra de chamada tem controles maiores e uma alça para recolher e expandir. Os três pontos mostram seis prévias de layout. A qualidade continua no menu de transmissão.
+- Cinex aparece como bot online no painel de membros e nos canais com sessão. O perfil lista os canais ao vivo. A biblioteca e o vídeo continuam restritos a quem entrou na chamada.
+
 ## 20/12/2026 — Figurinhas com som e qualidades do Cineminha • Desktop 1.0.21 e iOS 1.0.13 (14)
 
 - Web, Windows e iOS aceitam figurinhas de vídeo com áudio de até 8 segundos. O som começa desligado, é exclusivo e para após três reproduções ou ao sair da conversa. Na Web e no Windows, use as configurações de figurinhas do servidor. No iOS, use a aba Figurinhas do canal de texto.

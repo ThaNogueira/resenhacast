@@ -87,7 +87,7 @@ export interface Message {
   reply_to?: ReplyPreview | null;
   reactions?: MessageReaction[];
 }
-export interface Detail { server: Community; categories: Category[]; channels: Channel[]; members: Member[]; voices: Voice[]; roles?: ServerRole[] }
+export interface Detail { server: Community; categories: Category[]; channels: Channel[]; members: Member[]; voices: Voice[]; roles?: ServerRole[]; cinemaChannels?: string[] }
 
 export interface ServerEmoji {
   id: string;

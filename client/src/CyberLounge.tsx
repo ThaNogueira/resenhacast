@@ -61,7 +61,7 @@ export const CyberLounge = memo(function CyberLounge({
                     <Avatar avatar={avatarOf(v.avatar, v.name)} size={58} speaking={v.speaking} />
                     {(v.deafened || !v.mic) && (
                       <span className="rc-seat-badge" aria-label={v.deafened ? 'Ensurdecido' : 'Mutado'}>
-                        {v.deafened ? <IcHeadphonesOff size={11} /> : <IcMicOff size={11} />}
+                        <IcMicOff size={15} />{v.deafened && <IcHeadphonesOff size={15} />}
                       </span>
                     )}
                   </div>

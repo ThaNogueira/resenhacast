@@ -1182,6 +1182,68 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 /* Floating Stage Dock — seamless monolithic 3D glass bar */
 .rc-floating-call { position: absolute; z-index: 20; bottom: 16px; left: 10px; right: 10px; display: flex; flex-direction: column; align-items: center; pointer-events: none; }
 .rc-floating-call > * { pointer-events: auto; }
+.rc-floating-call {
+  transition: transform .3s cubic-bezier(.22,1,.36,1);
+}
+.rc-floating-call.is-hidden { transform: translateY(calc(100% - 16px)); }
+.rc-call-grip {
+  display: grid; place-items: center; width: 112px; height: 26px;
+  padding: 0; background: transparent; border: none; cursor: pointer;
+}
+.rc-call-grip span {
+  width: 54px; height: 4px; border-radius: 8px; background: var(--text-dim);
+  opacity: .62; box-shadow: 0 1px 4px #0009; transition: width .2s, opacity .2s;
+}
+.rc-call-grip:is(:hover,:focus-visible) span, .is-hidden .rc-call-grip span {
+  width: 76px; opacity: 1; background: var(--text);
+}
+.rc-floating-call.is-hidden .rc-call-controls {
+  visibility: hidden; opacity: 0; pointer-events: none; transform: scale(.92);
+}
+.rc-floating-call .rc-call-controls { flex-wrap: nowrap; max-width: 100%; }
+.rc-floating-call .rc-call-controls .rc-icon {
+  width: clamp(32px, 10.8vw, 49px); height: 46px; flex-shrink: 1; min-width: 0; padding: 0;
+}
+.rc-floating-call .rc-call-controls svg { width: 22px; height: 22px; stroke-width: 2.1; }
+.rc-voice-person svg, .rc-tile-label svg, .rc-self-controls svg, .rc-dock-media svg,
+.rc-call-dock-tools svg, .rc-seat-badge svg { stroke-width: 2.25; }
+.rc-seat-badge:has(svg) {
+  width: auto; min-width: 24px; height: 24px; padding: 0 4px; display: flex;
+  gap: 4px; justify-content: center; align-items: center; border-radius: 14px;
+}
+.rc-floating-call .rc-call-menu {
+  width: min(348px, 100%); max-height: min(65dvh, 370px); overflow-y: auto;
+}
+.rc-call-menu .rc-layout-picker button {
+  flex-direction: column; justify-content: center; gap: 6px; padding: 10px 3px;
+}
+.rc-call-menu .rc-layout-picker button:disabled { opacity: .48; cursor: not-allowed; }
+.rc-call-menu .rc-layout-picker button.selected svg { color: var(--accent-neon); }
+.rc-call-shell .rc-call-content:has(.rc-focus-stage) {
+  padding-bottom: max(92px, calc(76px + env(safe-area-inset-bottom)));
+}
+.rc-call-shell .rc-call-content.controls-folded { padding-bottom: 34px; }
+.rc-call-content > .rc-focus-stage:not(:fullscreen) {
+  flex: 1 1 auto; width: 100%; aspect-ratio: auto; max-height: none;
+}
+.rc-call-content > .rc-video-grid.with-stream {
+  display: flex; flex: 0 0 auto; justify-content: safe center;
+  overflow-x: auto; padding: 2px 0 6px;
+}
+.rc-call-content > .rc-video-grid.with-stream .rc-video-tile {
+  flex: 0 0 clamp(128px, 24vh, 206px); aspect-ratio: 16/10;
+}
+.rc-dialog.rc-cinex-profile { width: min(360px, 94vw); }
+.rc-cinex-portrait {
+  display: grid; justify-items: center; gap: 8px; padding: 18px;
+  background: radial-gradient(ellipse at top, var(--accent-soft), transparent 80%);
+  border-bottom: 1px solid var(--hairline); font-size: 12px; color: var(--accent-neon);
+}
+.rc-cinex-profile > p { font-size: 13px; line-height: 1.55; color: var(--text-dim); }
+.rc-cinex-profile > button { width: 100%; display: flex; justify-content: center; align-items: center; gap: 8px; }
+@media (prefers-reduced-motion: reduce) {
+  .rc-floating-call, .rc-floating-call .rc-call-controls, .rc-call-grip span { transition: none; }
+}
 .rc-call-controls {
   max-width: 100%; display: flex; align-items: stretch; justify-content: center; flex-wrap: wrap; gap: 0; padding: 0;
   background: linear-gradient(160deg, var(--glass-top), var(--glass-bot)), var(--bg-raise2);
@@ -1210,10 +1272,10 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 .rc-reactions button { border: 0; background: none; padding: 0 7px; font-size: 16px; border-radius: 0; transition: background .12s ease; }
 .rc-reactions button + button { border-left: 1px solid var(--hairline); }
 .rc-reactions button:hover { background: var(--accent-soft); }
-.rc-call-controls-hide, .rc-call-controls-show { border: 0; cursor: pointer; color: var(--text-dim); background: transparent; font: inherit; font-size: 11px; white-space: nowrap; }
-.rc-call-controls-hide { font-size: 18px; line-height: 1; padding: 0 10px; min-width: 32px; display: grid; place-items: center; }
-.rc-call-controls-hide:hover { background: rgba(255,255,255,.07); color: var(--text); }
-.rc-call-controls-show { position: absolute; bottom: 0; left: 50%; transform: translate(-50%,18px); opacity: 0; pointer-events: none; background: var(--bg-raise2); border: 1px solid var(--border-strong); border-radius: 3px; padding: 7px 14px; color: var(--text); box-shadow: inset 0 1px 0 var(--gloss), 0 3px 0 var(--depth-face), 0 8px 20px var(--shadow); transition: transform .22s ease, opacity .18s ease; }
+
+
+
+
 .rc-call-menu { position: absolute; bottom: calc(100% + 10px); left: 0; right: 0; margin-inline: auto; width: min(300px, 100%); padding: 14px; background: linear-gradient(165deg, var(--glass-top), var(--glass-bot)), var(--bg); backdrop-filter: blur(20px); border: 1px solid var(--border-strong); border-radius: 4px; box-shadow: 0 4px 0 var(--depth-face), 0 16px 38px var(--shadow), inset 0 1px 0 var(--gloss); animation: rcPopIn .16s ease; }
 .rc-stage-reactions-pop { position: absolute; bottom: calc(100% + 10px); left: 0; right: 0; margin-inline: auto; width: max-content; max-width: 100%; display: flex; gap: 0; padding: 0; overflow: hidden; background: linear-gradient(165deg, var(--glass-top), var(--glass-bot)), var(--bg); backdrop-filter: blur(18px); border: 1px solid var(--border-strong); border-radius: 3px; box-shadow: 0 3px 0 var(--depth-face), 0 14px 34px var(--shadow), inset 0 1px 0 var(--gloss); animation: rcPopIn .15s ease; }
 .rc-stage-reactions-pop button { background: none; border: 0; font-size: 20px; padding: 6px 9px; border-radius: 0; transition: background .12s ease; }
@@ -1223,9 +1285,9 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 .rc-call-menu label { display: flex; flex-direction: column; gap: 6px; font-size: 11px; color: var(--text-dim); margin-top: 12px; }
 .rc-call-menu select { width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 3px; background: var(--bg-rail); color: var(--text); font: inherit; font-size: 12px; }
 .rc-call-menu small { display: block; color: var(--text-dim); font-size: 10px; margin-top: 7px; }
-.rc-floating-call.is-hidden .rc-call-controls { transform: translateY(calc(100% + 22px)); opacity: 0; visibility: hidden; pointer-events: none; }
-.rc-floating-call.is-hidden .rc-call-menu { display: none; }
-.rc-floating-call.is-hidden .rc-call-controls-show { transform: translate(-50%,0); opacity: 1; pointer-events: auto; }
+
+
+
 .rc-reaction-pop { position: absolute; bottom: 96px; left: 50%; font-size: 42px; pointer-events: none; animation: rcReactionFloat 1.7s ease-out forwards; }
 
 /* ======================== RADINHO MODAL ======================== */
@@ -2311,7 +2373,7 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   .rc-floating-call { bottom: max(10px, env(safe-area-inset-bottom)); left: 8px; right: 8px; }
   .rc-call-controls { gap: 0; padding: 0; }
   .rc-call-controls .rc-icon { width: 35px; height: 38px; border-radius: 0; }
-  .rc-call-controls-hide { padding: 0 7px; min-width: 26px; font-size: 18px; }
+
   .rc-floating-call .rc-transmit-pop,
   .rc-floating-call .rc-call-menu {
     width: min(350px, calc(100vw - 20px));
@@ -3508,7 +3570,7 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   background: #090b10c9;
   border: 0;
   border-radius: 50%;
-  opacity: 0;
+  opacity: .68;
   transition: opacity .15s;
   cursor: pointer;
 }

@@ -1,5 +1,5 @@
 // Sistema de ícones do ResenhaCast — SVG outline, stroke = currentColor.
-// Todos compartilham a mesma linguagem: 24x24, cantos arredondados, traço 1.8.
+// Todos compartilham a mesma linguagem: 24x24, cantos arredondados, traço 2.
 
 import type { ReactNode, SVGProps } from "react";
 
@@ -15,7 +15,7 @@ function I({ size = 20, children, ...rest }: IconProps & { children: ReactNode }
       height={size}
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.8}
+      strokeWidth={2}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -502,10 +502,9 @@ export const IcTrash = (p: IconProps) => (
 
 export const IcSoundpad = (p: IconProps) => (
   <I {...p}>
-    <rect x="3" y="3" width="7.5" height="7.5" rx="1.8" />
-    <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.8" />
-    <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.8" />
-    <path d="M17.2 14.5v5.2" /><path d="M14.6 17.1h5.2" />
+    <rect x="3" y="2.5" width="13" height="19" rx="3" />
+    <circle cx="9.5" cy="14" r="3.4" />
+    <path d="M8 6.5h3M19 9v6m3-4v2" />
   </I>
 );
 

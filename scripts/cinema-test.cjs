@@ -112,6 +112,19 @@ const suffix = Date.now().toString(36);
           ],
           { windowsHide: true },
         );
+        const grip = page.locator('.rc-call-grip');
+        await grip.click();
+        await page.locator('.rc-floating-call.is-hidden').waitFor();
+        await page.waitForTimeout(350);
+        await grip.click();
+        await page.waitForTimeout(350);
+        await page.getByLabel('Mais opções da chamada').click();
+        assert.equal(await page.locator('.rc-layout-picker svg').count(), 6);
+        assert.equal(await page.locator('.rc-call-menu select').count(), 0);
+        await page.waitForTimeout(250);
+        await shot(page, 'call-layouts');
+        await page.locator('.rc-layout-picker').getByText('Participantes').click();
+        await page.locator('.rc-layout-participants').waitFor();
         const libraryResponse = page.waitForResponse((r) => /\/api\/cinema\/[^/]+$/.test(r.url()));
         await page.getByRole('button', { name: 'Abrir Cineminha' }).first().click();
         const root = (await libraryResponse).url();
@@ -165,7 +178,12 @@ const suffix = Date.now().toString(36);
             return v && !v.paused && v.currentTime > 0.1;
           });
         await ready(page);
-        await second.getByRole('button', { name: /^Geral(?:\s*\d+)?$/ }).click();
+        await second.getByLabel('Perfil do Cinex').click();
+        await second.getByRole('dialog', { name: 'Cinex' }).waitFor();
+        await second.waitForTimeout(250);
+        await shot(second, 'cinex-profile');
+        assert.equal((await second.request.get(root)).status(), 403);
+        await second.getByRole('button', { name: /Assistir em Geral/ }).click();
         await second
           .getByRole('button', { name: '● Voz conectada', exact: true })
           .waitFor({ timeout: 20000 });
@@ -222,6 +240,13 @@ const suffix = Date.now().toString(36);
         assert.equal(await volume.inputValue(), '2');
         await second.getByRole('button', { name: 'Ensurdecer', exact: true }).first().click();
         await second.waitForFunction(() => document.querySelector('audio[data-source=voice]')?.muted);
+        await second.waitForFunction(() => Array.from(document.querySelectorAll('.rc-voice-person button'))
+          .some(b => b.textContent.includes('(você)') && b.querySelectorAll('svg').length === 2));
+        await shot(second, 'call-muted');
+        assert.ok(await second.evaluate(() => {
+          const strip = document.querySelector('.rc-video-grid.with-stream');
+          return strip && strip.getBoundingClientRect().bottom <= document.querySelector('.rc-call-controls').getBoundingClientRect().top;
+        }));
         assert.ok(await second.evaluate(() => window.filmPeak() > 0.3));
         await second.getByRole('button', { name: 'Reativar áudio', exact: true }).first().click();
         await drawer(second);
@@ -463,6 +488,7 @@ const suffix = Date.now().toString(36);
         await page.locator('.cin-screen').waitFor({ state: 'detached' });
         await second.locator('.cin-screen').waitFor({ state: 'detached' });
         assert.equal((await (await page.request.get(root + '/state')).json()).session, null);
+        await page.getByLabel('Perfil do Cinex').waitFor({ state: 'detached' });
         assert.equal((await page.request.get(ownUrl + '/original')).status(), 404);
         await second.getByLabel('Fechar Cineminha').click();
         await page.evaluate(() => {
@@ -490,6 +516,25 @@ const suffix = Date.now().toString(36);
         await page.getByLabel('Som da tela').check();
         await page.getByText('Começar a transmitir').click();
         await second.locator('audio[data-source=screen]').waitFor({ state: 'attached' });
+        await page.locator('.rc-call-controls').getByLabel('Ligar câmera').click();
+        await second.locator('.rc-voice-person button.rc-live').first().click();
+        await second.locator('.rc-focus-stage').waitFor();
+        await second.waitForFunction(() => document.querySelectorAll('.rc-voice-person svg').length > 0);
+        for (const [name, selector, count] of [
+          ['Grade', '.rc-layout-mixed .rc-video-tile', 3],
+          ['Só telas', '.rc-layout-screens .rc-video-tile', 1],
+          ['Só câmeras', '.rc-layout-cameras .rc-video-tile', 1],
+          ['Destacar câmera', '.rc-focus-stage', 1],
+          ['Destacar tela', '.rc-focus-stage', 1],
+          ['Participantes', '.rc-layout-participants .rc-video-tile', 2],
+        ]) {
+          await second.getByLabel('Mais opções da chamada').click();
+          const option = second.locator('.rc-layout-picker').getByText(name, { exact: true });
+          await option.click();
+          await second.waitForFunction(([s, n]) => document.querySelectorAll(s).length === n, [selector, count]);
+          await second.locator('.rc-call-menu').waitFor({ state: 'detached' });
+        }
+        console.log('PASS: six layouts with simultaneous camera and screen');
         await second.getByLabel('Abrir Radinho').first().click();
         const radio = second.getByRole('dialog', { name: 'Radinho' });
         await radio.locator('input[type=file]').setInputFiles(videoPath);
