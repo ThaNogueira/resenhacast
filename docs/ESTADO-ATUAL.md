@@ -1,5 +1,14 @@
 # Estado verificado — 20/12/2026
 
+## Produção de 20/12/2026 — Controles de chamada e presença do Cinex
+
+Web, Windows 1.0.22 e iOS 1.0.14 (15) saíram de `ff6308697d208f4fd4fa3932a6e93921416f5fc7`. As mudanças visuais atendem à Web e ao Windows. O app nativo iOS acompanha a revisão.
+
+- VPS às 06:44:15 UTC sem participantes. Build `48e5ecca9e02`, imagem `sha256:f2920f6b0ec79b1857f69d210d25ffc41e801e4d8d63976b99b442544f058fda`, release `/opt/resenhacast-releases/ff6308697d208f4fd4fa3932a6e93921416f5fc7-20261220T064236Z`. Volume preservado. Saúde local e HTTPS confirmada, LiveKit e Caddy ativos.
+- Backup `/opt/resenhacast-backups/20261220T064236Z` com imagem anterior, configuração, Compose, manifesto anterior, SQLite online e snapshot sincronizado com o app pausado. Ambos os bancos passaram no quick_check com schema 9.
+- Instalador sem assinatura de 82.280.672 bytes. Helper conferido. Manifesto, instalador, blockmap e arquivos do cliente verificados pelas URLs públicas. [Execução iOS](https://github.com/ThaNogueira/resenhacast/actions/runs/50592527866) com [IPA sem assinatura](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.14) de 13.598.462 bytes.
+- Builds, smoke test, figurinhas e duas contas locais com mídia sintética passaram. O teste de salto ao fim agora aguarda ambos os clientes antes de comparar posições. Imagem isolada validada com conversão de figurinha. Em produção, login carregado no Edge e WebSocket anônimo recusado. Sem teste físico no iPhone.
+
 ## Produção de 20/12/2026 — Figurinhas com som
 
 Web, Windows 1.0.21 e iOS 1.0.13 (14) saíram de `b64ce5afdddec5250483ccbb584c8c9713442dcf`. Inclui também o modo Auto do Cineminha na Web e no Windows.
