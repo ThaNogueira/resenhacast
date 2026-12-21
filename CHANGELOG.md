@@ -1,9 +1,10 @@
 # Histórico
 
-## Em desenvolvimento
+## 21/12/2026 — Transmissão em jogos, Discord e Cineminha • Desktop 1.0.23 e iOS 1.0.15 (16)
+
+- O IPA acompanha a revisão sem mudanças na interface nativa.
 
 - Windows deixa de elevar a prioridade de processos inteiros ao transmitir. O cliente consulta o perfil H.264 disponível, reduz animações em segundo plano e ajusta a captura pela ocupação da CPU e GPU. O vídeo também recua quando há fila persistente de envio.
-
 - A presença do Discord mostra o total de pessoas na chamada e na transmissão. O Cinex fica fora da contagem.
 - O banner do Cinex permanece no topo da biblioteca com os controles de envio, pasta e fechamento sobre a imagem.
 - A exclusão de filmes encerra as leituras e aguarda a remoção da mídia e dos registros antes de confirmar. O servidor retoma limpezas pendentes na inicialização e a cada hora.
