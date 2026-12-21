@@ -1,5 +1,14 @@
 # Estado verificado — 21/12/2026
 
+## Produção de 21/12/2026 — Chat e cadência da transmissão
+
+Web, Windows 1.0.25 e iOS 1.0.17 (18) publicados a partir de `09579784b5ef4ccbfd893bd323a0f384ed12ac4a`. As otimizações são da Web e do desktop. O IPA nativo acompanha a revisão.
+
+- Troca iniciada às 18:44:58 UTC sem participantes. Build `5367657ec517`, imagem `sha256:516e544d8e022f4492015d696d5436558580465c49cf46b5810890f57b273866`. Release `/opt/resenhacast-releases/09579784b5ef4ccbfd893bd323a0f384ed12ac4a-20261221T184011Z`.
+- Backup `/opt/resenhacast-backups/20261221T184011Z` com imagem, Compose, configuração, manifesto anterior, cópia dos dados em operação e SQLite online validado com quick_check. Usar o SQLite online como referência consistente. Sem alteração de schema. Imagem isolada com saúde, libx264 e ffprobe conferidos.
+- Aplicação healthy com volume preservado, saúde local e HTTPS, HTML e WebSocket sem sessão (401) conferidos. Caddy e LiveKit ativos. Manifesto, EXE e blockmap comparados integralmente via HTTPS. [IPA sem assinatura](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.17) de 13.598.461 bytes confirmado após a [execução da tag](https://github.com/ThaNogueira/resenhacast/actions/runs/50871671062).
+- Builds, smoke, testes de chat, duas pontas locais com mídia sintética, perda e recuperação passaram. [Medições e limitações](RETOMAR-CHAT-DESKTOP.md). Não houve chamada de teste em produção.
+
 ## Produção de 21/12/2026 — Desempenho do chat, compartilhamento em jogos, Discord e Cineminha
 
 Web, Windows 1.0.24 e iOS 1.0.16 (17) saíram de `44df2ee24a18d54d4e385090b7047e8a2d98a135`. As mudanças de interface atendem à Web e ao Windows. O iOS nativo acompanha a revisão. A preparação anterior gerou o IPA 1.0.15, mas a Web e o updater passaram direto da revisão ff63086 à 44df2ee.
