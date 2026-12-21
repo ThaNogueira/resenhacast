@@ -6,8 +6,8 @@ ipcRenderer.on('desktop:pcm-port', event => {
 
 contextBridge.exposeInMainWorld('resenhaDesktop', {
   isDesktop: true,
-  reportScreenStats: (encoded, sent, queueMs, level, reason, codec, cpu, gpu) =>
-    ipcRenderer.send('desktop:screen-stats', encoded, sent, queueMs, level, reason, codec, cpu, gpu),
+  reportScreenStats: (encoded, sent, queueMs, level, reason, codec, cpu, gpu, metrics) =>
+    ipcRenderer.send('desktop:screen-stats', encoded, sent, queueMs, level, reason, codec, cpu, gpu, metrics),
   reportVoiceClock: (path, percent, reason) => ipcRenderer.send('desktop:voice-clock', path, percent, reason),
   reportVoiceTransport: (upstream,lost,concealed,jitter) => ipcRenderer.send('desktop:voice-transport',upstream,lost,concealed,jitter),
   monitorGame: callback => {

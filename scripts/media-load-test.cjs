@@ -238,7 +238,7 @@ const suffix = Date.now().toString(36);
         assert.equal(await page.evaluate(() => window.__resenhaDisplayOptions.windowAudio), 'window');
       }
       assert.equal(await page.evaluate(() => window.__resenhaDisplayOptions.video.width.ideal), 1920);
-      assert.equal(await page.evaluate(() => window.__resenhaDisplayOptions.video.frameRate.ideal), 60);
+      assert.equal(await page.evaluate(() => window.__resenhaDisplayOptions.video.frameRate.ideal), desktop ? 68 : 60);
       await second.locator('.rc-voice-person button.rc-live').click();
       await second.waitForFunction(
         () => {

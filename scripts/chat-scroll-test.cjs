@@ -65,6 +65,7 @@ const data = {
         const id = match[2];
         if (route.request().method() === 'POST') {
           const { content } = route.request().postDataJSON();
+          await new Promise(resolve => setTimeout(resolve, 200));
           return route.fulfill({ json: { message: { ...historyFor(id)[0], user_id: me.id, id: 1121, content } } });
         }
         if (url.searchParams.has('before')) {
@@ -140,8 +141,11 @@ const data = {
       const posted = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/channels/alpha/messages'));
       await input.press('Enter');
       assert.equal((await posted).postDataJSON().content, 'a'.repeat(35));
+      assert.ok(await input.evaluate(el => el === document.activeElement));
+      await page.keyboard.insertText('next draft');
       await list.locator('[data-msg-id="1121"]').waitFor();
-      assert.equal(await input.inputValue(), '');
+      assert.equal(await input.inputValue(), 'next draft');
+      await input.fill('');
       for (const id of [1123, 1122, 1121]) {
         socket.send(JSON.stringify({ type: 'message:new', message: { ...recent, id, content: 'linha ' + id } }));
       }
@@ -157,6 +161,29 @@ const data = {
       await page.locator('.rc-jump-bottom').click();
       await list.locator('[data-msg-id="1119"] iframe').waitFor();
       assert.equal(requests, before, 'recent preview metadata should be reused');
+      // Real-time flood in the current chat. Older rows should reappear on
+      // upward navigation even before the idle timeout. Keep the draft node.
+      await input.focus();
+      const original = await input.elementHandle();
+      for (let id = 1124; id <= 1243; id++) {
+        const content = id % 2 ? 'https://example.test/' + id + '.gif' : 'linha ' + id;
+        socket.send(JSON.stringify({ type: 'message:new', message: { ...recent, id, content } }));
+      }
+      await list.locator('[data-msg-id="1243"]').waitFor();
+      const state = await list.evaluate(el => {
+        const rows = el.querySelectorAll('[data-msg-id]');
+        const distance = el.scrollHeight - el.clientHeight - el.scrollTop;
+        el.scrollTop -= 230;
+        return { rows: rows.length, distance };
+      });
+      assert.ok(Math.abs(state.distance) < 2);
+      assert.ok(state.rows < 100, 'render only the tail during a flood');
+      await page.locator('.rc-jump-bottom').waitFor();
+      await list.locator('[data-msg-id="1140"]').waitFor();
+      assert.ok(await original.evaluate(el => el === document.activeElement));
+      await page.locator('.rc-jump-bottom').click();
+      await list.locator('[data-msg-id="1243"] img').waitFor();
+      assert.ok(Math.abs(await list.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)) < 2);
       await channel('beta');
       await check('beta');
       assert.equal(await list.locator('iframe').count(), 0);

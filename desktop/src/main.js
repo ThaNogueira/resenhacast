@@ -23,6 +23,10 @@ const TRAY_ICON_PATH = path.join(__dirname, 'tray-icon.png');
 
 app.setAppUserModelId('online.resenhacast.desktop');
 app.commandLine.appendSwitch('enable-gpu-rasterization');
+// Windows display capture produces CPU-backed frames. In Electron 33 the
+// native-buffer-only path rejects those on first use and drops to OpenH264.
+// Allow the Media Foundation encoder to import them through shared memory.
+if (process.platform === 'win32') app.commandLine.appendSwitch('disable-video-capture-use-gpu-memory-buffer');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 
@@ -260,7 +264,7 @@ function setupPermissionsAndScreenCapture() {
 
 function setupIpc() {
   let lastScreenLog = -Infinity;
-  ipcMain.on('desktop:screen-stats', (event, encoded, sent, queueMs, level, reason, codec, cpu, gpu) => {
+  ipcMain.on('desktop:screen-stats', (event, encoded, sent, queueMs, level, reason, codec, cpu, gpu, metrics) => {
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
         !event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
         !event.senderFrame.url.startsWith(new URL(APP_URL).origin + '/') ||
@@ -269,11 +273,15 @@ function setupIpc() {
         level < 0 || level > 2 || !['none', 'cpu', 'bandwidth', 'other'].includes(reason) ||
         Date.now() - lastScreenLog < 10000) return;
     lastScreenLog = Date.now();
+    // Whitelist numeric counters only. No window, track, participant or device identifiers.
+    const fields = ['input', 'width', 'height', 'encodeMs', 'hw', 'kbps', 'budget', 'game'];
+    const detail = fields.every(key => Number.isSafeInteger(metrics?.[key]) && metrics[key] >= -1 && metrics[key] <= 1000000)
+      ? fields.map(key => ' ' + key + '=' + metrics[key]).join('') : '';
     const codecName = ['H264', 'VP8', 'VP9', 'AV1'].includes(codec) ? codec : 'unknown';
     const load = [cpu, gpu].every(n => Number.isInteger(n) && n >= -1 && n <= 100)
       ? ' cpu=' + cpu + ' gpu=' + gpu : '';
     appendUpdaterLog('INFO', 'Screen RTP encoded=' + encoded + 'fps sent=' + sent +
-      'fps queue=' + queueMs + 'ms level=' + level + ' reason=' + reason + ' codec=' + codecName + load);
+      'fps queue=' + queueMs + 'ms level=' + level + ' reason=' + reason + ' codec=' + codecName + load + detail);
   });
   let lastVoiceLog = -Infinity;
   let lastTransportLog = -Infinity;

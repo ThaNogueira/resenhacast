@@ -1,3 +1,5 @@
+import type { ChatTimeline } from './chatTimeline';
+import { NearbyMedia } from './NearbyMedia';
 import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { Avatar, ServerTagBadge } from './components';
 import { SoundSticker, stickerText } from './SoundSticker';
@@ -7,6 +9,7 @@ import { Attachment } from './ChatExtras';
 import { IcReaction, IcReply, IcSearch, IcSend } from './icons';
 import { ChatGifCard, isGifMediaUrl, LinkEmbeds } from './LinkEmbeds';
 
+const noMessages: Message[] = [];
 const ExpressionPicker = lazy(() => import('./ExpressionPicker').then(m => ({ default: m.ExpressionPicker })));
 
 function parseCustomEmojiToken(token: string): { id: string; name: string } | null {
@@ -46,7 +49,7 @@ function isMessageMentioningMe(
   roles?: ServerRole[],
   isDm?: boolean,
 ): boolean {
-  if (!content) return false;
+  if (!content || !content.includes('@')) return false;
   const clean = stripCodeForMentions(content);
   if (!isDm && /(?:^|[\s([{\-.,!?;:])@(?:everyone|here)(?=$|[\s)\]}\-.,!?;:])/i.test(clean)) {
     return true;
@@ -415,7 +418,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
                 )}
               </div>
             ) : pureGifUrl ? (
-              <ChatGifCard url={pureGifUrl} />
+              <NearbyMedia estimate={200}><ChatGifCard url={pureGifUrl} /></NearbyMedia>
             ) : (
               message.content && <p><FormatText text={message.content} mentionCtx={mentionCtx} />{message.edited_at && <small className="rc-edited"> (editada)</small>}</p>
             )}
@@ -503,7 +506,8 @@ export function createChatDraft() {
 export const ChatPanel = memo(function ChatPanel({
   channel,
   userId,
-  messages,
+  timeline,
+  historyReady,
   hasMore,
   historyBusy,
   draftStore,
@@ -544,7 +548,8 @@ export const ChatPanel = memo(function ChatPanel({
 }: {
   channel: Channel | { id: string; name: string; type: 'text' } | null;
   userId: string;
-  messages: Message[];
+  timeline: ChatTimeline;
+  historyReady: boolean;
   hasMore: boolean;
   historyBusy: boolean;
   draftStore: ReturnType<typeof createChatDraft>;
@@ -596,6 +601,8 @@ export const ChatPanel = memo(function ChatPanel({
   const [exprPickerTab, setExprPickerTab] = useState<null | 'gif' | 'sticker' | 'emoji'>(null);
   const [stickerInfoMsg, setStickerInfoMsg] = useState<number | null>(null);
   const [selectedMsgId, setSelectedMsgId] = useState<number | null>(null);
+  const live = useSyncExternalStore(timeline.subscribe, timeline.get);
+  const messages = historyReady ? live : noMessages;
   const [scrolledUp, setScrolledUp] = useState(false);
   const [mentionTrigger, setMentionTrigger] = useState<{ start: number; end: number; query: string } | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
@@ -606,7 +613,10 @@ export const ChatPanel = memo(function ChatPanel({
   const lastMsgIdRef = useRef<number | null>(null);
   const scrollSnapshotRef = useRef({ height: 0, top: 0 });
 
-  const effectiveLastReadId = lastReadId || 0;
+  const expandAnchor = useRef<{ node: HTMLElement; top: number } | null>(null);
+  const readThrough = useRef(0);
+  const effectiveLastReadId = initialSettledRef.current && pinnedToBottomRef.current
+    ? messages.at(-1)?.id ?? 0 : Math.max(lastReadId, readThrough.current);
   const firstUnreadId = useMemo(() => {
     if (!effectiveLastReadId) return null;
     return messages.find(m => m.id > effectiveLastReadId && m.user_id !== userId)?.id ?? null;
@@ -699,6 +709,16 @@ export const ChatPanel = memo(function ChatPanel({
     setMentionDismissedAt(null);
   }, [channel?.id]);
 
+  useLayoutEffect(() => {
+    const anchor = expandAnchor.current;
+    const el = scrollRef.current;
+    expandAnchor.current = null;
+    if (el && anchor?.node.isConnected && !pinnedToBottomRef.current) {
+      el.scrollTop += anchor.node.getBoundingClientRect().top - anchor.top;
+      scrollSnapshotRef.current = { top: el.scrollTop, height: el.scrollHeight };
+    }
+  }, [scrolledUp]);
+
   // The panel is keyed by conversation. Only position it once its own history is ready.
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -722,7 +742,10 @@ export const ChatPanel = memo(function ChatPanel({
       pinnedToBottomRef.current = true;
       el.scrollTop = el.scrollHeight;
       setScrolledUp(false);
-      if (lastId !== null) onMarkReadRef.current?.(lastId);
+      if (lastId !== null) {
+        readThrough.current = lastId;
+        onMarkReadRef.current?.(lastId);
+      }
     };
 
     if (!initialSettledRef.current) {
@@ -754,13 +777,20 @@ export const ChatPanel = memo(function ChatPanel({
   }, [messages, userId, historyBusy, firstUnreadId]);
 
   const jumpToMessage = useCallback((id: number) => {
-    const node = scrollRef.current?.querySelector(`[data-msg-id="${id}"]`);
-    if (node) {
+    const reveal = () => {
+      const node = scrollRef.current?.querySelector(`[data-msg-id="${id}"]`);
+      if (!node) return false;
       node.scrollIntoView({ behavior: 'smooth', block: 'center' });
       node.classList.add('flash-highlight');
       window.setTimeout(() => node.classList.remove('flash-highlight'), 1200);
+      return true;
+    };
+    if (!reveal() && timeline.get().some(row => row.id === id)) {
+      pinnedToBottomRef.current = false;
+      setScrolledUp(true);
+      requestAnimationFrame(reveal);
     }
-  }, []);
+  }, [timeline]);
 
   const rowDispatchRef = useRef<RowDispatch>({} as RowDispatch);
   rowDispatchRef.current = {
@@ -803,10 +833,33 @@ export const ChatPanel = memo(function ChatPanel({
     onInspectAuthor: (uid, rect) => rowDispatchRef.current.onInspect(uid, rect),
   }), [members, roles, myUsername, myRoleIds, isDm]);
 
+  // During floods, reserve the older portion as one spacer. Expand immediately
+  // on navigation, or when traffic subsides. History/search keep their full rows.
+  const [settled, setSettled] = useState(0);
+  const windowed = timeline.isBurst() && live.at(-1)?.id !== settled && initialSettledRef.current
+    && pinnedToBottomRef.current && !scrolledUp && !search && !editingId && !reactPickerMsg
+    && !selectedMsgId && !stickerInfoMsg && !historyBusy;
+  useEffect(() => {
+    if (!windowed) return;
+    const timer = window.setTimeout(() => setSettled(live.at(-1)?.id ?? 0), 300);
+    return () => window.clearTimeout(timer);
+  }, [live, windowed]);
+  const skip = useMemo(() => {
+    if (!windowed) return 0;
+    let height = 0;
+    const overscan = (scrollRef.current?.clientHeight || 900) * 1.5;
+    for (let i = visibleMessages.length - 1; i > 0; i--) {
+      const row = visibleMessages[i];
+      height += row.content && isGifMediaUrl(row.content) ? 120 : 20;
+      if (height >= overscan && visibleMessages.length - i >= 16) return i;
+    }
+    return 0;
+  }, [visibleMessages, windowed]);
+
   const messageRows = useMemo(() => {
     let previousDate = '';
-    return visibleMessages.flatMap((message, index) => {
-      const previous = visibleMessages[index - 1];
+    return visibleMessages.slice(skip).flatMap((message, index) => {
+      const previous = visibleMessages[skip + index - 1];
       const isFirstUnread = firstUnreadId === message.id;
       const same = !isFirstUnread && !message.reply_to && previous?.user_id === message.user_id && message.created_at - previous.created_at < 300000;
       const msgDate = dayStr(message.created_at);
@@ -850,7 +903,7 @@ export const ChatPanel = memo(function ChatPanel({
       }
       return [row];
     });
-  }, [visibleMessages, firstUnreadId, editingId, selectedMsgId, editText, reactPickerMsg,
+  }, [visibleMessages, skip, firstUnreadId, editingId, selectedMsgId, editText, reactPickerMsg,
     stickerInfoMsg, userId, compact, canModerateMessages, canManageExpressions, currentServerId,
     memberColorMap, roles, mentionCtx, safeExpressions, avatarOf]);
 
@@ -897,7 +950,7 @@ export const ChatPanel = memo(function ChatPanel({
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (composerDisabledReason) return;
+    if (sending || composerDisabledReason) return;
     setMentionTrigger(null);
     setMentionDismissedAt(null);
     const replyId = replyTo?.id ?? null;
@@ -930,6 +983,11 @@ export const ChatPanel = memo(function ChatPanel({
           if (!el || !initialSettledRef.current) return;
           // Ignore events for positions already applied by layout or pagination.
           if (el.scrollTop === scrollSnapshotRef.current.top) return;
+          if (pinnedToBottomRef.current && el.scrollHeight !== scrollSnapshotRef.current.height) {
+            el.scrollTop = el.scrollHeight;
+            scrollSnapshotRef.current = { height: el.scrollHeight, top: el.scrollTop };
+            return;
+          }
           const movedUp = el.scrollTop < scrollSnapshotRef.current.top;
           scrollSnapshotRef.current = { height: el.scrollHeight, top: el.scrollTop };
           const distFromBottom = Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
@@ -938,9 +996,17 @@ export const ChatPanel = memo(function ChatPanel({
           if (atBottom) {
             setScrolledUp(false);
             if (messages.length > 0) {
-              onMarkReadRef.current?.(messages[messages.length - 1].id);
+              readThrough.current = messages[messages.length - 1].id;
+              onMarkReadRef.current?.(readThrough.current);
             }
-          } else if (distFromBottom > 120) {
+          } else {
+            if (skip) {
+              const node = el.querySelector<HTMLElement>('[data-msg-id]');
+              if (node && node.getBoundingClientRect().top <= el.getBoundingClientRect().bottom) {
+                expandAnchor.current = { node, top: node.getBoundingClientRect().top };
+              }
+              setSettled(live.at(-1)?.id ?? 0);
+            }
             setScrolledUp(true);
           }
           if (movedUp && el.scrollTop < 48 && el.scrollHeight > el.clientHeight + 40 && hasMore && !historyBusy) {
@@ -963,6 +1029,7 @@ export const ChatPanel = memo(function ChatPanel({
           )
         )}
 
+        {skip > 0 && <div aria-hidden style={{ height: skip * 52 }} />}
         {messageRows}
         {historyBusy && !messages.length && <p className="rc-muted">Carregando conversa…</p>}
         </div>
@@ -978,7 +1045,8 @@ export const ChatPanel = memo(function ChatPanel({
             if (el) el.scrollTop = el.scrollHeight;
             setScrolledUp(false);
             if (messages.length > 0) {
-              onMarkReadRef.current?.(messages[messages.length - 1].id);
+              readThrough.current = messages[messages.length - 1].id;
+              onMarkReadRef.current?.(readThrough.current);
             }
           }}
         >
@@ -1016,7 +1084,7 @@ export const ChatPanel = memo(function ChatPanel({
         </div>
       )}
 
-      <div className="rc-composer-shell">
+      <div key="composer" className="rc-composer-shell">
         {mentionMenuOpen && (
           <div className="rc-mention-menu" role="listbox" aria-label="Sugestões de menção">
             <div className="rc-mention-menu-head">
@@ -1122,7 +1190,7 @@ export const ChatPanel = memo(function ChatPanel({
             aria-label={`Conversar em ${channel.name}`}
             placeholder={composerDisabledReason || composerPlaceholder || `Conversar em #${channel.name}`}
             value={draft}
-            disabled={sending || !!composerDisabledReason}
+            disabled={!!composerDisabledReason}
             maxLength={4000}
             rows={1}
             onChange={e => {

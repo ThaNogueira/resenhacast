@@ -29,7 +29,7 @@ import {
   type NoiseEngine,
 } from "./audioProcessing";
 
-import { screenCodec, watchScreen } from './screenPerformance';
+import { captureRate, screenCodec, watchScreen } from './screenPerformance';
 import { VoiceClock, watchVoiceTransport } from './voiceClock';
 
 export type { AudioPreferences, InputProfile, NoiseEngine };
@@ -553,9 +553,12 @@ export class MediaRoom {
     const q = QUALITIES[this.quality];
     const withAudio = options?.withAudio !== false;
     const audioOnly = !!options?.audioOnly;
+    const isDesktopCapture = Boolean(window.resenhaDesktop?.isDesktop && options?.sourceId);
+    const motion = this.screenFocus === 'motion' || (this.screenFocus === 'auto' && (isDesktopCapture || q.frameRate >= 60));
+    const rate = captureRate(q.frameRate, isDesktopCapture, motion);
     const videoConstraints: MediaTrackConstraints = q.width > 0
-      ? { width: { ideal: q.width, max: q.width }, height: { ideal: q.height, max: q.height }, frameRate: { ideal: q.frameRate, max: q.frameRate } }
-      : { frameRate: { ideal: q.frameRate, max: q.frameRate } };
+      ? { width: { ideal: q.width, max: q.width }, height: { ideal: q.height, max: q.height }, frameRate: { ideal: rate, max: rate } }
+      : { frameRate: { ideal: rate, max: rate } };
 
     // Capture directly because the LiveKit helper in the installed SDK does
     // not forward suppressLocalAudioPlayback to the browser. System audio is
@@ -578,7 +581,6 @@ export class MediaRoom {
       suppressLocalAudioPlayback: boolean;
     };
 
-    const isDesktopCapture = Boolean(window.resenhaDesktop?.isDesktop && options?.sourceId);
     if (isDesktopCapture && options?.sourceId) {
       await window.resenhaDesktop!.selectScreenSource(options.sourceId, withAudio);
     }
@@ -636,7 +638,6 @@ export class MediaRoom {
     const rawVideo = capture.getVideoTracks()[0];
     if (!rawVideo) { capture.getTracks().forEach(track => track.stop()); throw new Error("Captura cancelada."); }
     this.screenCapture = capture;
-    const motion = this.screenFocus === 'motion' || (this.screenFocus === 'auto' && (isDesktopCapture || q.frameRate >= 60));
     rawVideo.contentHint = motion ? 'motion' : 'detail';
     // Browsers can ignore picker hints. Trust an audio track only when the
     // selected surface identifies itself as a browser tab or one application

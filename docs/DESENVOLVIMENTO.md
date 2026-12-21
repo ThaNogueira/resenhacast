@@ -1,5 +1,9 @@
 # Desenvolvimento local
 
+## Testes de rajada e captura
+
+Execute `node scripts/chat-timeline-test.cjs` para validar a fila offline. Após o build, rode `scripts/chat-scroll-test.cjs` com `CHAT_LOAD=1` para verificar expansão do histórico, foco e retorno da mídia. Rode `node scripts/media-unit-test.cjs` para verificar adaptação sob pressão. Consulte [a comparação local](RETOMAR-CHAT-DESKTOP.md) para as condições da medição em dois clientes.
+
 ## Validação de transmissão e limpeza de mídia
 
 - `node scripts/media-unit-test.cjs` simula fila, perda de quadros, estatísticas incompletas, rejeição temporária de restrições e recuperação. `node scripts/media-load-test.cjs` usa duas sessões do Edge e LiveKit local. Defina também `TEST_DESKTOP=1` para testar o seletor do Windows com uma janela simulada e áudio PCM sintético. Confira os quadros exibidos no receptor em cada etapa. A captura sintética não mede o desempenho de um jogo com GPU saturada.

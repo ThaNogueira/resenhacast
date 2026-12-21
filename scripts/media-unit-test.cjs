@@ -101,6 +101,17 @@ vm.runInNewContext(output.outputText, {
   ] }) },
   performance: { now: () => timers.now },
 });
+assert.equal(api.captureRate(60, true, true), 68);
+assert.equal(api.captureRate(30, true, true), 34);
+assert.equal(api.motionScale(1280, 688, 2), 4/3);
+assert.equal(api.motionScale(1280, 720, 2), 4/3);
+assert.equal(api.motionScale(1920, 1032, 1), 1.5);
+assert.equal(api.captureRate(60, false, true), 60);
+assert.equal(api.captureRate(60, true, false), 60);
+const senderCost = new api.ScreenBudget();
+for (let i = 0; i < 8; i++) assert.equal(senderCost.observe('none', 1.35, 90, 60, false, 2), 0);
+for (let i = 0; i < 2; i++) senderCost.observe('none', 1.86, 90, 60, false, 2);
+assert.equal(senderCost.level, 1);
 const budget = new api.ScreenBudget();
 const frozen = new api.ScreenBudget();
 for (let i = 0; i < 5; i++) assert.equal(frozen.observe('none', 0, 0, 60), 0);
@@ -129,9 +140,15 @@ async function checkSender() {
     },
   };
   const queue = ms => upload.observe(wire, 6000000, ms, 3500000);
+  await queue(200);
+  await queue(200);
+  assert.equal(maxBitrate,4000000);
   await queue(100);
   assert.equal(maxBitrate,4000000);
   await queue(80);
+  assert.equal(maxBitrate,4000000, 'a draining queue should not trigger another cut');
+  await queue(90);
+  await queue(90);
   assert.equal(maxBitrate,2975000);
   for (let i=0;i<10;i++) await queue(3);
   assert.equal(maxBitrate,4000000);
@@ -140,6 +157,12 @@ async function checkSender() {
   maxBitrate = 1200000; // an independent SDK change wins
   for (let i=0;i<10;i++) await queue(10);
   assert.equal(maxBitrate,1200000);
+  const resume = new api.UploadBudget();
+  maxBitrate = 8000000;
+  for (let i = 0; i < 6; i++) await resume.observe(wire, 8000000, 2, 1800000, 8);
+  assert.equal(maxBitrate, 3000000);
+  for (let i = 0; i < 3; i++) await resume.observe(wire, 8000000, 2, maxBitrate, 48);
+  assert.equal(maxBitrate, 8000000);
   const applied = [];
   const widths = [];
   const track = {
@@ -188,7 +211,7 @@ async function checkSender() {
   stop();
   assert.equal(tick, null);
   // A fast encoder can feed a congested sender even without a CPU or bandwidth flag.
-  for (const cause of ['queue', 'unsent', 'capture', 'flowing', 'transient']) {
+  for (const cause of ['queue', 'unsent', 'capture', 'flowing', 'ramp', 'transient']) {
     let count = 0;
     const changes = [];
     const moving = {
@@ -205,23 +228,23 @@ async function checkSender() {
       async getStats() {
         const n = ++count;
         const limited = Math.min(n, 5);
-        const encoded = (cause === 'capture' ? n - limited : n) * 60;
+        const encoded = (cause === 'capture' ? n - limited : n) * (cause === 'ramp' ? 40 : 60);
         return new Map([
-          ['source', { type: 'media-source', frames: n * 60 }],
+          ['source', { type: 'media-source', frames: cause === 'ramp' ? encoded : n * 60 }],
           ['send', {
             type: 'outbound-rtp', kind: 'video', ssrc: 1, mediaSourceId: 'source',
             timestamp: n * 2000,
-            qualityLimitationReason: cause === 'flowing' ? 'bandwidth' : cause === 'transient' && n <= 5 ? 'cpu' : 'none',
+            qualityLimitationReason: cause === 'flowing' || cause === 'ramp' ? 'bandwidth' : cause === 'transient' && n <= 5 ? 'cpu' : 'none',
             framesEncoded: encoded, framesSent: cause === 'unsent' ? (n - limited) * 60 : encoded,
             packetsSent: n * 100, totalPacketSendDelay: cause === 'queue' ? limited * 20 : 0,
           }],
         ]);
       },
     };
-    const done = api.watchScreen(moving, publisher, { ...target, frameRate: 30 }, true);
+    const done = api.watchScreen(moving, publisher, { ...target, frameRate: 30 }, true, cause === 'ramp');
     for (let i = 0; i < 17; i++) await tick();
     const expected = [[1024, 30], [852, 24], [1024, 30], [1280, 30]];
-    assert.deepEqual(changes, cause === 'flowing' ? [] : cause === 'transient' ? expected.slice(1) : expected, cause);
+    assert.deepEqual(changes, cause === 'flowing' || cause === 'ramp' ? [] : cause === 'transient' ? expected.slice(1) : expected, cause);
     done();
   }
   const cadence = [];
@@ -269,15 +292,59 @@ async function checkSender() {
   await load(30,97,4);
   await load(30,90,3);
   assert.deepEqual(ratesUnderLoad, [25,20]);
-  await load(38,60,10);
-  assert.deepEqual(ratesUnderLoad, [25,20,25,30]);
+  await load(68,75,10);
+  assert.deepEqual(ratesUnderLoad, [25,20,25,34]);
   await load(92,-1,2);
   assert.equal(ratesUnderLoad.at(-1), 25);
   timers.now += 8000;
   await tick();
-  assert.equal(ratesUnderLoad.at(-1), 30);
+  assert.equal(ratesUnderLoad.at(-1), 34);
   finish();
   assert.equal(sample,null);
+  // Reproduce a slow source followed by motion, then sustained local load.
+  // Preserve both the captured track and independent bitrate settings.
+  const levels = [];
+  let counter = 0;
+  let sourceFrames = 0;
+  let encodedFrames = 0;
+  let sourceFps = 50;
+  let encoding = { maxFramerate: 60, maxBitrate: 3600000 };
+  const subscriber = {
+    track: gameTrack,
+    getParameters: () => ({ encodings: [{ ...encoding }] }),
+    async setParameters(params) {
+      encoding = params.encodings[0];
+      levels.push([encoding.maxFramerate, encoding.scaleResolutionDownBy]);
+    },
+    async getStats() {
+      sourceFrames += sourceFps * 2;
+      encodedFrames += 2 * Math.min(sourceFps, encoding.maxFramerate);
+      return new Map([
+        ['src', { frames: sourceFrames }],
+        ['out', {
+          type: 'outbound-rtp', kind: 'video', ssrc: 1, mediaSourceId: 'src',
+          timestamp: ++counter * 2000, framesEncoded: encodedFrames, framesSent: encodedFrames,
+          qualityLimitationReason: 'none',
+        }],
+      ]);
+    },
+  };
+  const startChanges = ratesUnderLoad.length;
+  const dispose = api.watchScreen(gameTrack, subscriber, target, true, true);
+  await load(31, 22, 3);
+  sourceFps = 8;
+  await load(31, 22, 8);
+  sourceFps = 50;
+  await load(31, 22, 2);
+  assert.deepEqual(levels, []);
+  await load(93, 20, 6);
+  await load(29, 24, 3);
+  assert.deepEqual(levels, [[48, 1.5], [36, 2], [60, 1]]);
+  assert.equal(encoding.maxBitrate, 3600000);
+  assert.equal(ratesUnderLoad.length, startChanges);
+  dispose();
+  assert.equal(sample, null);
+  console.log('PASS: 8 fps source recovery, queue ramp and desktop sender scaling without capture restarts');
   console.log('PASS: desktop H264 profile, CPU/GPU headroom and stale sampler recovery');
   console.log('PASS: screen pressure, 720p motion, send queue and missing encode time');
   console.log('PASS: stereo PCM, wraparound, refill, stale data, codec and capture FPS recovery');

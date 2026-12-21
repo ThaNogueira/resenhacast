@@ -83,14 +83,43 @@ export const MediaVideo = memo(function MediaVideo({
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) {
+    let attached = false;
+    let release: number | undefined;
+    let visible = false;
+    const detach = () => {
+      if (!attached) return;
+      attached = false;
+      remoteTrack?.detach(el);
+      el.pause();
+      el.srcObject = null;
+    };
+    const update = () => {
+      clearTimeout(release);
+      if (!visible && document.pictureInPictureElement !== el) {
+        // Avoid restarting the decoder on transient layout changes / fullscreen.
+        if (attached) release = window.setTimeout(detach, 400);
+        return;
+      }
+      if (!attached) {
         if (remoteTrack) remoteTrack.attach(el); else el.srcObject = stream;
-        void el.play().catch(() => {});
-      } else { remoteTrack?.detach(el); el.pause(); el.srcObject = null; }
+        attached = true;
+      }
+      if (el.paused) void el.play().catch(() => {});
+    };
+    const observer = new IntersectionObserver(entries => {
+      visible = entries[entries.length - 1].isIntersecting;
+      update();
     });
+    el.addEventListener('enterpictureinpicture', update);
+    el.addEventListener('leavepictureinpicture', update);
     observer.observe(el);
-    return () => { observer.disconnect(); remoteTrack?.detach(el); el.pause(); el.srcObject = null; };
+    return () => {
+      observer.disconnect();
+      el.removeEventListener('enterpictureinpicture', update);
+      el.removeEventListener('leavepictureinpicture', update);
+      clearTimeout(release);
+      detach();
+    };
   }, [stream, remoteTrack]);
   return (
     <video

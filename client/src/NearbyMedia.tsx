@@ -51,7 +51,8 @@ export function NearbyMedia({ children, estimate = 260 }: { children: ReactNode;
     const stop = observe(node, near => {
       clearTimeout(timer);
       if (near) {
-        setMounted(true);
+        // Skip players that leave the viewport during a burst or a fast scroll.
+        if (!node.firstElementChild) timer = window.setTimeout(() => setMounted(true), 320);
         return;
       }
       if (!node.firstElementChild || interacted) return;

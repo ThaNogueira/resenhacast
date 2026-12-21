@@ -1,3 +1,4 @@
+import { createTimeline } from './chatTimeline';
 import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { applyAppearance, DEFAULT_APPEARANCE, loadAppearance, type AppearancePrefs } from './appearance';
 import { Avatar, LedMeter, ServerTagBadge, RemoteAudio, THEME_OPTIONS, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs, type Theme } from './components';
@@ -426,11 +427,13 @@ export default function Workspace() {
   const [activeTabId, setActiveTabId] = useState('pinned');
   const [tabSwitcherOpen, setTabSwitcherOpen] = useState(false);
 
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [activeLastReadId, setActiveLastReadId] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [timeline] = useState(() => createTimeline(() => setHasMore(true)));
+  const setMessages = timeline.set;
+  useEffect(() => timeline.cancel, [timeline]);
+  const activeLastReadId = useRef(0);
   const [loadedConvoKey, setLoadedConvoKey] = useState('');
   const historyGeneration = useRef(0);
-  const [hasMore, setHasMore] = useState(false);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [unreadChannels, setUnreadChannels] = useState<Record<string, number>>({});
   const [mentionChannels, setMentionChannels] = useState<Record<string, { count: number; serverId: string }>>({});
@@ -1163,15 +1166,7 @@ export default function Workspace() {
         }
       }
       if (!current.current.activeDmId && message.channel_id === current.current.selected?.id && message.channel_id) {
-        setMessages(previous => {
-          const next = upsertMessage(previous, message);
-          const limit = performancePrefsRef.current.messageLimit;
-          if (next.length > limit + 15) {
-            setHasMore(true);
-            return next.slice(-limit);
-          }
-          return next;
-        });
+        timeline.push(message, performancePrefsRef.current.messageLimit);
         setTypingMap(prev => {
           const ch = prev[message.channel_id!];
           if (!ch || !ch[message.user_id]) return prev;
@@ -1207,15 +1202,7 @@ export default function Workspace() {
         }
       }
       if (isActiveDm) {
-        setMessages(previous => {
-          const next = upsertMessage(previous, message);
-          const limit = performancePrefsRef.current.messageLimit;
-          if (next.length > limit + 15) {
-            setHasMore(true);
-            return next.slice(-limit);
-          }
-          return next;
-        });
+        timeline.push(message, performancePrefsRef.current.messageLimit);
         setDmTypingMap(prev => {
           const t = prev[threadId];
           if (!t || !t[message.user_id]) return prev;
@@ -1645,7 +1632,7 @@ export default function Workspace() {
     }
     const isDm = activeConvoKey.startsWith('dm:');
     const targetId = activeConvoKey.slice(3);
-    setActiveLastReadId(0);
+    activeLastReadId.current = 0;
     if (isDm) {
       setUnreadDms(prev => { if (!prev[targetId]) return prev; const n = { ...prev }; delete n[targetId]; return n; });
     } else {
@@ -1657,7 +1644,7 @@ export default function Workspace() {
     api<{ messages: Message[]; hasMore: boolean }>(endpoint).then(result => {
       if (historyGeneration.current !== generation) return;
       const latestId = result.messages.at(-1)?.id ?? 0;
-      setActiveLastReadId(getStoredReadId(isDm, targetId, latestId));
+      activeLastReadId.current = getStoredReadId(isDm, targetId, latestId);
       setMessages(previous => [...new Map([...result.messages, ...previous.filter(m => (isDm ? m.thread_id : m.channel_id) === targetId)].map(m => [m.id, m])).values()].sort((a, b) => a.id - b.id));
       setHasMore(result.hasMore);
     }).catch(e => {
@@ -1733,6 +1720,7 @@ export default function Workspace() {
   useEffect(() => () => { stopMicTest(); }, []);
 
   async function older() {
+    const messages = timeline.get();
     if (!hasMore || historyBusy || !messages.length || !activeConvoKey || loadedConvoKey !== activeConvoKey) return;
     const generation = historyGeneration.current;
     const isDm = activeConvoKey.startsWith('dm:');
@@ -1761,7 +1749,9 @@ export default function Workspace() {
     const target = isDm ? activeDmId : selected?.id;
     const draft = draftStore.get();
     if ((!draft.trim() && !attachment) || !target || sending) return;
+    const generation = historyGeneration.current;
     setSending(true);
+    if (!attachment) setDraft('');
     const content = draft;
     try {
       let result: { message: Message };
@@ -1777,21 +1767,18 @@ export default function Workspace() {
         const msgEndpoint = isDm ? `/dms/${target}/messages` : `/channels/${target}/messages`;
         result = await api<{ message: Message }>(msgEndpoint, 'POST', { content, ...(replyToId ? { reply_to_id: replyToId } : {}) });
       }
-      const stillSame = isDm ? current.current.activeDmId === target : current.current.selected?.id === target;
-      if (stillSame) {
+      const stillSame = isDm ? current.current.activeDmId === target : !current.current.activeDmId && current.current.selected?.id === target;
+      if (stillSame && generation === historyGeneration.current) {
         setAttachment(null);
-        setDraft('');
-        setMessages(previous => {
-          const next = upsertMessage(previous, result.message);
-          const limit = performancePrefsRef.current.messageLimit;
-          if (next.length > limit + 15) {
-            setHasMore(true);
-            return next.slice(-limit);
-          }
-          return next;
-        });
+        if (attachment && draftStore.get() === draft) setDraft('');
+        timeline.push(result.message, performancePrefsRef.current.messageLimit, true);
       }
-    } catch (e) { notifyError(e); } finally { setSending(false); }
+    } catch (e) {
+      if (!attachment && generation === historyGeneration.current) {
+        setDraft(next => next ? draft + '\n' + next : draft);
+      }
+      notifyError(e);
+    } finally { setSending(false); }
   }
   async function sendDirectMessage(content: string, replyToId?: number | null) {
     const isDm = !!activeDmId;
@@ -1801,17 +1788,9 @@ export default function Workspace() {
     try {
       const msgEndpoint = isDm ? `/dms/${target}/messages` : `/channels/${target}/messages`;
       const result = await api<{ message: Message }>(msgEndpoint, 'POST', { content, ...(replyToId ? { reply_to_id: replyToId } : {}) });
-      const stillSame = isDm ? current.current.activeDmId === target : current.current.selected?.id === target;
+      const stillSame = isDm ? current.current.activeDmId === target : !current.current.activeDmId && current.current.selected?.id === target;
       if (stillSame) {
-        setMessages(previous => {
-          const next = upsertMessage(previous, result.message);
-          const limit = performancePrefsRef.current.messageLimit;
-          if (next.length > limit + 15) {
-            setHasMore(true);
-            return next.slice(-limit);
-          }
-          return next;
-        });
+        timeline.push(result.message, performancePrefsRef.current.messageLimit, true);
       }
     } catch (e) { notifyError(e); } finally { setSending(false); }
   }
@@ -1936,7 +1915,7 @@ export default function Workspace() {
     });
     lastPrefetchRef.current = {};
     const limit = performancePrefsRef.current.messageLimit;
-    const trimmedMessages = Math.max(0, messages.length - limit);
+    const trimmedMessages = Math.max(0, timeline.get().length - limit);
     if (trimmedMessages > 0) {
       setMessages(prev => prev.slice(-limit));
       setHasMore(true);
@@ -2118,7 +2097,8 @@ export default function Workspace() {
       key={activeConvoKey}
       channel={activeChatTarget}
       userId={user.id}
-      messages={historyReady ? messages : []}
+      timeline={timeline}
+      historyReady={historyReady}
       hasMore={historyReady && hasMore}
       historyBusy={!historyReady || historyBusy}
       draftStore={draftStore}
@@ -2141,10 +2121,10 @@ export default function Workspace() {
       myUsername={user.username}
       myRoleIds={myServerRoleIds}
       isDm={Boolean(activeDmThread)}
-      lastReadId={historyReady ? activeLastReadId : 0}
+      lastReadId={historyReady ? activeLastReadId.current : 0}
       onMarkRead={(maxId) => {
         if (!historyReady) return;
-        setActiveLastReadId(prev => (maxId > prev ? maxId : prev));
+        activeLastReadId.current = Math.max(maxId, activeLastReadId.current);
         if (activeDmThread) markDmRead(activeDmThread.id, maxId);
         else if (selected) markChannelRead(selected.id, maxId);
       }}
@@ -3453,7 +3433,7 @@ export default function Workspace() {
           performancePrefs={performancePrefs}
           onChangePerformance={setPerformancePrefs}
           onClearMemoryCache={clearMemoryCache}
-          activeMessageCount={messages.length}
+          activeMessageCount={timeline.get().length}
           cachedServersCount={Object.keys(serverDetails).length}
           prefs={prefs}
           onChangePrefs={changePrefs}

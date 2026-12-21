@@ -1,5 +1,11 @@
 # Histórico
 
+## 21/12/2026 — Chat e transmissão • Desktop 1.0.25 e iOS 1.0.17 (18)
+
+- Atualizações em lotes, renderização parcial durante rajadas e carregamento adiado de GIFs e players.
+- O chat permanece editável durante o envio. Testes cobrem rajadas e respostas lentas.
+- Lives no Windows usam um caminho de captura compatível com o codificador H.264 por hardware testado. O modo Fluidez ajusta a cadência de captura a 30 e 60 FPS e reduz resolução e taxa de envio sob pressão, preservando a captura sempre que possível.
+
 ## 21/12/2026 — Chat em canais movimentados • Desktop 1.0.24 e iOS 1.0.16 (17)
 
 - Web e Windows isolam a digitação do restante da janela, reaproveitam a lista de mensagens e os grupos de membros e inserem mensagens em ordem sem reordenar a conversa inteira.

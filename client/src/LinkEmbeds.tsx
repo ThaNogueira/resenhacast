@@ -284,6 +284,7 @@ function InviteEmbed({ code, fallbackHref }: { code: string; fallbackHref: strin
 export function isGifMediaUrl(value: string): boolean {
   const s = value.trim();
   if (/^\/api\/gifs\/file\/[0-9a-f-]{36}$/i.test(s)) return true;
+  if (!/^https?:\/\//i.test(s)) return false;
   try {
     const u = new URL(s);
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;

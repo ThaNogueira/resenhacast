@@ -18,7 +18,8 @@ export interface DesktopUpdaterState {
 export interface ResenhaDesktopBridge {
   isDesktop: boolean;
   monitorGame?: (callback: (cpu: number, gpu: number) => void) => () => void;
-  reportScreenStats?: (encoded: number, sent: number, queueMs: number, level: number, reason: string, codec: string, cpu: number, gpu: number) => void;
+  reportScreenStats?: (encoded: number, sent: number, queueMs: number, level: number, reason: string, codec: string, cpu: number, gpu: number,
+    metrics?: { input: number; width: number; height: number; encodeMs: number; hw: number; kbps: number; budget: number; game: number }) => void;
   reportVoiceClock?: (path: string, percent: number, reason: string) => void;
   reportVoiceTransport?: (upstream: number, lost: number, concealed: number, jitter: number) => void;
   setDiscordCall?: (call: { server: string; channel: string; startedAt: number; streaming: boolean; people: number } | null) => void;
