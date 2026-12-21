@@ -39,10 +39,15 @@ let isQuitting = false;
 let installingUpdate = false;
 let pendingScreenSelection = { sourceId: '', withAudio: false };
 let audioCaptureProc = null;
-const streamPriority = require('./stream-priority')();
+const gameLoad = require('./game-load')(
+  path.join(app.isPackaged ? process.resourcesPath : __dirname, 'resenha-game-load.exe'),
+  (cpu, gpu) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('desktop:game-load', cpu, gpu);
+  },
+);
 
 function resetStream() {
-  streamPriority.end(mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.getOSProcessId() : 0);
+  gameLoad.stop();
   stopAudioCaptureProc();
 }
 
@@ -255,7 +260,7 @@ function setupPermissionsAndScreenCapture() {
 
 function setupIpc() {
   let lastScreenLog = -Infinity;
-  ipcMain.on('desktop:screen-stats', (event, encoded, sent, queueMs, level, reason) => {
+  ipcMain.on('desktop:screen-stats', (event, encoded, sent, queueMs, level, reason, codec, cpu, gpu) => {
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
         !event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
         !event.senderFrame.url.startsWith(new URL(APP_URL).origin + '/') ||
@@ -264,8 +269,11 @@ function setupIpc() {
         level < 0 || level > 2 || !['none', 'cpu', 'bandwidth', 'other'].includes(reason) ||
         Date.now() - lastScreenLog < 10000) return;
     lastScreenLog = Date.now();
+    const codecName = ['H264', 'VP8', 'VP9', 'AV1'].includes(codec) ? codec : 'unknown';
+    const load = [cpu, gpu].every(n => Number.isInteger(n) && n >= -1 && n <= 100)
+      ? ' cpu=' + cpu + ' gpu=' + gpu : '';
     appendUpdaterLog('INFO', 'Screen RTP encoded=' + encoded + 'fps sent=' + sent +
-      'fps queue=' + queueMs + 'ms level=' + level + ' reason=' + reason);
+      'fps queue=' + queueMs + 'ms level=' + level + ' reason=' + reason + ' codec=' + codecName + load);
   });
   let lastVoiceLog = -Infinity;
   let lastTransportLog = -Infinity;
@@ -292,14 +300,13 @@ function setupIpc() {
       mainWindow.isFocused() ? 'focused' : 'background';
     appendUpdaterLog('INFO', 'Voice clock ' + [mode, reason, percent + '%', state].join(' '));
   });
-  ipcMain.on('desktop:stream-active', (event, active) => {
+  ipcMain.on('desktop:monitor-game', (event, active) => {
     if (process.platform !== 'win32' || !mainWindow || mainWindow.isDestroyed() ||
         event.sender !== mainWindow.webContents || !event.senderFrame ||
         event.senderFrame !== event.sender.mainFrame ||
         !event.senderFrame.url.startsWith(new URL(APP_URL).origin + '/')) return;
-    const pid = event.sender.getOSProcessId();
-    if (active === true) streamPriority.begin(pid);
-    else streamPriority.end(pid);
+    if (active === true) gameLoad.start();
+    else gameLoad.stop();
   });
   ipcMain.on('desktop:discord-call', (event, call) => {
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||

@@ -5835,3 +5835,9 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   margin-top: 12px;
 }
 
+
+/* Keep the call live without animating the background UI at the game's refresh rate. */
+:root[data-game-background] .rc-app-shell :is(.speak-ring, .rc-eq-mini i, .rc-rail-util.radio-live,
+  .rc-cd-disc, .rc-rezenhex-animated, .rc-rz-eye, .rc-deck-eq span, .rc-typing-dots i) {
+  animation-play-state: paused !important;
+}

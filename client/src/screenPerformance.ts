@@ -1,21 +1,108 @@
 // One sender per share. Do not change the user's saved capture preset.
 type ScreenTarget = { width: number; height: number; frameRate: number; maxBitrate: number };
 
-export async function screenCodec(track: MediaStreamTrack, target: ScreenTarget): Promise<'h264' | 'vp8'> {
-  // Electron builds can expose H.264 even when they only have a software encoder.
-  // Prefer H.264 only when the client reports efficient WebRTC encoding.
+export async function screenCodec(track: MediaStreamTrack, target: ScreenTarget, desktop = false): Promise<'h264' | 'vp8'> {
   try {
     const { width, height } = track.getSettings();
+    let contentType = 'video/H264';
+    if (desktop && typeof RTCRtpSender !== 'undefined' && RTCRtpSender.getCapabilities) {
+      // LiveKit negotiates the first common packetized baseline profile. A generic
+      // H264 query may test constrained baseline (42e0) instead of baseline (4200).
+      // Never select an accelerated High-only profile that peers may not decode.
+      const baseline = RTCRtpSender.getCapabilities('video')?.codecs.find(codec =>
+        codec.mimeType.toLowerCase() === 'video/h264' &&
+        /(?:^|;)\s*packetization-mode=1(?:;|$)/i.test(codec.sdpFmtpLine ?? '') &&
+        /(?:^|;)\s*profile-level-id=42[0-9a-f]{4}(?:;|$)/i.test(codec.sdpFmtpLine ?? ''),
+      );
+      if (!baseline) return 'vp8';
+      const profile = baseline.sdpFmtpLine!.match(/profile-level-id=([0-9a-f]{6})/i)![1];
+      contentType += ';profile-level-id=' + profile + ';packetization-mode=1';
+    }
     const result = await navigator.mediaCapabilities.encodingInfo({
       type: 'webrtc',
       video: {
-        contentType: 'video/H264', width: width || target.width, height: height || target.height,
+        contentType, width: width || target.width, height: height || target.height,
         framerate: target.frameRate, bitrate: target.maxBitrate,
       },
     });
     if (result.supported && result.powerEfficient && result.smooth) return 'h264';
-  } catch { /* No capability result. Keep the SDK's interoperable VP8 default. */ }
+  } catch { /* Keep VP8 on unsupported platforms. */ }
   return 'vp8';
+}
+
+// The sender can meet its frame target while competing with a game for the last
+// few milliseconds of each frame. Only sustained, fresh Windows samples count.
+export class GameBudget {
+  private hot = 0;
+  private cool = 0;
+  private updated = -Infinity;
+  private level = 0;
+  cpu = -1;
+  gpu = -1;
+
+  sample(cpu: number, gpu: number, now: number) {
+    this.read(now);
+    this.updated = now;
+    this.cpu = cpu;
+    this.gpu = gpu;
+    this.hot = cpu >= 88 || gpu >= 94 ? this.hot + 1 : 0;
+    this.cool = cpu < 78 && gpu < 84 ? this.cool + 1 : 0;
+    if (this.hot >= 2 && this.level < 2) {
+      this.level++;
+      this.hot = 0;
+    } else if (this.cool >= 5 && this.level > 0) {
+      this.level--;
+      this.cool = 0;
+    }
+  }
+
+  read(now: number) {
+    if (now - this.updated > 6000) {
+      this.hot = this.cool = this.level = 0;
+      this.cpu = this.gpu = -1;
+    }
+    return this.level;
+  }
+}
+
+// Keep a little uplink headroom when the sender is actually queueing packets.
+// Only touch our single video encoding. Respect a lower cap set by the SDK.
+export class UploadBudget {
+  private high = 0;
+  private clear = 0;
+  private original?: number;
+  private applied?: number;
+
+  async observe(sender: RTCRtpSender, max: number, queueMs: number, sentBps: number) {
+    if (!Number.isFinite(sentBps) || sentBps <= 0 || queueMs < 0) return;
+    this.high = queueMs >= 65 ? this.high + 1 : 0;
+    this.clear = queueMs < 25 ? this.clear + 1 : 0;
+    if (this.high < 2 && (this.applied == null || this.clear < 5)) return;
+    try {
+      const params = sender.getParameters();
+      if (params.encodings.length !== 1) return;
+      const encoding = params.encodings[0];
+      const current = encoding.maxBitrate ?? max;
+      if (this.applied != null && current !== this.applied) {
+        this.original = this.applied = undefined;
+        this.high = this.clear = 0;
+        return;
+      }
+      this.original ??= Math.min(current, max);
+      const next = this.high >= 2
+        ? Math.min(current, Math.max(600000, Math.round(Math.min(current, sentBps) * 0.85)))
+        : Math.min(this.original, Math.round(current * 1.25));
+      this.high = this.clear = 0;
+      if (next === current) return;
+      encoding.maxBitrate = next;
+      await sender.setParameters(params);
+      this.applied = next === this.original ? undefined : next;
+      if (this.applied == null) this.original = undefined;
+    } catch {
+      // Renegotiation can invalidate the transaction. Keep capture adaptation active.
+      this.high = this.clear = 0;
+    }
+  }
 }
 
 export class ScreenBudget {
@@ -48,8 +135,12 @@ export class ScreenBudget {
 
 // Throttle capture at the source, not just the sender. Use deltas, not lifetime
 // averages, so a brief spike doesn't penalize the rest of the game.
-export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, target: ScreenTarget, motion = false) {
+export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, target: ScreenTarget, motion = false, desktop = false) {
   const budget = new ScreenBudget();
+  const game = new GameBudget();
+  const upload = new UploadBudget();
+  const stopLoad = desktop ? window.resenhaDesktop?.monitorGame?.((cpu, gpu) =>
+    game.sample(cpu, gpu, performance.now())) : undefined;
   let previous: RTCOutboundRtpStreamStats | undefined;
   let previousCaptured: number | undefined;
   const initial = track.getSettings?.();
@@ -57,6 +148,8 @@ export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, targe
   const height = initial?.height || target.height;
   const original = track.getConstraints();
   let applied = 0;
+  let appliedFps = target.frameRate;
+  let reported = false;
   let stopped = false;
   let pending = false;
   const fps = (level: number) => {
@@ -97,7 +190,13 @@ export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, targe
       // WebRTC may report bandwidth while it is already maintaining frame cadence
       // by scaling down internally. Avoid a second reduction at the capture source.
       const seconds = (current.timestamp - last.timestamp) / 1000;
-      const flowing = seconds > 0 && frames >= seconds * fps(applied) * 0.8;
+      if (desktop && seconds > 0 && packets >= 20 && current.totalPacketSendDelay != null &&
+          last.totalPacketSendDelay != null && current.bytesSent != null && last.bytesSent != null) {
+        await upload.observe(sender, target.maxBitrate, 1000 * delay / packets,
+          8 * (current.bytesSent - last.bytesSent) / seconds);
+        if (stopped || sender.track !== track) return;
+      }
+      const flowing = seconds > 0 && frames >= seconds * appliedFps * 0.8;
       // A busy renderer may stop producing frames at the requested cadence while
       // WebRTC reports no limitation. Only react after real-time motion was seen.
       // A still desktop and a steady 24 fps video should keep their resolution.
@@ -105,17 +204,24 @@ export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, targe
       const slowMotion = motion && establishedMotion && seconds > 0 && frames >= seconds * 5
         && frames < seconds * Math.min(21, target.frameRate * 0.5);
       const reason = current.qualityLimitationReason ?? '';
-      const level = budget.observe(motion && flowing && reason === 'bandwidth' ? '' : reason, encodedTime,
-        frames, fps(applied), dropped || backlog || slowMotion);
-      if (seconds > 0 && (frames > 0 || dropped) && (backlog || dropped || level !== applied || !flowing)) {
+      const rtcLevel = budget.observe(motion && flowing && reason === 'bandwidth' ? '' : reason, encodedTime,
+        frames, appliedFps, dropped || backlog || slowMotion);
+      const gameLevel = stopLoad ? game.read(performance.now()) : 0;
+      const level = Math.max(rtcLevel, gameLevel);
+      // Also reduce how often Windows has to copy the source. A 30 fps preset
+      // otherwise keeps doing full-rate copies at the first adaptation level.
+      const frameRate = gameLevel && target.frameRate === 30
+        ? Math.min(fps(level), gameLevel === 1 ? 25 : 20) : fps(level);
+      if (seconds > 0 && (frames > 0 || dropped) && (!reported || backlog || dropped || level !== applied || !flowing || gameLevel > 0)) {
+        reported = true;
+        const codec = current.codecId ? report.get(current.codecId)?.mimeType?.split('/')[1] : '';
         window.resenhaDesktop?.reportScreenStats?.(
           Math.round(frames / seconds), current.framesSent == null ? -1 : Math.round(sent / seconds),
-          packets > 0 ? Math.round(1000 * delay / packets) : 0, level, reason || 'none',
+          packets > 0 ? Math.round(1000 * delay / packets) : 0, level, reason || 'none', codec || '', game.cpu, game.gpu,
         );
       }
       if (retryAfter > 0) { retryAfter--; return; }
-      if (level === applied) return;
-      const frameRate = fps(level);
+      if (level === applied && frameRate === appliedFps) return;
       const constraints = { ...original, frameRate: { max: frameRate, ideal: frameRate } };
       // Under sustained overload reduce pixel work too. Keep the source aspect
       // ratio and restore the original constraints when pressure subsides.
@@ -124,6 +230,7 @@ export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, targe
         ? Math.max(854 * 480, Math.min(pixels * (level === 1 ? 0.64 : 0.44), level === 1 ? 1600 * 900 : 1280 * 720))
         : 1280 * 720;
       if ((level === 2 || (motion && level === 1)) && pixels > cap) {
+        // Round down to even dimensions for 4:2:0 encoders.
         const scale = Math.sqrt(cap / pixels);
         constraints.width = { max: 2 * Math.floor(width * scale / 2) };
         constraints.height = { max: 2 * Math.floor(height * scale / 2) };
@@ -137,10 +244,11 @@ export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, targe
         await track.applyConstraints({ ...original, frameRate: { ideal: fallback, max: fallback } });
       }
       applied = level;
+      appliedFps = frameRate;
     } catch {
       // A transient display change should not disable adaptation for the entire call.
       retryAfter = 2;
     } finally { pending = false; }
   }, 2000);
-  return () => { stopped = true; window.clearInterval(timer); };
+  return () => { stopped = true; window.clearInterval(timer); stopLoad?.(); };
 }

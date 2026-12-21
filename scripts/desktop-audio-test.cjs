@@ -1,5 +1,5 @@
 // Run with desktop/node_modules/.bin/electron. No real microphone, speaker or screen capture.
-const { app, BrowserWindow, MessageChannelMain } = require('electron');
+const { app, BrowserWindow, MessageChannelMain, ipcMain } = require('electron');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -8,7 +8,6 @@ const os = require('node:os');
 const sources = process.env.RC_TEST_ASAR
   ? path.join(process.env.RC_TEST_ASAR, 'src')
   : path.resolve(__dirname, '../desktop/src');
-const priority = require(path.join(sources, 'stream-priority'))();
 app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'rc-pcm-')));
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 const legacy = process.argv.includes('--legacy');
@@ -71,8 +70,18 @@ app.whenReady().then(async () => {
   await win.loadURL('http://127.0.0.1:' + server.address().port);
   const pid = wc.getOSProcessId();
   const before = [os.getPriority(), os.getPriority(pid)];
-  priority.begin(pid);
-  const during = [os.getPriority(), os.getPriority(pid)];
+  const executable = process.env.RC_TEST_ASAR
+    ? path.join(path.dirname(process.env.RC_TEST_ASAR), 'resenha-game-load.exe')
+    : path.join(sources, 'resenha-game-load.exe');
+  const monitor = require(path.join(sources, 'game-load'))(executable, (cpu,gpu) => {
+    wc.send('desktop:game-load', cpu, gpu);
+  });
+  const stopped = new Promise(resolve => ipcMain.on('desktop:monitor-game', (_event, active) => {
+    if (active) monitor.start();
+    else { monitor.stop(); resolve(); }
+  }));
+  await wc.executeJavaScript('window.stopLoad = window.resenhaDesktop.monitorGame((cpu, gpu) => { window.load = [cpu, gpu]; }); true');
+  const load = wc.executeJavaScript('new Promise(r => { const timer = setInterval(() => { if(window.load){ clearInterval(timer); r(window.load); } }, 100); })');
   const missing = wc.executeJavaScript('(' + measure.toString() + ')()');
   while (!(await wc.executeJavaScript('!!window.ready'))) await new Promise(r => setTimeout(r, 30));
   const {port1,port2} = new MessageChannelMain();
@@ -94,9 +103,14 @@ app.whenReady().then(async () => {
   }, 5);
   const gaps = await missing;
   clearInterval(tick);
-  priority.end(pid);
+  const during = [os.getPriority(), os.getPriority(pid)];
+  assert.deepEqual(during, before);
+  const sample = await load;
+  assert(sample.every(n => Number.isInteger(n) && n >= -1 && n <= 100));
+  await wc.executeJavaScript('window.stopLoad()');
+  await stopped;
   assert.deepEqual([os.getPriority(), os.getPriority(pid)], before);
-  console.log({ legacy, gaps, total:96000, before, during, restored:true });
+  console.log({ sample, legacy, gaps, total:96000, before, during, unchanged:true });
   if (!legacy) assert(gaps < 4800, 'excessive audio starvation');
   app.exit(0);
 }).catch(err => { console.error(err); app.exit(1); });

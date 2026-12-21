@@ -27,7 +27,8 @@
     },
     "files": [
       "src/**/*",
-      "!src/resenha-audio-capture.exe"
+      "!src/resenha-audio-capture.exe",
+      "!src/resenha-game-load.exe"
     ],
     "publish": {
       "provider": "generic",
@@ -59,6 +60,10 @@
       "deleteAppDataOnUninstall": false
     },
     "extraResources": [
+      {
+        "from": "src/resenha-game-load.exe",
+        "to": "resenha-game-load.exe"
+      },
       {
         "from": "src/resenha-audio-capture.exe",
         "to": "resenha-audio-capture.exe"

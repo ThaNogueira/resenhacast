@@ -636,7 +636,6 @@ export class MediaRoom {
     const rawVideo = capture.getVideoTracks()[0];
     if (!rawVideo) { capture.getTracks().forEach(track => track.stop()); throw new Error("Captura cancelada."); }
     this.screenCapture = capture;
-    window.resenhaDesktop?.setStreamActive?.(true);
     const motion = this.screenFocus === 'motion' || (this.screenFocus === 'auto' && (isDesktopCapture || q.frameRate >= 60));
     rawVideo.contentHint = motion ? 'motion' : 'detail';
     // Browsers can ignore picker hints. Trust an audio track only when the
@@ -784,7 +783,7 @@ export class MediaRoom {
     if (audio) audio.source = Track.Source.ScreenShareAudio;
     try {
       if (video) {
-        const videoCodec = await screenCodec(rawVideo, q);
+        const videoCodec = await screenCodec(rawVideo, q, isDesktopCapture);
         if (generation !== this.generation) throw Error('Compartilhamento cancelado.');
         await room.localParticipant.publishTrack(video, {
           source: Track.Source.ScreenShare, videoCodec, simulcast: false,
@@ -806,7 +805,7 @@ export class MediaRoom {
       }
       throw error;
     }
-    if (video?.sender) this.stopScreenMonitor = watchScreen(rawVideo, video.sender, q, motion);
+    if (video?.sender) this.stopScreenMonitor = watchScreen(rawVideo, video.sender, q, motion, isDesktopCapture);
     this.screenTrackLK = video;
     this.screenAudioTrackLK = audio;
     this.screenOn = true;
@@ -844,7 +843,6 @@ export class MediaRoom {
     this.stopScreenMonitor = undefined;
     const capture = this.screenCapture;
     this.screenCapture = undefined;
-    if (capture) window.resenhaDesktop?.setStreamActive?.(false);
     capture?.getTracks().forEach(track => track.stop());
     if (this.screenLoopbackUnsub) {
       this.screenLoopbackUnsub();

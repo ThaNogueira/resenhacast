@@ -86,7 +86,7 @@ const suffix = Date.now().toString(36);
         for (const pc of window.pcs)
           if (pc.connectionState === 'connected') {
             for (const report of (await pc.getStats()).values()) {
-              if (report.type === 'outbound-rtp' && report.kind === 'video' && report.frameWidth >= 600)
+              if (report.type === 'outbound-rtp' && report.kind === 'video' && report.framesEncoded != null)
                 rows.push({
                   id: report.ssrc,
                   w: report.frameWidth,
@@ -197,6 +197,11 @@ const suffix = Date.now().toString(36);
       // Drive the Windows picker with a synthetic window and the normal browser media stack.
       const desktop = process.env.TEST_DESKTOP === '1';
       if (desktop) await page.evaluate(() => Object.assign(window.resenhaDesktop, {
+        monitorGame(cb) {
+          cb(30, 50);
+          const id = setInterval(() => cb(30, 50), 2000);
+          return () => { clearInterval(id); window.gameStopped = true; };
+        },
         loopback: {
           onData: () => () => {},
           async start() {
@@ -344,6 +349,7 @@ const suffix = Date.now().toString(36);
         await page.evaluate(() => window.fakeDisplay.getTracks().every((t) => t.readyState === 'ended')),
         'all screen sources released',
       );
+      if (desktop) assert(await page.evaluate(() => window.gameStopped), 'game monitor stopped');
       const mute = page.getByRole('button', { name: 'Mutar microfone', exact: true }).first();
       await mute.click();
       const number = await page.evaluate(() => window.mics.length);

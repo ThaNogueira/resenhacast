@@ -117,7 +117,9 @@ O smoke test usa servidor/SQLite temporários, valida cadastro/login, cookies, C
 
 ## Testes de voz e transmissão sob carga
 
-No Windows, depois de instalar as dependências de Desktop, rode na raiz `desktop\node_modules\.bin\electron.cmd scripts/desktop-audio-test.cjs --legacy` e repita sem `--legacy`. O teste envia PCM constante de 48 kHz por dois segundos a um Electron oculto e bloqueia a interface por 350 ms. Conta amostras em silêncio dentro do Web Audio e verifica a restauração das prioridades. Não acessa dispositivos de captura. Para validar o capturador WASAPI com um jogo, use o roteiro de [Desktop](DESKTOP.md).
+Com LiveKit de desenvolvimento exclusivo na porta 7880 em loopback, execute `desktop\node_modules\.bin\electron.cmd scripts/desktop-screen-test.cjs`. O teste usa o Electron do projeto, um emissor e um receptor locais e uma animação sintética em 720p60. Compara as consultas genérica e de desktop, imprime perfil negociado e quadros reproduzidos. Não captura o desktop. Verifique o motor de codificação da GPU separadamente para confirmar aceleração. O teste de áudio também verifica a entrega de amostras do monitor nativo ao Electron.
+
+No Windows, depois de instalar as dependências de Desktop, rode na raiz `desktop\node_modules\.bin\electron.cmd scripts/desktop-audio-test.cjs --legacy` e repita sem `--legacy`. O teste envia PCM constante de 48 kHz por dois segundos a um Electron oculto e bloqueia a interface por 350 ms. Conta amostras em silêncio dentro do Web Audio e verifica que as prioridades do Electron permanecem inalteradas. Não acessa dispositivos de captura. Para validar o capturador WASAPI com um jogo, use o roteiro de [Desktop](DESKTOP.md).
 
 Após instalar as dependências de cliente, rode `node scripts/media-unit-test.cjs` na raiz para validar a ordem dos canais estéreo, a recuperação da fila PCM, o descarte de áudio antigo e a adaptação de FPS.
 

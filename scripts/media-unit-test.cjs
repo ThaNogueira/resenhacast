@@ -94,6 +94,12 @@ vm.runInNewContext(output.outputText, {
   exports: api,
   window: timers,
   navigator: { mediaCapabilities: capabilities },
+  RTCRtpSender: { getCapabilities: () => ({ codecs: [
+    { mimeType: 'video/H264', sdpFmtpLine: 'profile-level-id=640032;packetization-mode=1' },
+    { mimeType: 'video/H264', sdpFmtpLine: 'profile-level-id=42e01f;packetization-mode=0' },
+    { mimeType: 'video/H264', sdpFmtpLine: 'packetization-mode=1;profile-level-id=42001f' },
+  ] }) },
+  performance: { now: () => timers.now },
 });
 const budget = new api.ScreenBudget();
 const frozen = new api.ScreenBudget();
@@ -113,6 +119,27 @@ assert.equal(budget.observe('none', 1.8, 120, 60), 0);
 assert.equal(budget.observe('none', 1.8, 120, 60), 1);
 
 async function checkSender() {
+  const upload = new api.UploadBudget();
+  let maxBitrate = 4000000;
+  const wire = {
+    getParameters: () => ({encodings:[{maxBitrate, active: true}]}),
+    setParameters: async params => {
+      assert.equal(params.encodings[0].active, true);
+      maxBitrate = params.encodings[0].maxBitrate;
+    },
+  };
+  const queue = ms => upload.observe(wire, 6000000, ms, 3500000);
+  await queue(100);
+  assert.equal(maxBitrate,4000000);
+  await queue(80);
+  assert.equal(maxBitrate,2975000);
+  for (let i=0;i<10;i++) await queue(3);
+  assert.equal(maxBitrate,4000000);
+  await queue(85);
+  await queue(90);
+  maxBitrate = 1200000; // an independent SDK change wins
+  for (let i=0;i<10;i++) await queue(10);
+  assert.equal(maxBitrate,1200000);
   const applied = [];
   const widths = [];
   const track = {
@@ -129,6 +156,14 @@ async function checkSender() {
   assert.equal(await api.screenCodec(track, target), 'h264');
   capabilities.encodingInfo = async () => ({ supported: true, smooth: true, powerEfficient: false });
   assert.equal(await api.screenCodec(track, target), 'vp8');
+  capabilities.encodingInfo = async ({video}) => ({
+    supported: true, smooth: true,
+    powerEfficient: video.contentType === 'video/H264;profile-level-id=42001f;packetization-mode=1',
+  });
+  assert.equal(await api.screenCodec(track, target, true), 'h264');
+  assert.equal(await api.screenCodec(track, target), 'vp8');
+  capabilities.encodingInfo = async () => { throw Error('no WebRTC capabilities'); };
+  assert.equal(await api.screenCodec(track, target, true), 'vp8');
   let samples = 0;
   const sender = {
     track,
@@ -208,6 +243,42 @@ async function checkSender() {
   while (rates.length) await tick();
   assert.deepEqual(cadence, [45, 60]);
   release();
+  // Healthy network + stable frame cadence, but no headroom on the GPU.
+  let sample;
+  timers.resenhaDesktop = { monitorGame(cb) { sample = cb; return () => { sample = null; }; } };
+  let n = 0;
+  const ratesUnderLoad = [];
+  const gameTrack = { ...track, applyConstraints: async c => { ratesUnderLoad.push(c.frameRate.max); } };
+  const finish = api.watchScreen(gameTrack, {
+    track: gameTrack,
+    getStats: async () => [{
+      type: 'outbound-rtp', kind: 'video', ssrc: 1, timestamp: ++n * 2000,
+      framesEncoded: n * 60, framesSent: n * 60, qualityLimitationReason: 'none',
+    }],
+  }, { ...target, frameRate: 30 }, true, true);
+  async function load(cpu, gpu, count) {
+    for (let i=0; i<count; i++) {
+      timers.now = 2000*n;
+      sample(cpu,gpu,timers.now);
+      await tick();
+    }
+  }
+  await load(20,98,1);
+  await load(45,35,2);
+  assert.deepEqual(ratesUnderLoad, []);
+  await load(30,97,4);
+  await load(30,90,3);
+  assert.deepEqual(ratesUnderLoad, [25,20]);
+  await load(38,60,10);
+  assert.deepEqual(ratesUnderLoad, [25,20,25,30]);
+  await load(92,-1,2);
+  assert.equal(ratesUnderLoad.at(-1), 25);
+  timers.now += 8000;
+  await tick();
+  assert.equal(ratesUnderLoad.at(-1), 30);
+  finish();
+  assert.equal(sample,null);
+  console.log('PASS: desktop H264 profile, CPU/GPU headroom and stale sampler recovery');
   console.log('PASS: screen pressure, 720p motion, send queue and missing encode time');
   console.log('PASS: stereo PCM, wraparound, refill, stale data, codec and capture FPS recovery');
 }

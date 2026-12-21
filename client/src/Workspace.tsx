@@ -515,6 +515,19 @@ export default function Workspace() {
     : 0;
   const discordStreaming = local.screenOn && !local.screenAudioOnly;
   useEffect(() => {
+    if (!isDesktopApp || !discordStreaming) return;
+    // Keep audio clocks and WebRTC timers running. Pause only decorative UI work.
+    const syncFocus = () => document.documentElement.toggleAttribute('data-game-background', !document.hasFocus());
+    syncFocus();
+    window.addEventListener('blur', syncFocus);
+    window.addEventListener('focus', syncFocus);
+    return () => {
+      document.documentElement.removeAttribute('data-game-background');
+      window.removeEventListener('blur', syncFocus);
+      window.removeEventListener('focus', syncFocus);
+    };
+  }, [isDesktopApp, discordStreaming]);
+  useEffect(() => {
     window.resenhaDesktop?.setDiscordCall?.(discordCall && discordServer && discordChannel
       ? { server: discordServer, channel: discordChannel, streaming: discordStreaming, people: discordPeople, startedAt: discordCall.startedAt }
       : null);

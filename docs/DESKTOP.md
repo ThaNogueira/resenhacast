@@ -33,7 +33,26 @@ Para investigar travadas, procure `Screen RTP` em `%APPDATA%\resenhacast-desktop
 
 O Electron envia PCM por MessagePort ao AudioWorklet, com o caminho via interface para versões antigas ou sem confirmação do canal direto. A fila começa em 30 ms e pode aumentar até 80 ms após esvaziamentos. Acima de 120 ms acumulados conserva os 40 a 80 ms mais recentes. Ao encerrar, procure `Screen PCM` em `%APPDATA%\resenhacast-desktop\updater.log`. `maxGapMs` mede o maior intervalo entre entregas do helper. A cada 15 s de processamento o worklet atualiza o total de esvaziamentos (`underruns`), descartes de fila antiga (`trims`) e a espera de reposição (`refillMs`). A última amostra pode faltar em sessões curtas. São contadores locais, sem áudio gravado.
 
-Durante a transmissão, `stream-priority.js` tenta passar o processo principal e o renderer de Normal para Acima do normal. Só restaura os que alterou e ainda estão nesse nível. O jogo e a GPU mantêm as configurações do usuário.
+O Electron mantém as prioridades existentes do processo principal e da interface. O processo de áudio mantém a thread dedicada com MMCSS. Durante uma transmissão de vídeo, ao perder foco, o cliente pausa animações decorativas. Os temporizadores de mídia continuam ativos.
+
+## Compartilhamento durante jogos
+
+- Na publicação da tela, o cliente verifica o perfil H.264 Baseline com packetization-mode 1 anunciado pelo WebRTC. Só escolhe H.264 quando a consulta para a resolução e a cadência pedidas indica suporte, fluidez e eficiência. A alternativa é VP8. A negociação final depende do LiveKit e dos dispositivos. Evite deduzir aceleração pelo nome da placa ou pelo codec sozinho.
+- `desktop/native/resenha-game-load.cpp` usa GetSystemTimes e contadores WDDM por motor da GPU. A cada dois segundos, enquanto o vídeo está publicado, o helper local em prioridade abaixo do normal fornece dois percentuais agregados ao Electron. Usa o motor mais ocupado entre as placas. Outras aplicações podem influenciar esse valor. O helper não identifica a janela do jogo nem coleta entradas do usuário. Sai ao encerrar a transmissão ou o processo pai. Sem amostra por seis segundos, o ajuste passa a depender do WebRTC. O valor −1 indica medição indisponível.
+- Duas leituras consecutivas de CPU ≥ 88% ou GPU ≥ 94% reduzem um nível de captura mesmo se o vídeo estiver fluindo. Cinco leituras com CPU < 78% e GPU < 84% recuperam um nível. Prevalece a maior redução entre pressão local e WebRTC. Em Fluidez, com pressão local, os limites passam de 60 para 45 e 30 FPS ou de 30 para 25 e 20 FPS. Esses limiares são parâmetros de ajuste, sujeitos à validação em outros PCs.
+- Se a espera média local por pacote atingir 65 ms em duas medições, o app reduz o teto de envio da tela para 85% do menor valor entre o teto atual e a taxa observada, com piso de 600 kbit/s quando permitido. Cinco leituras abaixo de 25 ms permitem recuperar até 25% por etapa. Um limite menor do SDK é respeitado. Essa espera local não mede o ping do jogo.
+- As linhas `Screen RTP` incluem o codec negociado e as cargas agregadas de CPU e GPU em porcentagem. Para investigar input lag, compare a mesma cena e as mesmas configurações sem transmissão, compartilhando a janela e compartilhando o monitor. Registre ping, tempo de quadro e, se houver instrumento, tempo entre entrada e resposta visual. Mantenha outra conta assistindo. A diferença de FPS de quem assiste não mede essa latência.
+
+Para recompilar o monitor com o mesmo ambiente x64 do capturador de áudio, execute na raiz e versione fonte e binário juntos.
+
+```powershell
+New-Item -ItemType Directory -Force .local | Out-Null
+clang-cl /nologo /std:c++17 /O2 /MT /EHsc /DUNICODE /D_UNICODE /DNOMINMAX /Brepro /clang:-fuse-ld=lld /Fe.local/rc-load.exe /Fo.local/rc-load.obj desktop/native/resenha-game-load.cpp /link /Brepro gdi32.lib
+if ($LASTEXITCODE) { throw 'Falha no build do monitor' }
+Copy-Item -LiteralPath .local/rc-load.exe -Destination desktop/src/resenha-game-load.exe
+```
+
+### Recompilação do capturador de áudio
 
 Para recompilar na raiz em um terminal de desenvolvimento x64 com Windows SDK recente, MSVC CRT, clang-cl e lld no PATH (build local com LLVM 23), use PowerShell.
 

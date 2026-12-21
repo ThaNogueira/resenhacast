@@ -6,11 +6,19 @@ ipcRenderer.on('desktop:pcm-port', event => {
 
 contextBridge.exposeInMainWorld('resenhaDesktop', {
   isDesktop: true,
-  reportScreenStats: (encoded, sent, queueMs, level, reason) =>
-    ipcRenderer.send('desktop:screen-stats', encoded, sent, queueMs, level, reason),
+  reportScreenStats: (encoded, sent, queueMs, level, reason, codec, cpu, gpu) =>
+    ipcRenderer.send('desktop:screen-stats', encoded, sent, queueMs, level, reason, codec, cpu, gpu),
   reportVoiceClock: (path, percent, reason) => ipcRenderer.send('desktop:voice-clock', path, percent, reason),
   reportVoiceTransport: (upstream,lost,concealed,jitter) => ipcRenderer.send('desktop:voice-transport',upstream,lost,concealed,jitter),
-  setStreamActive: active => ipcRenderer.send('desktop:stream-active', active === true),
+  monitorGame: callback => {
+    const handler = (_event, cpu, gpu) => callback(cpu, gpu);
+    ipcRenderer.on('desktop:game-load', handler);
+    ipcRenderer.send('desktop:monitor-game', true);
+    return () => {
+      ipcRenderer.removeListener('desktop:game-load', handler);
+      ipcRenderer.send('desktop:monitor-game', false);
+    };
+  },
   setDiscordCall: call => ipcRenderer.send('desktop:discord-call', call),
   platform: process.platform,
   getVersion: () => ipcRenderer.invoke('desktop:version'),
