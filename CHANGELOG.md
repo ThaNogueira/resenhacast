@@ -1,5 +1,11 @@
 # Histórico
 
+## 21/12/2026 — Chat em canais movimentados • Desktop 1.0.24 e iOS 1.0.16 (17)
+
+- Web e Windows isolam a digitação do restante da janela, reaproveitam a lista de mensagens e os grupos de membros e inserem mensagens em ordem sem reordenar a conversa inteira.
+- No perfil padrão, players e vídeos anexados carregam perto da área visível. Ao sair de vista, players ociosos liberam recursos e deixam o espaço reservado. O chat reaproveita metadados públicos recentes e respeita as prévias manuais dos perfis leves.
+- Esta entrega incorpora as mudanças de jogos, Discord e Cineminha da preparação anterior. O updater passa de 1.0.22 a 1.0.24. O IPA acompanha a revisão sem alterações na interface nativa.
+
 ## 21/12/2026 — Transmissão em jogos, Discord e Cineminha • Desktop 1.0.23 e iOS 1.0.15 (16)
 
 - O IPA acompanha a revisão sem mudanças na interface nativa.

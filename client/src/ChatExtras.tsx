@@ -1,4 +1,5 @@
 import { Suspense, lazy, memo, useEffect, useState } from 'react';
+import { NearbyMedia } from './NearbyMedia';
 import type { Message } from './community';
 
 const MediaLightbox = lazy(() => import('./MediaLightbox').then(m => ({ default: m.MediaLightbox })));
@@ -34,7 +35,7 @@ export const Attachment = memo(function Attachment({ message }: { message: Messa
     {visual ? <div className="rc-attachment-media">
       {mime.startsWith('image/')
         ? <button type="button" className="rc-attachment-open" onClick={() => setOpen(true)} aria-label={`Ampliar ${name}`}><img src={url} alt={name} loading="lazy" decoding="async"/></button>
-        : <video src={url} controls preload="metadata" playsInline aria-label={name}/>}
+        : <NearbyMedia estimate={180}><video src={url} controls preload="metadata" playsInline aria-label={name}/></NearbyMedia>}
       <div className="rc-attachment-tools">
         <button type="button" title="Encaminhar" aria-label="Encaminhar" onClick={async () => { const m = await import('./MediaLightbox'); const r = await m.forwardMedia(url, name); if (r) { setNote(r); setTimeout(() => setNote(''), 1800); } }}>↪</button>
         <button type="button" title="Baixar" aria-label="Baixar" onClick={() => void import('./MediaLightbox').then(m => m.downloadMedia(`${url}?download=1`, name))}>⬇</button>

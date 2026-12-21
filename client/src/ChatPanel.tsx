@@ -1,4 +1,4 @@
-import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { Avatar, ServerTagBadge } from './components';
 import { SoundSticker, stickerText } from './SoundSticker';
 import { RezenhexLogo } from './Rezenhex';
@@ -419,8 +419,8 @@ const ChatMessageRow = memo(function ChatMessageRow({
             ) : (
               message.content && <p><FormatText text={message.content} mentionCtx={mentionCtx} />{message.edited_at && <small className="rc-edited"> (editada)</small>}</p>
             )}
-            {!isEditing && message.content && !stickerMatch && !pureGifUrl && <LinkEmbeds text={message.content} />}
-            <Attachment message={message} />
+            {!isEditing && message.content && !stickerMatch && !pureGifUrl && /https?:\/\//i.test(message.content) && <LinkEmbeds text={message.content} />}
+            {message.attachment_id && <Attachment message={message} />}
             {!!message.reactions?.length && (
               <div className="rc-msg-reactions">
                 {message.reactions.map(rx => {
@@ -480,13 +480,33 @@ const ChatMessageRow = memo(function ChatMessageRow({
   );
 });
 
+// Keep the draft shared with attachments, emoji and mentions, but only notify
+// mounted composers. Keystrokes must not render Workspace or the call UI.
+export function createChatDraft() {
+  let value = '';
+  const listeners = new Set<() => void>();
+  return {
+    get: () => value,
+    set(next: string | ((previous: string) => string)) {
+      const updated = typeof next === 'function' ? next(value) : next;
+      if (updated === value) return;
+      value = updated;
+      listeners.forEach(notify => notify());
+    },
+    subscribe(notify: () => void) {
+      listeners.add(notify);
+      return () => { listeners.delete(notify); };
+    },
+  };
+}
+
 export const ChatPanel = memo(function ChatPanel({
   channel,
   userId,
   messages,
   hasMore,
   historyBusy,
-  draft,
+  draftStore,
   sending,
   attachmentOpen,
   typingUsers,
@@ -507,7 +527,6 @@ export const ChatPanel = memo(function ChatPanel({
   myRoleIds,
   isDm = false,
   onOlder,
-  onDraftChange,
   onSend,
   onSendDirect,
   onEdit,
@@ -528,7 +547,7 @@ export const ChatPanel = memo(function ChatPanel({
   messages: Message[];
   hasMore: boolean;
   historyBusy: boolean;
-  draft: string;
+  draftStore: ReturnType<typeof createChatDraft>;
   sending: boolean;
   attachmentOpen: boolean;
   typingUsers: string[];
@@ -551,7 +570,6 @@ export const ChatPanel = memo(function ChatPanel({
   lastReadId?: number;
   onMarkRead?: (maxId: number) => void;
   onOlder: () => void;
-  onDraftChange: (v: string) => void;
   onSend: (e: FormEvent, replyToId?: number | null) => void;
   onSendDirect?: (content: string, replyToId?: number | null) => Promise<void>;
   onEdit: (id: number, content: string) => Promise<void>;
@@ -568,6 +586,8 @@ export const ChatPanel = memo(function ChatPanel({
   const scrollRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const draft = useSyncExternalStore(draftStore.subscribe, draftStore.get);
+  const onDraftChange = draftStore.set;
   const [search, setSearch] = useState('');
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editText, setEditText] = useState('');
@@ -780,8 +800,59 @@ export const ChatPanel = memo(function ChatPanel({
     myUsername,
     myRoleIds,
     isDm,
-    onInspectAuthor,
-  }), [members, roles, myUsername, myRoleIds, isDm, onInspectAuthor]);
+    onInspectAuthor: (uid, rect) => rowDispatchRef.current.onInspect(uid, rect),
+  }), [members, roles, myUsername, myRoleIds, isDm]);
+
+  const messageRows = useMemo(() => {
+    let previousDate = '';
+    return visibleMessages.flatMap((message, index) => {
+      const previous = visibleMessages[index - 1];
+      const isFirstUnread = firstUnreadId === message.id;
+      const same = !isFirstUnread && !message.reply_to && previous?.user_id === message.user_id && message.created_at - previous.created_at < 300000;
+      const msgDate = dayStr(message.created_at);
+      const showDate = previousDate !== msgDate;
+      previousDate = msgDate;
+      const isEditing = editingId === message.id;
+
+      const row = (
+        <ChatMessageRow
+          key={message.id}
+          message={message}
+          same={same}
+          showDate={showDate}
+          msgDate={msgDate}
+          isSelected={selectedMsgId === message.id}
+          isEditing={isEditing}
+          editText={isEditing ? editText : ''}
+          reactPickerOpen={reactPickerMsg === message.id}
+          stickerInfoOpen={stickerInfoMsg === message.id}
+          userId={userId}
+          compact={compact}
+          canDelete={message.user_id === userId || Boolean(canModerateMessages)}
+          canManageExpressions={canManageExpressions}
+          currentServerId={currentServerId}
+          authorColor={memberColorMap?.get(message.user_id)}
+          roles={roles}
+          mentionCtx={mentionCtx}
+          safeExpressions={safeExpressions}
+          avatarOf={avatarOf}
+          dispatchRef={rowDispatchRef}
+        />
+      );
+
+      if (isFirstUnread) {
+        return [
+          <div key={`unread-${message.id}`} className="rc-unread-divider" role="separator">
+            <span>Novas mensagens</span>
+          </div>,
+          row,
+        ];
+      }
+      return [row];
+    });
+  }, [visibleMessages, firstUnreadId, editingId, selectedMsgId, editText, reactPickerMsg,
+    stickerInfoMsg, userId, compact, canModerateMessages, canManageExpressions, currentServerId,
+    memberColorMap, roles, mentionCtx, safeExpressions, avatarOf]);
 
   if (!channel || channel.type !== 'text') {
     return <p className="rc-muted">Selecione um canal de texto para conversar.</p>;
@@ -852,7 +923,7 @@ export const ChatPanel = memo(function ChatPanel({
       )}
 
       <div
-        className="rc-messages"
+        className="rc-messages" style={{ overflowAnchor: scrolledUp ? 'auto' : 'none' }}
         ref={scrollRef}
         onScroll={() => {
           const el = scrollRef.current;
@@ -892,50 +963,7 @@ export const ChatPanel = memo(function ChatPanel({
           )
         )}
 
-        {visibleMessages.flatMap((message, index) => {
-          const previous = visibleMessages[index - 1];
-          const isFirstUnread = firstUnreadId === message.id;
-          const same = !isFirstUnread && !message.reply_to && previous?.user_id === message.user_id && message.created_at - previous.created_at < 300000;
-          const msgDate = dayStr(message.created_at);
-          const showDate = !previous || dayStr(previous.created_at) !== msgDate;
-          const isEditing = editingId === message.id;
-
-          const row = (
-            <ChatMessageRow
-              key={message.id}
-              message={message}
-              same={same}
-              showDate={showDate}
-              msgDate={msgDate}
-              isSelected={selectedMsgId === message.id}
-              isEditing={isEditing}
-              editText={isEditing ? editText : ''}
-              reactPickerOpen={reactPickerMsg === message.id}
-              stickerInfoOpen={stickerInfoMsg === message.id}
-              userId={userId}
-              compact={compact}
-              canDelete={message.user_id === userId || Boolean(canModerateMessages)}
-              canManageExpressions={canManageExpressions}
-              currentServerId={currentServerId}
-              authorColor={memberColorMap?.get(message.user_id)}
-              roles={roles}
-              mentionCtx={mentionCtx}
-              safeExpressions={safeExpressions}
-              avatarOf={avatarOf}
-              dispatchRef={rowDispatchRef}
-            />
-          );
-
-          if (isFirstUnread) {
-            return [
-              <div key={`unread-${message.id}`} className="rc-unread-divider" role="separator">
-                <span>Novas mensagens</span>
-              </div>,
-              row,
-            ];
-          }
-          return [row];
-        })}
+        {messageRows}
         {historyBusy && !messages.length && <p className="rc-muted">Carregando conversa…</p>}
         </div>
       </div>

@@ -29,7 +29,7 @@ import './workspace.css';
 import { FilePreview } from './ChatExtras';
 import type { DesktopUpdaterState } from './vite-env';
 import type { CallLayout } from './CallStage';
-import { ChatPanel } from './ChatPanel';
+import { ChatPanel, createChatDraft } from './ChatPanel';
 import { ConversationTabs, targetKey, type ConversationTab, type TabTarget } from './ConversationTabs';
 import { playSound, setSoundPreferences } from './sounds';
 import type { ServerSettingsTab } from './ServerSettingsModal';
@@ -338,6 +338,75 @@ function Auth({ onLogin }: { onLogin: (user: User) => void }) {
     </form></div>;
 }
 
+type MemberActions = {
+  inspect: (id: string, point: { x: number; y: number }) => void;
+  watch: (voice: Voice) => void;
+};
+
+const MemberSections = memo(function MemberSections({ members, roles, voices, memberColorMap, actions }: {
+  members: Member[];
+  roles: Detail['roles'];
+  voices: Voice[];
+  memberColorMap: Map<string, string>;
+  actions: { current: MemberActions };
+}) {
+  const sections = useMemo(() => {
+    const hoistedRoles = [...(roles || [])].filter(r => r.hoist).sort((a, b) => b.position - a.position);
+    const assignedOnline = new Set<string>();
+    const sections: { key: string; label: string; color?: string; online: boolean; members: typeof members }[] = [];
+    for (const role of hoistedRoles) {
+      const list = members.filter(m => m.online && !assignedOnline.has(m.id) && m.role_ids?.includes(role.id));
+      if (list.length) {
+        list.forEach(m => assignedOnline.add(m.id));
+        sections.push({ key: `role-${role.id}`, label: role.name.toUpperCase(), color: role.color, online: true, members: list });
+      }
+    }
+    const restOnline = members.filter(m => m.online && !assignedOnline.has(m.id));
+    if (restOnline.length) sections.push({ key: 'online', label: 'ONLINE', online: true, members: restOnline });
+    const offlineMembers = members.filter(m => !m.online);
+    if (offlineMembers.length) sections.push({ key: 'offline', label: 'OFFLINE', online: false, members: offlineMembers });
+    return sections;
+  }, [members, roles]);
+  const byUser = useMemo(() => new Map(voices.map(v => [v.userId, v])), [voices]);
+  return sections.map(sec => (
+    <section key={sec.key}>
+      <h3 style={sec.color ? { color: sec.color } : undefined}>{sec.label} — {sec.members.length}</h3>
+      {sec.members.map(member => {
+        const v = byUser.get(member.id);
+        const roleColor = memberColorMap.get(member.id);
+        return (
+          <div className={`rc-member ${sec.online ? '' : 'offline'}`} key={member.id}>
+            <button onClick={e => actions.current.inspect(member.id, { x: e.clientX, y: e.clientY })}>
+              <span className="rc-member-avatar"><Avatar avatar={avatar(member.avatar, member.display_name)} size={32} speaking={!!v?.speaking} /><i className={`rc-presence ${sec.online ? 'online' : ''}`} /></span>
+              <span>
+                <strong style={roleColor ? { color: roleColor } : undefined}>
+                  {member.display_name}
+                  {member.profile_tag && <span className="rc-msg-user-tag">{member.profile_tag}</span>}
+                  <ServerTagBadge tag={member.server_tag} />
+                  {member.role === 'owner' && <b title="Owner"> ♛</b>}
+                </strong>
+                <small>{v ? 'Em voz' : (member.custom_status || (sec.online ? 'Disponível' : 'Offline'))}</small>
+              </span>
+            </button>
+            {v?.screen && <button className="rc-live" onClick={() => actions.current.watch(v)}>AO VIVO</button>}
+          </div>
+        );
+      })}
+    </section>
+  ));
+});
+
+// The live path normally appends. HTTP echoes, edits and out-of-order delivery
+// still replace or insert at the correct id without sorting the whole history.
+function upsertMessage(rows: Message[], message: Message) {
+  if (!rows.length || rows[rows.length - 1].id < message.id) return [...rows, message];
+  const index = rows.findIndex(row => row.id >= message.id);
+  const next = rows.slice();
+  if (rows[index].id === message.id) next[index] = message;
+  else next.splice(index, 0, message);
+  return next;
+}
+
 export default function Workspace() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
@@ -375,7 +444,8 @@ export default function Workspace() {
   } | null>(null);
   const [typingMap, setTypingMap] = useState<Record<string, Record<string, { name: string; until: number }>>>({});
   const lastTypingSent = useRef(0);
-  const [draft, setDraft] = useState('');
+  const [draftStore] = useState(createChatDraft);
+  const setDraft = draftStore.set;
   const [attachment, setAttachment] = useState<File | null>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const composerInput = useRef<HTMLTextAreaElement>(null);
@@ -384,6 +454,7 @@ export default function Workspace() {
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [call, setCall] = useState<Call | null>(null);
+  const memberActions = useRef<MemberActions>({} as MemberActions);
   const [voices, setVoices] = useState<Voice[]>([]);
   const [callView, setCallView] = useState(false);
   const [callChatOpen, setCallChatOpen] = useState(false);
@@ -1093,7 +1164,7 @@ export default function Workspace() {
       }
       if (!current.current.activeDmId && message.channel_id === current.current.selected?.id && message.channel_id) {
         setMessages(previous => {
-          const next = [...previous.filter(m => m.id !== message.id), message].sort((a, b) => a.id - b.id);
+          const next = upsertMessage(previous, message);
           const limit = performancePrefsRef.current.messageLimit;
           if (next.length > limit + 15) {
             setHasMore(true);
@@ -1137,7 +1208,7 @@ export default function Workspace() {
       }
       if (isActiveDm) {
         setMessages(previous => {
-          const next = [...previous.filter(m => m.id !== message.id), message].sort((a, b) => a.id - b.id);
+          const next = upsertMessage(previous, message);
           const limit = performancePrefsRef.current.messageLimit;
           if (next.length > limit + 15) {
             setHasMore(true);
@@ -1688,6 +1759,7 @@ export default function Workspace() {
     event.preventDefault();
     const isDm = !!activeDmId;
     const target = isDm ? activeDmId : selected?.id;
+    const draft = draftStore.get();
     if ((!draft.trim() && !attachment) || !target || sending) return;
     setSending(true);
     const content = draft;
@@ -1710,7 +1782,7 @@ export default function Workspace() {
         setAttachment(null);
         setDraft('');
         setMessages(previous => {
-          const next = [...previous.filter(m => m.id !== result.message.id), result.message].sort((a, b) => a.id - b.id);
+          const next = upsertMessage(previous, result.message);
           const limit = performancePrefsRef.current.messageLimit;
           if (next.length > limit + 15) {
             setHasMore(true);
@@ -1732,7 +1804,7 @@ export default function Workspace() {
       const stillSame = isDm ? current.current.activeDmId === target : current.current.selected?.id === target;
       if (stillSame) {
         setMessages(previous => {
-          const next = [...previous.filter(m => m.id !== result.message.id), result.message].sort((a, b) => a.id - b.id);
+          const next = upsertMessage(previous, result.message);
           const limit = performancePrefsRef.current.messageLimit;
           if (next.length > limit + 15) {
             setHasMore(true);
@@ -1874,6 +1946,40 @@ export default function Workspace() {
     return `Cache limpo (${removedServers} servidor(es) em espera, ${trimmedMessages} mensagem(ns) arquivada(s)${clearedDisk ? ' e cache desktop' : ''}).`;
   }
 
+  const activeDmThread = activeDmId ? dmThreads.find(t => t.id === activeDmId) || null : null;
+  const dmPeer = activeDmThread?.peer;
+  const chatMembers = useMemo<Member[] | undefined>(() => dmPeer && user
+    ? [
+        { ...dmPeer, role: 'member', online: Boolean(dmPeer.online) },
+        { ...user, role: 'member', online: true },
+      ]
+    : detail?.members, [dmPeer, user, detail?.members]);
+
+  const memberColorMap = useMemo(() => {
+    const memberColorMap = new Map<string, string>();
+    if (detail?.roles?.length) {
+      const sortedRoles = [...detail.roles].sort((a, b) => b.position - a.position);
+      for (const m of detail.members) {
+        if (!m.role_ids?.length) continue;
+        const top = sortedRoles.find(r => m.role_ids!.includes(r.id) && r.color);
+        if (top) memberColorMap.set(m.id, top.color);
+      }
+    }
+    return memberColorMap;
+  }, [detail?.members, detail?.roles]);
+
+  const onlineFriends = useMemo(() => {
+    const onlinePeersMap = new Map<string, { id: string; display_name: string; avatar: string; username: string; serverId: string; serverName: string }>();
+    Object.values(serverDetails).forEach(d => {
+      d.members.forEach(m => {
+        if (m.online && m.id !== user?.id && !onlinePeersMap.has(m.id)) {
+          onlinePeersMap.set(m.id, { id: m.id, display_name: m.display_name, avatar: m.avatar, username: m.username, serverId: d.server.id, serverName: d.server.name });
+        }
+      });
+    });
+    return [...onlinePeersMap.values()];
+  }, [serverDetails, user?.id]);
+
   if (loading) return <div className="rc-loading"><RezenhexLogo size={76} variant="mascot" alt="Resenha Cast" /><p>Abrindo sua resenha…</p></div>;
   if (!user) return <Auth onLogin={setUser} />;
 
@@ -1915,19 +2021,9 @@ export default function Workspace() {
   const radioPlaying = !!(localRadio || roomRadio);
   const callServerName = servers.find(s => s.id === call?.serverId)?.name || detail?.server.name || '';
   const textChannels = detail?.channels.filter(c => c.type === 'text') || [];
-  const activeDmThread = activeDmId ? dmThreads.find(t => t.id === activeDmId) || null : null;
   const pendingFriendsCount = friendsState.incoming.length;
 
 
-  const onlinePeersMap = new Map<string, { id: string; display_name: string; avatar: string; username: string; serverId: string; serverName: string }>();
-  Object.values(serverDetails).forEach(d => {
-    d.members.forEach(m => {
-      if (m.online && m.id !== user.id && !onlinePeersMap.has(m.id)) {
-        onlinePeersMap.set(m.id, { id: m.id, display_name: m.display_name, avatar: m.avatar, username: m.username, serverId: d.server.id, serverName: d.server.name });
-      }
-    });
-  });
-  const onlineFriends = [...onlinePeersMap.values()];
   const activeTypingUsers = activeDmId
     ? Object.values(dmTypingMap[activeDmId] || {}).map(x => x.name)
     : selected ? Object.values(typingMap[selected.id] || {}).map(x => x.name) : [];
@@ -1947,6 +2043,14 @@ export default function Workspace() {
       serverRole: srvMember?.role,
       seed,
     });
+  };
+
+  memberActions.current = {
+    inspect: openInspect,
+    watch: voice => {
+      const channel = detail?.channels.find(c => c.id === voice.channelId);
+      if (channel) safe(() => joinVoice(channel, voice.userId));
+    },
   };
 
   const dmBlockedReason = activeDmThread?.relationship.status === 'blocked_by_me'
@@ -1986,7 +2090,7 @@ export default function Workspace() {
           <button type="button" className="rc-secondary" onClick={() => safe(async () => {
             const msgRes = await api<{ message: Message }>(`/dms/${activeDmThread.id}/messages`, 'POST', { content: '👋' });
             if (current.current.activeDmId === activeDmThread.id) {
-              setMessages(prev => [...prev.filter(m => m.id !== msgRes.message.id), msgRes.message].sort((a, b) => a.id - b.id));
+              setMessages(prev => upsertMessage(prev, msgRes.message));
             }
           })}>
             👋 Acenar para {activeDmThread.peer.display_name}
@@ -2006,24 +2110,7 @@ export default function Workspace() {
   const canManageExpr = Boolean(detail && (detail.server.can_manage_expressions || hasPermMask(myPerms, PERM.MANAGE_EXPRESSIONS)));
   const canModerateMessages = Boolean(detail && !activeDmThread && hasPermMask(myPerms, PERM.MANAGE_MESSAGES));
 
-  const memberColorMap = new Map<string, string>();
-  if (detail?.roles?.length) {
-    const sortedRoles = [...detail.roles].sort((a, b) => b.position - a.position);
-    for (const m of detail.members) {
-      if (!m.role_ids?.length) continue;
-      const top = sortedRoles.find(r => m.role_ids!.includes(r.id) && r.color);
-      if (top) memberColorMap.set(m.id, top.color);
-    }
-  }
-
   const myServerRoleIds = activeDmThread ? undefined : detail?.members.find(m => m.id === user.id)?.role_ids;
-  const chatMembers: Member[] | undefined = activeDmThread
-    ? [
-        { ...activeDmThread.peer, role: 'member', online: Boolean(activeDmThread.peer.online) },
-        { ...user, role: 'member', online: true },
-      ]
-    : detail?.members;
-
   // Never let a newly mounted panel measure or mark another conversation's rows.
   const historyReady = loadedConvoKey === activeConvoKey;
   const renderChat = (compact = false) => (
@@ -2034,7 +2121,7 @@ export default function Workspace() {
       messages={historyReady ? messages : []}
       hasMore={historyReady && hasMore}
       historyBusy={!historyReady || historyBusy}
-      draft={draft}
+      draftStore={draftStore}
       sending={sending}
       attachmentOpen={!!attachment}
       typingUsers={activeTypingUsers}
@@ -2062,7 +2149,6 @@ export default function Workspace() {
         else if (selected) markChannelRead(selected.id, maxId);
       }}
       onOlder={() => safe(older)}
-      onDraftChange={setDraft}
       onSend={(e, replyId) => safe(() => sendMessage(e, replyId))}
       onSendDirect={(content, replyId) => sendDirectMessage(content, replyId)}
       onEdit={async (id, content) => {
@@ -3097,48 +3183,8 @@ export default function Workspace() {
               {liveCinemas.length > 0 && <button className="rc-live" onClick={() => liveCinemas.length === 1 ? watchCinex(liveCinemas[0]) : setCinexProfile(true)}>AO VIVO</button>}
             </div>
           </section>}
-          {detail && (() => {
-            const hoistedRoles = [...(detail.roles || [])].filter(r => r.hoist).sort((a, b) => b.position - a.position);
-            const assignedOnline = new Set<string>();
-            const sections: { key: string; label: string; color?: string; online: boolean; members: typeof detail.members }[] = [];
-            for (const role of hoistedRoles) {
-              const list = detail.members.filter(m => m.online && !assignedOnline.has(m.id) && m.role_ids?.includes(role.id));
-              if (list.length) {
-                list.forEach(m => assignedOnline.add(m.id));
-                sections.push({ key: `role-${role.id}`, label: role.name.toUpperCase(), color: role.color, online: true, members: list });
-              }
-            }
-            const restOnline = detail.members.filter(m => m.online && !assignedOnline.has(m.id));
-            if (restOnline.length) sections.push({ key: 'online', label: 'ONLINE', online: true, members: restOnline });
-            const offlineMembers = detail.members.filter(m => !m.online);
-            if (offlineMembers.length) sections.push({ key: 'offline', label: 'OFFLINE', online: false, members: offlineMembers });
-            return sections.map(sec => (
-              <section key={sec.key}>
-                <h3 style={sec.color ? { color: sec.color } : undefined}>{sec.label} — {sec.members.length}</h3>
-                {sec.members.map(member => {
-                  const v = voices.find(v => v.userId === member.id);
-                  const roleColor = memberColorMap.get(member.id);
-                  return (
-                    <div className={`rc-member ${sec.online ? '' : 'offline'}`} key={member.id}>
-                      <button onClick={e => openInspect(member.id, { x: e.clientX, y: e.clientY })}>
-                        <span className="rc-member-avatar"><Avatar avatar={avatar(member.avatar, member.display_name)} size={32} speaking={!!v?.speaking} /><i className={`rc-presence ${sec.online ? 'online' : ''}`} /></span>
-                        <span>
-                          <strong style={roleColor ? { color: roleColor } : undefined}>
-                            {member.display_name}
-                            {member.profile_tag && <span className="rc-msg-user-tag">{member.profile_tag}</span>}
-                            <ServerTagBadge tag={member.server_tag} />
-                            {member.role === 'owner' && <b title="Owner"> ♛</b>}
-                          </strong>
-                          <small>{v ? 'Em voz' : (member.custom_status || (sec.online ? 'Disponível' : 'Offline'))}</small>
-                        </span>
-                      </button>
-                      {v?.screen && <button className="rc-live" onClick={() => { const channel = detail?.channels.find(c => c.id === v.channelId); if (channel) safe(() => joinVoice(channel, v.userId)); }}>AO VIVO</button>}
-                    </div>
-                  );
-                })}
-              </section>
-            ));
-          })()}
+          {detail && <MemberSections members={detail.members} roles={detail.roles} voices={voices}
+            memberColorMap={memberColorMap} actions={memberActions} />}
           {!detail && <p className="rc-muted">Os membros do servidor aparecem aqui.</p>}
         </aside>
       )}
@@ -3197,7 +3243,7 @@ export default function Workspace() {
       <form onSubmit={e => safe(() => sendMessage(e))}>
         <FilePreview file={attachment} large />
         <label>Legenda opcional
-          <input value={draft} maxLength={4000} disabled={sending} onChange={e => setDraft(e.target.value)} placeholder="Escreva algo junto da mídia (opcional)" />
+          <input defaultValue={draftStore.get()} maxLength={4000} disabled={sending} onChange={e => setDraft(e.target.value)} placeholder="Escreva algo junto da mídia (opcional)" />
         </label>
         <footer>
           <button type="button" className="rc-secondary" disabled={sending} onClick={() => setAttachment(null)}>Cancelar</button>
@@ -3209,7 +3255,7 @@ export default function Workspace() {
     {emojiOpen && (
       <Dialog title="Emojis" onClose={() => setEmojiOpen(false)}>
         <Suspense fallback={null}>
-          <EmojiPicker onPick={emoji => { const { start, end } = selection.current; const value = draft.slice(0, start) + emoji + draft.slice(end); if (value.length > 4000) return; setDraft(value); setEmojiOpen(false); requestAnimationFrame(() => { composerInput.current?.focus(); composerInput.current?.setSelectionRange(start + emoji.length, start + emoji.length); }); }} />
+          <EmojiPicker onPick={emoji => { const { start, end } = selection.current; const draft = draftStore.get(); const value = draft.slice(0, start) + emoji + draft.slice(end); if (value.length > 4000) return; setDraft(value); setEmojiOpen(false); requestAnimationFrame(() => { composerInput.current?.focus(); composerInput.current?.setSelectionRange(start + emoji.length, start + emoji.length); }); }} />
         </Suspense>
       </Dialog>
     )}
@@ -3267,7 +3313,7 @@ export default function Workspace() {
             const thread = await openDmWithUser(uid);
             const msgRes = await api<{ message: Message }>(`/dms/${thread.id}/messages`, 'POST', { content: text });
             if (current.current.activeDmId === thread.id) {
-              setMessages(prev => [...prev.filter(m => m.id !== msgRes.message.id), msgRes.message].sort((a, b) => a.id - b.id));
+              setMessages(prev => upsertMessage(prev, msgRes.message));
             }
           }}
           onFriendAction={handleFriendAction}

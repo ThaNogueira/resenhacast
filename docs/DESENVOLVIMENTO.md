@@ -145,6 +145,8 @@ Em uma medição separada do temporizador do helper, sem sessões WASAPI, três 
 
 Após `npm --prefix client run build`, execute `node scripts/chat-scroll-test.cjs` com Edge e Playwright disponíveis. Use `PLAYWRIGHT_MODULE` para apontar para a instalação local do Playwright se necessário. O teste serve os arquivos do build pelo navegador com HTTP e WebSocket simulados. Não precisa de backend ou contas reais.
 
+Com CHAT_LOAD=1, o mesmo teste envia 70 mensagens sobre um histórico de 50, com 35 links do YouTube simulados. Ele mede o custo síncrono de 30 eventos de digitação após aquecimento, incluindo layout, e valida a quantidade de players, o envio, edições, duplicatas, ordem, rolagem e cache. Use CHAT_MEMBERS=500 para incluir membros sintéticos. Esses tempos não incluem pintura, decodificação real ou latência de rede. Compare na mesma máquina, perfil e navegador. Sem CHAT_LOAD, rode também a regressão de rolagem.
+
 Confira a abertura no fim, a primeira não lida fora da tela, o retorno ao fim após leitura, o redimensionamento, a chegada de mensagens em tempo real e a troca rápida com histórico pendente. No iOS, repita em simulador ou aparelho e alterne entre canais e DMs antes de terminar o carregamento.
 
 ## Testes manuais necessários para alterações de mídia/UI

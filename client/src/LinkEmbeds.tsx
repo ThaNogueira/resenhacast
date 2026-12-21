@@ -1,4 +1,5 @@
 import { Suspense, lazy, memo, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { NearbyMedia } from './NearbyMedia';
 import { api } from './community';
 import { usePerformancePrefs } from './performance';
 
@@ -130,17 +131,35 @@ function resenhaInviteCode(url: URL) {
   return code && /^[A-Za-z0-9_-]{12,64}$/.test(code) ? code : null;
 }
 
+// Public provider metadata only. Invite and membership data never enter this cache.
+const previews = new Map<string, { value: RemoteEmbed; expires: number }>();
+function cachedPreview(key: string) {
+  const hit = previews.get(key);
+  return hit && hit.expires > Date.now() ? hit.value : undefined;
+}
+
 function useRemoteEmbed(provider: 'youtube' | 'fxtwitter' | 'instagram' | 'facebook', id: string) {
-  const [state, setState] = useState<{ value?: RemoteEmbed; failed: boolean }>({ failed: false });
+  const key = `/api/embeds/${provider}/${id}`;
+  const [state, setState] = useState<{ value?: RemoteEmbed; failed: boolean }>(() => ({ value: cachedPreview(key), failed: false }));
   useEffect(() => {
+    const value = cachedPreview(key);
+    if (value) {
+      setState(prev => prev.value === value ? prev : { value, failed: false });
+      return;
+    }
     const controller = new AbortController();
-    setState({ failed: false });
-    fetch(`/api/embeds/${provider}/${id}`, { credentials: 'same-origin', signal: controller.signal })
+    fetch(key, { credentials: 'same-origin', signal: controller.signal })
       .then(async response => { if (!response.ok) throw new Error('Embed indisponível'); return (await response.json()).embed as RemoteEmbed; })
-      .then(value => { if (!controller.signal.aborted) setState({ value, failed: false }); })
+      .then(value => {
+        if (controller.signal.aborted) return;
+        previews.delete(key);
+        if (previews.size >= 96) previews.delete(previews.keys().next().value!);
+        previews.set(key, { value, expires: Date.now() + 120_000 });
+        setState({ value, failed: false });
+      })
       .catch(() => { if (!controller.signal.aborted) setState({ failed: true }); });
     return () => controller.abort();
-  }, [provider, id]);
+  }, [key]);
   return state;
 }
 
@@ -173,7 +192,7 @@ function YouTubeEmbed({ id, href }: { id: string; href: string }) {
   return <figure className="rc-link-embed rc-youtube-embed"><div className="rc-embed-heading"><span>YouTube</span>{metadata ? <ExternalLink href={href}>{metadata.author}</ExternalLink> : <span>{failed ? 'Vídeo' : 'Carregando…'}</span>}</div>{metadata && <ExternalLink className="rc-embed-title" href={href}>{metadata.title}</ExternalLink>}<iframe title="Vídeo do YouTube" src={source} loading="lazy" referrerPolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen /></figure>;
 }
 
-function compact(value: number) { return new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 }).format(value); }
+const compact = new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 }).format;
 
 function FxTwitterEmbed({ id, fallbackHref }: { id: string; fallbackHref: string }) {
   const { value, failed } = useRemoteEmbed('fxtwitter', id);
@@ -379,34 +398,38 @@ function OnDemandEmbedGate({ label, url, children }: { label: string; url: strin
 
 /** Known providers only: metadata is never fetched from arbitrary user supplied URLs. */
 export const LinkEmbeds = memo(function LinkEmbeds({ text }: { text: string }) {
-  const perf = usePerformancePrefs();
   const links = useMemo(() => linksInMessage(text), [text]);
   if (!links.length) return null;
-  const deferHeavy = !perf.autoEmbeds;
+  return <PreviewList links={links} />;
+});
+
+function PreviewList({ links }: { links: URL[] }) {
+  const deferHeavy = !usePerformancePrefs().autoEmbeds;
   return <div className="rc-link-embeds" aria-label="Prévias de links">{links.map(url => {
     const videoId = youTubeVideoId(url), statusId = fxTwitterStatusId(url), reelId = instagramReelId(url), inviteCode = resenhaInviteCode(url), media = directMediaType(url), spotify = spotifyTarget(url), socialPlayer = socialPlayerTarget(url);
     if (videoId) {
       const node = <YouTubeEmbed id={videoId} href={url.href} />;
-      return deferHeavy ? <OnDemandEmbedGate key={url.href} label="YouTube (iframe)" url={url.href}>{node}</OnDemandEmbedGate> : <YouTubeEmbed key={url.href} id={videoId} href={url.href} />;
+      return deferHeavy ? <OnDemandEmbedGate key={url.href} label="YouTube (iframe)" url={url.href}>{node}</OnDemandEmbedGate> : <NearbyMedia key={url.href}>{node}</NearbyMedia>;
     }
     if (statusId) {
       const node = <FxTwitterEmbed id={statusId} fallbackHref={url.href} />;
-      return deferHeavy ? <OnDemandEmbedGate key={url.href} label="X / Twitter" url={url.href}>{node}</OnDemandEmbedGate> : <FxTwitterEmbed key={url.href} id={statusId} fallbackHref={url.href} />;
+      return deferHeavy ? <OnDemandEmbedGate key={url.href} label="X / Twitter" url={url.href}>{node}</OnDemandEmbedGate> : <NearbyMedia key={url.href}>{node}</NearbyMedia>;
     }
     if (reelId) {
       const node = <InstagramEmbed id={reelId} fallbackHref={url.href} />;
-      return deferHeavy ? <OnDemandEmbedGate key={url.href} label="Instagram Reel" url={url.href}>{node}</OnDemandEmbedGate> : <InstagramEmbed key={url.href} id={reelId} fallbackHref={url.href} />;
+      return deferHeavy ? <OnDemandEmbedGate key={url.href} label="Instagram Reel" url={url.href}>{node}</OnDemandEmbedGate> : <NearbyMedia key={url.href}>{node}</NearbyMedia>;
     }
     if (inviteCode) return <InviteEmbed key={url.href} code={inviteCode} fallbackHref={url.href} />;
+    if (media === 'video') return <NearbyMedia key={url.href}><DirectMediaEmbed url={url} type={media} /></NearbyMedia>;
     if (media) return <DirectMediaEmbed key={url.href} url={url} type={media} />;
     if (spotify) {
       const node = <SpotifyEmbed {...spotify} />;
-      return deferHeavy ? <OnDemandEmbedGate key={url.href} label="Spotify (player)" url={url.href}>{node}</OnDemandEmbedGate> : <SpotifyEmbed key={url.href} {...spotify} />;
+      return deferHeavy ? <OnDemandEmbedGate key={url.href} label="Spotify (player)" url={url.href}>{node}</OnDemandEmbedGate> : <NearbyMedia key={url.href}>{node}</NearbyMedia>;
     }
     if (socialPlayer) {
       const node = <SocialPlayerEmbed target={socialPlayer} href={url.href} />;
-      return deferHeavy ? <OnDemandEmbedGate key={url.href} label={socialPlayer.label} url={url.href}>{node}</OnDemandEmbedGate> : <SocialPlayerEmbed key={url.href} target={socialPlayer} href={url.href} />;
+      return deferHeavy ? <OnDemandEmbedGate key={url.href} label={socialPlayer.label} url={url.href}>{node}</OnDemandEmbedGate> : <NearbyMedia key={url.href}>{node}</NearbyMedia>;
     }
     return <GenericLinkEmbed key={url.href} url={url} />;
   })}</div>;
-});
+}

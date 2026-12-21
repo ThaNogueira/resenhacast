@@ -34,12 +34,17 @@ const data = {
 };
 
 (async () => {
+  const memberCount = Number(process.env.CHAT_MEMBERS || 0);
+  for (let i = 0; i < memberCount; i++) {
+    data['/api/servers/test'].members.push({ id: 'u' + i, username: 'u' + i, display_name: 'Pessoa ' + i, avatar: '', role: 'member', online: i % 2 === 0 });
+  }
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
     page.setDefaultTimeout(5000);
     const errors = [];
     page.on('pageerror', e => { errors.push(e.message); console.error(e.message); });
+    let requests = 0;
     let socket;
     await page.routeWebSocket('**/ws', ws => { socket = ws; });
     let older = 0;
@@ -49,11 +54,19 @@ const data = {
       const url = new URL(route.request().url());
       if (url.origin !== base) return route.abort();
       const p = url.pathname;
+      if (p.startsWith('/api/embeds/youtube/')) {
+        requests++;
+        return route.fulfill({ json: { embed: { provider: 'youtube', title: 'Teste', author: 'Canal' } } });
+      }
       if (p === '/') return route.fulfill({ path: path.join(root, 'index.html') });
       if (p.startsWith('/assets/')) return route.fulfill({ path: path.join(root, p) });
       const match = p.match(/^\/api\/(channels|dms)\/(\w+)\/messages$/);
       if (match) {
         const id = match[2];
+        if (route.request().method() === 'POST') {
+          const { content } = route.request().postDataJSON();
+          return route.fulfill({ json: { message: { ...historyFor(id)[0], user_id: me.id, id: 1121, content } } });
+        }
         if (url.searchParams.has('before')) {
           older++;
           await delayedHistory;
@@ -66,6 +79,7 @@ const data = {
       return route.fulfill({ json: data[p] || {} });
     });
     await page.addInitScript(() => {
+      if (window !== window.top) return;
       localStorage.setItem('resenhacast:ch-read:me', JSON.stringify({ alpha: 1050, beta: 150 }));
       localStorage.setItem('resenhacast:dm-read:me', JSON.stringify({ one: 850, two: 250 }));
     });
@@ -87,6 +101,69 @@ const data = {
     }
     await page.goto(base);
     await check('alpha');
+    if (process.env.CHAT_LOAD) {
+      if (memberCount) assert.equal(await page.locator('.rc-members .rc-member').count(), memberCount + 2);
+      // All media is stubbed. Measure the synchronous input + layout cost, not Playwright's transport.
+      for (let i = 1; i <= 70; i++) {
+        const id = 1050 + i;
+        const content = i % 2 ? 'https://youtu.be/' + String(id).padStart(11, '0') : 'mensagem ' + id;
+        socket.send(JSON.stringify({ type: 'message:new', message: { ...historyFor('alpha')[0], id, content } }));
+        if (i % 10 === 0) await page.waitForTimeout(15);
+      }
+      await list.locator('[data-msg-id="1120"]').waitFor();
+      await page.waitForTimeout(500);
+      const input = page.locator('textarea[aria-label*="alpha"]');
+      await input.focus();
+      const sample = await input.evaluate(el => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+        const samples = [];
+        for (let i = 0; i < 35; i++) {
+          const start = performance.now();
+          setter.call(el, el.value + 'a');
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          void document.body.offsetHeight;
+          if (i >= 5) samples.push(performance.now() - start);
+        }
+        samples.sort((a, b) => a - b);
+        return { medianMs: samples[15], p95Ms: samples[28], chars: el.value.length };
+      });
+      const frames = await list.locator('iframe').count();
+      console.log({ sample, frames, requests, rows: await list.locator('[data-msg-id]').count() });
+      assert.equal(sample.chars, 35);
+      assert.equal(await list.locator('[data-msg-id]').count(), 120);
+      assert.ok(frames > 0 && frames < 12 && requests < 14, 'only nearby players should start');
+      assert.ok(Math.abs(await list.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)) < 2);
+      const recent = { ...historyFor('alpha')[0], id: 1120, content: 'edição recebida' };
+      socket.send(JSON.stringify({ type: 'message:update', message: recent }));
+      await list.getByText(recent.content, { exact: true }).waitFor();
+      assert.equal(await list.locator('[data-msg-id="1120"]').count(), 1);
+      const posted = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/channels/alpha/messages'));
+      await input.press('Enter');
+      assert.equal((await posted).postDataJSON().content, 'a'.repeat(35));
+      await list.locator('[data-msg-id="1121"]').waitFor();
+      assert.equal(await input.inputValue(), '');
+      for (const id of [1123, 1122, 1121]) {
+        socket.send(JSON.stringify({ type: 'message:new', message: { ...recent, id, content: 'linha ' + id } }));
+      }
+      await list.getByText('linha 1121').waitFor();
+      const ids = await list.locator('[data-msg-id]').evaluateAll(rows => rows.map(row => Number(row.dataset.msgId)));
+      assert.deepEqual(ids.slice(-4), [1120, 1121, 1122, 1123]);
+      assert.equal(ids.length, 123);
+      await list.locator('[data-msg-id="1051"]').evaluate(el => el.scrollIntoView({ block: 'center' }));
+      await list.locator('[data-msg-id="1051"] iframe').waitFor();
+      await page.waitForTimeout(450);
+      assert.ok(await list.locator('iframe').count() < 12);
+      const before = requests;
+      await page.locator('.rc-jump-bottom').click();
+      await list.locator('[data-msg-id="1119"] iframe').waitFor();
+      assert.equal(requests, before, 'recent preview metadata should be reused');
+      await channel('beta');
+      await check('beta');
+      assert.equal(await list.locator('iframe').count(), 0);
+      assert.deepEqual(errors, []);
+      console.log('PASS: busy channel, input, edits, sends, ordering, returning to media');
+      return;
+    }
     await channel('beta');
     await check('beta');
     await page.setViewportSize({ width: 1200, height: 620 });
