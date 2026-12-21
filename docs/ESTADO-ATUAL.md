@@ -1,4 +1,14 @@
-# Estado verificado — 20/12/2026
+# Estado verificado — 21/12/2026
+
+## Produção de 21/12/2026 — Desempenho do chat, compartilhamento em jogos, Discord e Cineminha
+
+Web, Windows 1.0.24 e iOS 1.0.16 (17) saíram de `44df2ee24a18d54d4e385090b7047e8a2d98a135`. As mudanças de interface atendem à Web e ao Windows. O iOS nativo acompanha a revisão. A preparação anterior gerou o IPA 1.0.15, mas a Web e o updater passaram direto da revisão ff63086 à 44df2ee.
+
+- Troca às 05:54:56 UTC com zero participantes. Build `65383b8638ed`, imagem `sha256:f647412d5663b2a8cae940a6dc2c9bf4fe816b6f2356dd0ae32bade0f1c55c28`, release `/opt/resenhacast-releases/44df2ee24a18d54d4e385090b7047e8a2d98a135-20261221T054115Z`. Volume preservado, saúde local e HTTPS confirmada, LiveKit e Caddy ativos. Login validado no Edge e WebSocket sem sessão recusado com HTTP 401.
+- Backup `/opt/resenhacast-backups/20261221T054115Z` com imagem anterior, configuração, Compose, manifesto anterior, SQLite online e cópia de dados sincronizada com o serviço pausado. Ambos os bancos passaram no quick_check com schema 9. Imagem isolada validada com FFmpeg e FFprobe.
+- Windows sem assinatura, 82.340.091 bytes. Auxiliares de áudio e carga verificados. Manifesto, instalador, blockmap e download pela API conferidos byte a byte via HTTPS. [Execução iOS](https://github.com/ThaNogueira/resenhacast/actions/runs/50738414616) publicou o [IPA sem assinatura](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.16) de 13.598.461 bytes.
+- Edge no perfil padrão com 120 mensagens e 35 links de vídeo simulados. A mediana do processamento síncrono da tecla e layout foi de 5,1 ms na base e 0,4 ms na validação final. Os players montados caíram de 35 para 4. Com mais 500 membros simulados, 0,3 ms e 3 players. O teste mede trabalho síncrono e exclui pintura e reprodução real.
+- Builds, smoke, rolagem de canais e DMs, figurinhas, preferências persistidas e quatro larguras de tela, envio e reprodução de WebM, emojis, GIFs, testes unitários de mídia e duas sessões locais com LiveKit sob carga e perda simulada passaram. Sem medição de latência no LoL, FPS garantido ou teste físico de iPhone.
 
 ## Produção de 20/12/2026 — Controles de chamada e presença do Cinex
 
