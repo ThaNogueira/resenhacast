@@ -6,6 +6,8 @@ ipcRenderer.on('desktop:pcm-port', event => {
 
 contextBridge.exposeInMainWorld('resenhaDesktop', {
   isDesktop: true,
+  reportScreenStats: (encoded, sent, queueMs, level, reason) =>
+    ipcRenderer.send('desktop:screen-stats', encoded, sent, queueMs, level, reason),
   reportVoiceClock: (path, percent, reason) => ipcRenderer.send('desktop:voice-clock', path, percent, reason),
   reportVoiceTransport: (upstream,lost,concealed,jitter) => ipcRenderer.send('desktop:voice-transport',upstream,lost,concealed,jitter),
   setStreamActive: active => ipcRenderer.send('desktop:stream-active', active === true),

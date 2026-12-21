@@ -255,7 +255,7 @@ export function DesktopScreenPicker({
               </button>
               <button
                 type="button"
-                className={focus === 'motion' ? 'active' : ''}
+                className={focus !== 'detail' ? 'active' : ''}
                 onClick={() => onChangeFocus('motion')}
               >
                 Fluidez

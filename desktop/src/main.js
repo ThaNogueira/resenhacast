@@ -254,6 +254,19 @@ function setupPermissionsAndScreenCapture() {
 }
 
 function setupIpc() {
+  let lastScreenLog = -Infinity;
+  ipcMain.on('desktop:screen-stats', (event, encoded, sent, queueMs, level, reason) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
+        !event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
+        !event.senderFrame.url.startsWith(new URL(APP_URL).origin + '/') ||
+        ![encoded, sent, queueMs, level].every(Number.isInteger) ||
+        encoded < 0 || encoded > 500 || sent < -1 || sent > 500 || queueMs < 0 || queueMs > 60000 ||
+        level < 0 || level > 2 || !['none', 'cpu', 'bandwidth', 'other'].includes(reason) ||
+        Date.now() - lastScreenLog < 10000) return;
+    lastScreenLog = Date.now();
+    appendUpdaterLog('INFO', 'Screen RTP encoded=' + encoded + 'fps sent=' + sent +
+      'fps queue=' + queueMs + 'ms level=' + level + ' reason=' + reason);
+  });
   let lastVoiceLog = -Infinity;
   let lastTransportLog = -Infinity;
   ipcMain.on('desktop:voice-transport', (event, upstream, lost, concealed, jitter) => {

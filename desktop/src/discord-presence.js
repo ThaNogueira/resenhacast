@@ -17,8 +17,10 @@ function activity(call, opened) {
   };
   if (!channel || !server) return { details: 'Online no ResenhaCast', timestamps: { start: opened }, assets };
   const label = live ? 'Transmitindo tela' : 'Em chamada';
+  const people = Number.isSafeInteger(call.people) && call.people > 0 ? call.people : 0;
+  const count = people ? ' · ' + people + (people === 1 ? ' pessoa' : ' pessoas') : '';
   return {
-    details: label + ' · ' + channel,
+    details: label + count + ' · ' + channel,
     state: 'Servidor · ' + server,
     timestamps: { start: Math.floor(call.startedAt / 1000) },
     assets: {

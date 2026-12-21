@@ -1,5 +1,12 @@
 # Desenvolvimento local
 
+## Validação de transmissão e limpeza de mídia
+
+- `node scripts/media-unit-test.cjs` simula fila, perda de quadros, estatísticas incompletas, rejeição temporária de restrições e recuperação. `node scripts/media-load-test.cjs` usa duas sessões do Edge e LiveKit local. Defina também `TEST_DESKTOP=1` para testar o seletor do Windows com uma janela simulada e áudio PCM sintético. Confira os quadros exibidos no receptor em cada etapa. A captura sintética não mede o desempenho de um jogo com GPU saturada.
+- Para `scripts/cinema-test.cjs`, passe ao teste o mesmo `DATABASE_PATH` absoluto do servidor descartável e, se configurado, o mesmo `CINEMA_DIR`. O teste confere a remoção em disco e no SQLite após a confirmação. O smoke test verifica a limpeza após reinício e a preservação de um envio recente.
+
+## Figurinhas e Cineminha
+
 Com servidor local descartável, Edge, Playwright e FFmpeg/FFprobe no PATH ou nos caminhos configurados, execute `node scripts/sticker-test.cjs`. O teste cria dois canais, verifica o limite de oito segundos, rejeita vídeo sem áudio e exercita o botão de som, as três repetições e o retorno à conversa. No iPhone, verifique também o seletor de vídeos em Figurinhas e o retorno do segundo plano.
 
 O teste `scripts/cinema-test.cjs` usa duas sessões do Edge e áudio sintético. Verifica o nível do tom do filme a 100% e 200%, o clique que oculta e restaura os controles e o comportamento de ensurdecer com filme, rádio local e transmissão. Verifique também com fones físicos em volume baixo e duas vozes simultâneas. A limitação de picos atua por participante. Na Web e no Windows, com saída geral em 100%, a voz recebe ganho de 2,5× em 100% e 6× em 200% antes do limitador. A transmissão mantém sua curva própria.

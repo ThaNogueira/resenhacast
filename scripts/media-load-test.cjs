@@ -24,11 +24,15 @@ const suffix = Date.now().toString(36);
   second.setDefaultTimeout(10000);
   for (const context of [owner, friend])
     await context.addInitScript(() => {
+      localStorage.setItem('resenhacast:quality', '1080-60');
       window.voiceWorkers = [];
+      window.screenSamples = [];
       window.voiceEvents = [];
       window.transportEvents = [];
       window.resenhaDesktop = {
         isDesktop: false,
+        setDiscordCall: call => { window.discordCall = call; },
+        reportScreenStats: (...args) => window.screenSamples.push(args),
         reportVoiceClock: (...args) => window.voiceEvents.push(args),
         reportVoiceTransport: (...args) => window.transportEvents.push(args),
       };
@@ -132,6 +136,7 @@ const suffix = Date.now().toString(36);
           ...videoSettings(),
           displaySurface: window.__resenhaDisplaySurface || 'browser',
         });
+        if (!options.audio) return stream;
         const audio = new AudioContext();
         const oscillator = audio.createOscillator();
         const gain = audio.createGain();
@@ -189,18 +194,44 @@ const suffix = Date.now().toString(36);
       await page.getByRole('button', { name: 'Mutar microfone', exact: true }).first().waitFor({ timeout: 18000 });
       await second.getByRole('button', { name: /^Geral(?:\s*\d+)?$/ }).click();
       await second.getByRole('button', { name: '● Voz conectada', exact: true }).waitFor({ timeout: 20000 });
-      await page.getByRole('button', { name: 'Mais opções da chamada', exact: true }).click();
-      await page.getByLabel('Qualidade da próxima transmissão').selectOption('1080-60');
+      // Drive the Windows picker with a synthetic window and the normal browser media stack.
+      const desktop = process.env.TEST_DESKTOP === '1';
+      if (desktop) await page.evaluate(() => Object.assign(window.resenhaDesktop, {
+        loopback: {
+          onData: () => () => {},
+          async start() {
+            const { port1, port2 } = new MessageChannel();
+            window.postMessage('resenhacast:pcm-port', location.origin, [port2]);
+            port1.onmessage = ({ data }) => {
+              if (data !== 'ready') return;
+              const pcm = Float32Array.from({ length: 960 }, (_, i) => 0.03 * Math.sin(Math.floor(i / 2) * Math.PI / 60));
+              this.timer = setInterval(() => port1.postMessage(pcm), 10);
+            };
+            this.port = port1;
+            return { ok: true };
+          },
+          async stop() { clearInterval(this.timer); this.port.close(); },
+        },
+        isDesktop: true,
+        getScreenSources: async () => [{ kind: 'window', id: 'window:1:0', name: 'Teste de mídia', thumbnail: '', appIcon: '' }],
+        selectScreenSource: async (id) => { window.picked = id; },
+      }));
       await page.getByRole('button', { name: 'Transmitir tela', exact: true }).first().click();
-      await page.getByRole('button', { name: 'Começar a transmitir', exact: true }).click();
-      assert.deepEqual(await page.evaluate(() => window.__resenhaDisplayOptions.audio), {
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-      });
-      assert.equal(await page.evaluate(() => window.__resenhaDisplayOptions.suppressLocalAudioPlayback), false);
-      assert.equal(await page.evaluate(() => window.__resenhaDisplayOptions.systemAudio), 'exclude');
-      assert.equal(await page.evaluate(() => window.__resenhaDisplayOptions.windowAudio), 'window');
+      if (desktop) {
+        await page.getByRole('button', { name: 'Transmitir agora', exact: true }).click();
+        await page.waitForFunction(() => window.picked === 'window:1:0' && !!window.__resenhaDisplayOptions);
+        assert.equal(await page.evaluate(() => window.__resenhaDisplayOptions.audio), false);
+      } else {
+        await page.getByRole('button', { name: 'Começar a transmitir', exact: true }).click();
+        assert.deepEqual(await page.evaluate(() => window.__resenhaDisplayOptions.audio), {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        });
+        assert.equal(await page.evaluate(() => window.__resenhaDisplayOptions.suppressLocalAudioPlayback), false);
+        assert.equal(await page.evaluate(() => window.__resenhaDisplayOptions.systemAudio), 'exclude');
+        assert.equal(await page.evaluate(() => window.__resenhaDisplayOptions.windowAudio), 'window');
+      }
       assert.equal(await page.evaluate(() => window.__resenhaDisplayOptions.video.width.ideal), 1920);
       assert.equal(await page.evaluate(() => window.__resenhaDisplayOptions.video.frameRate.ideal), 60);
       await second.locator('.rc-voice-person button.rc-live').click();
@@ -213,6 +244,12 @@ const suffix = Date.now().toString(36);
         { timeout: 15000 },
       );
 
+      await page.waitForFunction(() => window.discordCall?.people === 2 && window.discordCall.streaming);
+      assert.equal(await page.evaluate(() => window.fakeDisplay.getVideoTracks()[0].contentHint), 'motion');
+      const presented = () => second.evaluate(() => {
+        const q = document.querySelector('.rc-stream-stage video').getVideoPlaybackQuality();
+        return q.totalVideoFrames - q.droppedVideoFrames;
+      });
       const stats = async () => Promise.all([page, second].map((p) => p.evaluate(() => window.metrics())));
       await page.waitForFunction(() => window.voiceWorkers.at(-1)?.frames > 25);
       console.log('PASS: capture-driven processor running');
@@ -243,6 +280,7 @@ const suffix = Date.now().toString(36);
             ],
           });
         }
+        const rendered = await presented();
         const [before, oldRx] = await stats();
         const produced = await page.evaluate(() => [performance.now(), window.voiceWorkers.at(-1).frames]);
         await page.waitForTimeout(6000);
@@ -274,7 +312,10 @@ const suffix = Date.now().toString(36);
           ([start, frames]) => ((window.voiceWorkers.at(-1).frames - frames) * 10) / (performance.now() - start),
           produced,
         );
-        console.log(JSON.stringify({ run, enc, audio, ratio }));
+        const displayed = await presented() - rendered;
+        const samples = await page.evaluate(() => window.screenSamples.splice(0));
+        console.log(JSON.stringify({ run, enc, audio, ratio, displayed, samples }));
+        assert(displayed > 0, 'screen must advance on the receiving browser');
         assert(ratio > 0.9, 'slow microphone frame production');
         if (run !== 'loss')
           assert(

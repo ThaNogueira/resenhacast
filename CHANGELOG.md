@@ -1,5 +1,13 @@
 # Histórico
 
+## Em desenvolvimento
+
+- A presença do Discord mostra o total de pessoas na chamada e na transmissão. O Cinex fica fora da contagem.
+- O banner do Cinex permanece no topo da biblioteca com os controles de envio, pasta e fechamento sobre a imagem.
+- A exclusão de filmes encerra as leituras e aguarda a remoção da mídia e dos registros antes de confirmar. O servidor retoma limpezas pendentes na inicialização e a cada hora.
+- O Cineminha arredonda o tempo limite das conversões para milissegundos inteiros, evitando falhas antes de iniciar o FFmpeg em filmes com duração fracionária.
+- O compartilhamento no Windows prioriza fluidez no modo automático. O ajuste de captura considera o atraso na fila e os quadros enviados, reduz a resolução por etapas e restaura a qualidade quando a carga cai. O modo Nitidez continua disponível.
+
 ## 20/12/2026 — Chamadas e Cinex • Desktop 1.0.22 e iOS 1.0.14 (15)
 
 - A interface atualizada atende à Web e ao Windows. O IPA acompanha a revisão sem mudanças na interface nativa.

@@ -22,6 +22,11 @@ export function createCinema(
   const router = express.Router();
   const sessions = new Map<string, Session>();
   const busy = new Set<string>();
+  const readers = new Map<string, Set<Response>>();
+  function stopReaders(id: string) {
+    for (const response of readers.get(id) ?? []) response.destroy();
+    readers.delete(id);
+  }
   let serial = 0;
   const refresh = (channel: string) => notify(channel, { type: 'cinema:library', channelId: channel });
   const worker = createProcessor(refresh);
@@ -37,7 +42,7 @@ export function createCinema(
     };
   function video(c: string, id: unknown) {
     const v = one('SELECT * FROM cinema_videos WHERE channel_id=? AND id=?', c, text(id, 1, 64, 'Vídeo'));
-    if (!v) return fail(404, 'Vídeo não encontrado.');
+    if (!v || v.status === 'deleting') return fail(404, 'Vídeo não encontrado.');
     return v;
   }
   function editable(v: Record<string, any>, a: Access) {
@@ -153,7 +158,7 @@ export function createCinema(
         ),
       );
       const videos = all(
-        "SELECT * FROM cinema_videos WHERE channel_id=? AND (status!='upload' OR owner=? OR ?=1) ORDER BY updated DESC",
+        "SELECT * FROM cinema_videos WHERE channel_id=? AND status!='deleting' AND (status!='upload' OR owner=? OR ?=1) ORDER BY updated DESC",
         c,
         a.uid,
         +a.manageChannels,
@@ -276,7 +281,7 @@ export function createCinema(
             v.id,
           ).changes
         ) {
-          worker.remove(v.id);
+          void worker.remove(v.id);
           return fail(404, 'Envio removido.');
         }
         if (done) {
@@ -308,7 +313,7 @@ export function createCinema(
   );
   router.delete(
     '/:channel/videos/:id',
-    action((req, res, c, a) => {
+    action(async (req, res, c, a) => {
       if (!a.canDeleteVideos) return fail(403, 'Somente administradores do servidor podem excluir vídeos.');
       const v = video(c, req.params.id);
       if (busy.has(v.id)) return fail(409, 'Pause o envio primeiro.');
@@ -316,9 +321,12 @@ export function createCinema(
         clear(c);
         publish(c);
       }
-      run('DELETE FROM cinema_videos WHERE id=?', v.id);
-      worker.remove(v.id);
+      // Persist the cleanup intent before touching disk so a restart can resume it.
+      run("UPDATE cinema_videos SET status='deleting' WHERE id=?", v.id);
+      stopReaders(v.id);
+      const removed = await worker.remove(v.id);
       refresh(c);
+      if (!removed) return fail(503, 'Exclusão pendente. O servidor tentará liberar o espaço novamente.');
       res.json({ ok: true });
     }),
   );
@@ -370,12 +378,20 @@ export function createCinema(
       const check = setInterval(() => {
         try {
           access(res, c);
-          if (!one('SELECT 1 FROM cinema_videos WHERE id=?', v.id)) res.destroy();
+          if (!one("SELECT 1 FROM cinema_videos WHERE id=? AND status='ready'", v.id)) res.destroy();
         } catch {
           res.destroy();
         }
       }, 5000);
-      res.once('close', () => clearInterval(check));
+      // Open range responses can keep disk blocks allocated even after unlink.
+      const active = readers.get(v.id) ?? new Set<Response>();
+      active.add(res);
+      readers.set(v.id, active);
+      res.once('close', () => {
+        clearInterval(check);
+        active.delete(res);
+        if (!active.size) readers.delete(v.id);
+      });
       res.sendFile(name, { root: videoPath(v.id), cacheControl: false }, (err) => {
         clearInterval(check);
         if (err && res.headersSent && !res.writableEnded) res.destroy();
@@ -392,17 +408,23 @@ export function createCinema(
     }
   }, 15000);
   tick.unref();
-  const expire = setInterval(() => {
+  async function cleanExpired() {
     for (const v of all(
-      "SELECT id FROM cinema_videos WHERE status='upload' AND updated<?",
+      "SELECT id,channel_id FROM cinema_videos WHERE status='deleting' OR (status='upload' AND updated<?)",
       Date.now() - 86400000 * 3,
     )) {
-      if (!busy.has(v.id)) {
-        run('DELETE FROM cinema_videos WHERE id=?', v.id);
-        worker.remove(v.id);
-      }
+      // A paused upload might resume while a previous directory is being removed.
+      if (busy.has(v.id) || !run(
+        "UPDATE cinema_videos SET status='deleting' WHERE id=? AND (status='deleting' OR (status='upload' AND updated<?))",
+        v.id, Date.now() - 86400000 * 3,
+      ).changes) continue;
+      await worker.remove(v.id);
+      refresh(v.channel_id);
     }
-  }, 3600000);
+  }
+  const sweep = () => void cleanExpired().catch(() => console.warn('[cinema] Falha na limpeza de mídia'));
+  setImmediate(sweep);
+  const expire = setInterval(sweep, 3600000);
   expire.unref();
   return {
     router,
@@ -411,7 +433,10 @@ export function createCinema(
     activeChannels: () => [...sessions.keys()],
     removeChannel(c: string) {
       clear(c);
-      for (const v of all('SELECT id FROM cinema_videos WHERE channel_id=?', c)) worker.remove(v.id);
+      for (const v of all('SELECT id FROM cinema_videos WHERE channel_id=?', c)) {
+        stopReaders(v.id);
+        void worker.remove(v.id);
+      }
     },
   };
 }

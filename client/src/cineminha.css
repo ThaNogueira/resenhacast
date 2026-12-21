@@ -965,48 +965,68 @@
   background: var(--accent-soft);
 }
 .cin-welcome {
-  background: #050810 url('/cinex-sala.webp') center right / cover no-repeat;
-  min-height: 33cqw;
+  background: linear-gradient(180deg, #020712bb, transparent 36%),
+    #050810 url('/cinex-sala.webp') right center / cover no-repeat;
+  min-height: clamp(264px, 29cqw, 320px);
   display: flex;
-  align-items: center;
-  border-radius: 8px;
+  flex-direction: column;
+  border-radius: 10px;
   overflow: hidden;
+  color: white;
   margin-bottom: 14px;
 }
+.rc-cinema .cin-welcome header {
+  padding: 16px clamp(16px, 2.5cqw, 28px);
+  margin: 0;
+  border: none;
+  background: transparent;
+}
+.rc-cinema .cin-welcome h2 { color: white; }
+.rc-cinema .cin-welcome small { color: #c7d1e1; }
+.cin-welcome header .cin-row:first-child { min-width: 0; flex: 1; }
+.cin-welcome header .cin-row:first-child > div { min-width: 0; }
+.cin-welcome header small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.rc-cinema .cin-welcome header :is(.rc-secondary, .rc-icon, .rc-primary) {
+  background: #0b1526a6;
+  backdrop-filter: blur(12px);
+  color: #fff;
+  border: 1px solid #ffffff36;
+  border-radius: 6px;
+  height: 36px;
+}
+.rc-cinema .cin-welcome header .rc-primary {
+  background: color-mix(in srgb, var(--accent-neon) 83%, #0b152622);
+  color: #040c16;
+}
+.rc-cinema .cin-welcome header :is(.rc-secondary, .rc-icon):hover { background: #1a3249eb; }
 .cin-welcome .cin-copy {
-  width: 55%;
-  padding: clamp(22px, 4cqw, 40px);
+  margin-block: auto;
+  width: 54%;
+  padding: 12px clamp(16px, 3cqw, 34px) 30px;
 }
-.cin-welcome .cin-copy h3 {
+.rc-cinema .cin-welcome h3 {
   font-size: clamp(28px, 3.5cqw, 40px);
-  max-width: 350px;
+  max-width: 345px;
 }
-.cin-welcome .cin-copy p {
-  display: block;
-  max-width: 320px;
-}
-.cin-welcome .cin-copy button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-}
-.cin-welcome .cin-copy small {
-  margin-top: 10px;
-  color: #c2c7d3;
-  display: block;
-}
+.cin-welcome .cin-copy p { max-width: 300px; margin: 0; }
+.cin-welcome .cin-copy small { display: block; margin-top: 10px; }
 @container (max-width:760px) {
   .cin-welcome {
-    padding-top: 52cqw;
-    background-size: auto 66cqw;
-    background-position: top right;
+    background-image: linear-gradient(#030813db, transparent 44%, #04091611 60%, #040916 99%),
+      url('/cinex-sala.webp');
+    background-size: 100% 100%, auto 52cqw;
+    background-position: center, right 38%;
   }
-  .cin-welcome .cin-copy {
-    width: 100%;
-    background: linear-gradient(transparent, #050810 15%);
-    padding-top: 15cqw;
-  }
+  .rc-cinema .cin-welcome header { padding: 12px; gap: 8px; }
+  .rc-cinema .cin-welcome h3 { font-size: clamp(22px, 5cqw, 30px); }
+  .cin-welcome .cin-copy { padding: 16px; }
+  .cin-welcome .cin-copy b { font-size: 9px; letter-spacing: 1px; }
+  .cin-welcome .cin-copy p, .cin-welcome .cin-copy small { display: none; }
   .cin-dots {
     right: 14px;
     bottom: 5px;
@@ -1040,6 +1060,14 @@
     width: 100%;
     justify-content: flex-start;
   }
+  .cin-welcome {
+    min-height: clamp(238px, 54cqw, 300px);
+    background-position: center, right bottom;
+    background-image: linear-gradient(#040916 0%, #04091680 28%, transparent 62%, #04091699),
+      url('/cinex-sala.webp');
+  }
+  .rc-cinema .cin-welcome .cin-actions { gap: 6px; flex-wrap: nowrap; }
+  .rc-cinema .cin-welcome .cin-actions button { padding: 0 10px; font-size: 12px; }
   .rc-cinema label.cin-search {
     width: 100%;
   }

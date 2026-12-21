@@ -2,9 +2,11 @@
 
 ## Discord Rich Presence
 
+A contagem inclui o próprio usuário uma vez e exclui o Cinex. A integração omite nomes e IDs de participantes, mensagens e convites.
+
 O Electron inicia a presença por padrão no Windows. Em **Bandeja → Mostrar atividade e nomes da chamada no Discord**, desmarque para ocultar a atividade e persistir a escolha em `userData/discord-presence-disabled`. Fechar para a bandeja mantém a atividade. Sair encerra a sessão IPC. O Discord precisa estar aberto com o compartilhamento de atividades permitido.
 
-`Workspace.tsx` acompanha a chamada conectada independentemente da aba visível. A ponte opcional em `preload.js` comunica canal, servidor, início e transmissão à janela principal. `desktop/src/discord-presence.js` usa o Application ID público `1583713485081288767` e os pipes locais do Discord, sem token. Só áudio não aciona o indicador de tela. Os nomes de canais e servidores privados ficam visíveis conforme as preferências do Discord. Nenhum participante, conteúdo de mensagens ou convite é enviado.
+`Workspace.tsx` acompanha a chamada conectada independentemente da aba visível. A ponte opcional em `preload.js` comunica canal, servidor, início, total de pessoas e transmissão à janela principal. `desktop/src/discord-presence.js` usa o Application ID público `1583713485081288767` e os pipes locais do Discord, sem token. Só áudio não aciona o indicador de tela. Os nomes de canais e servidores privados ficam visíveis conforme as preferências do Discord.
 
 O nome exibido vem do Developer Portal. Os ícones de voz e transmissão são PNGs públicos em `client/public/discord-*.png`. Publicar Web e Windows juntos. Execute `node scripts/discord-presence-test.cjs` para simular o protocolo. Com os dois apps abertos, confira o perfil ao entrar, transmitir, trocar de aba, sair, desmarcar a opção e reiniciar o Discord. O app tenta se reconectar após 15 segundos.
 
@@ -18,6 +20,12 @@ O cliente desktop em `desktop/` empacota o ResenhaCast em Electron (`electron-bu
 - **Compartilhamento de tela exclusivo de PC (`DesktopScreenPicker`)**: usa `desktopCapturer` + `setDisplayMediaRequestHandler` com áudio WASAPI do processo escolhido ou do modo selecionado no Windows, abas **Telas** e **Janelas**, resolução (`720p`/`1080p`/`1440p`/`Nativa`), FPS (`30`/`60`), foco e slider de volume do áudio compartilhado.
 - **Bandeja do sistema (Tray)**: fechar a janela minimiza para a bandeja; menu com Abrir, Verificar atualizações e Sair.
 - **Instalador NSIS customizado**: ícone `.ico`, bitmaps `installerHeader.bmp` / `installerSidebar.bmp` e `installer.nsh` na estética escura/ciano do ResenhaCast.
+
+## Fluidez do compartilhamento
+
+No Windows, Automático usa Fluidez também a 30 FPS. Nitidez preserva a preferência por resolução. Há uma única codificação WebRTC com prioridade média para vídeo e alta para áudio. A cada dois segundos o monitor compara quadros de entrada, codificados e enviados, custo de codificação e atraso médio de envio por pacote. Duas amostras de pressão reduzem a captura em um nível, seis amostras saudáveis recuperam um nível. O ajuste vale só para a transmissão. Em Fluidez a 30 FPS, o primeiro ajuste tenta manter 30 FPS com menos pixels e o segundo solicita 24 FPS.
+
+Para investigar travadas, procure `Screen RTP` em `%APPDATA%\resenhacast-desktop\updater.log`. Eventos de baixa cadência, fila ou adaptação são locais, limitados a uma linha a cada dez segundos. `encoded` e `sent` são FPS de saída no emissor (−1 indica envio indisponível), `queue` é a média local em ms, `level` é o nível de redução de 0 a 2 e `reason` vem do WebRTC. Uma cena parada também pode gerar poucos quadros. Compare com os dados de quem assiste no mesmo horário. Essas linhas não contêm imagem, título de janela ou identidade.
 
 ## Captura de áudio no Windows
 

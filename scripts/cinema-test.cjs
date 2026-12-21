@@ -386,7 +386,10 @@ const suffix = Date.now().toString(36);
         await page.getByRole('button', { name: 'Abrir Cineminha' }).first().click();
         await page.getByRole('button', { name: 'Tudo', exact: true }).click();
         await page.locator('.cin-hero').waitFor();
+        await page.locator('.cin-welcome header').waitFor();
+        assert.equal(await page.getByText('O que vamos assistir?').count(), 1);
         await page.waitForTimeout(400);
+        await page.locator('.rc-cinema').evaluate(el => el.scrollTo(0, 0));
         await shot(page, 'cinema-home');
         await page.setViewportSize({ width: 390, height: 844 });
         await page.waitForTimeout(300);
@@ -437,7 +440,24 @@ const suffix = Date.now().toString(36);
         await page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar' }).click();
         assert.equal((await page.request.get(url + '/cover')).status(), 200);
         await deleteButton(page).click();
+        const path = require('node:path');
+        const exists = require('node:fs').existsSync;
+        const directory = process.env.DATABASE_PATH && path.join(
+          process.env.CINEMA_DIR || path.join(path.dirname(process.env.DATABASE_PATH), 'cinema'), film.id,
+        );
+        if (directory) assert(exists(path.join(directory, 'source')));
+        const removed = page.waitForResponse(r => r.url() === url && r.request().method() === 'DELETE');
         await page.getByRole('button', { name: 'Confirmar exclusão' }).click();
+        assert.equal((await removed).status(), 200);
+        if (directory) {
+          assert(!exists(directory), 'original, capa e conversões removidos antes de confirmar');
+          const db = new (require('node:sqlite').DatabaseSync)(process.env.DATABASE_PATH, { readOnly: true });
+          try {
+            assert(!db.prepare('SELECT 1 FROM cinema_videos WHERE id=?').get(film.id));
+            assert(!db.prepare('SELECT 1 FROM cinema_variants WHERE video=?').get(film.id));
+          } finally { db.close(); }
+          console.log('PASS: cinema deletion verified on disk and SQLite');
+        }
         await page.locator('.cin-tile').waitFor({ state: 'detached' });
         assert.equal((await page.request.get(url + '/original')).status(), 404);
         // A member uploads a real file, then receives and loses roles while viewing its details.

@@ -226,7 +226,7 @@ export function createProcessor(notify: (channel: string) => void) {
           '+faststart',
           temp,
         ],
-        Math.min(2 ** 31 - 1, Math.max(600000, duration * 12000)),
+        Math.min(2 ** 31 - 1, Math.max(600000, Math.ceil(duration * 12000))),
         controller.signal,
       );
       await rename(temp, target);
@@ -245,7 +245,7 @@ export function createProcessor(notify: (channel: string) => void) {
           queue === 'inspect'
             ? one("SELECT id,channel_id FROM cinema_videos WHERE status='queued' ORDER BY updated LIMIT 1")
             : one(
-                "SELECT v.id,v.channel_id,v.duration,q.height FROM cinema_variants q JOIN cinema_videos v ON v.id=q.video WHERE q.status='queued' ORDER BY q.rowid LIMIT 1",
+                "SELECT v.id,v.channel_id,v.duration,q.height FROM cinema_variants q JOIN cinema_videos v ON v.id=q.video WHERE q.status='queued' AND v.status='ready' ORDER BY q.rowid LIMIT 1",
               );
         if (!row) break;
         const { id, channel_id, height } = row;
@@ -269,11 +269,10 @@ export function createProcessor(notify: (channel: string) => void) {
             await inspect(id, controller.signal);
           }
         } catch (err: any) {
+          if (controller.signal.aborted && !one("SELECT 1 FROM cinema_videos WHERE id=? AND status!='deleting'", id)) continue;
           if (height) {
-            if (!controller.signal.aborted || one('SELECT 1 FROM cinema_videos WHERE id=?', id)) {
-              const reason = err.message === 'space' ? 'space' : err.signal || err.code || 'unknown';
-              console.warn('[cinema] conversion failed', { height, reason });
-            }
+            const reason = err.message === 'space' ? 'space' : err.signal || err.code || 'unknown';
+            console.warn('[cinema] conversion failed', { height, reason });
             run("UPDATE cinema_variants SET status='failed' WHERE video=? AND height=?", id, height);
           }
           else
@@ -300,11 +299,16 @@ export function createProcessor(notify: (channel: string) => void) {
   setImmediate(wake);
   return {
     wake,
-    remove(id: string) {
+    async remove(id: string) {
       jobs.get(id)?.abort();
-      void rm(videoPath(id), { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }).catch(() =>
-        console.warn('[cinema] Falha ao remover mídia'),
-      );
+      try {
+        await rm(videoPath(id), { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+        run("DELETE FROM cinema_videos WHERE id=? AND status='deleting'", id);
+        return true;
+      } catch (err: any) {
+        console.warn('[cinema] Falha ao remover mídia', { id, code: err.code });
+        return false;
+      }
     },
   };
 }

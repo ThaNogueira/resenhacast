@@ -26,7 +26,11 @@ export class ScreenBudget {
   observe(reason: string, encodeSeconds: number, frames: number, fps: number, dropped = false) {
     if (frames < 0 || encodeSeconds < 0) return this.level;
     const limited = reason === 'cpu' || reason === 'bandwidth' || dropped;
-    if (!frames && !limited) return this.level; // An unchanged desktop may send no frames.
+    if (!frames && !limited) {
+      // Static content is neither pressure nor evidence that a higher tier is sustainable.
+      this.pressure = this.healthy = 0;
+      return this.level;
+    }
     const cost = frames ? encodeSeconds * fps / frames : 0;
     const busy = limited || cost > 0.75;
     this.pressure = busy ? this.pressure + 1 : 0;
@@ -44,7 +48,7 @@ export class ScreenBudget {
 
 // Throttle capture at the source, not just the sender. Use deltas, not lifetime
 // averages, so a brief spike doesn't penalize the rest of the game.
-export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, target: ScreenTarget) {
+export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, target: ScreenTarget, motion = false) {
   const budget = new ScreenBudget();
   let previous: RTCOutboundRtpStreamStats | undefined;
   let previousCaptured: number | undefined;
@@ -55,7 +59,12 @@ export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, targe
   let applied = 0;
   let stopped = false;
   let pending = false;
-  const fps = (level: number) => Math.round(target.frameRate * [1, 0.75, 0.5][level]);
+  const fps = (level: number) => {
+    if (motion && target.frameRate === 30) return [30, 30, 24][level];
+    return Math.round(target.frameRate * [1, 0.75, 0.5][level]);
+  };
+  let retryAfter = 0;
+  let establishedMotion = false;
   const timer = window.setInterval(async () => {
     if (pending || stopped || track.readyState !== 'live' || sender.track !== track) return;
     pending = true;
@@ -71,31 +80,66 @@ export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, targe
       const captured = current?.mediaSourceId ? report.get(current.mediaSourceId)?.frames : undefined;
       const input = captured - (previousCaptured ?? captured);
       previousCaptured = captured;
-      if (stopped || !last || !current || last.ssrc !== current.ssrc || current.totalEncodeTime == null || last.totalEncodeTime == null) return;
+      if (!last || !current || last.ssrc !== current.ssrc || sender.track !== track) {
+        establishedMotion = false;
+        return;
+      }
       const frames = (current.framesEncoded ?? 0) - (last.framesEncoded ?? 0);
-      const level = budget.observe(current.qualityLimitationReason ?? '', current.totalEncodeTime - last.totalEncodeTime,
-        frames, fps(applied), input >= 12 && frames < input * 0.6);
-      if (level === applied || sender.track !== track || stopped) return;
+      const encodedTime = (current.totalEncodeTime ?? 0) - (last.totalEncodeTime ?? 0);
+      const sent = (current.framesSent ?? 0) - (last.framesSent ?? 0);
+      const packets = (current.packetsSent ?? 0) - (last.packetsSent ?? 0);
+      const delay = (current.totalPacketSendDelay ?? 0) - (last.totalPacketSendDelay ?? 0);
+      // A good bitrate can still hide frames stuck after encoding. Require actual
+      // motion or sustained packet queuing, never infer a freeze from low FPS alone.
+      const backlog = (current.framesSent != null && last.framesSent != null && frames >= 8 && sent < frames * 0.6)
+        || (packets >= 20 && frames >= 4 && delay / packets > 0.15);
+      const dropped = input >= 12 && frames < input * 0.6;
+      // WebRTC may report bandwidth while it is already maintaining frame cadence
+      // by scaling down internally. Avoid a second reduction at the capture source.
+      const seconds = (current.timestamp - last.timestamp) / 1000;
+      const flowing = seconds > 0 && frames >= seconds * fps(applied) * 0.8;
+      // A busy renderer may stop producing frames at the requested cadence while
+      // WebRTC reports no limitation. Only react after real-time motion was seen.
+      // A still desktop and a steady 24 fps video should keep their resolution.
+      if (flowing) establishedMotion = true;
+      const slowMotion = motion && establishedMotion && seconds > 0 && frames >= seconds * 5
+        && frames < seconds * Math.min(21, target.frameRate * 0.5);
+      const reason = current.qualityLimitationReason ?? '';
+      const level = budget.observe(motion && flowing && reason === 'bandwidth' ? '' : reason, encodedTime,
+        frames, fps(applied), dropped || backlog || slowMotion);
+      if (seconds > 0 && (frames > 0 || dropped) && (backlog || dropped || level !== applied || !flowing)) {
+        window.resenhaDesktop?.reportScreenStats?.(
+          Math.round(frames / seconds), current.framesSent == null ? -1 : Math.round(sent / seconds),
+          packets > 0 ? Math.round(1000 * delay / packets) : 0, level, reason || 'none',
+        );
+      }
+      if (retryAfter > 0) { retryAfter--; return; }
+      if (level === applied) return;
       const frameRate = fps(level);
       const constraints = { ...original, frameRate: { max: frameRate, ideal: frameRate } };
       // Under sustained overload reduce pixel work too. Keep the source aspect
       // ratio and restore the original constraints when pressure subsides.
-      if (level === 2 && width > 0 && height > 0 && width * height > 1280 * 720) {
-        const scale = Math.sqrt(1280 * 720 / (width * height));
+      const pixels = width * height;
+      const cap = motion
+        ? Math.max(854 * 480, Math.min(pixels * (level === 1 ? 0.64 : 0.44), level === 1 ? 1600 * 900 : 1280 * 720))
+        : 1280 * 720;
+      if ((level === 2 || (motion && level === 1)) && pixels > cap) {
+        const scale = Math.sqrt(cap / pixels);
         constraints.width = { max: 2 * Math.floor(width * scale / 2) };
         constraints.height = { max: 2 * Math.floor(height * scale / 2) };
       }
       try {
         await track.applyConstraints(constraints);
       } catch (error) {
-        if (level !== 2 || stopped || track.readyState !== 'live') throw error;
+        if (!level || stopped || sender.track !== track || track.readyState !== 'live') throw error;
         // Some capturers accept frame-rate changes only.
-        await track.applyConstraints({ ...original, frameRate: constraints.frameRate });
+        const fallback = Math.round(target.frameRate * [1, 0.75, 0.5][level]);
+        await track.applyConstraints({ ...original, frameRate: { ideal: fallback, max: fallback } });
       }
       applied = level;
     } catch {
-      // Some platforms have read-only display tracks. Let WebRTC handle adaptation.
-      window.clearInterval(timer);
+      // A transient display change should not disable adaptation for the entire call.
+      retryAfter = 2;
     } finally { pending = false; }
   }, 2000);
   return () => { stopped = true; window.clearInterval(timer); };

@@ -507,44 +507,54 @@ export default function Cineminha({
           }}
         >
           <section className="rc-dialog rc-cinema" role="dialog" aria-modal="true" aria-label="Cineminha">
-            <header>
-              <div className="cin-row">
-                <img src="/cinex.webp" width="44" alt="Cinex" />
-                <div>
-                  <h2>Cineminha</h2>
-                  <small>{channelName} · Sala de voz</small>
+            <section className="cin-welcome">
+              <header>
+                <div className="cin-row">
+                  <img src="/cinex.webp" width="44" alt="Cinex" />
+                  <div>
+                    <h2>Cineminha</h2>
+                    <small>{channelName} · Sala de voz</small>
+                  </div>
                 </div>
-              </div>
-              <div className="cin-row cin-actions">
-                <span className="cin-grow" />
-                <input
-                  ref={input}
-                  hidden
-                  type="file"
-                  accept="video/mp4,video/webm,video/quicktime,.mkv,.m4v"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) void upload(file);
-                    e.target.value = '';
-                  }}
-                />
-                <button className="rc-secondary" onClick={() => setAdding(!adding)}>
-                  <IcFolder size={15} /> Nova pasta
+                <div className="cin-row cin-actions">
+                  <span className="cin-grow" />
+                  <input
+                    ref={input}
+                    hidden
+                    type="file"
+                    accept="video/mp4,video/webm,video/quicktime,.mkv,.m4v"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void upload(file);
+                      e.target.value = '';
+                    }}
+                  />
+                  <button className="rc-secondary" onClick={() => setAdding(!adding)}>
+                    <IcFolder size={15} /> Nova pasta
+                  </button>
+                  <button className="rc-primary" disabled={!!progress} onClick={() => input.current?.click()}>
+                    <IcPlus size={16} /> Enviar vídeo
+                  </button>
+                </div>
+                <button
+                  autoFocus
+                  className="rc-icon"
+                  aria-label="Fechar Cineminha"
+                  title="Fechar só para mim"
+                  onClick={onClose}
+                >
+                  <IcClose size={18} />
                 </button>
-                <button className="rc-primary" disabled={!!progress} onClick={() => input.current?.click()}>
-                  <IcPlus size={16} /> Enviar vídeo
-                </button>
+              </header>
+              <div className="cin-copy">
+                <b>CINEX APRESENTA</b>
+                <h3>O que vamos assistir?</h3>
+                <p>{library?.videos.length
+                  ? 'Escolha um título e dê o play para a sala toda.'
+                  : 'Envie o primeiro vídeo e assista em sincronia com a galera da sala.'}</p>
+                {!library?.videos.length && <small>MP4, WebM, MOV ou MKV</small>}
               </div>
-              <button
-                autoFocus
-                className="rc-icon"
-                aria-label="Fechar Cineminha"
-                title="Fechar só para mim"
-                onClick={onClose}
-              >
-                <IcClose size={18} />
-              </button>
-            </header>
+            </section>
             {error && (
               <div className="cin-alert" role="alert">
                 {error}
@@ -858,19 +868,7 @@ export default function Cineminha({
                   </Shelf>
                 ) : null,
               )
-            ) : library && !query && (home || folder) ? (
-              <section className="cin-welcome">
-                <div className="cin-copy">
-                  <b>CINEX APRESENTA</b>
-                  <h3>{folder ? 'Pasta vazia' : 'O que vamos assistir?'}</h3>
-                  <p>Envie o primeiro vídeo e assista em sincronia com a galera da sala.</p>
-                  <button className="rc-primary" disabled={!!progress} onClick={() => input.current?.click()}>
-                    <IcPlus size={16} /> Escolher vídeo
-                  </button>
-                  <small>MP4, WebM, MOV ou MKV</small>
-                </div>
-              </section>
-            ) : (
+            ) : library && home ? null : (
               <div className="cin-empty">
                 <img src="/cinex.webp" alt="Cinex" width="108" />
                 <h3>
@@ -880,7 +878,7 @@ export default function Cineminha({
                       ? 'Nenhum resultado'
                       : filter === 'recent'
                         ? 'Ainda não assistiram juntos'
-                        : 'Sem títulos nesta categoria'}
+                        : folder ? 'Pasta vazia' : 'Sem títulos nesta categoria'}
                 </h3>
                 <p>
                   {search

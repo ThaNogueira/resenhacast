@@ -25,7 +25,7 @@ let child;
 async function start() {
   child = spawn(process.execPath,['dist/index.js'],{
     cwd:fileURLToPath(new URL('../server/',import.meta.url)),windowsHide:true,
-    env:{...process.env,PORT:String(port),DATABASE_PATH:dbPath,NODE_ENV:'test',LIVEKIT_URL:'',LIVEKIT_API_KEY:'',LIVEKIT_API_SECRET:'',SSL_CERT_FILE:'',SSL_KEY_FILE:'',APP_ORIGIN:base},
+    env:{...process.env,PORT:String(port),DATABASE_PATH:dbPath,CINEMA_DIR:path.join(directory,'cinema'),NODE_ENV:'test',LIVEKIT_URL:'',LIVEKIT_API_KEY:'',LIVEKIT_API_SECRET:'',SSL_CERT_FILE:'',SSL_KEY_FILE:'',APP_ORIGIN:base},
     stdio:['ignore','ignore','pipe']
   });
   let error=''; child.stderr.on('data',data=>{error+=data;});
@@ -330,7 +330,27 @@ try {
   await owner.request(`/servers/${server.id}/stickers/${createdSticker.id}`,'DELETE');
   await owner.request(`/servers/${server.id}/sounds/${createdSound.id}`,'DELETE');
 
-  await stop();await start();
+  await stop();
+  // Restart with a pending removal, an expired transfer and a resumable upload.
+  const pendingDb = new DatabaseSync(dbPath);
+  const fixture = pendingDb.prepare('INSERT INTO cinema_videos(id,channel_id,owner,title,fingerprint,size,updated,status) VALUES(?,?,?,?,?,?,?,?)');
+  const cinemaPath = id => path.join(directory, 'cinema', id);
+  for (const id of ['pending','expired','recent']) {
+    fixture.run(id, voiceChannel.id, ownerUser.id, id, id, 42,
+      id === 'expired' ? 1 : Date.now(), id === 'pending' ? 'deleting' : 'upload');
+    fs.mkdirSync(cinemaPath(id), { recursive: true });
+    fs.writeFileSync(path.join(cinemaPath(id), 'source'), 'test');
+  }
+  pendingDb.close();
+  await start();
+  const checkDb = new DatabaseSync(dbPath, {readOnly:true});
+  const remaining = () => checkDb.prepare('SELECT id FROM cinema_videos ORDER BY id').all().map(row=>row.id);
+  for (let i = 0; i < 100 && remaining().length > 1; i++) await delay(50);
+  assert.deepEqual(remaining(), ['recent']);
+  checkDb.close();
+  assert(!fs.existsSync(cinemaPath('pending')) && !fs.existsSync(cinemaPath('expired')));
+  assert(fs.existsSync(path.join(cinemaPath('recent'), 'source')));
+  console.log('PASS: pending and expired cinema cleanup on restart, recent upload preserved');
   assert.equal((await owner.request('/auth/me')).user.display_name,'Owner Test');
   assert.equal((await owner.request(`/servers/${server.id}`)).members.length,2);
   assert.equal((await member.request(`/channels/${textChannel.id}/messages`)).messages.length,50);

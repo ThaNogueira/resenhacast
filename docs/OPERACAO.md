@@ -2,6 +2,10 @@
 
 ## Armazenamento e processamento do Cineminha
 
+- Em versões anteriores, o código ERR_OUT_OF_RANGE pode ocorrer antes de iniciar o FFmpeg quando a duração multiplicada por 12000 produz milissegundos fracionários. Após atualizar, solicite a qualidade com falha pelo painel do filme. O ajuste arredonda o tempo limite e mantém a fila sob demanda.
+- Na versão em desenvolvimento, excluir um filme encerra a sessão, marca o registro como `deleting`, interrompe as leituras daquele vídeo, cancela o processamento e remove a pasta antes de apagar o registro e suas variantes em cascata. A API só confirma sucesso após a limpeza. Se a remoção falhar, a resposta é 503 e o servidor repete na inicialização e a cada hora. Verifique `[cinema] Falha ao remover mídia`, permissões e espaço do volume. O estado usa a coluna de texto existente.
+- Para conferir ocupação, agrupe `cinema_videos` por `status` e some `received` para os originais. Compare com `du` no diretório ativo, que também inclui capas, conversões e temporários. O contador da biblioteca desconta a reserva e reflete o volume inteiro. Remover uma pasta da biblioteca mantém os filmes. Backups anteriores seguem a retenção operacional.
+
 - Em 19/12/2026, as três variantes de um vídeo vertical de 480 × 852 estavam em estado failed. A mesma imagem de produção gerou os três MP4 isoladamente. Após conferir duração, áudio, resolução e igualdade do original com o backup, os arquivos foram adicionados e as três variantes marcadas como prontas sem reiniciar a chamada. A cópia SQLite prévia está em `/opt/resenhacast-backups/20261219T230026Z/recovery-iD8VV2/before.sqlite`. A causa inicial não ficou registrada.
 - A partir de `b64ce5a`, procure por `[cinema] conversion failed` e confira altura e código de saída. O modo Auto compara tamanhos por HEAD autenticado entre arquivos prontos do mesmo vídeo. A troca recarrega o MP4 na posição da sala. Ainda não há segmentos HLS ou DASH.
 

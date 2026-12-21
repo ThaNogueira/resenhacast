@@ -152,6 +152,63 @@ async function checkSender() {
   assert.deepEqual(widths, [1920, 1280, 1920, 1920]);
   stop();
   assert.equal(tick, null);
+  // A fast encoder can feed a congested sender even without a CPU or bandwidth flag.
+  for (const cause of ['queue', 'unsent', 'capture', 'flowing', 'transient']) {
+    let count = 0;
+    const changes = [];
+    const moving = {
+      ...track,
+      getSettings: () => ({ width: 1280, height: 720 }),
+      getConstraints: () => ({ width: { max: 1280 } }),
+      applyConstraints: async c => {
+        if (cause === 'transient' && count === 3) throw Error('display changed');
+        changes.push([c.width.max, c.frameRate.max]);
+      },
+    };
+    const publisher = {
+      track: moving,
+      async getStats() {
+        const n = ++count;
+        const limited = Math.min(n, 5);
+        const encoded = (cause === 'capture' ? n - limited : n) * 60;
+        return new Map([
+          ['source', { type: 'media-source', frames: n * 60 }],
+          ['send', {
+            type: 'outbound-rtp', kind: 'video', ssrc: 1, mediaSourceId: 'source',
+            timestamp: n * 2000,
+            qualityLimitationReason: cause === 'flowing' ? 'bandwidth' : cause === 'transient' && n <= 5 ? 'cpu' : 'none',
+            framesEncoded: encoded, framesSent: cause === 'unsent' ? (n - limited) * 60 : encoded,
+            packetsSent: n * 100, totalPacketSendDelay: cause === 'queue' ? limited * 20 : 0,
+          }],
+        ]);
+      },
+    };
+    const done = api.watchScreen(moving, publisher, { ...target, frameRate: 30 }, true);
+    for (let i = 0; i < 17; i++) await tick();
+    const expected = [[1024, 30], [852, 24], [1024, 30], [1280, 30]];
+    assert.deepEqual(changes, cause === 'flowing' ? [] : cause === 'transient' ? expected.slice(1) : expected, cause);
+    done();
+  }
+  const cadence = [];
+  const rates = [0, 60, 60, 0, 0, 24, 24, 18, 18, 45, 45, 45, 45, 45, 45];
+  let frames = 0;
+  const live = { ...track, applyConstraints: async c => { cadence.push(c.frameRate.max); } };
+  const release = api.watchScreen(live, {
+    track: live,
+    getStats: async () => [{
+      type: 'outbound-rtp', kind: 'video', ssrc: 1, timestamp: (20 - rates.length) * 2000,
+      framesEncoded: frames += rates.shift() * 2, qualityLimitationReason: 'none',
+    }],
+  }, target, true);
+  while (rates.length > 6) {
+    await tick();
+    if (rates.length > 6) assert.deepEqual(cadence, []);
+  }
+  assert.deepEqual(cadence, [45]);
+  while (rates.length) await tick();
+  assert.deepEqual(cadence, [45, 60]);
+  release();
+  console.log('PASS: screen pressure, 720p motion, send queue and missing encode time');
   console.log('PASS: stereo PCM, wraparound, refill, stale data, codec and capture FPS recovery');
 }
 checkSender().catch((error) => {

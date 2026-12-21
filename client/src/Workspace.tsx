@@ -510,12 +510,15 @@ export default function Workspace() {
   const callDetail = discordCall && (detail?.server.id === discordCall.serverId ? detail : serverDetails[discordCall.serverId]);
   const discordServer = discordCall && servers.find(s => s.id === discordCall.serverId)?.name;
   const discordChannel = callDetail?.channels.find(c => c.id === discordCall?.channelId)?.name || discordCall?.name;
+  const discordPeople = discordCall && user
+    ? new Set([user.id, ...voices.filter(v => v.channelId === discordCall.channelId).map(v => v.userId)]).size
+    : 0;
   const discordStreaming = local.screenOn && !local.screenAudioOnly;
   useEffect(() => {
     window.resenhaDesktop?.setDiscordCall?.(discordCall && discordServer && discordChannel
-      ? { server: discordServer, channel: discordChannel, streaming: discordStreaming, startedAt: discordCall.startedAt }
+      ? { server: discordServer, channel: discordChannel, streaming: discordStreaming, people: discordPeople, startedAt: discordCall.startedAt }
       : null);
-  }, [discordCall, discordServer, discordChannel, discordStreaming]);
+  }, [discordCall, discordServer, discordChannel, discordStreaming, discordPeople]);
   useEffect(() => () => window.resenhaDesktop?.setDiscordCall?.(null), []);
   const socket = useRef<Signaling<Event> | null>(null);
   const userDockRef = useRef<HTMLDivElement>(null);
