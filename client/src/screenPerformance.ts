@@ -245,6 +245,12 @@ export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, targe
   };
   let retryAfter = 0;
   let establishedMotion = false;
+  let captureLevel = 0;
+  let attemptedCaptureLevel = 0;
+  let severeSamples = 0;
+  let clearSamples = 0;
+  let cadenceLimited = false;
+  let restoreAttempts = 0;
   const timer = window.setInterval(async () => {
     if (pending || stopped || track.readyState !== 'live' || sender.track !== track) return;
     pending = true;
@@ -303,9 +309,20 @@ export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, targe
       const gameLevel = stopLoad ? game.read(performance.now()) : 0;
       const level = Math.max(rtcLevel, gameLevel);
       const pixels = width * height;
-      // Preserve cadence by scaling before reducing the RTP frame budget.
+      // For 60 Hz gameplay, spend fewer pixels per frame before sacrificing
+      // cadence. A hot machine alone doesn't prove the encoder is overloaded.
+      // Cut FPS only if the lowest resolution is already active and the sender
+      // still cannot keep up (or the machine remains critically saturated).
+      const desktop60 = useSender && target.frameRate === 60;
+      const stressed = rtcLevel === 2 && (reason === 'cpu' || dropped || stalled || backlog) ||
+        gameLevel === 2 && (game.cpu >= 95 || game.gpu >= 98) && input / seconds >= 48;
+      severeSamples = desktop60 && applied === 2 && stressed ? severeSamples + 1 : 0;
+      clearSamples = !stressed ? clearSamples + 1 : 0;
+      if (severeSamples >= 3) cadenceLimited = true;
+      if (level < 2 || clearSamples >= 6) cadenceLimited = false;
       const frameRate = useSender
-        ? (target.frameRate === 30 ? [30, 30, 25][level] : Math.min(target.frameRate, [target.frameRate, 48, 36][level]))
+        ? (target.frameRate === 30 ? [30, 30, 25][level] : desktop60
+          ? (cadenceLimited ? 48 : 60) : Math.min(target.frameRate, [target.frameRate, 48, 36][level]))
         : gameLevel && target.frameRate === 30
         ? Math.min(fps(level), gameLevel === 1 ? 25 : 20) : fps(level);
       const now = performance.now();
@@ -326,10 +343,45 @@ export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, targe
         );
       }
       if (retryAfter > 0) { retryAfter--; return; }
-      if (level === applied && frameRate === appliedFps) return;
+      // RTP scaling only reduces work *after* capture. On sustained host load,
+      // reduce the capture track itself so fewer pixels reach the encoder and
+      // the CPU-backed Windows frame path. Retain the 60 Hz capture margin.
+      // Only change constraints on a new game-budget tier, not each sample.
+      // Keep the original track, audio and publication; use RTP scaling if the
+      // capturer rejects the constraints or reports dimensions above the cap.
+      let captureChanged = false;
+      const scale = motionScale(width, height, gameLevel);
+      const wantedCaptureLevel = scale > 1 ? gameLevel : 0;
+      if (desktop60 && (wantedCaptureLevel !== attemptedCaptureLevel ||
+          wantedCaptureLevel === 0 && captureLevel > 0 && restoreAttempts < 3)) {
+        if (wantedCaptureLevel !== attemptedCaptureLevel) restoreAttempts = 0;
+        attemptedCaptureLevel = wantedCaptureLevel;
+        const constraints = wantedCaptureLevel === 0 ? { ...original } : {
+          ...original,
+          width: { max: 2 * Math.floor(width / scale / 2) },
+          height: { max: 2 * Math.floor(height / scale / 2) },
+          frameRate: { max: captureRate(target.frameRate, true, true), ideal: captureRate(target.frameRate, true, true) },
+        };
+        if (wantedCaptureLevel !== captureLevel) {
+          try {
+            await track.applyConstraints(constraints);
+            captureLevel = wantedCaptureLevel;
+            captureChanged = true;
+          } catch {
+            // Retry a failed restore, but don't repeatedly restart a source
+            // that refuses to shrink while a game is running.
+            if (!wantedCaptureLevel) restoreAttempts++;
+          }
+          if (stopped || sender.track !== track) return;
+        }
+      }
+      if (!captureChanged && level === applied && frameRate === appliedFps) return;
       if (useSender) {
         try {
-          if (await motionSender.adapt(sender, target, level, width, height, frameRate)) {
+          // Read the resulting dimensions rather than applying the same scale
+          // twice when the source already satisfies the pixel ceiling.
+          const settings = track.getSettings();
+          if (await motionSender.adapt(sender, target, level, settings.width || width, settings.height || height, frameRate)) {
             applied = level;
             appliedFps = frameRate;
             return;

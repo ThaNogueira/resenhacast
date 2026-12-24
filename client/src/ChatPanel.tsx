@@ -1,12 +1,13 @@
 import type { ChatTimeline } from './chatTimeline';
 import { NearbyMedia } from './NearbyMedia';
 import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Avatar, ServerTagBadge } from './components';
 import { SoundSticker, stickerText } from './SoundSticker';
 import { RezenhexLogo } from './Rezenhex';
 import type { Channel, ExpressionsState, GifItem, Member, Message, ServerRole, ServerSticker } from './community';
 import { Attachment } from './ChatExtras';
-import { IcReaction, IcReply, IcSearch, IcSend } from './icons';
+import { IcEye, IcMore, IcPin, IcReaction, IcReply, IcSearch, IcSend } from './icons';
 import { ChatGifCard, isGifMediaUrl, LinkEmbeds } from './LinkEmbeds';
 
 const noMessages: Message[] = [];
@@ -97,7 +98,28 @@ function isEmojiOnlyMessage(text: string): boolean {
   return false;
 }
 
-/** Safe React inline markdown formatter: **bold**, *italic*, ~~strike~~, `code`, ```block```, custom emojis, mentions, and https:// links. */
+/** Click-to-reveal spoiler span matching ||spoiler|| markdown. */
+function SpoilerText({ children }: { children: ReactNode }) {
+  const [revealed, setRevealed] = useState(false);
+  return (
+    <span
+      role="button"
+      tabIndex={revealed ? -1 : 0}
+      aria-label={revealed ? undefined : 'Revelar spoiler'}
+      className={`rc-spoiler-text ${revealed ? 'revealed' : ''}`}
+      onClick={(e) => {
+        if (!revealed) { e.stopPropagation(); setRevealed(true); }
+      }}
+      onKeyDown={(e) => {
+        if (!revealed && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setRevealed(true); }
+      }}
+    >
+      <span>{children}</span>
+    </span>
+  );
+}
+
+/** Safe React markdown formatter: **bold**, *italic*, __underline__, ~~strike~~, ||spoiler||, `code`, ```block```, > quote, emojis, mentions, and links. */
 const FormatText = memo(function FormatText({ text, mentionCtx }: { text: string; mentionCtx?: MentionContext }) {
   const jumbo = isEmojiOnlyMessage(text);
   const parts = text.split(/(```[\s\S]*?```)/g);
@@ -108,14 +130,44 @@ const FormatText = memo(function FormatText({ text, mentionCtx }: { text: string
           const code = part.slice(3, -3).replace(/^\n/, '');
           return <pre key={i} className="rc-code-block"><code>{code}</code></pre>;
         }
-        return <span key={i}>{formatInline(part, jumbo, mentionCtx)}</span>;
+        return <span key={i}>{formatLinesWithQuotes(part, jumbo, mentionCtx)}</span>;
       })}
     </span>
   );
 });
 
+function formatLinesWithQuotes(input: string, jumbo: boolean, mentionCtx?: MentionContext): ReactNode[] {
+  const lines = input.split('\n');
+  const out: ReactNode[] = [];
+  let quoteLines: string[] = [];
+  let normalLines: string[] = [];
+  let key = 0;
+  const flushNormal = () => {
+    if (!normalLines.length) return;
+    out.push(<span key={key++}>{formatInline(normalLines.join('\n'), jumbo, mentionCtx)}</span>);
+    normalLines = [];
+  };
+  const flushQuote = () => {
+    if (!quoteLines.length) return;
+    out.push(<blockquote key={key++} className="rc-quote">{formatInline(quoteLines.join('\n'), jumbo, mentionCtx)}</blockquote>);
+    quoteLines = [];
+  };
+  for (const line of lines) {
+    if (/^>\s?/.test(line)) {
+      flushNormal();
+      quoteLines.push(line.replace(/^>\s?/, ''));
+    } else {
+      flushQuote();
+      normalLines.push(line);
+    }
+  }
+  flushQuote();
+  flushNormal();
+  return out;
+}
+
 function formatInline(input: string, jumbo = false, mentionCtx?: MentionContext): ReactNode[] {
-  const regex = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|<:[A-Za-z0-9_]{2,32}:[0-9a-f-]{36}>|<@&[0-9a-f-]{36}>|https?:\/\/[^\s<>"']+|(?:^|[\s([{\-.,!?;:])@(?:everyone|here|[A-Za-z0-9_]{2,32})(?=$|[\s)\]}\-.,!?;:]))/gi;
+  const regex = /(`[^`\n]+`|\|\|[^|\n]+\|\||\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|~~[^~\n]+~~|<:[A-Za-z0-9_]{2,32}:[0-9a-f-]{36}>|<@&[0-9a-f-]{36}>|https?:\/\/[^\s<>"']+|(?:^|[\s([{\-.,!?;:])@(?:everyone|here|[A-Za-z0-9_]{2,32})(?=$|[\s)\]}\-.,!?;:]))/gi;
   const nodes: ReactNode[] = [];
   let last = 0;
   let match: RegExpExecArray | null;
@@ -130,8 +182,12 @@ function formatInline(input: string, jumbo = false, mentionCtx?: MentionContext)
     const token = match[0];
     if (token.startsWith('`')) {
       nodes.push(<code key={key++} className="rc-inline-code">{token.slice(1, -1)}</code>);
+    } else if (token.startsWith('||') && token.endsWith('||')) {
+      nodes.push(<SpoilerText key={key++}>{formatInline(token.slice(2, -2), false, mentionCtx)}</SpoilerText>);
     } else if (token.startsWith('**')) {
       nodes.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
+    } else if (token.startsWith('__') && token.endsWith('__')) {
+      nodes.push(<u key={key++}>{token.slice(2, -2)}</u>);
     } else if (token.startsWith('*')) {
       nodes.push(<em key={key++}>{token.slice(1, -1)}</em>);
     } else if (token.startsWith('~~')) {
@@ -281,6 +337,7 @@ type RowDispatch = {
   onCloseReactPicker: () => void;
   onReply: (m: Message) => void;
   onDelete: (m: Message) => void;
+  onOpenMenu: (m: Message, point: { x: number; y: number }) => void;
   onOpenServerExpressions?: (tab: 'emojis' | 'stickers') => void;
 };
 
@@ -292,6 +349,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   showDate,
   msgDate,
   isSelected,
+  isPinned,
   isEditing,
   editText,
   reactPickerOpen,
@@ -313,6 +371,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   showDate: boolean;
   msgDate: string;
   isSelected: boolean;
+  isPinned?: boolean;
   isEditing: boolean;
   editText: string;
   reactPickerOpen: boolean;
@@ -346,11 +405,17 @@ const ChatMessageRow = memo(function ChatMessageRow({
     <div data-msg-id={message.id} className="rc-msg-row-wrap">
       {showDate && <div className="rc-date"><span>{msgDate}</span></div>}
       <article
-        className={`rc-message ${same && !showDate ? 'grouped' : ''} ${isSelected ? 'is-selected' : ''} ${isMentioned ? 'is-mentioned' : ''}`}
+        className={`rc-message ${same && !showDate ? 'grouped' : ''} ${isSelected ? 'is-selected' : ''} ${isMentioned ? 'is-mentioned' : ''} ${isPinned ? 'is-pinned' : ''}`}
         onClick={e => {
           const t = e.target as HTMLElement;
           if (t.closest('button, a, input, textarea, video, audio, img, form, .rc-expr-popover')) return;
           dispatchRef.current.onSelectMsg(message.id);
+        }}
+        onContextMenu={e => {
+          const t = e.target as HTMLElement;
+          if (t.closest('input, textarea')) return;
+          e.preventDefault();
+          dispatchRef.current.onOpenMenu(message, { x: e.clientX, y: e.clientY });
         }}
       >
         {message.reply_to && (
@@ -388,12 +453,20 @@ const ChatMessageRow = memo(function ChatMessageRow({
                 {message.profile_tag && <span className="rc-msg-user-tag">{message.profile_tag}</span>}
                 <ServerTagBadge tag={message.server_tag} />
                 <time dateTime={new Date(message.created_at).toISOString()}>{time(message.created_at)}</time>
+                {isPinned && <span className="rc-msg-pin-tag" title="Mensagem fixada"><IcPin size={10} /> Fixada</span>}
               </header>
             )}
             {isEditing ? (
               <form onSubmit={e => { e.preventDefault(); dispatchRef.current.onSaveEdit(message.id, editText); }}>
-                <input aria-label="Editar mensagem" value={editText} maxLength={4000} onChange={e => dispatchRef.current.onEditText(e.target.value)} autoFocus />
-                <small>Enter para salvar · <button type="button" onClick={() => dispatchRef.current.onCancelEdit()}>Cancelar</button></small>
+                <input
+                  aria-label="Editar mensagem"
+                  value={editText}
+                  maxLength={4000}
+                  onChange={e => dispatchRef.current.onEditText(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); dispatchRef.current.onCancelEdit(); } }}
+                  autoFocus
+                />
+                <small>Enter para salvar · Esc para cancelar · <button type="button" onClick={() => dispatchRef.current.onCancelEdit()}>Cancelar</button></small>
               </form>
             ) : stickerMatch ? (
               <div className="rc-chat-sticker-wrap">
@@ -457,6 +530,18 @@ const ChatMessageRow = memo(function ChatMessageRow({
           {canDelete && (
             <button type="button" aria-label="Apagar mensagem" onClick={() => dispatchRef.current.onDelete(message)}>Apagar</button>
           )}
+          <button
+            type="button"
+            title="Mais ações"
+            aria-label="Mais ações da mensagem"
+            onClick={e => {
+              e.stopPropagation();
+              const r = e.currentTarget.getBoundingClientRect();
+              dispatchRef.current.onOpenMenu(message, { x: r.right, y: r.bottom + 4 });
+            }}
+          >
+            <IcMore size={13} />
+          </button>
         </div>
 
         {reactPickerOpen && (
@@ -545,6 +630,11 @@ export const ChatPanel = memo(function ChatPanel({
   selectionRef,
   lastReadId = 0,
   onMarkRead,
+  onTogglePin,
+  onNotice,
+  pinnedIds,
+  jumpToMsgId,
+  onJumpedToMsg,
 }: {
   channel: Channel | { id: string; name: string; type: 'text' } | null;
   userId: string;
@@ -574,6 +664,11 @@ export const ChatPanel = memo(function ChatPanel({
   isDm?: boolean;
   lastReadId?: number;
   onMarkRead?: (maxId: number) => void;
+  onTogglePin?: (m: Message, pinned: boolean) => void;
+  onNotice?: (text: string) => void;
+  pinnedIds?: Set<number>;
+  jumpToMsgId?: number | null;
+  onJumpedToMsg?: () => void;
   onOlder: () => void;
   onSend: (e: FormEvent, replyToId?: number | null) => void;
   onSendDirect?: (content: string, replyToId?: number | null) => Promise<void>;
@@ -811,8 +906,33 @@ export const ChatPanel = memo(function ChatPanel({
     onCloseReactPicker: () => setReactPickerMsg(null),
     onReply: (m) => { setReplyTo(m); composerRef.current?.focus(); },
     onDelete: onRequestDelete,
+    onOpenMenu: (m, pt) => {
+      setMsgMenu({
+        message: m,
+        x: Math.max(8, Math.min(pt.x, window.innerWidth - 230)),
+        y: Math.max(8, Math.min(pt.y, window.innerHeight - 240)),
+      });
+    },
     onOpenServerExpressions,
   };
+
+  const [msgMenu, setMsgMenu] = useState<{ message: Message; x: number; y: number } | null>(null);
+  const msgMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!msgMenu) return;
+    const dismiss = (e: PointerEvent) => { if (!msgMenuRef.current?.contains(e.target as Node)) setMsgMenu(null); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMsgMenu(null); };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', onKey); };
+  }, [msgMenu]);
+
+  useEffect(() => {
+    if (!jumpToMsgId) return;
+    jumpToMessage(jumpToMsgId);
+    onJumpedToMsg?.();
+  }, [jumpToMsgId, jumpToMessage, onJumpedToMsg]);
 
   const visibleMessages = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -875,6 +995,7 @@ export const ChatPanel = memo(function ChatPanel({
           showDate={showDate}
           msgDate={msgDate}
           isSelected={selectedMsgId === message.id}
+          isPinned={Boolean(pinnedIds?.has(message.id))}
           isEditing={isEditing}
           editText={isEditing ? editText : ''}
           reactPickerOpen={reactPickerMsg === message.id}
@@ -905,7 +1026,7 @@ export const ChatPanel = memo(function ChatPanel({
     });
   }, [visibleMessages, skip, firstUnreadId, editingId, selectedMsgId, editText, reactPickerMsg,
     stickerInfoMsg, userId, compact, canModerateMessages, canManageExpressions, currentServerId,
-    memberColorMap, roles, mentionCtx, safeExpressions, avatarOf]);
+    memberColorMap, roles, mentionCtx, safeExpressions, avatarOf, pinnedIds]);
 
   if (!channel || channel.type !== 'text') {
     return <p className="rc-muted">Selecione um canal de texto para conversar.</p>;
@@ -948,21 +1069,136 @@ export const ChatPanel = memo(function ChatPanel({
     if (!trigger) setMentionDismissedAt(null);
   }
 
+  const keepFocusRef = useRef(false);
+  const prevAttachmentOpenRef = useRef(attachmentOpen);
+  const [fmtSel, setFmtSel] = useState<{ start: number; end: number } | null>(null);
+
+  const refocusComposer = useCallback(() => {
+    const el = composerRef.current;
+    if (!el || composerDisabledReason) return;
+    requestAnimationFrame(() => {
+      if (composerRef.current && !composerDisabledReason) {
+        composerRef.current.focus({ preventScroll: true });
+      }
+    });
+  }, [composerRef, composerDisabledReason]);
+
+  useEffect(() => {
+    if (!sending && keepFocusRef.current) {
+      keepFocusRef.current = false;
+      if (!attachmentOpen) refocusComposer();
+    }
+  }, [sending, attachmentOpen, refocusComposer]);
+
+  useEffect(() => {
+    if (prevAttachmentOpenRef.current && !attachmentOpen) {
+      refocusComposer();
+    }
+    prevAttachmentOpenRef.current = attachmentOpen;
+  }, [attachmentOpen, refocusComposer]);
+
+  useEffect(() => {
+    const onSelectionChange = () => {
+      const el = composerRef.current;
+      if (!el || document.activeElement !== el) return;
+      const start = el.selectionStart ?? 0;
+      const end = el.selectionEnd ?? 0;
+      selectionRef.current = { start, end };
+      setFmtSel(end > start && !composerDisabledReason ? { start, end } : null);
+    };
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => document.removeEventListener('selectionchange', onSelectionChange);
+  }, [composerRef, composerDisabledReason, selectionRef]);
+
+  function syncSelectionBar(el: HTMLTextAreaElement) {
+    const start = el.selectionStart ?? 0;
+    const end = el.selectionEnd ?? 0;
+    selectionRef.current = { start, end };
+    if (end > start && !composerDisabledReason) setFmtSel({ start, end });
+    else setFmtSel(null);
+  }
+
+  function applyFormatting(kind: 'bold' | 'italic' | 'underline' | 'strike' | 'code' | 'quote' | 'spoiler') {
+    const el = composerRef.current;
+    if (!el) return;
+    const val = draftStore.get();
+    const start = el.selectionStart ?? fmtSel?.start ?? 0;
+    const end = el.selectionEnd ?? fmtSel?.end ?? 0;
+    if (end <= start) return;
+    const selectedText = val.slice(start, end);
+
+    let nextVal = val;
+    let nextStart = start;
+    let nextEnd = end;
+
+    if (kind === 'quote') {
+      const lines = selectedText.split('\n');
+      const allQuoted = lines.every(l => /^>\s?/.test(l));
+      const transformed = lines.map(l => allQuoted ? l.replace(/^>\s?/, '') : `> ${l}`).join('\n');
+      nextVal = val.slice(0, start) + transformed + val.slice(end);
+      nextEnd = start + transformed.length;
+    } else {
+      const wrapMap = {
+        bold: '**',
+        italic: '*',
+        underline: '__',
+        strike: '~~',
+        spoiler: '||',
+        code: selectedText.includes('\n') ? '```\n' : '`',
+      } as const;
+      const openMarker = wrapMap[kind];
+      const closeMarker = kind === 'code' && selectedText.includes('\n') ? '\n```' : openMarker;
+      const before = val.slice(Math.max(0, start - openMarker.length), start);
+      const after = val.slice(end, end + closeMarker.length);
+      if (before === openMarker && after === closeMarker) {
+        nextVal = val.slice(0, start - openMarker.length) + selectedText + val.slice(end + closeMarker.length);
+        nextStart = start - openMarker.length;
+        nextEnd = nextStart + selectedText.length;
+      } else if (selectedText.startsWith(openMarker) && selectedText.endsWith(closeMarker) && selectedText.length >= openMarker.length + closeMarker.length) {
+        const inner = selectedText.slice(openMarker.length, selectedText.length - closeMarker.length);
+        nextVal = val.slice(0, start) + inner + val.slice(end);
+        nextStart = start;
+        nextEnd = start + inner.length;
+      } else {
+        const wrapped = openMarker + selectedText + closeMarker;
+        nextVal = val.slice(0, start) + wrapped + val.slice(end);
+        nextStart = start + openMarker.length;
+        nextEnd = nextStart + selectedText.length;
+      }
+    }
+
+    if (nextVal.length > 4000) return;
+    onDraftChange(nextVal);
+    requestAnimationFrame(() => {
+      const node = composerRef.current;
+      if (!node) return;
+      node.focus({ preventScroll: true });
+      node.setSelectionRange(nextStart, nextEnd);
+      selectionRef.current = { start: nextStart, end: nextEnd };
+      setFmtSel(nextEnd > nextStart ? { start: nextStart, end: nextEnd } : null);
+    });
+  }
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (sending || composerDisabledReason) return;
     setMentionTrigger(null);
     setMentionDismissedAt(null);
+    setFmtSel(null);
+    keepFocusRef.current = true;
     const replyId = replyTo?.id ?? null;
     onSend(e, replyId);
     setReplyTo(null);
+    refocusComposer();
   }
 
   function handleSendInstant(content: string) {
     if (composerDisabledReason || !onSendDirect) return;
+    keepFocusRef.current = true;
     const replyId = replyTo?.id ?? null;
     void onSendDirect(content, replyId);
     setReplyTo(null);
+    refocusComposer();
   }
 
   return (
@@ -1182,6 +1418,24 @@ export const ChatPanel = memo(function ChatPanel({
           </div>
         )}
 
+        {fmtSel && !composerDisabledReason && (
+            <div
+              className="rc-format-toolbar"
+              role="toolbar"
+              aria-label="Formatação de texto"
+              onMouseDown={e => e.preventDefault()}
+              onPointerDown={e => e.preventDefault()}
+            >
+            <button type="button" title="Negrito (**texto**)" aria-label="Negrito" onClick={() => applyFormatting('bold')}><strong>B</strong></button>
+            <button type="button" title="Itálico (*texto*)" aria-label="Itálico" onClick={() => applyFormatting('italic')}><em>I</em></button>
+            <button type="button" title="Sublinhado (__texto__)" aria-label="Sublinhado" onClick={() => applyFormatting('underline')}><u>U</u></button>
+            <button type="button" title="Tachado (~~texto~~)" aria-label="Tachado" onClick={() => applyFormatting('strike')}><s>S</s></button>
+            <span className="rc-fmt-sep" aria-hidden="true" />
+            <button type="button" title="Citação (> texto)" aria-label="Citação" onClick={() => applyFormatting('quote')}>❝</button>
+            <button type="button" title="Código (`texto`)" aria-label="Código" onClick={() => applyFormatting('code')} className="rc-fmt-mono">{'</>'}</button>
+            <button type="button" title="Spoiler (||texto||)" aria-label="Spoiler" onClick={() => applyFormatting('spoiler')}><IcEye size={14} /></button>
+          </div>
+        )}
         <form className="rc-composer" onSubmit={handleSubmit} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); if (!composerDisabledReason) onChooseFile(e.dataTransfer.files); }}>
           <input hidden ref={fileInputRef} type="file" aria-label="Arquivo para enviar" onChange={e => { onChooseFile(e.target.files); e.target.value = ''; }} />
           <button type="button" aria-label="Anexar arquivo" title="Foto, GIF, vídeo ou arquivo (até 25 MB)" disabled={sending || !!composerDisabledReason} onClick={() => fileInputRef.current?.click()}>＋</button>
@@ -1196,7 +1450,9 @@ export const ChatPanel = memo(function ChatPanel({
             onChange={e => {
               const val = e.target.value;
               const caret = e.currentTarget.selectionStart ?? val.length;
-              selectionRef.current = { start: caret, end: e.currentTarget.selectionEnd ?? caret };
+              const end = e.currentTarget.selectionEnd ?? caret;
+              selectionRef.current = { start: caret, end };
+              setFmtSel(end > caret ? { start: caret, end } : null);
               syncMentionFromCaret(val, caret);
               onDraftChange(val);
               if (val.trim()) onTyping();
@@ -1204,10 +1460,13 @@ export const ChatPanel = memo(function ChatPanel({
             onSelect={e => {
               const start = e.currentTarget.selectionStart;
               const end = e.currentTarget.selectionEnd;
-              selectionRef.current = { start, end };
+              syncSelectionBar(e.currentTarget);
               if (start === end) syncMentionFromCaret(e.currentTarget.value, start);
               else setMentionTrigger(null);
             }}
+            onMouseUp={e => syncSelectionBar(e.currentTarget)}
+            onKeyUp={e => syncSelectionBar(e.currentTarget)}
+            onBlur={() => setFmtSel(null)}
             onPaste={e => { if (e.clipboardData.files.length && !composerDisabledReason) { e.preventDefault(); onChooseFile(e.clipboardData.files); } }}
             onKeyDown={e => {
               if (mentionMenuOpen) {
@@ -1230,6 +1489,20 @@ export const ChatPanel = memo(function ChatPanel({
                 if (e.key === 'Escape') {
                   e.preventDefault();
                   if (mentionTrigger) setMentionDismissedAt(mentionTrigger.start);
+                  return;
+                }
+              }
+              if (e.key === 'Escape' && replyTo && !mentionMenuOpen) {
+                e.preventDefault();
+                setReplyTo(null);
+                return;
+              }
+              if (e.key === 'ArrowUp' && !e.shiftKey && !draft && !mentionMenuOpen && !editingId) {
+                const lastOwn = [...messages].reverse().find(m => m.user_id === userId && !STICKER_RE.test((m.content || '').trim()) && m.content);
+                if (lastOwn) {
+                  e.preventDefault();
+                  setEditingId(lastOwn.id);
+                  setEditText(lastOwn.content);
                   return;
                 }
               }
@@ -1271,10 +1544,64 @@ export const ChatPanel = memo(function ChatPanel({
           >
             ☺
           </button>
-          <button aria-label={attachmentOpen ? undefined : 'Enviar mensagem'} title="Enviar mensagem" disabled={(!draft.trim() && !attachmentOpen) || sending || !!composerDisabledReason}>{sending ? '…' : <IcSend size={18} />}</button>
+          <button
+            type="submit"
+            onMouseDown={e => e.preventDefault()}
+            onPointerDown={e => e.preventDefault()}
+            aria-label={attachmentOpen ? undefined : 'Enviar mensagem'}
+            title="Enviar mensagem"
+            disabled={(!draft.trim() && !attachmentOpen) || sending || !!composerDisabledReason}
+          >
+            {sending ? '…' : <IcSend size={18} />}
+          </button>
         </form>
       </div>
-      {!compact && <div className="rc-composer-hint">Enter envia · @ para marcar pessoas, cargos, @everyone ou @here · **negrito**, *itálico*, `código`</div>}
+
+      {msgMenu && createPortal(
+        <div
+          ref={msgMenuRef}
+          className="rc-voice-context"
+          role="menu"
+          aria-label="Ações da mensagem"
+          style={{ left: msgMenu.x, top: msgMenu.y }}
+          onContextMenu={e => e.preventDefault()}
+        >
+          <button type="button" role="menuitem" onClick={() => { const m = msgMenu.message; setMsgMenu(null); setReplyTo(m); composerRef.current?.focus(); }}>
+            <span>Responder</span>
+          </button>
+          {onTogglePin && (isDm || msgMenu.message.user_id === userId || Boolean(canModerateMessages)) && (() => {
+            const pinned = Boolean(pinnedIds?.has(msgMenu.message.id));
+            return (
+              <button type="button" role="menuitem" onClick={() => { const m = msgMenu.message; setMsgMenu(null); onTogglePin(m, pinned); }}>
+                <span>{pinned ? 'Desafixar mensagem' : 'Fixar mensagem'}</span>
+              </button>
+            );
+          })()}
+          {msgMenu.message.content && (
+            <button type="button" role="menuitem" onClick={() => {
+              const txt = msgMenu.message.content;
+              setMsgMenu(null);
+              void navigator.clipboard?.writeText(txt).then(() => onNotice?.('Texto copiado!')).catch(() => {});
+            }}>
+              <span>Copiar texto</span>
+            </button>
+          )}
+          {msgMenu.message.user_id === userId && !STICKER_RE.test((msgMenu.message.content || '').trim()) && (
+            <button type="button" role="menuitem" onClick={() => { const m = msgMenu.message; setMsgMenu(null); setEditingId(m.id); setEditText(m.content); }}>
+              <span>Editar mensagem</span>
+            </button>
+          )}
+          {(msgMenu.message.user_id === userId || Boolean(canModerateMessages)) && (
+            <>
+              <div className="rc-context-separator" />
+              <button type="button" role="menuitem" className="danger" onClick={() => { const m = msgMenu.message; setMsgMenu(null); onRequestDelete(m); }}>
+                <span>Apagar mensagem</span>
+              </button>
+            </>
+          )}
+        </div>,
+        document.body,
+      )}
     </>
   );
 });

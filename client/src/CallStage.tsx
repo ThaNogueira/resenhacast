@@ -452,9 +452,9 @@ export function CallStage({
             {isCamFocus && focusCamera && (
               <div className="rc-stream-stage rc-focus-stage">
                 <div className="rc-ambient-glow" aria-hidden="true" />
-                {local.getCamStream(focusCamera.userId)
+                {!personPrefs(focusCamera.userId).videoOff && local.getCamStream(focusCamera.userId)
                   ? <MediaVideo stream={local.getCamStream(focusCamera.userId)!} mirror={focusCamera.userId === userId} remoteTrack={local.getVideoTrack(focusCamera.userId, 'camera')} />
-                  : <div className="rc-stream-wait">Câmera de {focusCamera.name} indisponível.</div>}
+                  : <div className="rc-stream-wait">{personPrefs(focusCamera.userId).videoOff ? `Vídeo de ${focusCamera.name} desativado para você.` : `Câmera de ${focusCamera.name} indisponível.`}</div>}
                 <div className="rc-stream-label">
                   {focusCamera.userId === userId ? 'Sua câmera tá ligada' : `Câmera de ${focusCamera.name}`}
                 </div>
@@ -520,7 +520,8 @@ export function CallStage({
                 )}
 
                 {participantTiles.map(v => {
-                  const cam = local.getCamStream(v.userId);
+                  const pPrefs = personPrefs(v.userId);
+                  const cam = pPrefs.videoOff ? null : local.getCamStream(v.userId);
                   const streamKey = `screen:${v.userId}`;
                   const isWatchingScreen = watchedStreams.includes(streamKey);
                   const viewers = streamViewers[streamKey] || [];
@@ -530,11 +531,11 @@ export function CallStage({
                       key={v.userId}
                       onClick={() => {
                         // Clicking a participant NEVER auto-opens their live stream; only focuses camera if camera is active.
-                        if (v.cam) { onSetFocusedCamera(v.userId); onSetLayout('focus-camera'); setTheaterMode(false); }
+                        if (v.cam && !pPrefs.videoOff) { onSetFocusedCamera(v.userId); onSetLayout('focus-camera'); setTheaterMode(false); }
                       }}
                       onContextMenu={event => { event.preventDefault(); onOpenParticipantMenu(v, { x: event.clientX, y: event.clientY }); }}
                     >
-                      {v.cam && cam ? (
+                      {v.cam && cam && !pPrefs.videoOff ? (
                         <MediaVideo stream={cam} mirror={v.userId === userId} remoteTrack={local.getVideoTrack(v.userId, 'camera')} />
                       ) : (
                         <div className="rc-video-avatar">

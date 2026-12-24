@@ -220,8 +220,7 @@ export function LiveBadge({
         aria-label={`Transmissão AO VIVO de ${name}`}
         onClick={(e) => {
           e.stopPropagation();
-          if (open) setOpen(false);
-          else openNow();
+          openNow();
         }}
       >
         AO VIVO
@@ -297,7 +296,7 @@ export function LiveBadge({
                 className="rc-primary"
                 onClick={() => { setOpen(false); onWatch(); }}
               >
-                {isSelf ? 'Ver minha transmissão' : 'Assistir transmissão'}
+                {isSelf ? 'Ver minha transmissão' : 'Ver transmissão'}
               </button>
             )}
           </div>

@@ -304,12 +304,16 @@ export interface PeerAudioPrefs {
   voiceMuted: boolean;
   screenVol: number;
   screenMuted: boolean;
+  sbMuted?: boolean;
+  videoOff?: boolean;
 }
 export const DEFAULT_PREFS: PeerAudioPrefs = {
   voiceVol: 100,
   voiceMuted: false,
   screenVol: 100,
   screenMuted: false,
+  sbMuted: false,
+  videoOff: false,
 };
 
 export function VolumeDuo({

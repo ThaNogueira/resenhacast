@@ -25,21 +25,33 @@ export function FilePreview({ file, large = false }: { file: File; large?: boole
   return <div className={`rc-file-preview ${large ? 'large' : ''}`}>{file.type.startsWith('image/') && file.type!=='image/svg+xml' ? <img src={url} alt="Prévia do anexo" decoding="async"/> : <span aria-hidden="true">📎</span>}<span><strong>{file.name}</strong><small>{(file.size/1024/1024).toFixed(2)} MB</small></span></div>;
 }
 export const Attachment = memo(function Attachment({ message }: { message: Message }) {
+  const isSpoiler = Boolean(message.attachment_spoiler);
   const [open, setOpen] = useState(false);
+  const [revealed, setRevealed] = useState(!isSpoiler);
   const [note, setNote] = useState('');
+  useEffect(() => {
+    setRevealed(!Boolean(message.attachment_spoiler));
+  }, [message.id, message.attachment_spoiler]);
   if (!message.attachment_id) return null;
   const base = message.thread_id ? '/api/dm/attachments' : '/api/attachments';
   const url=`${base}/${message.attachment_id}`,mime=message.attachment_mime||'',name=message.attachment_name||'Arquivo';
   const visual = mime.startsWith('image/') || mime.startsWith('video/');
+  const blurred = visual && isSpoiler && !revealed;
   return <div className="rc-attachment">
-    {visual ? <div className="rc-attachment-media">
+    {visual ? <div className={`rc-attachment-media ${blurred ? 'is-spoiler' : ''}`}>
       {mime.startsWith('image/')
-        ? <button type="button" className="rc-attachment-open" onClick={() => setOpen(true)} aria-label={`Ampliar ${name}`}><img src={url} alt={name} loading="lazy" decoding="async"/></button>
-        : <NearbyMedia estimate={180}><video src={url} controls preload="metadata" playsInline aria-label={name}/></NearbyMedia>}
-      <div className="rc-attachment-tools">
-        <button type="button" title="Encaminhar" aria-label="Encaminhar" onClick={async () => { const m = await import('./MediaLightbox'); const r = await m.forwardMedia(url, name); if (r) { setNote(r); setTimeout(() => setNote(''), 1800); } }}>↪</button>
-        <button type="button" title="Baixar" aria-label="Baixar" onClick={() => void import('./MediaLightbox').then(m => m.downloadMedia(`${url}?download=1`, name))}>⬇</button>
-      </div>
+        ? <button type="button" className="rc-attachment-open" onClick={() => { if (blurred) setRevealed(true); else setOpen(true); }} aria-label={blurred ? `Revelar spoiler ${name}` : `Ampliar ${name}`}><img src={url} alt={name} loading="lazy" decoding="async"/></button>
+        : <NearbyMedia estimate={180}><video src={url} controls={!blurred} preload="metadata" playsInline aria-label={name}/></NearbyMedia>}
+      {blurred ? (
+        <button type="button" className="rc-spoiler-curtain" onClick={() => setRevealed(true)} aria-label={`Revelar mídia marcada como spoiler: ${name}`}>
+          <span>SPOILER</span>
+        </button>
+      ) : (
+        <div className="rc-attachment-tools">
+          <button type="button" title="Encaminhar" aria-label="Encaminhar" onClick={async () => { const m = await import('./MediaLightbox'); const r = await m.forwardMedia(url, name); if (r) { setNote(r); setTimeout(() => setNote(''), 1800); } }}>↪</button>
+          <button type="button" title="Baixar" aria-label="Baixar" onClick={() => void import('./MediaLightbox').then(m => m.downloadMedia(`${url}?download=1`, name))}>⬇</button>
+        </div>
+      )}
       {note && <span className="rc-attachment-note">{note}</span>}
     </div>
     : mime.startsWith('audio/') ? <audio src={url} controls preload="none" aria-label={name}/>

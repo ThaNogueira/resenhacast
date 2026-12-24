@@ -143,7 +143,7 @@ try {
   assert.ok(second.messages.at(-1).id<first.messages[0].id);
   assert.ok(db.prepare('SELECT password_hash FROM users WHERE id=?').get(ownerUser.id).password_hash.startsWith('scrypt$'));
   assert.equal(db.prepare('SELECT count(*) AS n FROM sessions WHERE token_hash=?').get(owner.cookie.split('=')[1]).n,0);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version,9);db.close();
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version,11);db.close();
   const snapshot=path.join(directory,'snapshot.sqlite');
   execFileSync(process.execPath,['dist/backup.js',snapshot],{cwd:fileURLToPath(new URL('../server/',import.meta.url)),env:{...process.env,DATABASE_PATH:dbPath},windowsHide:true,stdio:'pipe'});
   const restored=new DatabaseSync(snapshot,{readOnly:true});
@@ -157,10 +157,28 @@ try {
     const response=await fetch(`${base}/api/channels/${textChannel.id}/attachments?name=${encodeURIComponent(name)}&caption=GIF`,{method:'POST',headers:{Cookie:account.cookie,Origin:base,'X-ResenhaCast':'1','Content-Type':'application/octet-stream'},body:bytes});
     const value=await response.json();assert.equal(response.status,expected,JSON.stringify(value));return value.message;
   }
+  // Pin & unpin check in channel
+  const pinMsg=await member.request(`/channels/${textChannel.id}/messages`,'POST',{content:'Mensagem importante para fixar'},201);
+  await b.next('message:new');
+  await member.request(`/channels/${textChannel.id}/pins/${pinMsg.message.id}`,'POST',{},201);
+  await b.next('pins:update');
+  const pinsList=await owner.request(`/channels/${textChannel.id}/pins`);
+  assert.equal(pinsList.pins.length,1);
+  assert.equal(pinsList.pins[0].id,pinMsg.message.id);
+  await member.request(`/channels/${textChannel.id}/pins/${pinMsg.message.id}`,'DELETE');
+  await b.next('pins:update');
+  assert.equal((await owner.request(`/channels/${textChannel.id}/pins`)).pins.length,0);
+  await member.request(`/messages/${pinMsg.message.id}`,'DELETE');
+  await b.next('message:delete');
   await upload(outsider,gif,'no.gif',403);
   const media=await upload(owner,gif,'reaction.gif');
   assert.equal(media.attachment_mime,'image/gif');
   assert.equal((await b.next('message:new')).message.attachment_id,media.attachment_id);
+  const spoilerRes=await fetch(`${base}/api/channels/${textChannel.id}/attachments?name=spoiler.gif&caption=SP&spoiler=1`,{method:'POST',headers:{Cookie:owner.cookie,Origin:base,'X-ResenhaCast':'1','Content-Type':'application/octet-stream'},body:gif});
+  const spoilerPayload=await spoilerRes.json();assert.equal(spoilerRes.status,201);assert.equal(spoilerPayload.message.attachment_spoiler,1);
+  assert.equal((await b.next('message:new')).message.attachment_id,spoilerPayload.message.attachment_id);
+  await owner.request(`/messages/${spoilerPayload.message.id}`,'DELETE');
+  assert.equal((await b.next('message:delete')).id,spoilerPayload.message.id);
   const mediaURL=`${base}/api/attachments/${media.attachment_id}`;
   assert.equal((await fetch(mediaURL)).status,401);
   assert.equal((await fetch(mediaURL,{headers:{Cookie:outsider.cookie}})).status,403);
@@ -391,8 +409,8 @@ try {
   await otherSession.request('/auth/me','GET',undefined,401);
   await anon.request('/auth/login','POST',{login:'owner',password:'testing-pass-123'},401);
   await anon.request('/auth/login','POST',{login:'owner',password});
-  console.log('PASS: schema v9, reset expiration, replacement, atomic use, session revocation and login.');
-  console.log('PASS: auth, unique identities, CSRF, private membership, invites, owner/role permissions, realtime edits/deletes, pagination, password/session hashing, malformed WS, unavailable SFU, migrations v9, profiles/notes/animated-gif, friends/blocks, DMs/attachments, expressions (emojis/stickers/sounds), GIF library/favorites, bans, audit logs, online backup integrity, persistence/restart and logout.');
+  console.log('PASS: schema v11, reset expiration, replacement, atomic use, session revocation and login.');
+  console.log('PASS: auth, unique identities, CSRF, private membership, invites, owner/role permissions, realtime edits/deletes, pagination, password/session hashing, malformed WS, unavailable SFU, migrations v11, attachment spoilers, pinned messages, profiles/notes/animated-gif, friends/blocks, DMs/attachments, expressions (emojis/stickers/sounds), GIF library/favorites, bans, audit logs, online backup integrity, persistence/restart and logout.');
 } finally {
   await stop();
   // Only the unique directory created by this test is removed.

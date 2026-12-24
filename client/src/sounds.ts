@@ -32,6 +32,8 @@ const SOUND_FILES: Partial<Record<SoundCue, { url: string; gain: number }>> = {
   startup: { url: '/sounds/startup.mp3', gain: 0.72 },
   join: { url: '/sounds/join-call.mp3', gain: 0.85 },
   leave: { url: '/sounds/leave-call.mp3', gain: 0.85 },
+  peerJoin: { url: '/sounds/join-call.mp3', gain: 0.78 },
+  peerLeave: { url: '/sounds/leave-call.mp3', gain: 0.85 },
   mute: { url: '/sounds/mute-mic.mp3', gain: 0.85 },
   unmute: { url: '/sounds/unmute-mic.mp3', gain: 0.85 },
   screenStart: { url: '/sounds/stream-start.mp3', gain: 0.82 },

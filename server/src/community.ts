@@ -377,7 +377,7 @@ async function facebookEmbed(id: string): Promise<LinkEmbed> {
 
 const messageSQL = `
   SELECT m.*, u.username, u.display_name, u.avatar, u.profile_tag,
-    a.id AS attachment_id, a.name AS attachment_name, a.mime AS attachment_mime, a.size AS attachment_size,
+    a.id AS attachment_id, a.name AS attachment_name, a.mime AS attachment_mime, a.size AS attachment_size, COALESCE(a.spoiler, 0) AS attachment_spoiler,
     rm.id AS reply_id, rm.user_id AS reply_user_id, rm.content AS reply_content,
     ru.display_name AS reply_display_name, ru.username AS reply_username
   FROM messages m
@@ -388,7 +388,7 @@ const messageSQL = `
 `;
 const dmMessageSQL = `
   SELECT m.*, u.username, u.display_name, u.avatar, u.profile_tag,
-    a.id AS attachment_id, a.name AS attachment_name, a.mime AS attachment_mime, a.size AS attachment_size,
+    a.id AS attachment_id, a.name AS attachment_name, a.mime AS attachment_mime, a.size AS attachment_size, COALESCE(a.spoiler, 0) AS attachment_spoiler,
     rm.id AS reply_id, rm.user_id AS reply_user_id, rm.content AS reply_content,
     ru.display_name AS reply_display_name, ru.username AS reply_username
   FROM dm_messages m
@@ -1394,6 +1394,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     if (uploadsInFlight >= 4) fail(429, 'Há muitos envios. Tente novamente em instantes.');
     const name = text(req.query.name, 1, 180, 'Nome do arquivo').replace(/[\\/\x00-\x1f\x7f]/g, '_');
     const caption = req.query.caption === undefined ? '' : text(req.query.caption, 0, 4000, 'Legenda');
+    const spoiler = req.query.spoiler === '1' || req.query.spoiler === 'true' ? 1 : 0;
     const replyToRaw = req.query.reply_to_id ? Number(req.query.reply_to_id) : null;
     const replyToId = replyToRaw && Number.isSafeInteger(replyToRaw) && one('SELECT id FROM messages WHERE id=? AND channel_id=?', replyToRaw, row.id) ? replyToRaw : null;
     const size = Number(req.get('Content-Length'));
@@ -1420,7 +1421,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
         messageId = transaction(() => {
           const result = run('INSERT INTO messages(channel_id,user_id,content,created_at,reply_to_id) VALUES (?,?,?,?,?)', row.id, me(res).user.id, caption, Date.now(), replyToId);
           const value = Number(result.lastInsertRowid);
-          run('INSERT INTO attachments VALUES (?,?,?,?,?)', fileId, value, name, detectedMime, size);
+          run('INSERT INTO attachments(id,message_id,name,mime,size,spoiler) VALUES (?,?,?,?,?,?)', fileId, value, name, detectedMime, size, spoiler);
           return value;
         });
       } catch (error) { removeUploads([fileId]); throw error; }
@@ -1538,10 +1539,123 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
         fail(403, 'Você só pode apagar suas mensagens.');
       }
       const file = one('SELECT id FROM attachments WHERE message_id=?', message.id);
+      run('DELETE FROM pinned_messages WHERE scope=? AND scope_id=? AND message_id=?', 'channel', message.channel_id, message.id);
       run('DELETE FROM messages WHERE id=?', message.id);
       if (file) removeUploads([file.id]);
       broadcast(row.server_id, { type: 'message:delete', channelId: message.channel_id, id: message.id });
     }
+    res.json({ ok: true });
+  }));
+
+  // ---------- Mensagens fixadas (Canais & DMs) ----------
+  function hydrateChannelPins(channelId: string) {
+    const pinRows = all<{ message_id: number; pinned_by: string; pinned_at: number; pinned_by_name: string }>(
+      `SELECT p.message_id, p.pinned_by, p.pinned_at, u.display_name AS pinned_by_name
+       FROM pinned_messages p JOIN users u ON u.id = p.pinned_by
+       WHERE p.scope='channel' AND p.scope_id=? ORDER BY p.pinned_at DESC LIMIT 50`,
+      channelId,
+    );
+    if (!pinRows.length) return [];
+    const ids = pinRows.map(r => r.message_id);
+    const placeholders = ids.map(() => '?').join(',');
+    const hydrated = hydrateMessages(all(`${messageSQL} WHERE m.channel_id=? AND m.id IN (${placeholders})`, channelId, ...ids)) as Array<Record<string, any>>;
+    const byId = new Map(hydrated.map(m => [Number(m.id), m]));
+    return pinRows
+      .map(pr => {
+        const msg = byId.get(pr.message_id);
+        return msg ? { ...msg, pinned_at: pr.pinned_at, pinned_by: pr.pinned_by, pinned_by_name: pr.pinned_by_name } : null;
+      })
+      .filter(Boolean);
+  }
+
+  function hydrateDmPins(threadId: string) {
+    const pinRows = all<{ message_id: number; pinned_by: string; pinned_at: number; pinned_by_name: string }>(
+      `SELECT p.message_id, p.pinned_by, p.pinned_at, u.display_name AS pinned_by_name
+       FROM pinned_messages p JOIN users u ON u.id = p.pinned_by
+       WHERE p.scope='dm' AND p.scope_id=? ORDER BY p.pinned_at DESC LIMIT 50`,
+      threadId,
+    );
+    if (!pinRows.length) return [];
+    const ids = pinRows.map(r => r.message_id);
+    const placeholders = ids.map(() => '?').join(',');
+    const hydrated = hydrateDmMessages(all(`${dmMessageSQL} WHERE m.thread_id=? AND m.id IN (${placeholders})`, threadId, ...ids)) as Array<Record<string, any>>;
+    const byId = new Map(hydrated.map(m => [Number(m.id), m]));
+    return pinRows
+      .map(pr => {
+        const msg = byId.get(pr.message_id);
+        return msg ? { ...msg, pinned_at: pr.pinned_at, pinned_by: pr.pinned_by, pinned_by_name: pr.pinned_by_name } : null;
+      })
+      .filter(Boolean);
+  }
+
+  api.get('/channels/:id/pins', route((req, res) => {
+    const row = channel(me(res).user.id, String(req.params.id));
+    res.json({ pins: hydrateChannelPins(row.id) });
+  }));
+
+  api.post('/channels/:id/pins/:msgId', route((req, res) => {
+    const myId = me(res).user.id;
+    const row = channel(myId, String(req.params.id));
+    const msgId = Number(req.params.msgId);
+    const msg = one<{ id: number; user_id: string }>('SELECT id, user_id FROM messages WHERE id=? AND channel_id=?', msgId, row.id);
+    if (!msg) fail(404, 'Mensagem não encontrada.');
+    if (msg.user_id !== myId && !hasPerm(myId, row.server_id, PERM.MANAGE_MESSAGES)) {
+      fail(403, 'Sem permissão para fixar mensagens de outros membros.');
+    }
+    const existing = one('SELECT 1 FROM pinned_messages WHERE scope=? AND scope_id=? AND message_id=?', 'channel', row.id, msgId);
+    if (!existing) {
+      const total = one<{ n: number }>('SELECT count(*) AS n FROM pinned_messages WHERE scope=? AND scope_id=?', 'channel', row.id)?.n || 0;
+      if (total >= 50) fail(400, 'Este canal já atingiu o limite de 50 mensagens fixadas.');
+      run('INSERT INTO pinned_messages(scope,scope_id,message_id,pinned_by,pinned_at) VALUES (?,?,?,?,?)', 'channel', row.id, msgId, myId, Date.now());
+      broadcast(row.server_id, { type: 'pins:update', scope: 'channel', scopeId: row.id });
+    }
+    res.status(201).json({ ok: true });
+  }));
+
+  api.delete('/channels/:id/pins/:msgId', route((req, res) => {
+    const myId = me(res).user.id;
+    const row = channel(myId, String(req.params.id));
+    const msgId = Number(req.params.msgId);
+    const pin = one<{ pinned_by: string }>('SELECT pinned_by FROM pinned_messages WHERE scope=? AND scope_id=? AND message_id=?', 'channel', row.id, msgId);
+    if (!pin) fail(404, 'Mensagem não está fixada.');
+    const msg = one<{ user_id: string }>('SELECT user_id FROM messages WHERE id=? AND channel_id=?', msgId, row.id);
+    if (pin.pinned_by !== myId && msg?.user_id !== myId && !hasPerm(myId, row.server_id, PERM.MANAGE_MESSAGES)) {
+      fail(403, 'Sem permissão para desafixar esta mensagem.');
+    }
+    run('DELETE FROM pinned_messages WHERE scope=? AND scope_id=? AND message_id=?', 'channel', row.id, msgId);
+    broadcast(row.server_id, { type: 'pins:update', scope: 'channel', scopeId: row.id });
+    res.json({ ok: true });
+  }));
+
+  api.get('/dms/:id/pins', route((req, res) => {
+    const thread = dmParticipant(me(res).user.id, String(req.params.id));
+    res.json({ pins: hydrateDmPins(thread.id) });
+  }));
+
+  api.post('/dms/:id/pins/:msgId', route((req, res) => {
+    const myId = me(res).user.id;
+    const thread = dmParticipant(myId, String(req.params.id));
+    const msgId = Number(req.params.msgId);
+    const msg = one<{ id: number }>('SELECT id FROM dm_messages WHERE id=? AND thread_id=?', msgId, thread.id);
+    if (!msg) fail(404, 'Mensagem não encontrada.');
+    const existing = one('SELECT 1 FROM pinned_messages WHERE scope=? AND scope_id=? AND message_id=?', 'dm', thread.id, msgId);
+    if (!existing) {
+      const total = one<{ n: number }>('SELECT count(*) AS n FROM pinned_messages WHERE scope=? AND scope_id=?', 'dm', thread.id)?.n || 0;
+      if (total >= 50) fail(400, 'Esta conversa já atingiu o limite de 50 mensagens fixadas.');
+      run('INSERT INTO pinned_messages(scope,scope_id,message_id,pinned_by,pinned_at) VALUES (?,?,?,?,?)', 'dm', thread.id, msgId, myId, Date.now());
+      sendToUser(thread.user1_id, { type: 'pins:update', scope: 'dm', scopeId: thread.id });
+      sendToUser(thread.user2_id, { type: 'pins:update', scope: 'dm', scopeId: thread.id });
+    }
+    res.status(201).json({ ok: true });
+  }));
+
+  api.delete('/dms/:id/pins/:msgId', route((req, res) => {
+    const myId = me(res).user.id;
+    const thread = dmParticipant(myId, String(req.params.id));
+    const msgId = Number(req.params.msgId);
+    run('DELETE FROM pinned_messages WHERE scope=? AND scope_id=? AND message_id=?', 'dm', thread.id, msgId);
+    sendToUser(thread.user1_id, { type: 'pins:update', scope: 'dm', scopeId: thread.id });
+    sendToUser(thread.user2_id, { type: 'pins:update', scope: 'dm', scopeId: thread.id });
     res.json({ ok: true });
   }));
 
@@ -1813,6 +1927,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     if (uploadsInFlight >= 4) fail(429, 'Há muitos envios. Tente novamente em instantes.');
     const name = text(req.query.name, 1, 180, 'Nome do arquivo').replace(/[\\/\x00-\x1f\x7f]/g, '_');
     const caption = req.query.caption === undefined ? '' : text(req.query.caption, 0, 4000, 'Legenda');
+    const spoiler = req.query.spoiler === '1' || req.query.spoiler === 'true' ? 1 : 0;
     const replyToRaw = req.query.reply_to_id ? Number(req.query.reply_to_id) : null;
     const replyToId = replyToRaw && Number.isSafeInteger(replyToRaw) && one('SELECT id FROM dm_messages WHERE id=? AND thread_id=?', replyToRaw, thread.id) ? replyToRaw : null;
     const size = Number(req.get('Content-Length'));
@@ -1840,7 +1955,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
         messageId = transaction(() => {
           const result = run('INSERT INTO dm_messages(thread_id,user_id,content,created_at,reply_to_id) VALUES (?,?,?,?,?)', thread.id, myId, caption, now, replyToId);
           const value = Number(result.lastInsertRowid);
-          run('INSERT INTO dm_attachments VALUES (?,?,?,?,?)', fileId, value, name, detectedMime, size);
+          run('INSERT INTO dm_attachments(id,message_id,name,mime,size,spoiler) VALUES (?,?,?,?,?,?)', fileId, value, name, detectedMime, size, spoiler);
           run('UPDATE dm_threads SET last_message_at=?, user1_hidden=0, user2_hidden=0 WHERE id=?', now, thread.id);
           return value;
         });
@@ -1894,6 +2009,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
       sendToUser(thread.user2_id, { type: 'dm:update', threadId: thread.id, message: updated });
     } else {
       const file = one('SELECT id FROM dm_attachments WHERE message_id=?', message.id);
+      run('DELETE FROM pinned_messages WHERE scope=? AND scope_id=? AND message_id=?', 'dm', message.thread_id, message.id);
       run('DELETE FROM dm_messages WHERE id=?', message.id);
       if (file) removeUploads([file.id]);
       sendToUser(thread.user1_id, { type: 'dm:delete', threadId: thread.id, id: message.id });

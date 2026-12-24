@@ -1,5 +1,25 @@
 # Histórico
 
+## 24/12/2026 — Quality of Life estilo Discord, mensagens fixadas, barra de formatação, spoilers e som de call • Desktop 1.0.35 e iOS 1.0.27 (28)
+
+- **Quality of Life global e navegação ([`ConversationTabs.tsx`](client/src/ConversationTabs.tsx), [`Workspace.tsx`](client/src/Workspace.tsx), [`ChatPanel.tsx`](client/src/ChatPanel.tsx), [`workspace.css`](client/src/workspace.css)):**
+  - **Quick Switcher (`Ctrl+K` / `Cmd+K`) e `Ctrl+Tab`:** abertura global com prioridade para não-lidas, busca em canais/DMs/amigos/servidores e navegação por teclado (`↑`/`↓`/`Enter`).
+  - **Mensagens fixadas em tempo real (`pinned_messages` / schema v11):** endpoints `/channels/:id/pins` e `/dms/:id/pins` ([`database.ts`](server/src/database.ts), [`community.ts`](server/src/community.ts)), botão no cabeçalho e no drawer da call, salto suave para a mensagem original e tag `Fixada`.
+  - **Menus contextuais nativos:** menu de canal (botão direito: *Marcar como lido*, *Abrir em nova aba*, *Silenciar canal*, *Copiar nome*, *Renomear/Excluir*), menu de mensagem (`⋯` e botão direito: *Responder*, *Fixar/Desafixar*, *Copiar texto*, *Editar/Apagar*), botão *Marcar servidor como lido* no menu do servidor e atalho seta `↑` no composer vazio para editar a última mensagem própria.
+  - **Status rápido no dock:** clicar no próprio perfil no dock inferior esquerdo abre pop-up compacto para copiar `@username`, alterar/limpar `custom_status` via presets ou texto e acessar perfil/configurações.
+
+- **Padronização do som de chamada ([`sounds.ts`](client/src/sounds.ts)):**
+  - `peerJoin` e `peerLeave` mapeados para `/sounds/join-call.mp3` e `/sounds/leave-call.mp3` em `SOUND_FILES`, fazendo com que todos os participantes da call ouçam exatamente o mesmo efeito de entrada/saída que o próprio usuário.
+- **Lista de voz, LiveBadge e Mini Perfil ([`Workspace.tsx`](client/src/Workspace.tsx), [`StreamBadge.tsx`](client/src/StreamBadge.tsx), [`CallStage.tsx`](client/src/CallStage.tsx), [`components.tsx`](client/src/components.tsx)):**
+  - Clicar com o botão esquerdo em um participante na lista da call abre o **Mini Perfil** em vez do diálogo isolado de volume.
+  - Clicar em `AO VIVO` mantém o pop-up de prévia aberto e exige o clique em **Ver transmissão** (`Ver minha transmissão` para si mesmo) antes de assinar o stream, inclusive na lista lateral de membros (`MemberSections`).
+  - **Menu contextual redesenhado (`VoiceContextMenu`)** com o estilo visual do ResenhaCast e ações reais alinhadas ao Discord: `Perfil`, `Mencionar`, `Mensagem`, `Adicionar nota` (*Visível apenas para você*, persistida em `/users/:id/note`), slider estilizado `Volume do usuário` (`0–200%`), checkboxes customizados (`Silenciar`, `Silenciar efeitos sonoros`, `Desativar vídeo` com efeito local real em `soundboard:play` e `CallStage`, além de `Ver transmissão` / `Silenciar transmissão`), `Convidar para o servidor ›`, `Adicionar/Remover amigo`, `Bloquear/Desbloquear` e submenus de servidor (`Cargos ›`, `Expulsar do servidor`, `Banir do servidor`).
+- **Chat, foco contínuo, formatação e spoilers ([`ChatPanel.tsx`](client/src/ChatPanel.tsx), [`ChatExtras.tsx`](client/src/ChatExtras.tsx), [`Workspace.tsx`](client/src/Workspace.tsx), [`workspace.css`](client/src/workspace.css), [`database.ts`](server/src/database.ts), [`community.ts`](server/src/community.ts), [`client/src/community.ts`](client/src/community.ts)):**
+  - Removido o texto de dica inferior (`.rc-composer-hint`).
+  - Mantido o foco no campo de texto após enviar mensagens tanto com `Enter` quanto clicando/tocando no botão **Enviar mensagem** (desktop, call drawer e mobile) e ao fechar/enviar mídia no modal de anexo.
+  - Barra flutuante de formatação ao selecionar texto no composer (`B`, `I`, `U`, `S`, `❝`, `</>`, Spoiler `||...||`) com renderização de `__sublinhado__`, `> citação` e `||spoiler||` clicável para revelar.
+  - Migration v10 (`attachments.spoiler` e `dm_attachments.spoiler`) + checkbox **Marcar como spoiler** no envio de imagens/vídeos, exibindo mídia desfocada até o clique em **SPOILER**.
+
 ## 24/12/2026 — Estilo, tamanho e altura arrastável das legendas no Cineminha • Desktop 1.0.34 e iOS 1.0.26 (27)
 
 - **Personalização completa das legendas ([`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx), [`cineminha.css`](client/src/cineminha.css)):**

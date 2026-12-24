@@ -308,9 +308,20 @@ async function checkSender() {
   let sourceFrames = 0;
   let encodedFrames = 0;
   let sourceFps = 50;
+  let dimensions = { width: 1920, height: 1080 };
+  const captureChanges = [];
+  const desktopTrack = {
+    ...gameTrack,
+    getSettings: () => ({ ...dimensions, frameRate: 68 }),
+    getConstraints: () => ({ width: { max: 1920 }, height: { max: 1080 }, frameRate: { max: 68, ideal: 68 } }),
+    applyConstraints: async c => {
+      dimensions = { width: c.width.max, height: c.height.max };
+      captureChanges.push([dimensions.width, dimensions.height, c.frameRate.max]);
+    },
+  };
   let encoding = { maxFramerate: 60, maxBitrate: 3600000 };
   const subscriber = {
-    track: gameTrack,
+    track: desktopTrack,
     getParameters: () => ({ encodings: [{ ...encoding }] }),
     async setParameters(params) {
       encoding = params.encodings[0];
@@ -330,21 +341,29 @@ async function checkSender() {
     },
   };
   const startChanges = ratesUnderLoad.length;
-  const dispose = api.watchScreen(gameTrack, subscriber, target, true, true);
+  const dispose = api.watchScreen(desktopTrack, subscriber, target, true, true);
   await load(31, 22, 3);
   sourceFps = 8;
   await load(31, 22, 8);
   sourceFps = 50;
   await load(31, 22, 2);
   assert.deepEqual(levels, []);
+  assert.deepEqual(captureChanges, []);
   await load(93, 20, 6);
+  assert.deepEqual(captureChanges, [[1280, 720, 68], [960, 540, 68]]);
+  assert.equal(encoding.maxFramerate, 60, 'reduce capture pixels before FPS');
+  assert.deepEqual(levels, [], 'do not also scale a capture already at the pixel ceiling');
+  sourceFps = 60;
+  await load(100, 20, 4);
+  assert.deepEqual(levels, [[48, 1]], 'critical sustained load can still protect the game');
   await load(29, 24, 3);
-  assert.deepEqual(levels, [[48, 1.5], [36, 2], [60, 1]]);
+  assert.deepEqual(levels, [[48, 1], [60, 1]]);
+  assert.deepEqual(captureChanges, [[1280, 720, 68], [960, 540, 68], [1920, 1080, 68]]);
   assert.equal(encoding.maxBitrate, 3600000);
   assert.equal(ratesUnderLoad.length, startChanges);
   dispose();
   assert.equal(sample, null);
-  console.log('PASS: 8 fps source recovery, queue ramp and desktop sender scaling without capture restarts');
+  console.log('PASS: 8 fps source recovery, queue ramp, capture-first desktop scaling and 60 fps cadence');
   console.log('PASS: desktop H264 profile, CPU/GPU headroom and stale sampler recovery');
   console.log('PASS: screen pressure, 720p motion, send queue and missing encode time');
   console.log('PASS: stereo PCM, wraparound, refill, stale data, codec and capture FPS recovery');

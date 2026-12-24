@@ -261,7 +261,18 @@ const migrations = [
   CREATE TABLE cinema_variants (
     video TEXT NOT NULL REFERENCES cinema_videos(id) ON DELETE CASCADE,
     height INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'queued', PRIMARY KEY(video,height)
-  );`
+  );`,
+  `ALTER TABLE attachments ADD COLUMN spoiler INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE dm_attachments ADD COLUMN spoiler INTEGER NOT NULL DEFAULT 0;`,
+  `CREATE TABLE pinned_messages (
+    scope TEXT NOT NULL CHECK(scope IN ('channel','dm')),
+    scope_id TEXT NOT NULL,
+    message_id INTEGER NOT NULL,
+    pinned_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    pinned_at INTEGER NOT NULL,
+    PRIMARY KEY(scope, scope_id, message_id)
+  );
+  CREATE INDEX pinned_by_scope ON pinned_messages(scope, scope_id, pinned_at DESC);`
 ];
 const version = Number((db.prepare('PRAGMA user_version').get() as {user_version: number}).user_version);
 if (version > migrations.length) throw new Error('Database newer than this application. Restore a compatible release.');

@@ -66,11 +66,13 @@ export function ConversationTabs({
   initials: (name: string) => string;
 }) {
   const [query, setQuery] = useState('');
+  const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (switcherOpen) {
       setQuery('');
+      setSelectedIndex(0);
       requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [switcherOpen]);
@@ -115,12 +117,13 @@ export function ConversationTabs({
     const dmPeerIds = new Set<string>();
     for (const thread of dmThreads) {
       dmPeerIds.add(thread.peer.id);
+      const dmUnread = unreadDms[thread.id] || 0;
       list.push({
         key: `dm-${thread.id}`,
         title: thread.peer.display_name,
         subtitle: `@${thread.peer.username} · Mensagem direta`,
         avatar: avatarOf(thread.peer.avatar, thread.peer.display_name),
-        badge: thread.peer.online ? 'Online' : undefined,
+        badge: dmUnread > 0 ? `${dmUnread} nova(s)` : thread.peer.online ? 'Online' : undefined,
         action: () => onOpenNewTab({
           kind: 'dm',
           threadId: thread.id,
@@ -152,12 +155,15 @@ export function ConversationTabs({
       const det = serverDetails[srv.id];
       if (!det) continue;
       for (const ch of det.channels) {
+        const mentionsCount = mentionChannels?.[ch.id]?.count || 0;
+        const unreadCount = unreadChannels[ch.id] || 0;
         list.push({
           key: `ch-${ch.id}`,
           title: ch.type === 'text' ? `# ${ch.name}` : ch.name,
           subtitle: `${srv.name} · ${ch.type === 'text' ? 'Canal de texto' : 'Canal de voz'}`,
           icon: srv.icon || undefined,
           symbol: ch.type === 'text' ? '#' : 'voice',
+          badge: mentionsCount > 0 ? `@${mentionsCount}` : unreadCount > 0 ? `${unreadCount} não lida(s)` : undefined,
           action: () => onOpenNewTab({
             kind: 'channel',
             serverId: srv.id,
@@ -171,11 +177,18 @@ export function ConversationTabs({
       }
     }
 
-    if (!q) return list.slice(0, 18);
+    if (!q) {
+      const prioritized = [...list].sort((a, b) => Number(Boolean(b.badge)) - Number(Boolean(a.badge)));
+      return prioritized.slice(0, 18);
+    }
     return list.filter(item =>
       item.title.toLowerCase().includes(q) || item.subtitle.toLowerCase().includes(q)
     ).slice(0, 24);
-  }, [query, dmThreads, friends, servers, serverDetails, avatarOf, onOpenNewTab]);
+  }, [query, dmThreads, friends, servers, serverDetails, unreadChannels, mentionChannels, unreadDms, avatarOf, onOpenNewTab]);
+
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [query, candidates.length]);
 
   return (
     <>
@@ -282,9 +295,9 @@ export function ConversationTabs({
 
       {switcherOpen && (
         <div className="rc-overlay" onMouseDown={e => { if (e.target === e.currentTarget) onSetSwitcherOpen(false); }}>
-          <div className="rc-dialog rc-tab-switcher" role="dialog" aria-modal="true" aria-label="Abrir em uma nova aba">
+          <div className="rc-dialog rc-tab-switcher" role="dialog" aria-modal="true" aria-label="Navegação rápida">
             <header>
-              <h2>Abrir em uma nova aba</h2>
+              <h2>Navegação rápida <small className="rc-kbd-hint">Ctrl+K</small></h2>
               <button type="button" className="rc-icon" aria-label="Fechar" onClick={() => onSetSwitcherOpen(false)}>
                 <IcClose size={16} />
               </button>
@@ -295,23 +308,30 @@ export function ConversationTabs({
                 ref={inputRef}
                 value={query}
                 onChange={e => setQuery(e.target.value)}
-                placeholder="Buscar canal, servidor ou pessoa…"
-                aria-label="Buscar conversa para nova aba"
+                placeholder="Buscar canal, servidor, DM ou amigo…"
+                aria-label="Buscar conversa para navegação rápida"
                 onKeyDown={e => {
-                  if (e.key === 'Enter' && candidates[0]) {
+                  if (e.key === 'ArrowDown' && candidates.length) {
                     e.preventDefault();
-                    candidates[0].action();
-                    onSetSwitcherOpen(false);
+                    setSelectedIndex(i => (i + 1) % candidates.length);
+                  } else if (e.key === 'ArrowUp' && candidates.length) {
+                    e.preventDefault();
+                    setSelectedIndex(i => (i - 1 + candidates.length) % candidates.length);
+                  } else if (e.key === 'Enter' && candidates.length) {
+                    e.preventDefault();
+                    const chosen = candidates[selectedIndex] || candidates[0];
+                    if (chosen) { chosen.action(); onSetSwitcherOpen(false); }
                   }
                 }}
               />
             </div>
             <div className="rc-switcher-list">
-              {candidates.length ? candidates.map(item => (
+              {candidates.length ? candidates.map((item, idx) => (
                 <button
                   key={item.key}
                   type="button"
-                  className="rc-switcher-row"
+                  className={`rc-switcher-row ${idx === selectedIndex ? 'active' : ''}`}
+                  onMouseEnter={() => setSelectedIndex(idx)}
                   onClick={() => {
                     item.action();
                     onSetSwitcherOpen(false);

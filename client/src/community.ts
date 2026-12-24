@@ -85,6 +85,10 @@ export interface Message {
   attachment_name?: string;
   attachment_mime?: string;
   attachment_size?: number;
+  attachment_spoiler?: number | boolean;
+  pinned_at?: number;
+  pinned_by?: string;
+  pinned_by_name?: string;
   reply_to?: ReplyPreview | null;
   reactions?: MessageReaction[];
 }

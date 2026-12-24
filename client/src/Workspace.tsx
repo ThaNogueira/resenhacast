@@ -3,8 +3,8 @@ import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo,
 import { applyAppearance, DEFAULT_APPEARANCE, loadAppearance, type AppearancePrefs } from './appearance';
 import { Avatar, LedMeter, ServerTagBadge, RemoteAudio, THEME_OPTIONS, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs, type Theme } from './components';
 import {
-  IcBan, IcCam, IcCamOff, IcChat, IcChevronDown, IcClose, IcDesktop, IcDownloadArrow, IcHeadphones, IcHeadphonesOff,
-  IcFilm, IcLink, IcMic, IcMicOff, IcNoiseWave, IcPhoneOff, IcPlus, IcRadio,
+  IcBan, IcCam, IcCamOff, IcChat, IcCheck, IcChevronDown, IcClose, IcCopy, IcDesktop, IcDownloadArrow, IcEdit, IcEye,
+  IcHeadphones, IcHeadphonesOff, IcFilm, IcLink, IcMic, IcMicOff, IcNoiseWave, IcPhoneOff, IcPin, IcPlus, IcRadio,
   IcScreen, IcScreenOff, IcSearch, IcSoundpad, IcSettings, IcSignal, IcSparkles, IcStop,
   IcUser, IcUserCheck, IcUserPlus, IcUsers, IcVolume,
 } from './icons';
@@ -18,12 +18,12 @@ import {
   type NoiseEngine,
 } from './audioProcessing';
 import { MediaRoom, type Quality } from './livekit';
-import { avatarFromFile } from './profile';
+import { avatarFromFile, bannerBackground } from './profile';
 import { type SettingsSection, type VoicePrefs } from './SettingsModal';
 import { Signaling } from './signaling';
 import {
   api, ApiError, hasPermMask, PERM, type User, type Community, type Detail, type Category, type Channel, type Member,
-  type Voice, type Message, type Event, type RadioState, type StreamViewer, type FriendsState, type DmThread,
+  type ServerRole, type Voice, type Message, type Event, type RadioState, type StreamViewer, type FriendsState, type DmThread,
   type ExpressionsState,
 } from './community';
 import './workspace.css';
@@ -126,25 +126,57 @@ function IconButton({ title, children, onClick, active = false, disabled = false
     className={`rc-icon ${active ? 'active' : ''} ${danger ? 'danger' : ''} ${className}`} onClick={onClick}>{children}</button>;
 }
 
-function VoiceContextMenu({
-  target, isSelf, prefs, hasScreenAudio, onChangeAudio, onProfile, onMention, onMessage, onWatch,
-  onToggleMic, onToggleDeafen, onDisconnect, onClose,
-}: {
+type VoiceContextMenuProps = {
   target: VoiceContextTarget;
   isSelf: boolean;
   prefs: PeerAudioPrefs;
   hasScreenAudio: boolean;
+  watchingScreen: boolean;
+  friendStatus: 'friends' | 'outgoing' | 'incoming' | 'blocked_by_me' | 'none';
+  inviteServers: Community[];
+  roles?: ServerRole[];
+  memberRoleIds?: string[];
+  canManageRoles: boolean;
+  canKick: boolean;
+  canBan: boolean;
+  isTargetOwner: boolean;
   onChangeAudio: (patch: Partial<PeerAudioPrefs>) => void;
   onProfile: () => void;
   onMention: () => void;
   onMessage: () => void;
+  onNote: () => void;
   onWatch: () => void;
+  onStopWatch: () => void;
+  onInviteToServer: (srv: Community) => void;
+  onFriendAction: (action: 'add' | 'accept' | 'remove') => void;
+  onBlockToggle: (currentlyBlocked: boolean) => void;
+  onToggleRole: (roleId: string) => void;
+  onKickMember?: () => void;
+  onBanMember?: () => void;
   onToggleMic: () => void;
   onToggleDeafen: () => void;
   onDisconnect: () => void;
   onClose: () => void;
-}) {
+};
+
+function VoiceContextMenu(p: VoiceContextMenuProps) {
+  const { target, isSelf, prefs, hasScreenAudio, watchingScreen, onChangeAudio, onClose } = p;
   const menu = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number }>({ left: target.x, top: target.y });
+  const [sub, setSub] = useState<'invite' | 'roles' | null>(null);
+  const [flipSubLeft, setFlipSubLeft] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = menu.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const pad = 8;
+    const left = Math.max(pad, Math.min(target.x, window.innerWidth - rect.width - pad));
+    const top = Math.max(pad, Math.min(target.y, window.innerHeight - rect.height - pad));
+    setPos({ left, top });
+    setFlipSubLeft(left + rect.width + 215 > window.innerWidth);
+  }, [target.x, target.y, isSelf, hasScreenAudio, p.canManageRoles, p.inviteServers.length]);
+
   useEffect(() => {
     const dismiss = (event: PointerEvent) => { if (!menu.current?.contains(event.target as Node)) onClose(); };
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
@@ -152,29 +184,250 @@ function VoiceContextMenu({
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', onKey); };
   }, [onClose]);
-  const left = Math.min(target.x, Math.max(8, window.innerWidth - 300));
-  const top = Math.min(target.y, Math.max(8, window.innerHeight - (isSelf ? 270 : hasScreenAudio ? 368 : 324)));
+
   const closeThen = (action: () => void) => { action(); onClose(); };
-  return <div ref={menu} className="rc-voice-context" role="menu" aria-label={`Opções para ${target.voice.name}`} style={{ left, top }} onContextMenu={event => event.preventDefault()}>
-    {isSelf ? <>
-      <button type="button" role="menuitem" onClick={() => closeThen(onProfile)}>Meu perfil</button>
-      <button type="button" role="menuitem" disabled={target.voice.deafened} onClick={() => closeThen(onToggleMic)}>{target.voice.mic ? 'Mutar microfone' : 'Ativar microfone'}</button>
-      <button type="button" role="menuitem" onClick={() => closeThen(onToggleDeafen)}>{target.voice.deafened ? 'Reativar áudio' : 'Ensurdecer'}</button>
-      <div className="rc-context-separator" />
-      <button type="button" role="menuitem" className="danger" onClick={() => closeThen(onDisconnect)}>Sair da chamada</button>
-    </> : <>
-      <button type="button" role="menuitem" onClick={() => closeThen(onProfile)}>Perfil</button>
-      <button type="button" role="menuitem" onClick={() => closeThen(onMention)}>Mencionar</button>
-      <button type="button" role="menuitem" onClick={() => closeThen(onMessage)}>Mensagem</button>
-      {target.voice.screen && <button type="button" role="menuitem" onClick={() => closeThen(onWatch)}>Assistir transmissão</button>}
-      <div className="rc-context-separator" />
-      <label className="rc-context-volume">Volume de {target.voice.name}
-        <span><input aria-label={`Volume de ${target.voice.name}`} type="range" min={0} max={200} value={prefs.voiceVol} onChange={event => onChangeAudio({ voiceVol: Number(event.target.value) })} /><output>{prefs.voiceVol}%</output></span>
-      </label>
-      <label className="rc-context-check"><span>Silenciar voz</span><input aria-label={`Silenciar voz de ${target.voice.name}`} type="checkbox" checked={prefs.voiceMuted} onChange={event => onChangeAudio({ voiceMuted: event.target.checked })} /></label>
-      {hasScreenAudio && <label className="rc-context-check"><span>Silenciar transmissão</span><input aria-label={`Silenciar transmissão de ${target.voice.name}`} type="checkbox" checked={prefs.screenMuted} onChange={event => onChangeAudio({ screenMuted: event.target.checked })} /></label>}
-    </>}
-  </div>;
+  const volPct = `${Math.max(0, Math.min(100, Math.round(prefs.voiceVol / 2)))}%`;
+  const friendLabel =
+    p.friendStatus === 'friends' ? 'Remover amigo'
+    : p.friendStatus === 'incoming' ? 'Aceitar solicitação'
+    : p.friendStatus === 'outgoing' ? 'Cancelar solicitação'
+    : 'Adicionar amigo';
+  const friendAction: 'add' | 'accept' | 'remove' =
+    p.friendStatus === 'friends' || p.friendStatus === 'outgoing' ? 'remove'
+    : p.friendStatus === 'incoming' ? 'accept'
+    : 'add';
+  const blocked = p.friendStatus === 'blocked_by_me';
+  const showModeration = Boolean(
+    !isSelf && (
+      (p.canManageRoles && p.roles && p.roles.length > 0) ||
+      (p.canKick && !p.isTargetOwner && p.onKickMember) ||
+      (p.canBan && !p.isTargetOwner && p.onBanMember)
+    ),
+  );
+
+  return (
+    <div
+      ref={menu}
+      className="rc-voice-context"
+      role="menu"
+      aria-label={`Opções para ${target.voice.name}`}
+      style={{ left: pos.left, top: pos.top }}
+      onContextMenu={event => event.preventDefault()}
+    >
+      {isSelf ? (
+        <>
+          <button type="button" role="menuitem" onClick={() => closeThen(p.onProfile)}>
+            <span>Meu perfil</span>
+          </button>
+          <button type="button" role="menuitem" disabled={target.voice.deafened} onClick={() => closeThen(p.onToggleMic)}>
+            <span>{target.voice.mic ? 'Silenciar microfone' : 'Ativar microfone'}</span>
+          </button>
+          <button type="button" role="menuitem" onClick={() => closeThen(p.onToggleDeafen)}>
+            <span>{target.voice.deafened ? 'Reativar áudio' : 'Ensurdecer'}</span>
+          </button>
+          <div className="rc-context-separator" />
+          <button type="button" role="menuitem" className="danger" onClick={() => closeThen(p.onDisconnect)}>
+            <span>Sair da chamada</span>
+          </button>
+        </>
+      ) : (
+        <>
+          <button type="button" role="menuitem" onClick={() => closeThen(p.onProfile)}>
+            <span>Perfil</span>
+          </button>
+          <button type="button" role="menuitem" onClick={() => closeThen(p.onMention)}>
+            <span>Mencionar</span>
+          </button>
+          <button type="button" role="menuitem" onClick={() => closeThen(p.onMessage)}>
+            <span>Mensagem</span>
+          </button>
+          <button type="button" role="menuitem" className="has-subtext" onClick={() => closeThen(p.onNote)}>
+            <span className="rc-context-stack">
+              <strong>Adicionar nota</strong>
+              <small>Visível apenas para você</small>
+            </span>
+          </button>
+
+          <div className="rc-context-separator" />
+
+          <label className="rc-context-volume">
+            <span className="rc-context-vol-head">
+              <span>Volume do usuário</span>
+              <output>{prefs.voiceVol}%</output>
+            </span>
+            <input
+              aria-label={`Volume de ${target.voice.name}`}
+              type="range"
+              min={0}
+              max={200}
+              value={prefs.voiceVol}
+              style={{ '--vol-pct': volPct } as React.CSSProperties}
+              onChange={event => onChangeAudio({ voiceVol: Number(event.target.value) })}
+            />
+          </label>
+
+          <div className="rc-context-separator" />
+
+          <label className="rc-context-check">
+            <span>Silenciar</span>
+            <input
+              aria-label={`Silenciar voz de ${target.voice.name}`}
+              type="checkbox"
+              checked={prefs.voiceMuted}
+              onChange={event => onChangeAudio({ voiceMuted: event.target.checked })}
+            />
+            <span className="rc-context-box" aria-hidden="true">{prefs.voiceMuted && <IcCheck size={12} />}</span>
+          </label>
+
+          <label className="rc-context-check">
+            <span>Silenciar efeitos sonoros</span>
+            <input
+              aria-label={`Silenciar efeitos sonoros de ${target.voice.name}`}
+              type="checkbox"
+              checked={Boolean(prefs.sbMuted)}
+              onChange={event => onChangeAudio({ sbMuted: event.target.checked })}
+            />
+            <span className="rc-context-box" aria-hidden="true">{prefs.sbMuted && <IcCheck size={12} />}</span>
+          </label>
+
+          <label className="rc-context-check">
+            <span>Desativar vídeo</span>
+            <input
+              aria-label={`Desativar vídeo de ${target.voice.name}`}
+              type="checkbox"
+              checked={Boolean(prefs.videoOff)}
+              onChange={event => onChangeAudio({ videoOff: event.target.checked })}
+            />
+            <span className="rc-context-box" aria-hidden="true">{prefs.videoOff && <IcCheck size={12} />}</span>
+          </label>
+
+          {target.voice.screen && (
+            <>
+              <div className="rc-context-separator" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => closeThen(watchingScreen ? p.onStopWatch : p.onWatch)}
+              >
+                <span>{watchingScreen ? 'Parar de assistir' : 'Ver transmissão'}</span>
+              </button>
+              {hasScreenAudio && (
+                <label className="rc-context-check">
+                  <span>Silenciar transmissão</span>
+                  <input
+                    aria-label={`Silenciar transmissão de ${target.voice.name}`}
+                    type="checkbox"
+                    checked={prefs.screenMuted}
+                    onChange={event => onChangeAudio({ screenMuted: event.target.checked })}
+                  />
+                  <span className="rc-context-box" aria-hidden="true">{prefs.screenMuted && <IcCheck size={12} />}</span>
+                </label>
+              )}
+            </>
+          )}
+
+          <div className="rc-context-separator" />
+
+          {p.inviteServers.length > 0 && (
+            <div
+              className="rc-context-subwrap"
+              onMouseEnter={() => setSub('invite')}
+              onMouseLeave={() => setSub(cur => cur === 'invite' ? null : cur)}
+            >
+              <button
+                type="button"
+                role="menuitem"
+                aria-haspopup="menu"
+                aria-expanded={sub === 'invite'}
+                className={sub === 'invite' ? 'active' : ''}
+                onClick={() => setSub(cur => cur === 'invite' ? null : 'invite')}
+              >
+                <span>Convidar para o servidor</span>
+                <span className="rc-context-arrow" aria-hidden="true">›</span>
+              </button>
+              {sub === 'invite' && (
+                <div className={`rc-context-submenu ${flipSubLeft ? 'flip-left' : ''}`} role="menu">
+                  {p.inviteServers.map(srv => (
+                    <button key={srv.id} type="button" role="menuitem" onClick={() => closeThen(() => p.onInviteToServer(srv))}>
+                      <span>{srv.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {p.friendStatus !== 'blocked_by_me' && (
+            <button type="button" role="menuitem" onClick={() => closeThen(() => p.onFriendAction(friendAction))}>
+              <span>{friendLabel}</span>
+            </button>
+          )}
+
+          <button type="button" role="menuitem" className={blocked ? '' : 'danger'} onClick={() => closeThen(() => p.onBlockToggle(blocked))}>
+            <span>{blocked ? 'Desbloquear' : 'Bloquear'}</span>
+          </button>
+
+          {showModeration && (
+            <>
+              <div className="rc-context-separator" />
+              {p.canManageRoles && p.roles && p.roles.length > 0 && (
+                <div
+                  className="rc-context-subwrap"
+                  onMouseEnter={() => setSub('roles')}
+                  onMouseLeave={() => setSub(cur => cur === 'roles' ? null : cur)}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-haspopup="menu"
+                    aria-expanded={sub === 'roles'}
+                    className={sub === 'roles' ? 'active' : ''}
+                    onClick={() => setSub(cur => cur === 'roles' ? null : 'roles')}
+                  >
+                    <span>Cargos</span>
+                    <span className="rc-context-arrow" aria-hidden="true">›</span>
+                  </button>
+                  {sub === 'roles' && (
+                    <div className={`rc-context-submenu ${flipSubLeft ? 'flip-left' : ''}`} role="menu">
+                      {[...p.roles].sort((a, b) => b.position - a.position).map(role => {
+                        const assigned = Boolean(p.memberRoleIds?.includes(role.id));
+                        return (
+                          <button
+                            key={role.id}
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={assigned}
+                            className="rc-context-role-item"
+                            onClick={() => p.onToggleRole(role.id)}
+                          >
+                            <span className="rc-context-role-dot" style={{ background: role.color || '#94a3b8' }} />
+                            <span className="rc-context-role-name">{role.name}</span>
+                            <span className={`rc-context-box ${assigned ? 'checked' : ''}`} aria-hidden="true">
+                              {assigned && <IcCheck size={11} />}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+              {p.canKick && !p.isTargetOwner && p.onKickMember && (
+                <button type="button" role="menuitem" className="danger" onClick={() => closeThen(p.onKickMember!)}>
+                  <span>Expulsar do servidor</span>
+                </button>
+              )}
+              {p.canBan && !p.isTargetOwner && p.onBanMember && (
+                <button type="button" role="menuitem" className="danger" onClick={() => closeThen(p.onBanMember!)}>
+                  <span>Banir do servidor</span>
+                </button>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
 }
 
 function Dialog({ title, onClose, children, className = '' }: { title: string; onClose: () => void; children: ReactNode; className?: string }) {
@@ -345,6 +598,8 @@ function Auth({ onLogin }: { onLogin: (user: User) => void }) {
 type MemberActions = {
   inspect: (id: string, point: { x: number; y: number }) => void;
   watch: (voice: Voice) => void;
+  contextMenu?: (member: Member, voice: Voice | undefined, point: { x: number; y: number }) => void;
+  renderLive?: (voice: Voice) => ReactNode;
 };
 
 const MemberSections = memo(function MemberSections({ members, roles, voices, memberColorMap, actions }: {
@@ -379,7 +634,15 @@ const MemberSections = memo(function MemberSections({ members, roles, voices, me
         const v = byUser.get(member.id);
         const roleColor = memberColorMap.get(member.id);
         return (
-          <div className={`rc-member ${sec.online ? '' : 'offline'}`} key={member.id}>
+          <div
+            className={`rc-member ${sec.online ? '' : 'offline'}`}
+            key={member.id}
+            onContextMenu={event => {
+              if (!actions.current.contextMenu) return;
+              event.preventDefault();
+              actions.current.contextMenu(member, v, { x: event.clientX, y: event.clientY });
+            }}
+          >
             <button onClick={e => actions.current.inspect(member.id, { x: e.clientX, y: e.clientY })}>
               <span className="rc-member-avatar"><Avatar avatar={avatar(member.avatar, member.display_name)} size={32} speaking={!!v?.speaking} /><i className={`rc-presence ${sec.online ? 'online' : ''}`} /></span>
               <span>
@@ -392,7 +655,9 @@ const MemberSections = memo(function MemberSections({ members, roles, voices, me
                 <small>{v ? 'Em voz' : (member.custom_status || (sec.online ? 'Disponível' : 'Offline'))}</small>
               </span>
             </button>
-            {v?.screen && <button className="rc-live" onClick={() => actions.current.watch(v)}>AO VIVO</button>}
+            {v?.screen && (actions.current.renderLive ? actions.current.renderLive(v) : (
+              <button type="button" className="rc-live" onClick={e => { e.stopPropagation(); actions.current.inspect(v.userId, { x: e.clientX, y: e.clientY }); }}>AO VIVO</button>
+            ))}
           </div>
         );
       })}
@@ -453,6 +718,7 @@ export default function Workspace() {
   const [draftStore] = useState(createChatDraft);
   const setDraft = draftStore.set;
   const [attachment, setAttachment] = useState<File | null>(null);
+  const [attachmentSpoiler, setAttachmentSpoiler] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const selection = useRef({ start: 0, end: 0 });
@@ -610,8 +876,21 @@ export default function Workspace() {
   const [serverMenuOpen, setServerMenuOpen] = useState(false);
   const [prefs, setPrefs] = useState(storedPrefs);
   const [audioPrefs, setAudioPrefs] = useState<Record<string, PeerAudioPrefs>>({});
+  const audioPrefsRef = useRef(audioPrefs);
+  audioPrefsRef.current = audioPrefs;
   const [volumeUser, setVolumeUser] = useState<string | null>(null);
   const [voiceContextTarget, setVoiceContextTarget] = useState<VoiceContextTarget | null>(null);
+  const [channelContextTarget, setChannelContextTarget] = useState<{ channel: Channel; x: number; y: number } | null>(null);
+  const [noteModal, setNoteModal] = useState<{ userId: string; name: string; text: string; busy: boolean } | null>(null);
+  const [pinnedMessages, setPinnedMessages] = useState<Message[]>([]);
+  const [pinsOpen, setPinsOpen] = useState(false);
+  const [jumpToMsgId, setJumpToMsgId] = useState<number | null>(null);
+  const [mutedChannels, setMutedChannels] = useState<Record<string, boolean>>({});
+  const mutedChannelsRef = useRef(mutedChannels);
+  mutedChannelsRef.current = mutedChannels;
+  const [selfPopOpen, setSelfPopOpen] = useState(false);
+  const [statusDraft, setStatusDraft] = useState('');
+  const [statusSaving, setStatusSaving] = useState(false);
   const [miniProfile, setMiniProfile] = useState<{
     userId: string;
     x: number;
@@ -706,12 +985,13 @@ export default function Workspace() {
     if (!stillBlocked) setAudioBlocked(false);
   }, [local]);
   const safe = (fn: () => Promise<unknown>) => { void fn().catch(notifyError); };
-  const closeDockPopovers = useCallback((keep?: 'transmit' | 'noise' | 'mic' | 'audio' | 'soundboard') => {
+  const closeDockPopovers = useCallback((keep?: 'transmit' | 'noise' | 'mic' | 'audio' | 'soundboard' | 'self') => {
     if (keep !== 'transmit') setTransmitOpen(false);
     if (keep !== 'noise') setNoiseOpen(false);
     if (keep !== 'mic') setMicMenuOpen(false);
     if (keep !== 'audio') setAudioMenuOpen(false);
     if (keep !== 'soundboard') setSoundboardOpen(false);
+    if (keep !== 'self') setSelfPopOpen(false);
   }, []);
 
   const loadServers = useCallback(async () => {
@@ -790,6 +1070,44 @@ export default function Workspace() {
         localStorage.setItem(storageKey, JSON.stringify(map));
       }
     } catch { /* ignore storage errors */ }
+  }, []);
+
+  const markServerAsRead = useCallback((targetServerId: string) => {
+    const det = current.current.serverId === targetServerId ? detail : serverDetails[targetServerId];
+    const chIds = new Set((det?.channels || []).map(c => c.id));
+    if (!chIds.size) return;
+    setUnreadChannels(prev => {
+      const next = { ...prev };
+      let changed = false;
+      for (const id of chIds) {
+        if (next[id]) { delete next[id]; changed = true; }
+      }
+      return changed ? next : prev;
+    });
+    setMentionChannels(prev => {
+      const next = { ...prev };
+      let changed = false;
+      for (const id of Object.keys(next)) {
+        if (chIds.has(id) || next[id].serverId === targetServerId) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    setNotice('Servidor marcado como lido.');
+  }, [detail, serverDetails]);
+
+  const toggleMuteChannel = useCallback((channelId: string) => {
+    const uid = current.current.user?.id;
+    setMutedChannels(prev => {
+      const next = { ...prev, [channelId]: !prev[channelId] };
+      if (!next[channelId]) delete next[channelId];
+      if (uid) {
+        try { localStorage.setItem(`resenhacast:muted-ch:${uid}`, JSON.stringify(next)); } catch {}
+      }
+      return next;
+    });
   }, []);
 
   const markDmRead = useCallback((threadId: string, messageId?: number) => {
@@ -1229,12 +1547,13 @@ export default function Workspace() {
       );
       const docVisible = typeof document === 'undefined' || !document.hidden;
       const viewingChannel = !current.current.activeDmId && message.channel_id === current.current.selected?.id && (!current.current.callView || callChatOpen) && docVisible;
+      const chMuted = Boolean(message.channel_id && mutedChannelsRef.current[message.channel_id]);
       if (event.type === 'message:new' && message.user_id !== myId) {
-        playSound(mentionedMe ? 'mention' : 'message');
-        if (!viewingChannel && message.channel_id) {
+        if (!chMuted || mentionedMe) playSound(mentionedMe ? 'mention' : 'message');
+        if (!viewingChannel && message.channel_id && (!chMuted || mentionedMe)) {
           const chId = message.channel_id;
           const srvId = String(event.serverId || current.current.serverId || '');
-          setUnreadChannels(prev => ({ ...prev, [chId]: (prev[chId] || 0) + 1 }));
+          if (!chMuted) setUnreadChannels(prev => ({ ...prev, [chId]: (prev[chId] || 0) + 1 }));
           if (mentionedMe) {
             setMentionChannels(prev => ({
               ...prev,
@@ -1426,11 +1745,22 @@ export default function Workspace() {
     else if (event.type === 'expressions:update') {
       void loadExpressions();
     }
+    else if (event.type === 'pins:update') {
+      const isDmPin = event.scope === 'dm' && event.scopeId === current.current.activeDmId;
+      const isChPin = event.scope === 'channel' && !current.current.activeDmId && event.scopeId === current.current.selected?.id;
+      if (isDmPin || isChPin) {
+        const ep = event.scope === 'dm' ? `/dms/${event.scopeId}/pins` : `/channels/${event.scopeId}/pins`;
+        void api<{ pins: Message[] }>(ep).then(res => setPinnedMessages(res.pins || [])).catch(() => {});
+      }
+    }
     else if (event.type === 'soundboard:play' && event.channelId === current.current.call?.channelId) {
-      if (!current.current.deafened) {
+      const senderMuted = Boolean(event.userId && audioPrefsRef.current[String(event.userId)]?.sbMuted);
+      if (!current.current.deafened && !senderMuted) {
         void import('./SoundboardPopover').then(m => m.playSoundboardAudio(String(event.url || ''), String(event.soundId || ''), Number(event.volume || 1)));
       }
-      setSoundboardToast(`${event.emoji || '🔊'} ${event.displayName} tocou ${event.soundName}`);
+      if (!senderMuted) {
+        setSoundboardToast(`${event.emoji || '🔊'} ${event.displayName} tocou ${event.soundName}`);
+      }
     }
     else if (event.type === 'voice:join' || event.type === 'voice:update') {
       if (event.type === 'voice:join' && event.voice.channelId === current.current.call?.channelId && event.voice.userId !== current.current.user?.id && !current.current.deafened) {
@@ -1810,9 +2140,45 @@ export default function Workspace() {
 
   // Load channel or DM messages whenever active conversation changes
   const activeConvoKey = !user ? '' : activeDmId ? `dm:${activeDmId}` : selected?.type === 'text' ? `ch:${selected.id}` : '';
+  useEffect(() => {
+    if (!user?.id) { setMutedChannels({}); return; }
+    try {
+      const raw = JSON.parse(localStorage.getItem(`resenhacast:muted-ch:${user.id}`) || '{}') as Record<string, boolean>;
+      setMutedChannels(raw && typeof raw === 'object' ? raw : {});
+    } catch {
+      setMutedChannels({});
+    }
+  }, [user?.id]);
+
+  // Global keyboard shortcuts: Ctrl+K Quick Switcher & Ctrl+Tab cycling between tabs
+  useEffect(() => {
+    if (!user) return;
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setTabSwitcherOpen(o => !o);
+      } else if (e.ctrlKey && e.key === 'Tab' && tabs.length > 1) {
+        e.preventDefault();
+        const curIdx = tabs.findIndex(t => t.id === activeTabId);
+        const dir = e.shiftKey ? -1 : 1;
+        const nextIdx = (curIdx === -1 ? 0 : (curIdx + dir + tabs.length) % tabs.length);
+        const targetTab = tabs[nextIdx];
+        if (targetTab) {
+          setActiveTabId(targetTab.id);
+          current.current.activeTabId = targetTab.id;
+          applyTabTarget(targetTab.target);
+        }
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, [user, tabs, activeTabId]);
+
   useLayoutEffect(() => {
     const generation = ++historyGeneration.current;
     setLoadedConvoKey('');
+    setPinsOpen(false);
+    setPinnedMessages([]);
     if (!activeConvoKey) {
       setMessages([]);
       setHistoryBusy(false);
@@ -1821,6 +2187,10 @@ export default function Workspace() {
     }
     const isDm = activeConvoKey.startsWith('dm:');
     const targetId = activeConvoKey.slice(3);
+    const pinsEndpoint = isDm ? `/dms/${targetId}/pins` : `/channels/${targetId}/pins`;
+    void api<{ pins: Message[] }>(pinsEndpoint).then(res => {
+      if (historyGeneration.current === generation) setPinnedMessages(res.pins || []);
+    }).catch(() => {});
     activeLastReadId.current = 0;
     if (isDm) {
       setUnreadDms(prev => { if (!prev[targetId]) return prev; const n = { ...prev }; delete n[targetId]; return n; });
@@ -1828,7 +2198,7 @@ export default function Workspace() {
       setUnreadChannels(prev => { if (!prev[targetId]) return prev; const n = { ...prev }; delete n[targetId]; return n; });
       setMentionChannels(prev => { if (!prev[targetId]) return prev; const n = { ...prev }; delete n[targetId]; return n; });
     }
-    setMessages([]); setHasMore(false); setHistoryBusy(true); setDraft(''); setAttachment(null); setEmojiOpen(false);
+    setMessages([]); setHasMore(false); setHistoryBusy(true); setDraft(''); setAttachment(null); setAttachmentSpoiler(false); setEmojiOpen(false);
     const endpoint = isDm ? `/dms/${targetId}/messages` : `/channels/${targetId}/messages`;
     api<{ messages: Message[]; hasMore: boolean }>(endpoint).then(result => {
       if (historyGeneration.current !== generation) return;
@@ -1888,7 +2258,7 @@ export default function Workspace() {
   }, [settings, micMenuOpen, audioMenuOpen, refreshDevices]);
 
   useEffect(() => {
-    if (!transmitOpen && !noiseOpen && !micMenuOpen && !audioMenuOpen && !soundboardOpen) return;
+    if (!transmitOpen && !noiseOpen && !micMenuOpen && !audioMenuOpen && !soundboardOpen && !selfPopOpen) return;
     const onPointer = (e: PointerEvent) => {
       const t = e.target as HTMLElement;
       if (t.closest?.('.rc-stage-sb, .rc-call-controls')) return;
@@ -1903,7 +2273,28 @@ export default function Workspace() {
       document.removeEventListener('pointerdown', onPointer);
       document.removeEventListener('keydown', onKey);
     };
-  }, [transmitOpen, noiseOpen, micMenuOpen, audioMenuOpen, soundboardOpen, closeDockPopovers]);
+  }, [transmitOpen, noiseOpen, micMenuOpen, audioMenuOpen, soundboardOpen, selfPopOpen, closeDockPopovers]);
+
+  useEffect(() => {
+    if (!channelContextTarget) return;
+    const onPointer = () => setChannelContextTarget(null);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setChannelContextTarget(null); };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('pointerdown', onPointer); document.removeEventListener('keydown', onKey); };
+  }, [channelContextTarget]);
+
+  useEffect(() => {
+    if (!pinsOpen) return;
+    const onPointer = (e: PointerEvent) => {
+      const t = e.target as HTMLElement;
+      if (!t.closest?.('.rc-pin-wrap')) setPinsOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setPinsOpen(false); };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('pointerdown', onPointer); document.removeEventListener('keydown', onKey); };
+  }, [pinsOpen]);
 
   useEffect(() => { if (!noiseOpen && !settings) stopMicTest(); }, [noiseOpen, settings]);
   useEffect(() => () => { stopMicTest(); }, []);
@@ -1930,6 +2321,7 @@ export default function Workspace() {
     if (files.length > 1) { notifyError(new Error('Envie um arquivo por mensagem.')); return; }
     const file = files[0];
     if (!file.size || file.size > 25 * 1024 * 1024) { notifyError(new Error('Escolha um arquivo de até 25 MB.')); return; }
+    setAttachmentSpoiler(false);
     setAttachment(file);
   }
   async function sendMessage(event: FormEvent, replyToId?: number | null) {
@@ -1946,6 +2338,7 @@ export default function Workspace() {
       let result: { message: Message };
       if (attachment) {
         const query = new URLSearchParams({ name: attachment.name, caption: content });
+        if (attachmentSpoiler) query.set('spoiler', '1');
         if (replyToId) query.set('reply_to_id', String(replyToId));
         const uploadEndpoint = isDm ? `/api/dms/${target}/attachments?${query}` : `/api/channels/${target}/attachments?${query}`;
         const response = await fetch(uploadEndpoint, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/octet-stream', 'X-ResenhaCast': '1' }, body: attachment });
@@ -1959,6 +2352,7 @@ export default function Workspace() {
       const stillSame = isDm ? current.current.activeDmId === target : !current.current.activeDmId && current.current.selected?.id === target;
       if (stillSame && generation === historyGeneration.current) {
         setAttachment(null);
+        setAttachmentSpoiler(false);
         if (attachment && draftStore.get() === draft) setDraft('');
         timeline.push(result.message, performancePrefsRef.current.messageLimit, true);
       }
@@ -2166,6 +2560,8 @@ export default function Workspace() {
     return [...onlinePeersMap.values()];
   }, [serverDetails, user?.id]);
 
+  const pinnedIdSet = useMemo(() => new Set(pinnedMessages.map(m => m.id)), [pinnedMessages]);
+
   if (loading) return <div className="rc-loading"><RezenhexLogo size={76} variant="mascot" alt="Resenha Cast" /><p>Abrindo sua resenha…</p></div>;
   if (!user) return <Auth onLogin={setUser} />;
 
@@ -2184,6 +2580,14 @@ export default function Workspace() {
     }
   }
   const ownedServers = servers.filter(s => s.owner_id === user.id);
+  const inviteServers = servers.filter(s => s.owner_id === user.id || hasPermMask(s.my_permissions, PERM.MANAGE_SERVER));
+  const friendStatusOf = (uid: string): 'friends' | 'outgoing' | 'incoming' | 'blocked_by_me' | 'none' => {
+    if (friendsState.blocked.some(f => f.id === uid)) return 'blocked_by_me';
+    if (friendsState.friends.some(f => f.id === uid)) return 'friends';
+    if (friendsState.outgoing.some(f => f.id === uid)) return 'outgoing';
+    if (friendsState.incoming.some(f => f.id === uid)) return 'incoming';
+    return 'none';
+  };
   const callPeers = voices.filter(v => v.channelId === call?.channelId).sort(compareVoiceParticipants);
   const personPrefs = (id: string) => audioPrefs[id] || DEFAULT_PREFS;
   const showCall = callView && !!call;
@@ -2242,6 +2646,37 @@ export default function Workspace() {
       const channel = detail?.channels.find(c => c.id === voice.channelId);
       if (channel) safe(() => joinVoice(channel, `screen:${voice.userId}`));
     },
+    contextMenu: (member, v, point) => {
+      const targetVoice: Voice = v || {
+        userId: member.id,
+        channelId: '',
+        serverId: detail?.server.id || '',
+        name: member.display_name,
+        avatar: member.avatar,
+        mic: true,
+        cam: false,
+        screen: false,
+        deafened: false,
+        speaking: false,
+      };
+      setVoiceContextTarget({ voice: targetVoice, x: point.x, y: point.y });
+    },
+    renderLive: (v) => (
+      <LiveBadge
+        name={v.name}
+        avatar={v.avatar}
+        avatarOf={avatar}
+        kind="screen"
+        label={v.screenLabel}
+        thumbUrl={thumbUrlFor(v.serverId, v.channelId, `screen:${v.userId}`)}
+        viewers={streamViewers[v.channelId]?.[`screen:${v.userId}`] || []}
+        watching={call?.channelId === v.channelId && watchedStreams.includes(`screen:${v.userId}`)}
+        isSelf={v.userId === user.id}
+        onWatch={() => { const ch = detail?.channels.find(c => c.id === v.channelId); if (ch) safe(() => joinVoice(ch, `screen:${v.userId}`)); }}
+        onFocus={() => { setPipStreamKey(prev => prev === `screen:${v.userId}` ? null : prev); setCallView(true); }}
+        onStopWatch={() => unwatchStream(`screen:${v.userId}`)}
+      />
+    ),
   };
 
   const dmBlockedReason = activeDmThread?.relationship.status === 'blocked_by_me'
@@ -2334,6 +2769,15 @@ export default function Workspace() {
       myRoleIds={myServerRoleIds}
       isDm={Boolean(activeDmThread)}
       lastReadId={historyReady ? activeLastReadId.current : 0}
+      pinnedIds={pinnedIdSet}
+      jumpToMsgId={jumpToMsgId}
+      onJumpedToMsg={() => setJumpToMsgId(null)}
+      onNotice={setNotice}
+      onTogglePin={(message, currentlyPinned) => safe(async () => {
+        const baseEp = activeDmThread ? `/dms/${activeDmThread.id}/pins/${message.id}` : `/channels/${selected!.id}/pins/${message.id}`;
+        await api(baseEp, currentlyPinned ? 'DELETE' : 'POST', {});
+        setNotice(currentlyPinned ? 'Mensagem desafixada.' : 'Mensagem fixada no canal!');
+      })}
       onMarkRead={(maxId) => {
         if (!historyReady) return;
         activeLastReadId.current = Math.max(maxId, activeLastReadId.current);
@@ -2582,6 +3026,9 @@ export default function Workspace() {
                       <IcLink size={14} /> Convidar pessoas
                     </button>
                   )}
+                  <button type="button" onClick={() => { setServerMenuOpen(false); markServerAsRead(serverId); }}>
+                    <IcCheck size={14} /> Marcar servidor como lido
+                  </button>
                   <button type="button" onClick={() => { setServerMenuOpen(false); setSidebarOpen(false); setServerSettingsTab('profile'); }}>
                     <IcSettings size={14} /> Configurações do servidor
                   </button>
@@ -2655,8 +3102,12 @@ export default function Workspace() {
                   const channelVoices = channel.type === 'voice' ? voices.filter(v => v.channelId === channel.id).sort(compareVoiceParticipants) : [];
                   const unread = unreadChannels[channel.id] || 0;
                   const mentions = mentionChannels[channel.id]?.count || 0;
+                  const isMutedCh = Boolean(mutedChannels[channel.id]);
                   return <div key={channel.id}>
-                    <div className={`rc-channel-row ${selected?.id === channel.id && !showCall ? 'selected' : ''} ${call?.channelId === channel.id ? 'connected' : ''} ${unread ? 'unread' : ''} ${mentions > 0 ? 'has-mention' : ''}`}>
+                    <div
+                      className={`rc-channel-row ${selected?.id === channel.id && !showCall ? 'selected' : ''} ${call?.channelId === channel.id ? 'connected' : ''} ${unread ? 'unread' : ''} ${mentions > 0 ? 'has-mention' : ''} ${isMutedCh ? 'muted' : ''}`}
+                      onContextMenu={e => { e.preventDefault(); setChannelContextTarget({ channel, x: e.clientX, y: e.clientY }); }}
+                    >
                       <button
                         className="rc-channel-link"
                         title={channel.type === 'text' ? `#${channel.name} (clique do meio abre em nova aba)` : channel.name}
@@ -2726,14 +3177,14 @@ export default function Workspace() {
                           onFocus={() => { setPipStreamKey(prev => prev === `screen:${v.userId}` ? null : prev); setCallView(true); }}
                           onStopWatch={() => unwatchStream(`screen:${v.userId}`)}
                         >
-                          <button onClick={() => { if (v.userId !== user.id && call?.channelId === v.channelId) setVolumeUser(v.userId); else safe(() => joinVoice(channel)); }} title={v.name}>
+                          <button onClick={e => { e.stopPropagation(); openInspect(v.userId, { x: e.clientX, y: e.clientY }); }} title={v.name}>
                             <Avatar avatar={avatar(v.avatar, v.name)} size={24} speaking={v.speaking} />
                             <span>{v.name}{v.userId === user.id ? ' (você)' : ''}</span>
                             {(!v.mic || v.deafened) && <IcMicOff size={17} />}{v.deafened && <IcHeadphonesOff size={17} />}{v.cam && <IcCam size={16} />}
                           </button>
                         </LiveBadge>
                       ) : (
-                        <button onClick={() => { if (v.userId !== user.id && call?.channelId === v.channelId) setVolumeUser(v.userId); else safe(() => joinVoice(channel)); }} title={v.name}>
+                        <button onClick={e => { e.stopPropagation(); openInspect(v.userId, { x: e.clientX, y: e.clientY }); }} title={v.name}>
                           <Avatar avatar={avatar(v.avatar, v.name)} size={24} speaking={v.speaking} />
                           <span>{v.name}{v.userId === user.id ? ' (você)' : ''}</span>
                           {(!v.mic || v.deafened) && <IcMicOff size={17} />}{v.deafened && <IcHeadphonesOff size={17} />}{v.cam && <IcCam size={16} />}
@@ -3026,8 +3477,110 @@ export default function Workspace() {
             </div>
           )}
 
+          {selfPopOpen && (
+            <section className="rc-self-pop" role="dialog" aria-label="Status rápido da conta">
+              <div className="rc-self-pop-banner" style={{ background: bannerBackground(user.banner, user.profile_color) }} />
+              <div className="rc-self-pop-head">
+                <Avatar avatar={avatar(user.avatar, user.display_name)} size={48} />
+                <div>
+                  <strong>{user.display_name}</strong>
+                  <button
+                    type="button"
+                    className="rc-self-handle-copy"
+                    title="Copiar nome de usuário"
+                    onClick={() => safe(async () => {
+                      await navigator.clipboard?.writeText(`@${user.username}`);
+                      setNotice(`@${user.username} copiado!`);
+                    })}
+                  >
+                    @{user.username} <IcCopy size={11} />
+                  </button>
+                </div>
+              </div>
+              <form
+                className="rc-self-status-form"
+                onSubmit={e => {
+                  e.preventDefault();
+                  if (statusSaving) return;
+                  setStatusSaving(true);
+                  safe(async () => {
+                    try {
+                      const res = await api<{ user: User }>('/auth/me', 'PATCH', {
+                        display_name: user.display_name,
+                        custom_status: statusDraft.trim(),
+                      });
+                      setUser(res.user);
+                      setNotice(statusDraft.trim() ? 'Status atualizado.' : 'Status limpo.');
+                    } finally {
+                      setStatusSaving(false);
+                    }
+                  });
+                }}
+              >
+                <label>
+                  Status personalizado
+                  <div className="rc-self-status-row">
+                    <input
+                      maxLength={60}
+                      value={statusDraft}
+                      onChange={e => setStatusDraft(e.target.value)}
+                      placeholder="O que você tá fazendo?"
+                    />
+                    <button type="submit" className="rc-primary" disabled={statusSaving}>
+                      {statusSaving ? '…' : 'Salvar'}
+                    </button>
+                  </div>
+                </label>
+                <div className="rc-self-pop-presets">
+                  {['Jogando', 'Em call', 'Assistindo', ''].map(preset => (
+                    <button
+                      key={preset || 'clear'}
+                      type="button"
+                      onClick={() => safe(async () => {
+                        setStatusDraft(preset);
+                        setStatusSaving(true);
+                        try {
+                          const res = await api<{ user: User }>('/auth/me', 'PATCH', {
+                            display_name: user.display_name,
+                            custom_status: preset,
+                          });
+                          setUser(res.user);
+                        } finally {
+                          setStatusSaving(false);
+                        }
+                      })}
+                    >
+                      {preset || 'Limpar'}
+                    </button>
+                  ))}
+                </div>
+              </form>
+              <div className="rc-context-separator" />
+              <div className="rc-self-pop-links">
+                <button type="button" onClick={() => { setSelfPopOpen(false); openInspect(user.id); }}>
+                  <IcUser size={14} /> Meu perfil
+                </button>
+                <button type="button" onClick={() => { setSelfPopOpen(false); setSidebarOpen(false); setSettingsTab('profile'); setSettings(true); }}>
+                  <IcEdit size={14} /> Editar perfil
+                </button>
+                <button type="button" onClick={() => { setSelfPopOpen(false); setSidebarOpen(false); setSettings(true); }}>
+                  <IcSettings size={14} /> Configurações
+                </button>
+              </div>
+            </section>
+          )}
+
           <div className="rc-self">
-            <button type="button" className="rc-self-profile" onClick={e => openInspect(user.id, { x: e.clientX, y: e.clientY })}>
+            <button
+              type="button"
+              className="rc-self-profile"
+              onClick={() => {
+                const next = !selfPopOpen;
+                closeDockPopovers(next ? 'self' : undefined);
+                setStatusDraft(user.custom_status || '');
+                setSelfPopOpen(next);
+              }}
+            >
               <Avatar avatar={avatar(user.avatar, user.display_name)} size={34} />
               <span><strong>{user.display_name}</strong><small>{call ? 'Em voz' : (user.custom_status || 'Online')}</small></span>
             </button>
@@ -3163,9 +3716,47 @@ export default function Workspace() {
               </button>
             )}
             {!showCall && (selected?.type === 'text' || activeDmThread) && (
-              <IconButton title="Buscar mensagens" active={chatSearchOpen} onClick={() => setChatSearchOpen(o => !o)}>
-                <IcSearch size={17} />
-              </IconButton>
+              <>
+                <div className="rc-pin-wrap">
+                  <IconButton title="Mensagens fixadas" active={pinsOpen} onClick={() => setPinsOpen(o => !o)}>
+                    <IcPin size={17} />
+                    {pinnedMessages.length > 0 && <i className="rc-pin-dot">{pinnedMessages.length}</i>}
+                  </IconButton>
+                  {pinsOpen && (
+                    <section className="rc-pins-pop" role="dialog" aria-label="Mensagens fixadas">
+                      <header>
+                        <strong>Mensagens fixadas ({pinnedMessages.length})</strong>
+                        <button type="button" aria-label="Fechar" onClick={() => setPinsOpen(false)}>×</button>
+                      </header>
+                      <div className="rc-pins-list">
+                        {pinnedMessages.length ? pinnedMessages.map(pm => (
+                          <div key={pm.id} className="rc-pin-card">
+                            <div className="rc-pin-card-head">
+                              <Avatar avatar={avatar(pm.avatar, pm.display_name)} size={22} />
+                              <strong>{pm.display_name}</strong>
+                              <small>{new Date(pm.created_at).toLocaleDateString('pt-BR')}</small>
+                            </div>
+                            <p>{pm.content || (pm.attachment_name ? `Anexo: ${pm.attachment_name}` : 'Mensagem')}</p>
+                            <div className="rc-pin-card-actions">
+                              <button type="button" onClick={() => { setJumpToMsgId(pm.id); setPinsOpen(false); }}>Ir até mensagem</button>
+                              {(activeDmThread || pm.user_id === user.id || canModerateMessages) && (
+                                <button type="button" className="danger" onClick={() => safe(async () => {
+                                  const ep = activeDmThread ? `/dms/${activeDmThread.id}/pins/${pm.id}` : `/channels/${selected!.id}/pins/${pm.id}`;
+                                  await api(ep, 'DELETE');
+                                  setPinnedMessages(prev => prev.filter(x => x.id !== pm.id));
+                                })}>Desafixar</button>
+                              )}
+                            </div>
+                          </div>
+                        )) : <p className="rc-muted">Nenhuma mensagem fixada aqui ainda. Clique com o botão direito ou em ⋯ em uma mensagem para fixar.</p>}
+                      </div>
+                    </section>
+                  )}
+                </div>
+                <IconButton title="Buscar mensagens" active={chatSearchOpen} onClick={() => setChatSearchOpen(o => !o)}>
+                  <IcSearch size={17} />
+                </IconButton>
+              </>
             )}
             <div className="rc-skin-wrap">
               <IconButton title="Skin e aparência" active={skinMenuOpen} onClick={() => setSkinMenuOpen(o => !o)}>
@@ -3383,6 +3974,42 @@ export default function Workspace() {
                   {textChannels.map(c => <option key={c.id} value={c.id}>#{c.name}</option>)}
                 </select>
               )}
+              <div className="rc-pin-wrap">
+                <IconButton title="Mensagens fixadas" active={pinsOpen} onClick={() => setPinsOpen(o => !o)}>
+                  <IcPin size={15} />
+                  {pinnedMessages.length > 0 && <i className="rc-pin-dot">{pinnedMessages.length}</i>}
+                </IconButton>
+                {pinsOpen && (
+                  <section className="rc-pins-pop" role="dialog" aria-label="Mensagens fixadas">
+                    <header>
+                      <strong>Mensagens fixadas ({pinnedMessages.length})</strong>
+                      <button type="button" aria-label="Fechar" onClick={() => setPinsOpen(false)}>×</button>
+                    </header>
+                    <div className="rc-pins-list">
+                      {pinnedMessages.length ? pinnedMessages.map(pm => (
+                        <div key={pm.id} className="rc-pin-card">
+                          <div className="rc-pin-card-head">
+                            <Avatar avatar={avatar(pm.avatar, pm.display_name)} size={22} />
+                            <strong>{pm.display_name}</strong>
+                            <small>{new Date(pm.created_at).toLocaleDateString('pt-BR')}</small>
+                          </div>
+                          <p>{pm.content || (pm.attachment_name ? `Anexo: ${pm.attachment_name}` : 'Mensagem')}</p>
+                          <div className="rc-pin-card-actions">
+                            <button type="button" onClick={() => { setJumpToMsgId(pm.id); setPinsOpen(false); }}>Ir até mensagem</button>
+                            {(activeDmThread || pm.user_id === user.id || canModerateMessages) && (
+                              <button type="button" className="danger" onClick={() => safe(async () => {
+                                const ep = activeDmThread ? `/dms/${activeDmThread.id}/pins/${pm.id}` : `/channels/${selected!.id}/pins/${pm.id}`;
+                                await api(ep, 'DELETE');
+                                setPinnedMessages(prev => prev.filter(x => x.id !== pm.id));
+                              })}>Desafixar</button>
+                            )}
+                          </div>
+                        </div>
+                      )) : <p className="rc-muted">Nenhuma mensagem fixada aqui ainda.</p>}
+                    </div>
+                  </section>
+                )}
+              </div>
               <IconButton title="Buscar mensagens" active={chatSearchOpen} onClick={() => setChatSearchOpen(o => !o)}><IcSearch size={15} /></IconButton>
               <IconButton title="Fechar chat" onClick={() => setCallChatOpen(false)}><IcClose size={15} /></IconButton>
             </div>
@@ -3491,14 +4118,20 @@ export default function Workspace() {
     )}
     {(error || notice) && <div className={`rc-toast ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}><RezenhexLogo size={22} variant={error ? 'notification' : 'mark'} /><span>{error || notice}</span><button aria-label="Fechar aviso" onClick={() => { setError(''); setNotice(''); }}>×</button></div>}
 
-    {attachment && <Dialog title={attachment.type.startsWith('image/') ? 'Mandar essa imagem?' : 'Mandar esse arquivo?'} onClose={() => { if (!sending) setAttachment(null); }} className="rc-attach-dialog">
+    {attachment && <Dialog title={attachment.type.startsWith('image/') ? 'Mandar essa imagem?' : 'Mandar esse arquivo?'} onClose={() => { if (!sending) { setAttachment(null); setAttachmentSpoiler(false); } }} className="rc-attach-dialog">
       <form onSubmit={e => safe(() => sendMessage(e))}>
         <FilePreview file={attachment} large />
         <label>Legenda opcional
           <input defaultValue={draftStore.get()} maxLength={4000} disabled={sending} onChange={e => setDraft(e.target.value)} placeholder="Escreva algo junto da mídia (opcional)" />
         </label>
+        {(attachment.type.startsWith('image/') || attachment.type.startsWith('video/')) && (
+          <label className="rc-attach-spoiler">
+            <input type="checkbox" checked={attachmentSpoiler} disabled={sending} onChange={e => setAttachmentSpoiler(e.target.checked)} />
+            <span>Marcar como spoiler</span>
+          </label>
+        )}
         <footer>
-          <button type="button" className="rc-secondary" disabled={sending} onClick={() => setAttachment(null)}>Cancelar</button>
+          <button type="button" className="rc-secondary" disabled={sending} onClick={() => { setAttachment(null); setAttachmentSpoiler(false); }}>Cancelar</button>
           <button type="submit" className="rc-primary" aria-label="Enviar mensagem" disabled={sending}>{sending ? 'Enviando…' : 'Enviar'}</button>
         </footer>
       </form>
@@ -3697,30 +4330,188 @@ export default function Workspace() {
       {call?.serverId === detail.server.id && <button className="rc-primary" onClick={() => { setCinexProfile(false); setMembersOpen(false); setCinemaOpen(true); }}>Abrir Cineminha</button>}
     </Dialog>}
     {selectedVoice && <Dialog title={selectedVoice.name} onClose={() => setVolumeUser(null)}><p>Estes volumes mudam apenas o que você ouve.</p><VolumeDuo prefs={personPrefs(selectedVoice.userId)} hasScreenAudio={!!local.getScreenAudioStream(selectedVoice.userId)} onChange={patch => setAudioPrefs(previous => ({ ...previous, [selectedVoice.userId]: { ...personPrefs(selectedVoice.userId), ...patch } }))} /></Dialog>}
-    {voiceContextTarget && <VoiceContextMenu
-      target={voiceContextTarget}
-      isSelf={voiceContextTarget.voice.userId === user.id}
-      prefs={personPrefs(voiceContextTarget.voice.userId)}
-      hasScreenAudio={!!local.getScreenAudioStream(voiceContextTarget.voice.userId)}
-      onChangeAudio={patch => setAudioPrefs(previous => ({ ...previous, [voiceContextTarget.voice.userId]: { ...personPrefs(voiceContextTarget.voice.userId), ...patch } }))}
-      onProfile={() => {
-        if (voiceContextTarget.voice.userId === user.id) { setSettingsTab('profile'); setSettings(true); return; }
-        openInspect(voiceContextTarget.voice.userId, { x: voiceContextTarget.x, y: voiceContextTarget.y });
-      }}
-      onMention={() => {
-        const targetMember = detail?.members.find(m => m.id === voiceContextTarget.voice.userId);
-        const handle = targetMember?.username || voiceContextTarget.voice.name;
-        setCallChatOpen(true);
-        setDraft(previous => `${previous}${previous && !/\s$/.test(previous) ? ' ' : ''}@${handle} `);
-        requestAnimationFrame(() => composerInput.current?.focus());
-      }}
-      onMessage={() => safe(() => openDmWithUser(voiceContextTarget.voice.userId))}
-      onWatch={() => { const channel = detail?.channels.find(item => item.id === voiceContextTarget.voice.channelId); if (channel) safe(() => joinVoice(channel, `screen:${voiceContextTarget.voice.userId}`)); }}
-      onToggleMic={() => safe(toggleMicWithSound)}
-      onToggleDeafen={() => safe(toggleDeafen)}
-      onDisconnect={disconnect}
-      onClose={() => setVoiceContextTarget(null)}
-    />}
+    {channelContextTarget && (() => {
+      const ch = channelContextTarget.channel;
+      const muted = Boolean(mutedChannels[ch.id]);
+      const left = Math.max(8, Math.min(channelContextTarget.x, window.innerWidth - 250));
+      const top = Math.max(8, Math.min(channelContextTarget.y, window.innerHeight - 250));
+      return (
+        <div
+          className="rc-voice-context"
+          role="menu"
+          aria-label={`Opções de ${ch.name}`}
+          style={{ left, top }}
+          onContextMenu={e => e.preventDefault()}
+          onPointerDown={e => e.stopPropagation()}
+        >
+          {ch.type === 'text' && (
+            <>
+              <button type="button" role="menuitem" onClick={() => {
+                markChannelRead(ch.id, timeline.get().at(-1)?.id || Date.now());
+                setChannelContextTarget(null);
+              }}>
+                <span>Marcar como lido</span>
+              </button>
+              <button type="button" role="menuitem" onClick={() => {
+                openTabForTarget({
+                  kind: 'channel',
+                  serverId: ch.server_id,
+                  channelId: ch.id,
+                  label: ch.name,
+                  channelType: ch.type,
+                  serverName: detail?.server.name || '',
+                  icon: detail?.server.icon,
+                });
+                setChannelContextTarget(null);
+              }}>
+                <span>Abrir em nova aba</span>
+              </button>
+            </>
+          )}
+          <button type="button" role="menuitem" onClick={() => {
+            toggleMuteChannel(ch.id);
+            setNotice(muted ? `Notificações de #${ch.name} reativadas.` : `Canal #${ch.name} silenciado.`);
+            setChannelContextTarget(null);
+          }}>
+            <span>{muted ? 'Reativar notificações' : 'Silenciar canal'}</span>
+          </button>
+          <button type="button" role="menuitem" onClick={() => {
+            void navigator.clipboard?.writeText(`#${ch.name} (${detail?.server.name || 'ResenhaCast'})`).then(() => setNotice('Referência do canal copiada!')).catch(() => {});
+            setChannelContextTarget(null);
+          }}>
+            <span>Copiar nome do canal</span>
+          </button>
+          {canManageChannels && (
+            <>
+              <div className="rc-context-separator" />
+              <button type="button" role="menuitem" onClick={() => { setChannelContextTarget(null); openModal({ kind: 'rename-channel', channel: ch }); }}>
+                <span>Renomear canal</span>
+              </button>
+              <button type="button" role="menuitem" className="danger" onClick={() => { setChannelContextTarget(null); openModal({ kind: 'delete-channel', channel: ch }); }}>
+                <span>Excluir canal</span>
+              </button>
+            </>
+          )}
+        </div>
+      );
+    })()}
+
+    {voiceContextTarget && (() => {
+      const targetUid = voiceContextTarget.voice.userId;
+      const targetMember = detail?.members.find(m => m.id === targetUid);
+      const canManageRoles = Boolean(detail && !activeDmThread && hasPermMask(myPerms, PERM.MANAGE_ROLES));
+      const canKick = Boolean(detail && !activeDmThread && hasPermMask(myPerms, PERM.KICK_MEMBERS));
+      const canBan = Boolean(detail && !activeDmThread && hasPermMask(myPerms, PERM.BAN_MEMBERS));
+      const isTargetOwner = Boolean(detail && targetUid === detail.server.owner_id);
+      const streamKey = `screen:${targetUid}`;
+      const watchingThisScreen = call?.channelId === voiceContextTarget.voice.channelId && watchedStreams.includes(streamKey);
+      return (
+        <VoiceContextMenu
+          target={voiceContextTarget}
+          isSelf={targetUid === user.id}
+          prefs={personPrefs(targetUid)}
+          hasScreenAudio={!!local.getScreenAudioStream(targetUid)}
+          watchingScreen={watchingThisScreen}
+          friendStatus={friendStatusOf(targetUid)}
+          inviteServers={inviteServers}
+          roles={detail?.roles}
+          memberRoleIds={targetMember?.role_ids}
+          canManageRoles={canManageRoles}
+          canKick={canKick}
+          canBan={canBan}
+          isTargetOwner={isTargetOwner}
+          onChangeAudio={patch => setAudioPrefs(previous => ({ ...previous, [targetUid]: { ...personPrefs(targetUid), ...patch } }))}
+          onProfile={() => {
+            if (targetUid === user.id) { setSettingsTab('profile'); setSettings(true); return; }
+            openInspect(targetUid, { x: voiceContextTarget.x, y: voiceContextTarget.y });
+          }}
+          onMention={() => {
+            const handle = targetMember?.username || voiceContextTarget.voice.name;
+            setCallChatOpen(true);
+            setDraft(previous => `${previous}${previous && !/\s$/.test(previous) ? ' ' : ''}@${handle} `);
+            requestAnimationFrame(() => composerInput.current?.focus());
+          }}
+          onMessage={() => safe(() => openDmWithUser(targetUid))}
+          onNote={() => {
+            const uid = targetUid;
+            const uname = voiceContextTarget.voice.name;
+            setNoteModal({ userId: uid, name: uname, text: '', busy: true });
+            void api<{ note?: string }>(`/users/${uid}/profile`).then(res => {
+              setNoteModal(cur => cur && cur.userId === uid ? { ...cur, text: res.note || '', busy: false } : cur);
+            }).catch(() => {
+              setNoteModal(cur => cur && cur.userId === uid ? { ...cur, busy: false } : cur);
+            });
+          }}
+          onWatch={() => { const channel = detail?.channels.find(item => item.id === voiceContextTarget.voice.channelId); if (channel) safe(() => joinVoice(channel, streamKey)); }}
+          onStopWatch={() => unwatchStream(streamKey)}
+          onInviteToServer={(srv) => safe(async () => {
+            const res = await api<{ code: string }>(`/servers/${srv.id}/invites`, 'POST', {});
+            const url = `${location.origin}/invite/${res.code}`;
+            const thread = await openDmWithUser(targetUid);
+            await api(`/dms/${thread.id}/messages`, 'POST', { content: `Convite para ${srv.name}: ${url}` });
+            setNotice(`Convite para ${srv.name} enviado na DM de ${voiceContextTarget.voice.name}!`);
+          })}
+          onFriendAction={(action) => safe(() => handleFriendAction(action, targetUid))}
+          onBlockToggle={(blockedNow) => safe(() => handleBlockToggle(targetUid, blockedNow))}
+          onToggleRole={(roleId) => {
+            if (!detail || !targetMember) return;
+            const currentIds = targetMember.role_ids || [];
+            const nextIds = currentIds.includes(roleId)
+              ? currentIds.filter(id => id !== roleId)
+              : [...currentIds, roleId];
+            safe(async () => {
+              await api(`/servers/${detail.server.id}/members/${targetUid}/roles`, 'PUT', { roleIds: nextIds });
+              await loadDetail(detail.server.id);
+            });
+          }}
+          onKickMember={detail ? () => safe(async () => {
+            await api(`/servers/${detail.server.id}/members/${targetUid}`, 'DELETE');
+            setNotice(`${voiceContextTarget.voice.name} expulso do servidor.`);
+            await loadDetail(detail.server.id);
+          }) : undefined}
+          onBanMember={detail ? () => safe(async () => {
+            await api(`/servers/${detail.server.id}/bans`, 'POST', { userId: targetUid });
+            setNotice(`${voiceContextTarget.voice.name} banido do servidor.`);
+            await loadDetail(detail.server.id);
+          }) : undefined}
+          onToggleMic={() => safe(toggleMicWithSound)}
+          onToggleDeafen={() => safe(toggleDeafen)}
+          onDisconnect={disconnect}
+          onClose={() => setVoiceContextTarget(null)}
+        />
+      );
+    })()}
+
+    {noteModal && (
+      <Dialog title={`Nota sobre ${noteModal.name}`} onClose={() => { if (!noteModal.busy) setNoteModal(null); }}>
+        <form onSubmit={e => {
+          e.preventDefault();
+          const currentNote = noteModal;
+          setNoteModal(cur => cur ? { ...cur, busy: true } : null);
+          safe(async () => {
+            await api(`/users/${currentNote.userId}/note`, 'PUT', { note: currentNote.text.trim() });
+            setNotice('Nota salva (visível apenas para você).');
+            setNoteModal(null);
+          });
+        }}>
+          <label>
+            Visível apenas para você
+            <textarea
+              rows={3}
+              maxLength={250}
+              disabled={noteModal.busy}
+              value={noteModal.text}
+              onChange={e => setNoteModal(cur => cur ? { ...cur, text: e.target.value } : null)}
+              placeholder="Escreva uma nota privada sobre essa pessoa…"
+            />
+          </label>
+          <footer>
+            <button type="button" className="rc-secondary" disabled={noteModal.busy} onClick={() => setNoteModal(null)}>Cancelar</button>
+            <button type="submit" className="rc-primary" disabled={noteModal.busy}>{noteModal.busy ? 'Salvando…' : 'Salvar nota'}</button>
+          </footer>
+        </form>
+      </Dialog>
+    )}
 
     {serverSettingsTab && detail && (
       <Suspense fallback={null}>
