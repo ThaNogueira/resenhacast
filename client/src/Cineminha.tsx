@@ -58,8 +58,13 @@ type Props = {
   onLeave: () => void;
   open: boolean;
   event: CinemaState | null;
+  magnetEvent?: Record<string, any> | null;
   revision: number;
   onClose: () => void;
+  volume?: number;
+  muted?: boolean;
+  onVolumeChange?: (v: number) => void;
+  onMutedChange?: (m: boolean) => void;
 };
 const bytes = (size: number) =>
   size >= 1024 ** 3 ? (size / 1024 ** 3).toFixed(1) + ' GiB' : Math.ceil(size / 1024 ** 2) + ' MiB';
@@ -231,11 +236,16 @@ export default function Cineminha({
   channelName,
   open,
   event,
+  magnetEvent,
   revision,
   onClose,
   stage,
   onWatch,
   onLeave,
+  volume,
+  muted,
+  onVolumeChange,
+  onMutedChange,
 }: Props) {
   const connected = open || !!stage;
   const root = '/cinema/' + channelId;
@@ -248,6 +258,76 @@ export default function Cineminha({
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [active, setActive] = useState('');
+  const [magnetOpen, setMagnetOpen] = useState(false);
+  const [magnetUri, setMagnetUri] = useState('');
+  const [magnetStatus, setMagnetStatus] = useState<{
+    status: string;
+    name: string;
+    message: string;
+    engineAvailable: boolean;
+    peers: number;
+    downloadSpeed: number;
+    progress: number;
+    files: { index: number; name: string; size: number; compatible: boolean; mime: string }[];
+    selectedFileIndex: number | null;
+  } | null>(null);
+  const [magnetBusy, setMagnetBusy] = useState(false);
+
+  useEffect(() => {
+    if (magnetEvent !== undefined) setMagnetStatus(magnetEvent as typeof magnetStatus);
+  }, [magnetEvent]);
+
+  useEffect(() => {
+    if (!magnetOpen) return;
+    let active = true;
+    void api<{ magnet: typeof magnetStatus }>(root + '/magnet')
+      .then((res) => { if (active && res.magnet) setMagnetStatus(res.magnet); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [magnetOpen, root]);
+
+  useEffect(() => {
+    if (!stage || !open && !event?.session) return;
+    const capture = () => {
+      const video = stage.querySelector('video') as HTMLVideoElement | null;
+      if (!video || !video.videoWidth || !video.videoHeight) return;
+      try {
+        const maxW = 320;
+        const maxH = 180;
+        const scale = Math.min(1, maxW / video.videoWidth, maxH / video.videoHeight);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(2, Math.round(video.videoWidth * scale));
+        canvas.height = Math.max(2, Math.round(video.videoHeight * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.62);
+        if (dataUrl.length <= 120_000) {
+          void api(`/streams/thumb/${channelId}/cinema/${channelId}`, 'POST', { dataUrl }).catch(() => {});
+        }
+      } catch { /* cross-origin or unavailable frame */ }
+    };
+    const first = window.setTimeout(capture, 2500);
+    const interval = window.setInterval(capture, 120_000);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(interval);
+    };
+  }, [stage, channelId, event?.session?.id]);
+
+  async function submitMagnet() {
+    if (!magnetUri.trim()) return;
+    setMagnetBusy(true);
+    setError('');
+    try {
+      const res = await api<{ magnet: NonNullable<typeof magnetStatus> }>(root + '/magnet/start', 'POST', { uri: magnetUri.trim() });
+      setMagnetStatus(res.magnet);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Magnet Link inválido.');
+    } finally {
+      setMagnetBusy(false);
+    }
+  }
   const [adding, setAdding] = useState(false);
   const [progress, setProgress] = useState<{ name: string; sent: number; size: number } | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -481,6 +561,10 @@ export default function Cineminha({
                     throw Error();
                 }}
                 onLeave={onLeave}
+                volume={volume}
+                muted={muted}
+                onVolumeChange={onVolumeChange}
+                onMutedChange={onMutedChange}
               />
             ) : (
               <div className="cin-loading">
@@ -529,6 +613,9 @@ export default function Cineminha({
                       e.target.value = '';
                     }}
                   />
+                  <button className="rc-secondary" onClick={() => setMagnetOpen(!magnetOpen)}>
+                    Magnet Link
+                  </button>
                   <button className="rc-secondary" onClick={() => setAdding(!adding)}>
                     <IcFolder size={15} /> Nova pasta
                   </button>
@@ -887,6 +974,72 @@ export default function Cineminha({
                       ? 'Escolha um vídeo na aba Tudo.'
                       : 'Buscando os vídeos da sala.'}
                 </p>
+              </div>
+            )}
+            {magnetOpen && (
+              <div className="cin-detail cin-magnet-panel">
+                <div className="cin-grow">
+                  <h3>Reproduzir por Magnet Link</h3>
+                  <small>Use apenas links cuja distribuição e reprodução sejam autorizadas. Reprodução progressiva via HTTP Range quando o motor BitTorrent estiver ativo no servidor.</small>
+                  <div className="cin-row" style={{ marginTop: 10 }}>
+                    <input
+                      className="cin-grow"
+                      type="text"
+                      value={magnetUri}
+                      onChange={(e) => setMagnetUri(e.target.value)}
+                      placeholder="magnet:?xt=urn:btih:..."
+                      aria-label="Magnet Link"
+                    />
+                    <button type="button" className="rc-primary" disabled={magnetBusy || !magnetUri.trim()} onClick={() => void submitMagnet()}>
+                      {magnetBusy ? 'Verificando…' : 'Carregar'}
+                    </button>
+                    {magnetStatus && (
+                      <button
+                        type="button"
+                        className="rc-secondary"
+                        onClick={() => { void api(root + '/magnet/stop', 'POST').catch(() => {}); setMagnetStatus(null); }}
+                      >
+                        Parar
+                      </button>
+                    )}
+                  </div>
+                  {magnetStatus && (
+                    <div className="cin-magnet-status" role="status">
+                      <strong>{magnetStatus.name}</strong>
+                      <small>{magnetStatus.message}</small>
+                      {magnetStatus.engineAvailable && (
+                        <small>
+                          Peers: {magnetStatus.peers} · Velocidade: {(magnetStatus.downloadSpeed / 1024).toFixed(0)} KiB/s · Buffer: {Math.round(magnetStatus.progress * 100)}%
+                        </small>
+                      )}
+                      {magnetStatus.files.length > 1 && (
+                        <div className="cin-magnet-files">
+                          {magnetStatus.files.map((f) => (
+                            <button
+                              key={f.index}
+                              type="button"
+                              className={magnetStatus.selectedFileIndex === f.index ? 'rc-primary' : 'rc-secondary'}
+                              onClick={() => void api<{ magnet: NonNullable<typeof magnetStatus> }>(root + '/magnet/select', 'POST', { index: f.index }).then((r) => setMagnetStatus(r.magnet))}
+                            >
+                              {f.name} ({bytes(f.size)})
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {magnetStatus.engineAvailable &&
+                        magnetStatus.selectedFileIndex !== null &&
+                        (magnetStatus.status === 'ready' || magnetStatus.status === 'buffering') &&
+                        magnetStatus.files.find((f) => f.index === magnetStatus.selectedFileIndex)?.compatible && (
+                          <video
+                            src={`/api${root}/magnet/stream?f=${magnetStatus.selectedFileIndex}`}
+                            controls
+                            playsInline
+                            style={{ width: '100%', maxHeight: 340, marginTop: 8, borderRadius: 6, background: '#050608' }}
+                          />
+                        )}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
             {library && (

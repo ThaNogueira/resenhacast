@@ -3,9 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, open } from 'node:fs/promises';
 import path from 'node:path';
 import { all, one, run } from './database.js';
-import { createProcessor, metadata, space, tmdb, videoPath } from './cinemaMedia.js';
+import { createProcessor, cinemaRoot, metadata, space, tmdb, videoPath } from './cinemaMedia.js';
+import { MagnetManager } from './cinemaMagnet.js';
 
-type Session = { id: string; position: number; playing: boolean; at: number; duration: number; version: number };
+type Session = { id: string; position: number; playing: boolean; at: number; duration: number; version: number; starterId?: string };
 type Access = { uid: string; manageChannels: boolean; canDeleteVideos: boolean };
 const BLOCK = 4 * 1024 ** 2;
 const heights = (h: number, original: boolean) => [
@@ -30,6 +31,9 @@ export function createCinema(
   let serial = 0;
   const refresh = (channel: string) => notify(channel, { type: 'cinema:library', channelId: channel });
   const worker = createProcessor(refresh);
+  const magnets = new MagnetManager((channel, snap) => {
+    notify(channel, { type: 'cinema:magnet', channelId: channel, magnet: snap });
+  }, path.join(cinemaRoot, 'magnet-tmp'));
   const action =
     (fn: (req: Request, res: Response, c: string, a: Access) => unknown) =>
     (req: Request, res: Response, next: NextFunction) => {
@@ -59,6 +63,7 @@ export function createCinema(
     run('UPDATE cinema_videos SET resume=? WHERE id=?', p >= s.duration - 1 ? 0 : p, s.id);
   }
   function clear(c: string) {
+    magnets.stop(c);
     const s = sessions.get(c);
     if (s) {
       save(s);
@@ -95,6 +100,53 @@ export function createCinema(
       .catch(() => console.warn('[cinema] TMDB indisponível'));
   }
   router.get(
+    '/:channel/magnet',
+    action(async (_req, res, c) => {
+      res.json({
+        magnet: magnets.getSnapshot(c),
+        engineAvailable: await magnets.isEngineAvailable(),
+      });
+    }),
+  );
+  router.post(
+    '/:channel/magnet/start',
+    action(async (req, res, c, a) => {
+      limit('cinema-magnet:' + a.uid, 10, 60000);
+      const uri = text(req.body?.uri, 10, 4096, 'Magnet Link');
+      try {
+        const snap = await magnets.start(c, a.uid, uri);
+        res.json({ magnet: snap });
+      } catch (err) {
+        return fail(400, err instanceof Error ? err.message : 'Magnet Link inválido.');
+      }
+    }),
+  );
+  router.post(
+    '/:channel/magnet/select',
+    action((req, res, c) => {
+      const idx = Number(req.body?.index);
+      if (!Number.isInteger(idx) || idx < 0) return fail(400, 'Arquivo inválido.');
+      const snap = magnets.selectFile(c, idx);
+      if (!snap) return fail(404, 'Arquivo não encontrado no torrent.');
+      res.json({ magnet: snap });
+    }),
+  );
+  router.post(
+    '/:channel/magnet/stop',
+    action((_req, res, c) => {
+      magnets.stop(c);
+      res.json({ ok: true });
+    }),
+  );
+  router.get(
+    '/:channel/magnet/stream',
+    action((req, res, c) => {
+      if (!magnets.streamSelected(c, req, res)) {
+        return fail(404, 'Nenhum vídeo magnet pronto para reprodução.');
+      }
+    }),
+  );
+  router.get(
     '/:channel/state',
     action((_req, res, c) => res.json(snapshot(c))),
   );
@@ -121,6 +173,7 @@ export function createCinema(
           duration: v.duration,
           at: now,
           version: ++serial,
+          starterId: a.uid,
         });
         run('UPDATE cinema_videos SET last_played=?,resume=? WHERE id=?', now, p, v.id);
         if (!s) notify(c, { type: 'cinema:presence', channelId: c, active: true });
@@ -431,6 +484,7 @@ export function createCinema(
     clear,
     snapshot,
     activeChannels: () => [...sessions.keys()],
+    starterOf: (c: string) => sessions.get(c)?.starterId || null,
     removeChannel(c: string) {
       clear(c);
       for (const v of all('SELECT id FROM cinema_videos WHERE channel_id=?', c)) {

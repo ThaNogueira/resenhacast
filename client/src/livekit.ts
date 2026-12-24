@@ -11,6 +11,8 @@ import {
   Room,
   RoomEvent,
   Track,
+  VideoQuality,
+  type RemoteTrackPublication,
   type RemoteVideoTrack,
   createLocalAudioTrack,
   createLocalVideoTrack,
@@ -122,6 +124,7 @@ export class MediaRoom {
   private screenLoopbackUnsub: (() => void) | null = null;
   private streamCache = new Map<string, MediaStream>();
   private qualityMap = new Map<string, ConnectionQuality>();
+  private watchedScreenIds = new Set<string>();
   private generation = 0;
   private inputProcessor: InputAudioProcessor | null = null;
   private audioContext: AudioContext | null = null;
@@ -142,6 +145,7 @@ export class MediaRoom {
   screenFocus: ScreenFocus = loadScreenFocus();
   screenAudioOnly = false;
   screenAudioWarning = "";
+  screenLabel = "";
 
   onchange: () => void = () => {};
   onspeakers: (ids: Set<string>) => void = () => {};
@@ -176,7 +180,30 @@ export class MediaRoom {
     this.room = room;
     room.on(RoomEvent.ConnectionStateChanged, state => { if (generation === this.generation) this.onconnection(state); });
 
+    const applySubscriptionPolicy = (pub: RemoteTrackPublication, participant: RemoteParticipant) => {
+      if (pub.source === Track.Source.ScreenShare || pub.source === Track.Source.ScreenShareAudio) {
+        const shouldSubscribe = this.watchedScreenIds.has(participant.identity);
+        if (pub.isSubscribed !== shouldSubscribe) {
+          pub.setSubscribed(shouldSubscribe);
+        }
+      } else {
+        // Microphone and regular camera tiles remain subscribed for voice call continuity.
+        if (!pub.isSubscribed) pub.setSubscribed(true);
+      }
+    };
+
     const bump = () => this.onchange();
+    room.on(RoomEvent.TrackPublished, (pub, participant) => {
+      applySubscriptionPolicy(pub, participant);
+      bump();
+    });
+    room.on(RoomEvent.TrackUnpublished, (pub, participant) => {
+      if (pub.track) this.streamCache.delete(pub.track.mediaStreamTrack.id);
+      if (pub.source === Track.Source.ScreenShare) {
+        this.watchedScreenIds.delete(participant.identity);
+      }
+      bump();
+    });
     room.on(RoomEvent.TrackSubscribed, bump);
     room.on(RoomEvent.TrackUnsubscribed, track => {
       this.streamCache.delete(track.mediaStreamTrack.id);
@@ -184,13 +211,26 @@ export class MediaRoom {
     });
     room.on(RoomEvent.TrackMuted, bump);
     room.on(RoomEvent.TrackUnmuted, bump);
-    room.on(RoomEvent.ParticipantConnected, bump);
-    room.on(RoomEvent.ParticipantDisconnected, bump);
+    room.on(RoomEvent.ParticipantConnected, (participant) => {
+      for (const pub of participant.trackPublications.values()) {
+        applySubscriptionPolicy(pub, participant);
+      }
+      bump();
+    });
+    room.on(RoomEvent.ParticipantDisconnected, (participant) => {
+      this.watchedScreenIds.delete(participant.identity);
+      bump();
+    });
     room.on(RoomEvent.LocalTrackPublished, bump);
     room.on(RoomEvent.LocalTrackUnpublished, bump);
     room.on(RoomEvent.Reconnecting, () => log("mídia: reconectando…"));
     room.on(RoomEvent.Reconnected, () => {
       log("mídia: reconectado");
+      for (const participant of room.remoteParticipants.values()) {
+        for (const pub of participant.trackPublications.values()) {
+          applySubscriptionPolicy(pub, participant);
+        }
+      }
       bump();
     });
     room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
@@ -202,8 +242,14 @@ export class MediaRoom {
       bump();
     });
 
-    await room.connect(url, token);
+    // autoSubscribe: false guarantees unwatched screen shares are NEVER downloaded or decoded!
+    await room.connect(url, token, { autoSubscribe: false });
     if (generation !== this.generation) { await room.disconnect(); throw new Error('Conexão cancelada.'); }
+    for (const participant of room.remoteParticipants.values()) {
+      for (const pub of participant.trackPublications.values()) {
+        applySubscriptionPolicy(pub, participant);
+      }
+    }
     this.stopVoiceTransport?.();
     this.stopVoiceTransport = watchVoiceTransport(room, Track.Source.Microphone);
     void room.startAudio().catch(() => {});
@@ -813,6 +859,7 @@ export class MediaRoom {
     this.screenAudioOnly = audioOnly;
     this.screenHasAudio = !!audio;
     this.screenAudioOn = this.screenHasAudio;
+    this.screenLabel = (rawVideo.label || '').replace(/^window:\d+:\d+|^screen:\d+:\d+/i, '').trim().slice(0, 80);
     this.screenStream = video ? new MediaStream([video.mediaStreamTrack]) : null;
     const endedSource = audioOnly ? (rawAudio ?? finalAudioTrack!) : rawVideo;
     endedSource.addEventListener("ended", () => {
@@ -832,6 +879,7 @@ export class MediaRoom {
     this.screenAudioOnly = false;
     this.screenHasAudio = false;
     this.screenAudioWarning = "";
+    this.screenLabel = "";
     this.screenStream = null;
     if (video) { void this.room?.localParticipant.unpublishTrack(video.mediaStreamTrack); video.stop(); }
     if (audio) { void this.room?.localParticipant.unpublishTrack(audio.mediaStreamTrack); audio.stop(); }
@@ -930,6 +978,67 @@ export class MediaRoom {
     }
   }
 
+  setScreenSubscribed(userId: string, subscribed: boolean) {
+    if (userId === this.myId) return;
+    if (subscribed) this.watchedScreenIds.add(userId);
+    else this.watchedScreenIds.delete(userId);
+    const participant = this.remote(userId);
+    if (!participant) return;
+    for (const source of [Track.Source.ScreenShare, Track.Source.ScreenShareAudio]) {
+      const pub = participant.getTrackPublication(source) as RemoteTrackPublication | undefined;
+      if (pub && pub.isSubscribed !== subscribed) {
+        pub.setSubscribed(subscribed);
+        if (!subscribed && pub.track) {
+          this.streamCache.delete(pub.track.mediaStreamTrack.id);
+        }
+      }
+    }
+    this.onchange();
+  }
+
+  setScreenQuality(userId: string, level: 'high' | 'medium' | 'low') {
+    if (userId === this.myId) return;
+    const pub = this.remote(userId)?.getTrackPublication(Track.Source.ScreenShare) as RemoteTrackPublication | undefined;
+    if (!pub?.isSubscribed) return;
+    const q = level === 'high' ? VideoQuality.HIGH : level === 'medium' ? VideoQuality.MEDIUM : VideoQuality.LOW;
+    try { pub.setVideoQuality(q); } catch { /* single-layer screen share ignores quality switch */ }
+  }
+
+  /** Captura um único frame leve (JPEG <= 320x180) da transmissão local sem criar conexão extra. */
+  async captureScreenThumbnail(): Promise<string | null> {
+    const stream = this.screenStream;
+    const track = stream?.getVideoTracks()[0];
+    if (!stream || !track || track.readyState !== 'live') return null;
+    try {
+      const video = document.createElement('video');
+      video.muted = true;
+      video.playsInline = true;
+      video.srcObject = stream;
+      await video.play();
+      if (!video.videoWidth || !video.videoHeight) {
+        video.srcObject = null;
+        return null;
+      }
+      const maxW = 320;
+      const maxH = 180;
+      const scale = Math.min(1, maxW / video.videoWidth, maxH / video.videoHeight);
+      const w = Math.max(2, Math.round(video.videoWidth * scale));
+      const h = Math.max(2, Math.round(video.videoHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) { video.srcObject = null; return null; }
+      ctx.drawImage(video, 0, 0, w, h);
+      video.pause();
+      video.srcObject = null;
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.62);
+      return dataUrl.length <= 120_000 ? dataUrl : null;
+    } catch {
+      return null;
+    }
+  }
+
   getVideoTrack(id: string, source: 'camera' | 'screen'): RemoteVideoTrack | undefined {
     const track = this.remote(id)?.getTrackPublication(source === 'screen' ? Track.Source.ScreenShare : Track.Source.Camera)?.track;
     return track?.kind === Track.Kind.Video ? track as RemoteVideoTrack : undefined;
@@ -1000,8 +1109,10 @@ export class MediaRoom {
     this.room = null;
     this.streamCache.clear();
     this.qualityMap.clear();
+    this.watchedScreenIds.clear();
     this.screenOn = false;
     this.screenHasAudio = false;
+    this.screenLabel = "";
     this.screenStream = null;
   }
 

@@ -1,5 +1,21 @@
 # Histórico
 
+## 24/12/2026 — Multistream voluntário, AO VIVO, PiP interno, Cineminha independente e Magnet Links
+
+- **Participação independente nas transmissões ([`livekit.ts`](client/src/livekit.ts), [`Workspace.tsx`](client/src/Workspace.tsx), [`CallStage.tsx`](client/src/CallStage.tsx)):**
+  - Entrar em uma call não assiste automaticamente a nenhuma transmissão nem ao Cineminha.
+  - Conexão LiveKit alterada para `autoSubscribe: false`, mantendo áudio de voz e câmeras assinados e assinando `ScreenShare` / `ScreenShareAudio` **somente** quando o usuário clica para assistir (economizando banda, CPU, GPU e memória).
+  - Grade multistream responsiva com destaque de uma transmissão principal sem fechar as demais e parada individual de visualização sem sair da call.
+- **Indicador AO VIVO, miniaturas estáticas, contador de espectadores e notificações sonoras ([`StreamBadge.tsx`](client/src/StreamBadge.tsx), [`streamState.ts`](server/src/streamState.ts), [`sounds.ts`](client/src/sounds.ts), [`SettingsModal.tsx`](client/src/SettingsModal.tsx)):**
+  - Área de interação própria para `AO VIVO` na barra lateral (clicar no nome/avatar nunca inicia a live), com pop-up contextual de hover/clique/toque exibindo avatar, nome, conteúdo compartilhado, miniatura estática atualizada a cada 120s (descartada ao encerrar), contador de espectadores e botão de assistir/parar.
+  - Contador de espectadores em tempo real (`IcEye` + tooltip/toque com lista de nomes e avatares) sincronizado via WS (`stream:snapshot`, `stream:viewers`, `stream:watch`, `stream:unwatch`).
+  - Sons discretos de entrada e saída de espectador (`viewerJoin` / `viewerLeave`) enviados apenas ao responsável pela live/Cineminha, com toggle em Configurações → Notificações e Sons.
+- **Picture-in-Picture interno ([`StreamPip.tsx`](client/src/StreamPip.tsx)):**
+  - Janela flutuante persistente ao navegar entre canais/servidores/DMs, com arrastar, redimensionar, ocultar/restaurar temporariamente, volume/mute individual, expansão e saída.
+- **Cineminha e Magnet Links ([`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx), [`Cineminha.tsx`](client/src/Cineminha.tsx), [`cinemaMagnet.ts`](server/src/cinemaMagnet.ts), [`docs/MAGNET-LINKS.md`](docs/MAGNET-LINKS.md)):**
+  - Controle de volume na barra de reprodução com slider vertical expansível sincronizado com o painel lateral e o PiP.
+  - Infraestrutura backend/frontend de validação e reprodução progressiva de Magnet Links com HTTP Range (206) e carregamento dinâmico opcional de `webtorrent`, reportando indisponibilidade de forma transparente quando o pacote não está instalado.
+
 ## 21/12/2026 — Chat e transmissão • Desktop 1.0.25 e iOS 1.0.17 (18)
 
 - Atualizações em lotes, renderização parcial durante rajadas e carregamento adiado de GIFs e players.

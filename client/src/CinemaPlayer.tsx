@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+﻿import { useEffect, useRef, useState } from 'react';
 import { IcExpand, IcMinimize, IcVolume, IcVolumeOff, IcClose, IcStop, IcChevronDown, IcGrid } from './icons';
 import type { CinemaState, Video } from './Cineminha';
 
@@ -55,6 +55,10 @@ type Props = {
   control: (command: string, position?: number) => void;
   onLeave: () => void;
   request: (height: number) => Promise<void>;
+  volume?: number;
+  muted?: boolean;
+  onVolumeChange?: (v: number) => void;
+  onMutedChange?: (m: boolean) => void;
 };
 export default function CinemaPlayer({
   session: s,
@@ -64,6 +68,10 @@ export default function CinemaPlayer({
   control,
   request,
   onLeave,
+  volume: extVolume,
+  muted: extMuted,
+  onVolumeChange,
+  onMutedChange,
 }: Props) {
   const [drawer, setDrawer] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
@@ -74,7 +82,19 @@ export default function CinemaPlayer({
   const [hoverTime, setHoverTime] = useState<number>();
   const [fullscreen, setFullscreen] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [muted, setMuted] = useState(false);
+  const [localMuted, setLocalMuted] = useState(() => {
+    try { return localStorage.getItem('resenhacast:cinema-muted') === '1'; } catch { return false; }
+  });
+  const muted = extMuted !== undefined ? extMuted : localMuted;
+  const setMuted = (next: boolean) => {
+    setLocalMuted(next);
+    try { localStorage.setItem('resenhacast:cinema-muted', next ? '1' : '0'); } catch { /* ok */ }
+    onMutedChange?.(next);
+  };
+  const [barVolOpen, setBarVolOpen] = useState(false);
+  const [barVolDrag, setBarVolDrag] = useState(false);
+  const volCloseTimer = useRef<number>();
+  const lastNonZeroVol = useRef(1);
   const [busy, setBusy] = useState(true);
   const held = useRef(false);
   const selecting = useRef(false);
@@ -120,12 +140,27 @@ export default function CinemaPlayer({
       document.removeEventListener('fullscreenchange', syncFullscreen);
       clearTimeout(idle.current);
       clearTimeout(hideDrawer.current);
+      clearTimeout(volCloseTimer.current);
     };
   }, []);
   const media = useRef<HTMLVideoElement>(null);
   const frame = useRef<HTMLDivElement>(null);
-  const [volume, setVolume] = useState(1);
-  const currentVolume = useRef(1);
+  const [localVolume, setLocalVolume] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('resenhacast:cinema-volume'));
+      if (Number.isFinite(saved) && saved >= 0 && saved <= 2) return saved;
+    } catch { /* ok */ }
+    return 1;
+  });
+  const volume = extVolume !== undefined ? extVolume : localVolume;
+  const setVolume = (next: number) => {
+    const clamped = Math.max(0, Math.min(2, next));
+    if (clamped > 0) lastNonZeroVol.current = clamped;
+    setLocalVolume(clamped);
+    try { localStorage.setItem('resenhacast:cinema-volume', String(clamped)); } catch { /* ok */ }
+    onVolumeChange?.(clamped);
+  };
+  const currentVolume = useRef(volume);
   const [boostFailed, setBoostFailed] = useState(false);
   const gain = useRef<GainNode>();
   const [quality, setQuality] = useState(() => {
@@ -337,6 +372,91 @@ export default function CinemaPlayer({
       <span>{fullscreenLabel}</span>
     </button>
   );
+  const toggleMute = () => {
+    if (!volume || (muted && volume === 0)) {
+      setVolume(lastNonZeroVol.current || 1);
+      setMuted(false);
+    } else {
+      setMuted(!muted);
+    }
+  };
+  const effectiveVol = muted ? 0 : volume;
+  const volumeIcon = effectiveVol <= 0 ? <IcVolumeOff size={18} /> : <IcVolume size={18} />;
+  const maxVol = boostFailed ? 1 : 2;
+  const barVolumeControl = (
+    <div
+      className={`cin-bar-vol ${barVolOpen || barVolDrag ? 'is-open' : ''}`}
+      onPointerEnter={(e) => {
+        if (e.pointerType !== 'touch') {
+          clearTimeout(volCloseTimer.current);
+          setBarVolOpen(true);
+        }
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType !== 'touch' && !barVolDrag) {
+          clearTimeout(volCloseTimer.current);
+          volCloseTimer.current = window.setTimeout(() => setBarVolOpen(false), 180);
+        }
+      }}
+      onFocus={() => {
+        clearTimeout(volCloseTimer.current);
+        setBarVolOpen(true);
+      }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null) && !barVolDrag) {
+          setBarVolOpen(false);
+        }
+      }}
+    >
+      <button
+        type="button"
+        className="cin-bar-vol-btn"
+        aria-label={muted || !volume ? 'Ativar som do filme' : 'Silenciar filme'}
+        title={muted || !volume ? 'Ativar som' : 'Silenciar'}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (e.detail === 0 || window.matchMedia('(pointer: coarse)').matches) {
+            if (!barVolOpen) { setBarVolOpen(true); return; }
+          }
+          toggleMute();
+        }}
+      >
+        {volumeIcon}
+      </button>
+      <div className="cin-bar-vol-pop" aria-hidden={!(barVolOpen || barVolDrag)}>
+        <span className="cin-bar-vol-pct">{Math.round(effectiveVol * 100)}%</span>
+        <div className="cin-bar-vol-track">
+          <div className="cin-bar-vol-fill" style={{ height: `${Math.min(100, (effectiveVol / maxVol) * 100)}%` }} />
+          <input
+            type="range"
+            min={0}
+            max={maxVol}
+            step={0.01}
+            value={effectiveVol}
+            aria-label="Volume do filme"
+            aria-valuetext={`${Math.round(effectiveVol * 100)}%`}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              setBarVolDrag(true);
+              clearTimeout(idle.current);
+              clearTimeout(volCloseTimer.current);
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerUp={() => {
+              setBarVolDrag(false);
+              wake();
+            }}
+            onPointerCancel={() => setBarVolDrag(false)}
+            onLostPointerCapture={() => setBarVolDrag(false)}
+            onChange={(e) => {
+              setMuted(false);
+              setVolume(Number(e.currentTarget.value));
+            }}
+          />
+        </div>
+      </div>
+    </div>
+  );
   return (
     <div
       className={
@@ -414,6 +534,7 @@ export default function CinemaPlayer({
       )}
       <div className="cin-time" role="group" aria-label="Reprodução do Cineminha">
         {playbackButton}
+        {barVolumeControl}
         <time>{clock(displayPosition)}</time>
         <div className="cin-track">
           {preview !== undefined && visible && (

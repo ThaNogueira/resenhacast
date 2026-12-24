@@ -1116,3 +1116,107 @@
     width: 100%;
   }
 }
+
+/* === Vertical Expanding Volume Slider in Playback Bar === */
+.cin-bar-vol {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.cin-bar-vol-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+.cin-bar-vol-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.cin-bar-vol-pop {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%) translateY(6px);
+  opacity: 0;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 8px;
+  width: 38px;
+  background: rgba(16, 17, 22, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+  z-index: 20;
+}
+.cin-bar-vol.is-open .cin-bar-vol-pop {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(-50%) translateY(0);
+}
+.cin-bar-vol-pct {
+  font-size: 10px;
+  font-weight: 600;
+  color: #fff;
+  line-height: 1;
+}
+.cin-bar-vol-track {
+  position: relative;
+  width: 6px;
+  height: 92px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.24);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.cin-bar-vol-fill {
+  width: 100%;
+  border-radius: 999px;
+  background: var(--accent-neon);
+  pointer-events: none;
+}
+.cin-bar-vol-track input[type='range'] {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 92px;
+  height: 28px;
+  transform: translate(-50%, -50%) rotate(-90deg);
+  opacity: 0;
+  cursor: pointer;
+  margin: 0;
+}
+
+/* === Magnet Link Panel === */
+.cin-magnet-panel {
+  grid-template-columns: 1fr;
+}
+.cin-magnet-status {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--bg-raise);
+  border: 1px solid var(--border);
+}
+.cin-magnet-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}

@@ -8,6 +8,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
 import { all, db, one, run, transaction } from './database.js';
 import { createCinema } from './cinema.js';
+import { StreamRegistry, parseStreamKey, parseThumbDataUrl, MAX_THUMB_BYTES } from './streamState.js';
 import {
   attachServerExtras, canManageExpressions, hasPerm, indexGifBytes, isBannedFromServer,
   logAudit, memberRoleIdsMap, PERM, serverRolesList, userPermissions,
@@ -20,7 +21,7 @@ type User = {
 };
 type Session = { user: User; hash: string; expires: number };
 type Voice = { userId: string; channelId: string; serverId: string; name: string; avatar: string;
-  mic: boolean; cam: boolean; screen: boolean; deafened: boolean; speaking: boolean; joinedAt: number };
+  mic: boolean; cam: boolean; screen: boolean; screenLabel?: string; deafened: boolean; speaking: boolean; joinedAt: number };
 type RadioState = { channelId: string; serverId: string; stationName: string; streamUrl: string;
   favicon: string; startedBy: string; startedByName: string; updatedAt: number };
 type Client = { ws: WebSocket; session: Session; alive: boolean; voice?: Voice; queue: Promise<void>; times: number[] };
@@ -452,6 +453,7 @@ function hydrateDmMessage(idVal: number) {
 export function createCommunity(app: Express) {
   const clients = new Set<Client>();
   const channelRadios = new Map<string, RadioState>();
+  const streams = new StreamRegistry();
   const embeds = new Map<string, { until: number; value: LinkEmbed }>();
   let uploadsInFlight = 0;
   const limits = new Map<string, { count: number; until: number }>();
@@ -504,10 +506,63 @@ export function createCommunity(app: Express) {
       if (!serverUsers.has(peerId)) sendToUser(peerId, { type: 'presence:update', userId, online });
     }
   }
+  function broadcastStreamViewers(serverId: string, channelId: string, streamKey: string) {
+    broadcast(serverId, {
+      type: 'stream:viewers',
+      serverId,
+      channelId,
+      streamKey,
+      viewers: streams.getViewers(channelId, streamKey),
+    });
+  }
+  function streamOwnerId(channelId: string, streamKey: string): string | null {
+    const parsed = parseStreamKey(streamKey);
+    if (!parsed) return null;
+    if (parsed.kind === 'screen') {
+      const owner = [...clients].find(c => c.voice?.channelId === channelId && c.voice.userId === parsed.targetId && c.voice.screen);
+      return owner ? owner.voice!.userId : null;
+    }
+    if (parsed.kind === 'cinema' && parsed.targetId === channelId && cinema.activeChannels().includes(channelId)) {
+      return cinema.starterOf(channelId);
+    }
+    return null;
+  }
+  function isStreamActive(channelId: string, streamKey: string): boolean {
+    const parsed = parseStreamKey(streamKey);
+    if (!parsed) return false;
+    if (parsed.kind === 'screen') {
+      return [...clients].some(c => c.voice?.channelId === channelId && c.voice.userId === parsed.targetId && c.voice.screen);
+    }
+    return parsed.kind === 'cinema' && parsed.targetId === channelId && cinema.activeChannels().includes(channelId);
+  }
+  function notifyStreamOwnerSound(channelId: string, streamKey: string, action: 'join' | 'leave', viewerUserId: string) {
+    const ownerId = streamOwnerId(channelId, streamKey);
+    if (!ownerId || ownerId === viewerUserId) return;
+    for (const c of clients) {
+      if (c.voice?.channelId === channelId && c.session.user.id === ownerId && c.ws.readyState === WebSocket.OPEN) {
+        send(c, { type: 'stream:viewer-sound', channelId, streamKey, action, userId: viewerUserId });
+      }
+    }
+  }
+  function clearStreamState(serverId: string, channelId: string, streamKey: string) {
+    const { hadViewers, hadThumb } = streams.clearStream(channelId, streamKey);
+    if (hadViewers) broadcastStreamViewers(serverId, channelId, streamKey);
+    if (hadThumb) broadcast(serverId, { type: 'stream:thumb', serverId, channelId, streamKey, updatedAt: 0 });
+  }
   async function leaveVoice(client: Client) {
     const voice = client.voice;
     if (!voice) return;
     client.voice = undefined;
+    // Remove user from any streams they were watching in this channel
+    const unwatched = streams.removeUserFromAll(voice.channelId, voice.userId);
+    for (const streamKey of unwatched) {
+      broadcastStreamViewers(voice.serverId, voice.channelId, streamKey);
+      notifyStreamOwnerSound(voice.channelId, streamKey, 'leave', voice.userId);
+    }
+    // If user was sharing screen, clear viewers and cached thumbnail
+    if (voice.screen) {
+      clearStreamState(voice.serverId, voice.channelId, `screen:${voice.userId}`);
+    }
     if (![...clients].some(c => c.voice?.channelId === voice.channelId)) cinema.clear(voice.channelId);
     broadcast(voice.serverId, { type: 'voice:leave', userId: voice.userId, channelId: voice.channelId });
     if (![...clients].some(c => c.voice?.channelId === voice.channelId) && channelRadios.delete(voice.channelId)) {
@@ -843,7 +898,12 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
   }, (id,event) => {
     if ('type' in event && event.type === 'cinema:presence') {
       const row = one<{server_id: string}>('SELECT server_id FROM channels WHERE id=?', id);
-      if (row) broadcast(row.server_id, { ...event });
+      if (row) {
+        if ('active' in event && !event.active) {
+          clearStreamState(row.server_id, id, `cinema:${id}`);
+        }
+        broadcast(row.server_id, { ...event });
+      }
       return;
     }
     for (const c of clients) if (c.voice?.channelId === id && membership(c.session.user.id,c.voice.serverId)) send(c,event);
@@ -965,6 +1025,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
       c.session.user = updatedUser;
       if (c.voice) { c.voice.name = name; c.voice.avatar = avatar; broadcast(c.voice.serverId, { type: 'voice:update', voice: c.voice }); }
     }
+    streams.updateViewerProfile(user.id, name, avatar);
     const serverUsers = new Set<string>();
     for (const row of all('SELECT server_id FROM server_members WHERE user_id=?', user.id)) {
       broadcast(row.server_id, { type: 'member:update', userId: user.id, member: publicUpdate });
@@ -1030,7 +1091,63 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
         .map(u => ({ ...u, server_tag: serverTagOf(u.id), joined_at: Number(u.joined_at || 0), role_ids: roleMap.get(u.id) || [], online: online.has(u.id) })),
       voices: [...clients].flatMap(c => c.voice?.serverId === serverId ? [c.voice] : []),
       cinemaChannels: cinema.activeChannels().filter(id => one('SELECT 1 FROM channels WHERE id=? AND server_id=?', id, serverId)),
+      streamViewers: streams.serverViewers(all<{ id: string }>('SELECT id FROM channels WHERE server_id=? AND type=?', serverId, 'voice').map(r => r.id)),
+      streamThumbs: streams.serverThumbs(all<{ id: string }>('SELECT id FROM channels WHERE server_id=? AND type=?', serverId, 'voice').map(r => r.id)),
     });
+  }));
+  api.post('/streams/thumb/:channelId/:kind/:targetId', route((req, res) => {
+    const user = me(res).user;
+    const channelId = text(req.params.channelId, 1, 64, 'Canal');
+    const kind = req.params.kind;
+    const targetId = text(req.params.targetId, 1, 64, 'Transmissão');
+    if (kind !== 'screen' && kind !== 'cinema') fail(400, 'Tipo inválido.');
+    const row = channel(user.id, channelId);
+    if (row.type !== 'voice') fail(400, 'Canal inválido.');
+    const streamKey = `${kind}:${targetId}`;
+    if (kind === 'screen') {
+      if (targetId !== user.id) fail(403, 'Apenas quem transmite pode atualizar a miniatura.');
+      if (![...clients].some(c => c.voice?.channelId === channelId && c.voice.userId === user.id && c.voice.screen)) {
+        fail(404, 'Transmissão não encontrada.');
+      }
+    } else {
+      if (targetId !== channelId || !cinema.activeChannels().includes(channelId)) fail(404, 'Sessão não encontrada.');
+      if (![...clients].some(c => c.voice?.channelId === channelId && c.session.user.id === user.id)) {
+        fail(403, 'Entre na chamada para enviar a miniatura.');
+      }
+    }
+    limit(`stream-thumb:${user.id}:${streamKey}`, 4, 30_000);
+    const parsed = parseThumbDataUrl(req.body?.dataUrl);
+    if (!parsed) fail(400, `Miniatura inválida (JPEG/WebP até ${Math.floor(MAX_THUMB_BYTES / 1024)} KiB).`);
+    const updatedAt = Date.now();
+    streams.setThumb(channelId, streamKey, {
+      mime: parsed.mime,
+      data: parsed.data,
+      updatedAt,
+      ownerId: user.id,
+      channelId,
+      serverId: row.server_id,
+    });
+    broadcast(row.server_id, { type: 'stream:thumb', serverId: row.server_id, channelId, streamKey, updatedAt });
+    res.json({ ok: true, updatedAt });
+  }));
+  api.get('/streams/thumb/:serverId/:channelId/:kind/:targetId', route((req, res) => {
+    const user = me(res).user;
+    const serverId = text(req.params.serverId, 1, 64, 'Servidor');
+    const channelId = text(req.params.channelId, 1, 64, 'Canal');
+    const kind = req.params.kind;
+    const targetId = text(req.params.targetId, 1, 64, 'Transmissão');
+    if (kind !== 'screen' && kind !== 'cinema') fail(400, 'Tipo inválido.');
+    member(user.id, serverId);
+    const streamKey = `${kind}:${targetId}`;
+    const thumb = streams.getThumb(channelId, streamKey);
+    if (!thumb || thumb.serverId !== serverId) { res.status(204).end(); return; }
+    res.set({
+      'Content-Type': thumb.mime,
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, max-age=30',
+      'Content-Length': String(thumb.data.length),
+    });
+    res.end(thumb.data);
   }));
   api.patch('/servers/:id', route((req, res) => {
     const serverId = String(req.params.id);
@@ -1870,19 +1987,62 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
               send(client, { type: 'voice:snapshot', voices: [...clients].flatMap(c => c.voice?.channelId === row.id ? [c.voice] : []) });
               const activeRadio = channelRadios.get(row.id) || null;
               send(client, {type:'cinema:state',channelId:row.id,...cinema.snapshot(row.id)});
+              const streamSnap = streams.channelSnapshot(row.id);
+              send(client, { type: 'stream:snapshot', channelId: row.id, serverId: row.server_id, ...streamSnap });
               if (activeRadio) send(client, { type: 'radio:update', channelId: row.id, radio: activeRadio });
             } else if (msg.type === 'voice:leave') { await leaveVoice(client); send(client, { type: 'voice:ended' }); }
             else if (msg.type === 'voice:update' && client.voice) {
               const v = client.voice;
+              const wasScreen = v.screen;
               let changed = false;
               for (const key of ['mic','cam','screen','deafened','speaking'] as const) {
                 if (typeof msg[key] !== 'boolean' || v[key] === msg[key]) continue;
                 v[key] = msg[key];
                 changed = true;
               }
+              if (typeof msg.screenLabel === 'string') {
+                const nextLabel = msg.screenLabel.replace(/[\r\n\x00-\x1f\x7f]/g, ' ').trim().slice(0, 80);
+                if ((v.screenLabel || '') !== nextLabel) {
+                  v.screenLabel = nextLabel;
+                  changed = true;
+                }
+              }
+              if (!v.screen && v.screenLabel) {
+                v.screenLabel = '';
+                changed = true;
+              }
               if (v.deafened) v.mic = false;
               if (!v.mic) v.speaking = false;
+              if (wasScreen && !v.screen) {
+                clearStreamState(v.serverId, v.channelId, `screen:${v.userId}`);
+              }
               if (changed) broadcast(v.serverId, { type: 'voice:update', voice: v });
+            } else if (msg.type === 'stream:watch' && client.voice) {
+              limit(`stream-watch:${session.user.id}`, 30, 10_000);
+              const parsed = parseStreamKey(msg.streamKey);
+              if (!parsed) fail(400, 'Transmissão inválida.');
+              const v = client.voice;
+              if (parsed.kind === 'screen' && parsed.targetId === v.userId) return;
+              if (!isStreamActive(v.channelId, parsed.key)) return;
+              const added = streams.addViewer(v.channelId, parsed.key, {
+                userId: v.userId,
+                name: v.name,
+                avatar: v.avatar,
+              });
+              if (added) {
+                broadcastStreamViewers(v.serverId, v.channelId, parsed.key);
+                notifyStreamOwnerSound(v.channelId, parsed.key, 'join', v.userId);
+              }
+            } else if (msg.type === 'stream:unwatch' && client.voice) {
+              limit(`stream-watch:${session.user.id}`, 30, 10_000);
+              const parsed = parseStreamKey(msg.streamKey);
+              if (!parsed) fail(400, 'Transmissão inválida.');
+              const v = client.voice;
+              const removed = streams.removeViewer(v.channelId, parsed.key, v.userId);
+              if (removed) {
+                broadcastStreamViewers(v.serverId, v.channelId, parsed.key);
+                notifyStreamOwnerSound(v.channelId, parsed.key, 'leave', v.userId);
+              }
             } else if (msg.type === 'radio:set' && client.voice) {
               limit(`radio:${session.user.id}`, 10, 10_000);
               const streamUrl = typeof msg.streamUrl === 'string' ? msg.streamUrl.trim() : '';

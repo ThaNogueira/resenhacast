@@ -63,7 +63,8 @@ export interface Community {
 export interface Category { id: string; server_id: string; name: string }
 export interface Channel { id: string; server_id: string; category_id: string | null; name: string; type: 'text' | 'voice' }
 export interface Member extends User { role: 'owner' | 'member'; online: boolean; joined_at?: number; role_ids?: string[] }
-export interface Voice { userId: string; channelId: string; serverId: string; name: string; avatar: string; mic: boolean; cam: boolean; screen: boolean; deafened: boolean; speaking: boolean; joinedAt?: number }
+export interface StreamViewer { userId: string; name: string; avatar: string }
+export interface Voice { userId: string; channelId: string; serverId: string; name: string; avatar: string; mic: boolean; cam: boolean; screen: boolean; screenLabel?: string; deafened: boolean; speaking: boolean; joinedAt?: number }
 export interface RadioState { channelId: string; serverId: string; stationName: string; streamUrl: string; favicon: string; startedBy: string; startedByName: string; updatedAt: number }
 export interface ReplyPreview { id: number; user_id: string; display_name: string; username: string; content: string }
 export interface MessageReaction { emoji: string; count: number; users: string[] }
@@ -87,7 +88,7 @@ export interface Message {
   reply_to?: ReplyPreview | null;
   reactions?: MessageReaction[];
 }
-export interface Detail { server: Community; categories: Category[]; channels: Channel[]; members: Member[]; voices: Voice[]; roles?: ServerRole[]; cinemaChannels?: string[] }
+export interface Detail { server: Community; categories: Category[]; channels: Channel[]; members: Member[]; voices: Voice[]; roles?: ServerRole[]; cinemaChannels?: string[]; streamViewers?: Record<string, Record<string, StreamViewer[]>>; streamThumbs?: Record<string, Record<string, number>> }
 
 export interface ServerEmoji {
   id: string;

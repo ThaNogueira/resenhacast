@@ -4,6 +4,23 @@ O detalhe de servidor inclui `cinemaChannels`, uma lista dos IDs de canais com s
 
 O servidor normaliza o estado de voz antes de distribuí-lo. Com `deafened` ativo, `mic` é falso. Com microfone desligado, `speaking` é falso.
 
+## Transmissões independentes, espectadores e miniaturas (em memória)
+
+- `GET /api/servers/:id` inclui `streamViewers` e `streamThumbs` indexados por canal de voz e `streamKey` (`screen:<userId>` ou `cinema:<channelId>`).
+- `POST /api/streams/thumb/:channelId/:kind/:targetId` recebe `{ dataUrl }` (JPEG/WebP até 96 KiB). Para `screen`, exige ser o transmissor ativo no canal; para `cinema`, exige estar conectado à chamada com sessão ativa.
+- `GET /api/streams/thumb/:serverId/:channelId/:kind/:targetId` exige sessão válida e membership do servidor; retorna a imagem estática em cache ou `204` se ausente.
+- Eventos WebSocket cliente → servidor: `stream:watch { streamKey }`, `stream:unwatch { streamKey }` e `screenLabel` opcional em `voice:update`.
+- Eventos WebSocket servidor → cliente: `stream:snapshot { channelId, serverId, viewers, thumbs }`, `stream:viewers { serverId, channelId, streamKey, viewers }`, `stream:thumb { serverId, channelId, streamKey, updatedAt }` (`0` indica remoção) e `stream:viewer-sound { channelId, streamKey, action: 'join'|'leave', userId }` (enviado apenas ao responsável pela transmissão/Cineminha).
+
+## Magnet Links no Cineminha
+
+- `GET /api/cinema/:channel/magnet` retorna `{ magnet, engineAvailable }`.
+- `POST /api/cinema/:channel/magnet/start` recebe `{ uri }` (`magnet:?xt=urn:btih:...`).
+- `POST /api/cinema/:channel/magnet/select` recebe `{ index }` para torrents com múltiplos arquivos de vídeo.
+- `POST /api/cinema/:channel/magnet/stop` encerra a sessão e solicita limpeza dos arquivos temporários.
+- `GET /api/cinema/:channel/magnet/stream` entrega o vídeo selecionado com suporte a HTTP `Range` (206).
+- Evento WS servidor → cliente: `cinema:magnet { channelId, magnet }`.
+
 ## Cineminha (migration 9)
 
 Prefixo `/api/cinema/:channel`. Exige sessão válida, participação no servidor e conexão de voz no canal com a mesma sessão. Mantém a verificação de origem e o header `X-ResenhaCast: 1` nas mutações. O autor e quem gerencia canais podem editar itens e excluir pastas. Para apagar um vídeo é preciso ser dono do servidor ou ter a permissão Administrador.

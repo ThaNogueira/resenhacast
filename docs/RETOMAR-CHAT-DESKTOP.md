@@ -1,3 +1,12 @@
+## Atualização de 24/12/2026 — Multistream, AO VIVO, PiP interno, Cineminha e Magnet Links
+
+Implementado localmente (não publicado em produção):
+- Assinatura seletiva real no LiveKit (`autoSubscribe: false` para `ScreenShare`/`ScreenShareAudio`), participação voluntária (`watchedStreams`), grade multistream e destaque sem fechar outras lives.
+- `LiveBadge` (`AO VIVO` com pop-up hover/clique/toque e miniatura estática atualizada a cada 120s), `ViewerBadge` (contador e lista em tempo real), sons `viewerJoin`/`viewerLeave` exclusivos do responsável (toggle em Configurações → Notificações e Sons).
+- PiP interno arrastável/redimensionável/ocultável em `client/src/StreamPip.tsx`.
+- Cineminha independente com slider de volume vertical expansível na barra de reprodução sincronizado com o painel lateral e PiP, além de suporte estruturado a Magnet Links (`server/src/cinemaMagnet.ts` + `docs/MAGNET-LINKS.md`) com carregamento dinâmico opcional de `webtorrent`.
+- Alterações prévias em `client/src/screenPerformance.ts` e `scripts/media-unit-test.cjs` foram preservadas intactas.
+
 # Retomada do ResenhaCast — chat e transmissão
 
 Versão publicada em 21/12/2026. Consulte ESTADO-ATUAL.md para dados do deploy. Base dos testes 40f9c42, versão final 0957978. As rodadas intermediárias abaixo são históricas.

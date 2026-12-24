@@ -18,7 +18,9 @@ export type SoundCue =
   | 'dm'
   | 'mention'
   | 'reaction'
-  | 'radio';
+  | 'radio'
+  | 'viewerJoin'
+  | 'viewerLeave';
 
 let ctx: AudioContext | null = null;
 let cueOut: DynamicsCompressorNode | null = null;
@@ -197,6 +199,16 @@ const CUES: Record<SoundCue, ToneSpec[]> = {
     { freq: 330.00, endFreq: 493.88, delay: 0.00, dur: 0.14, gain: 0.09, type: 'triangle', lpf: 2200 },
     { freq: 659.25, delay: 0.06, dur: 0.22, gain: 0.08, overtone: 2, lpf: 3000 },
   ],
+  // Soft airy double chime heard only by the broadcaster when someone starts watching their live
+  viewerJoin: [
+    { freq: 783.99, delay: 0.00, dur: 0.11, gain: 0.08, overtone: 2, lpf: 3800 },
+    { freq: 1046.50, delay: 0.055, dur: 0.19, gain: 0.085, overtone: 1.5, lpf: 4200 },
+  ],
+  // Subtle muted drop heard only by the broadcaster when someone stops watching their live
+  viewerLeave: [
+    { freq: 698.46, delay: 0.00, dur: 0.10, gain: 0.065, lpf: 2400 },
+    { freq: 523.25, delay: 0.05, dur: 0.16, gain: 0.065, lpf: 1900 },
+  ],
 };
 
 const COOLDOWN_MS: Partial<Record<SoundCue, number>> = {
@@ -206,6 +218,8 @@ const COOLDOWN_MS: Partial<Record<SoundCue, number>> = {
   reaction: 700,
   peerJoin: 400,
   peerLeave: 400,
+  viewerJoin: 500,
+  viewerLeave: 500,
 };
 
 export function playSound(cue: SoundCue) {

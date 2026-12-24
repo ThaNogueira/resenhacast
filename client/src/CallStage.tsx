@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Avatar, MediaVideo, DEFAULT_PREFS, type PeerAudioPrefs } from './components';
-import type { RadioState, Voice } from './community';
+import type { RadioState, StreamViewer, Voice } from './community';
 import {
-  IcCam, IcChevronDown, IcExpand, IcGrid, IcHeadphones, IcHeadphonesOff, IcMic, IcMicOff,
+  IcCam, IcChevronDown, IcClose, IcExpand, IcGrid, IcHeadphones, IcHeadphonesOff, IcMic, IcMicOff,
   IcMinimize, IcMore, IcPhoneOff, IcPip, IcScreen, IcSoundpad, IcTheater,
   IcVolume,
 } from './icons';
 import { type MediaRoom, type Quality, type ScreenFocus } from './livekit';
 import { CyberLounge } from './CyberLounge';
 import { TransmitMenu } from './TransmitMenu';
+import { ViewerBadge } from './StreamBadge';
 
 export type CallLayout = 'cameras' | 'screens' | 'mixed' | 'focus-screen' | 'focus-camera' | 'participants';
-type CallTile = { kind: 'camera' | 'screen'; voice: Voice };
+type WatchedEntry = { kind: 'screen'; streamKey: string; voice: Voice } | { kind: 'cinema'; streamKey: string };
 
 function LayoutPreview({ layout }: { layout: CallLayout }) {
   const focus = layout.startsWith('focus');
@@ -55,6 +56,7 @@ function StageIcon({
 }
 
 export function CallStage({
+  channelId,
   callPeers,
   userId,
   local,
@@ -63,13 +65,19 @@ export function CallStage({
   radioPlaying,
   roomRadio,
   callLayout,
-  watching,
+  watchedStreams,
+  primaryStream,
+  pipStreamKey,
+  streamViewers,
   focusedCamera,
   audioPrefs,
   reaction,
   screenAudioDesired,
   onSetLayout,
-  onSetWatching,
+  onWatchStream,
+  onUnwatchStream,
+  onSetPrimaryStream,
+  onMinimizeToPip,
   onSetFocusedCamera,
   onSetPeerAudio,
   onOpenVolumeModal,
@@ -84,12 +92,14 @@ export function CallStage({
   onChangeScreenAudio,
   onOpenRadinho,
   onOpenCinema,
-  cinemaActive, cinemaFocused, cinemaRef,
+  cinemaActive,
+  cinemaRef,
   soundboardOpen,
   soundboardNode,
   onToggleSoundboard,
   onRenderMedia,
 }: {
+  channelId: string;
   callPeers: Voice[];
   userId: string;
   local: MediaRoom;
@@ -98,13 +108,19 @@ export function CallStage({
   radioPlaying: boolean;
   roomRadio: RadioState | null;
   callLayout: CallLayout;
-  watching: string | null;
+  watchedStreams: string[];
+  primaryStream: string | null;
+  pipStreamKey: string | null;
+  streamViewers: Record<string, StreamViewer[]>;
   focusedCamera: string | null;
   audioPrefs: Record<string, PeerAudioPrefs>;
   reaction: string;
   screenAudioDesired: boolean;
   onSetLayout: (l: CallLayout) => void;
-  onSetWatching: (id: string | null) => void;
+  onWatchStream: (streamKey: string) => void;
+  onUnwatchStream: (streamKey: string) => void;
+  onSetPrimaryStream: (streamKey: string | null) => void;
+  onMinimizeToPip: (streamKey: string) => void;
   onSetFocusedCamera: (id: string | null) => void;
   onSetPeerAudio: (id: string, patch: Partial<PeerAudioPrefs>) => void;
   onOpenVolumeModal: (id: string) => void;
@@ -120,7 +136,6 @@ export function CallStage({
   onOpenRadinho: () => void;
   onOpenCinema: () => void;
   cinemaActive: boolean;
-  cinemaFocused: boolean;
   cinemaRef: (element: HTMLDivElement | null) => void;
   soundboardOpen: boolean;
   soundboardNode: ReactNode;
@@ -162,7 +177,6 @@ export function CallStage({
     };
   }, []);
 
-  // Reset self-screen preview guard whenever screen share stops
   useEffect(() => {
     if (!local.screenOn) {
       setShowSelfPreview(false);
@@ -187,40 +201,47 @@ export function CallStage({
     }
   }
 
-  async function togglePip() {
-    const video = shellRef.current?.querySelector('.rc-focus-stage video') as HTMLVideoElement | null;
+  async function toggleNativePip(container?: HTMLElement | null) {
+    const video = (container || shellRef.current)?.querySelector('.rc-stream-stage video') as HTMLVideoElement | null;
     if (!video || !('requestPictureInPicture' in video)) return;
-    if (document.pictureInPictureElement) await document.exitPictureInPicture();
-    else await video.requestPictureInPicture();
+    if (document.pictureInPictureElement) await document.exitPictureInPicture().catch(() => {});
+    else await video.requestPictureInPicture().catch(() => {});
   }
 
+  const cinemaKey = `cinema:${channelId}`;
   const screens = callPeers.filter(v => v.screen);
   const cameras = callPeers.filter(v => v.cam);
-  const anyVisualMedia = screens.length > 0 || cameras.length > 0;
-  const focusScreen = screens.find(v => v.userId === watching) || screens[0] || null;
-  const focusCamera = cameras.find(v => v.userId === focusedCamera) || cameras[0] || null;
-  const isFocus = cinemaFocused || (callLayout === 'focus-screen' && !!focusScreen) || (callLayout === 'focus-camera' && !!focusCamera);
 
-  const supports = (layout: CallLayout) => {
-    if (layout === 'screens' || layout === 'focus-screen') return screens.length > 0;
-    if (layout === 'cameras' || layout === 'focus-camera') return cameras.length > 0;
-    return true;
-  };
-  const effectiveLayout = supports(callLayout) ? callLayout : 'mixed';
-  const layoutTiles: CallTile[] = cinemaFocused
-    ? [...screens.map(voice => ({ kind: 'screen' as const, voice })), ...callPeers.map(voice => ({ kind: 'camera' as const, voice }))]
-    : effectiveLayout === 'screens'
-    ? screens.map(voice => ({ kind: 'screen', voice }))
-    : effectiveLayout === 'mixed'
-      ? [...screens.map(voice => ({ kind: 'screen' as const, voice })), ...callPeers.filter(v => !v.screen || v.cam).map(voice => ({ kind: 'camera' as const, voice }))]
-      : effectiveLayout === 'focus-screen'
-        ? [...screens.filter(v => v.userId !== focusScreen?.userId).map(voice => ({ kind: 'screen' as const, voice })), ...callPeers.map(voice => ({ kind: 'camera' as const, voice }))]
-        : effectiveLayout === 'focus-camera'
-          ? [...screens.map(voice => ({ kind: 'screen' as const, voice })), ...callPeers.filter(v => v.userId !== focusCamera?.userId).map(voice => ({ kind: 'camera' as const, voice }))]
-          : (effectiveLayout === 'cameras' ? cameras : callPeers).map(voice => ({ kind: 'camera', voice }));
+  // Build list of streams the user has VOLUNTARILY chosen to watch (excluding one currently minimized in PiP).
+  const watchedEntries: WatchedEntry[] = [];
+  for (const key of watchedStreams) {
+    if (key === pipStreamKey) continue;
+    if (key === cinemaKey && cinemaActive) {
+      watchedEntries.push({ kind: 'cinema', streamKey: key });
+    } else if (key.startsWith('screen:')) {
+      const targetId = key.slice('screen:'.length);
+      const voice = screens.find(v => v.userId === targetId);
+      if (voice) watchedEntries.push({ kind: 'screen', streamKey: key, voice });
+    }
+  }
+
+  const activePrimary = primaryStream && watchedEntries.some(e => e.streamKey === primaryStream)
+    ? watchedEntries.find(e => e.streamKey === primaryStream)!
+    : null;
+  const hasWatchedStage = watchedEntries.length > 0;
+  const focusCamera = cameras.find(v => v.userId === focusedCamera) || cameras[0] || null;
+  const isCamFocus = !hasWatchedStage && callLayout === 'focus-camera' && !!focusCamera;
+  const isFocus = hasWatchedStage || isCamFocus;
+  const anyVisualMedia = hasWatchedStage || screens.length > 0 || cameras.length > 0 || cinemaActive;
 
   const personPrefs = (id: string) => audioPrefs[id] || DEFAULT_PREFS;
-  const gridColsClass = !isFocus && layoutTiles.length === 1 ? 'single-tile' : !isFocus && layoutTiles.length === 2 ? 'two-tiles' : '';
+
+  const participantTiles = callLayout === 'cameras' ? cameras : callPeers;
+  const gridColsClass = !isFocus && participantTiles.length === 1
+    ? 'single-tile'
+    : !isFocus && participantTiles.length === 2
+      ? 'two-tiles'
+      : '';
 
   const closePopovers = () => {
     if (transmitOpen || moreOpen) {
@@ -229,10 +250,143 @@ export function CallStage({
     }
   };
 
+  function renderWatchedStream(entry: WatchedEntry, compact = false) {
+    const viewers = streamViewers[entry.streamKey] || [];
+    if (entry.kind === 'cinema') {
+      return (
+        <div
+          key={entry.streamKey}
+          className={`rc-stream-stage rc-multistream-tile cin-stage ${compact ? 'is-compact' : ''} ${activePrimary?.streamKey === entry.streamKey ? 'is-primary' : ''}`}
+        >
+          <div className="rc-cinema-portal-slot" ref={cinemaRef} />
+          <div className="rc-multistream-overlay">
+            <ViewerBadge viewers={viewers} avatarOf={avatarOf} compact={compact} />
+            <div className="rc-multistream-actions">
+              {watchedEntries.length > 1 && (
+                <button
+                  type="button"
+                  className="rc-stage-chip"
+                  title={activePrimary?.streamKey === entry.streamKey ? 'Voltar para grade' : 'Destacar'}
+                  onClick={() => onSetPrimaryStream(activePrimary?.streamKey === entry.streamKey ? null : entry.streamKey)}
+                >
+                  <IcGrid size={13} />
+                </button>
+              )}
+              <button type="button" className="rc-stage-chip" title="Minimizar (PiP)" onClick={() => onMinimizeToPip(entry.streamKey)}>
+                <IcPip size={13} />
+              </button>
+              <button type="button" className="rc-stage-chip is-stop" title="Parar de assistir" onClick={() => onUnwatchStream(entry.streamKey)}>
+                <IcClose size={13} />
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const v = entry.voice;
+    const isSelfScreen = v.userId === userId;
+    const stream = local.getScreenStream(v.userId);
+    const prefs = personPrefs(v.userId);
+    const isPrimary = activePrimary?.streamKey === entry.streamKey;
+
+    return (
+      <div
+        key={entry.streamKey}
+        className={`rc-stream-stage rc-multistream-tile ${compact ? 'is-compact' : ''} ${isPrimary ? 'is-primary' : ''}`}
+      >
+        <div className="rc-ambient-glow" aria-hidden="true" />
+        {isSelfScreen && !showSelfPreview ? (
+          <div className="rc-self-screen-guard">
+            <span className="rc-guard-icon"><IcScreen size={compact ? 18 : 26} /></span>
+            <strong>Sua tela está no ar</strong>
+            {!compact && <p>A prévia fica desligada pra não pesar no seu aparelho. Quem assiste vê normal.</p>}
+            <button type="button" className="rc-secondary" onClick={() => setShowSelfPreview(true)}>
+              Ver prévia
+            </button>
+          </div>
+        ) : stream ? (
+          <MediaVideo stream={stream} fit="contain" remoteTrack={local.getVideoTrack(v.userId, 'screen')} />
+        ) : (
+          <div className="rc-stream-wait">Aguardando transmissão de {v.name}…</div>
+        )}
+
+        <div className="rc-stream-label">
+          <span className="rc-live">AO VIVO</span>
+          <span>{isSelfScreen ? 'Sua tela' : v.name}</span>
+          <ViewerBadge viewers={viewers} avatarOf={avatarOf} compact />
+        </div>
+
+        <div className="rc-stream-top-actions">
+          {watchedEntries.length > 1 && (
+            <button
+              type="button"
+              className="rc-stage-chip"
+              title={isPrimary ? 'Voltar para grade' : 'Destacar transmissão'}
+              onClick={() => onSetPrimaryStream(isPrimary ? null : entry.streamKey)}
+            >
+              <IcGrid size={13} /> {!compact && (isPrimary ? 'Grade' : 'Destacar')}
+            </button>
+          )}
+          {!compact && (
+            <button type="button" className="rc-stage-chip" onClick={() => setTheaterMode(t => !t)} title={theaterMode ? 'Mostrar participantes' : 'Modo teatro'}>
+              <IcTheater size={13} /> {theaterMode ? 'Faixa' : 'Teatro'}
+            </button>
+          )}
+          <button type="button" className="rc-stage-chip" title="Minimizar (PiP)" onClick={() => onMinimizeToPip(entry.streamKey)}>
+            <IcPip size={13} />
+          </button>
+          <button type="button" className="rc-stage-chip is-stop" title="Parar de assistir" onClick={() => onUnwatchStream(entry.streamKey)}>
+            <IcClose size={13} />
+          </button>
+        </div>
+
+        {isSelfScreen && showSelfPreview && !mirrorHintDismissed && !compact && (
+          <div className="rc-mirror-hint">
+            <span>Ampliar a sua própria tela cria um "espelho infinito" — quem assiste vê normal</span>
+            <button type="button" onClick={() => setMirrorHintDismissed(true)} aria-label="Fechar aviso">×</button>
+          </div>
+        )}
+
+        {!compact && (
+          <div className="rc-stream-controls">
+            {isSelfScreen && showSelfPreview && (
+              <button type="button" className="rc-secondary rc-guard-hide" onClick={() => setShowSelfPreview(false)}>
+                Ocultar prévia
+              </button>
+            )}
+            {!isSelfScreen && (
+              <label className="rc-stage-vol">
+                <IcVolume size={14} />
+                <input
+                  aria-label={`Volume da transmissão de ${v.name}`}
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={prefs.screenVol}
+                  onChange={e => onSetPeerAudio(v.userId, { screenVol: Number(e.target.value) })}
+                />
+                <span>{prefs.screenVol}%</span>
+              </label>
+            )}
+            {'pictureInPictureEnabled' in document && stream && (
+              <StageIcon title="PiP do navegador" onClick={() => void toggleNativePip()}>
+                <IcPip size={16} />
+              </StageIcon>
+            )}
+            <StageIcon title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'} active={isFullscreen} onClick={() => void toggleFullscreen()}>
+              {isFullscreen ? <IcMinimize size={17} /> : <IcExpand size={17} />}
+            </StageIcon>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div ref={shellRef} className={`rc-call-shell ${isFullscreen ? 'is-fullscreen' : ''} ${theaterMode && isFocus ? 'theater' : ''}`}>
       <div className={`rc-call-content ${controlsHidden ? 'controls-folded' : ''}`} onClickCapture={closePopovers}>
-        {!anyVisualMedia && !cinemaFocused && callLayout !== 'participants' ? (
+        {!anyVisualMedia && callLayout !== 'participants' ? (
           <CyberLounge
             peers={callPeers}
             meId={userId}
@@ -246,84 +400,28 @@ export function CallStage({
           />
         ) : (
           <>
-            {cinemaFocused && <div className="rc-stream-stage rc-focus-stage cin-stage" ref={cinemaRef} />}
-            {!cinemaFocused && callLayout === 'focus-screen' && focusScreen && (() => {
-              const isSelfScreen = focusScreen.userId === userId;
-              const stream = local.getScreenStream(focusScreen.userId);
-              const prefs = personPrefs(focusScreen.userId);
-              return (
-                <div className="rc-stream-stage rc-focus-stage">
-                  <div className="rc-ambient-glow" aria-hidden="true" />
-                  {isSelfScreen && !showSelfPreview ? (
-                    <div className="rc-self-screen-guard">
-                      <span className="rc-guard-icon"><IcScreen size={26} /></span>
-                      <strong>Sua tela está no ar</strong>
-                      <p>A prévia fica desligada pra não pesar no seu aparelho. Quem assiste vê normal.</p>
-                      <button type="button" className="rc-secondary" onClick={() => setShowSelfPreview(true)}>
-                        Ver prévia
-                      </button>
-                    </div>
-                  ) : stream ? (
-                    <MediaVideo stream={stream} fit="contain" remoteTrack={local.getVideoTrack(focusScreen.userId, 'screen')} />
-                  ) : (
-                    <div className="rc-stream-wait">Aguardando transmissão de {focusScreen.name}…</div>
-                  )}
-
-                  <div className="rc-stream-label">
-                    <span className="rc-live">AO VIVO</span>
-                    <span>{isSelfScreen ? 'Sua tela' : `Tela de ${focusScreen.name}`}</span>
+            {hasWatchedStage && (
+              activePrimary ? (
+                <div className="rc-multistream-focus">
+                  <div className="rc-multistream-main">
+                    {renderWatchedStream(activePrimary)}
                   </div>
-
-                  <div className="rc-stream-top-actions">
-                    <button type="button" className="rc-stage-chip" onClick={() => { onSetLayout('mixed'); setTheaterMode(false); }} title="Voltar para grade">
-                      <IcGrid size={14} /> Grade
-                    </button>
-                    <button type="button" className="rc-stage-chip" onClick={() => setTheaterMode(t => !t)} title={theaterMode ? 'Mostrar participantes' : 'Modo teatro'}>
-                      <IcTheater size={14} /> {theaterMode ? 'Mostrar faixa' : 'Teatro'}
-                    </button>
-                  </div>
-
-                  {isSelfScreen && showSelfPreview && !mirrorHintDismissed && (
-                    <div className="rc-mirror-hint">
-                      <span>Ampliar a sua própria tela cria um "espelho infinito" na transmissão — quem assiste vê normal</span>
-                      <button type="button" onClick={() => setMirrorHintDismissed(true)} aria-label="Fechar aviso">×</button>
+                  {watchedEntries.length > 1 && (
+                    <div className="rc-multistream-side">
+                      {watchedEntries
+                        .filter(e => e.streamKey !== activePrimary.streamKey)
+                        .map(e => renderWatchedStream(e, true))}
                     </div>
                   )}
-
-                  <div className="rc-stream-controls">
-                    {isSelfScreen && showSelfPreview && (
-                      <button type="button" className="rc-secondary rc-guard-hide" onClick={() => setShowSelfPreview(false)}>
-                        Ocultar prévia
-                      </button>
-                    )}
-                    {!isSelfScreen && (
-                      <label className="rc-stage-vol">
-                        <IcVolume size={14} />
-                        <input
-                          aria-label="Volume da transmissão em destaque"
-                          type="range"
-                          min={0}
-                          max={100}
-                          value={prefs.screenVol}
-                          onChange={e => onSetPeerAudio(focusScreen.userId, { screenVol: Number(e.target.value) })}
-                        />
-                        <span>{prefs.screenVol}%</span>
-                      </label>
-                    )}
-                    {'pictureInPictureEnabled' in document && stream && (
-                      <StageIcon title="Mini janela (PiP)" onClick={() => void togglePip()}>
-                        <IcPip size={16} />
-                      </StageIcon>
-                    )}
-                    <StageIcon title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'} active={isFullscreen} onClick={() => void toggleFullscreen()}>
-                      {isFullscreen ? <IcMinimize size={17} /> : <IcExpand size={17} />}
-                    </StageIcon>
-                  </div>
                 </div>
-              );
-            })()}
+              ) : (
+                <div className={`rc-multistream-grid count-${Math.min(watchedEntries.length, 4)}`}>
+                  {watchedEntries.map(e => renderWatchedStream(e, watchedEntries.length >= 3))}
+                </div>
+              )
+            )}
 
-            {!cinemaFocused && callLayout === 'focus-camera' && focusCamera && (
+            {isCamFocus && focusCamera && (
               <div className="rc-stream-stage rc-focus-stage">
                 <div className="rc-ambient-glow" aria-hidden="true" />
                 {local.getCamStream(focusCamera.userId)
@@ -333,7 +431,7 @@ export function CallStage({
                   {focusCamera.userId === userId ? 'Sua câmera tá ligada' : `Câmera de ${focusCamera.name}`}
                 </div>
                 <div className="rc-stream-top-actions">
-                  <button type="button" className="rc-stage-chip" onClick={() => { onSetLayout('mixed'); setTheaterMode(false); }}>
+                  <button type="button" className="rc-stage-chip" onClick={() => { onSetLayout('participants'); setTheaterMode(false); }}>
                     <IcGrid size={14} /> Grade
                   </button>
                   <button type="button" className="rc-stage-chip" onClick={() => setTheaterMode(t => !t)}>
@@ -342,7 +440,7 @@ export function CallStage({
                 </div>
                 <div className="rc-stream-controls">
                   {'pictureInPictureEnabled' in document && (
-                    <StageIcon title="Mini janela (PiP)" onClick={() => void togglePip()}>
+                    <StageIcon title="Mini janela (PiP)" onClick={() => void toggleNativePip()}>
                       <IcPip size={16} />
                     </StageIcon>
                   )}
@@ -367,55 +465,74 @@ export function CallStage({
             )}
 
             {(!isFocus || !theaterMode) && (
-              <div className={`rc-video-grid rc-layout-${effectiveLayout} ${isFocus ? 'with-stream' : gridColsClass}`}>
-                {layoutTiles.map(item => {
-                  const v = item.voice;
-                  const screen = item.kind === 'screen';
+              <div className={`rc-video-grid rc-layout-${isFocus ? 'strip' : 'participants'} ${isFocus ? 'with-stream' : gridColsClass}`}>
+                {/* Available Cinex card in the participants grid when cinema is active & NOT watched */}
+                {cinemaActive && !watchedStreams.includes(cinemaKey) && (
+                  <div
+                    className="rc-video-tile rc-available-stream-tile"
+                    onClick={() => onWatchStream(cinemaKey)}
+                  >
+                    <div className="rc-video-avatar">
+                      <img src="/cinex.webp" alt="Cinex" className="rc-cinex-tile-img" width={isFocus ? 46 : 72} height={isFocus ? 46 : 72} />
+                    </div>
+                    <div className="rc-tile-label">
+                      <span>Cinex · Cineminha</span>
+                    </div>
+                    <div className="rc-tile-live-row">
+                      <ViewerBadge viewers={streamViewers[cinemaKey] || []} avatarOf={avatarOf} compact />
+                      <button
+                        type="button"
+                        className="rc-tile-live"
+                        onClick={e => { e.stopPropagation(); onWatchStream(cinemaKey); }}
+                      >
+                        <span className="rc-live">AO VIVO</span> Assistir
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {participantTiles.map(v => {
                   const cam = local.getCamStream(v.userId);
-                  const shared = local.getScreenStream(v.userId);
-                  const isSelfScreen = screen && v.userId === userId;
+                  const streamKey = `screen:${v.userId}`;
+                  const isWatchingScreen = watchedStreams.includes(streamKey);
+                  const viewers = streamViewers[streamKey] || [];
                   return (
                     <div
-                      className={`rc-video-tile ${screen ? 'rc-screen-tile' : ''} ${v.speaking ? 'speaking' : ''}`}
-                      key={`${item.kind}-${v.userId}`}
+                      className={`rc-video-tile ${v.speaking ? 'speaking' : ''}`}
+                      key={v.userId}
                       onClick={() => {
-                        if (screen) { onSetWatching(v.userId); onSetLayout('focus-screen'); setTheaterMode(false); }
-                        else if (v.cam) { onSetFocusedCamera(v.userId); onSetLayout('focus-camera'); setTheaterMode(false); }
+                        // Clicking a participant NEVER auto-opens their live stream.
+                        if (v.cam && !isFocus) { onSetFocusedCamera(v.userId); onSetLayout('focus-camera'); setTheaterMode(false); }
                       }}
                       onContextMenu={event => { event.preventDefault(); onOpenParticipantMenu(v, { x: event.clientX, y: event.clientY }); }}
                     >
-                      {isSelfScreen && !showSelfPreview ? (
-                        <div className="rc-self-screen-guard compact" onClick={e => e.stopPropagation()}>
-                          <IcScreen size={20} />
-                          <strong>Sua tela está no ar</strong>
-                          <button type="button" className="rc-secondary" onClick={() => { onSetWatching(v.userId); onSetLayout('focus-screen'); setShowSelfPreview(true); }}>
-                            Ver prévia
-                          </button>
-                        </div>
-                      ) : screen && shared ? (
-                        <MediaVideo stream={shared} fit="contain" remoteTrack={local.getVideoTrack(v.userId, 'screen')} />
-                      ) : v.cam && cam ? (
+                      {v.cam && cam ? (
                         <MediaVideo stream={cam} mirror={v.userId === userId} remoteTrack={local.getVideoTrack(v.userId, 'camera')} />
                       ) : (
                         <div className="rc-video-avatar">
                           <Avatar avatar={avatarOf(v.avatar, v.name)} size={isFocus ? 48 : 78} speaking={v.speaking} />
                         </div>
                       )}
-                      {v.userId === userId && v.cam && !screen && <div className="rc-self-cam-pill">Sua câmera tá ligada</div>}
+                      {v.userId === userId && v.cam && <div className="rc-self-cam-pill">Sua câmera tá ligada</div>}
                       <div className="rc-tile-label">
-                        <span>{screen ? 'Tela de ' : ''}{v.name}{v.userId === userId ? ' (você)' : ''}</span>
-                        {!screen && (<>{(!v.mic || v.deafened) && <IcMicOff size={17} />}{v.deafened && <IcHeadphonesOff size={17} />}</>)}
+                        <span>{v.name}{v.userId === userId ? ' (você)' : ''}</span>
+                        {(!v.mic || v.deafened) && <IcMicOff size={17} />}
+                        {v.deafened && <IcHeadphonesOff size={17} />}
                       </div>
-                      {v.screen && !screen && (
-                        <button className="rc-tile-live" onClick={e => { e.stopPropagation(); onSetWatching(v.userId); onSetLayout('focus-screen'); }}>
-                          <span className="rc-live">AO VIVO</span> Assistir
-                        </button>
+
+                      {v.screen && (
+                        <div className="rc-tile-live-row" onClick={e => e.stopPropagation()}>
+                          <ViewerBadge viewers={viewers} avatarOf={avatarOf} compact />
+                          <button
+                            type="button"
+                            className={`rc-tile-live ${isWatchingScreen ? 'is-watching' : ''}`}
+                            onClick={() => isWatchingScreen ? onUnwatchStream(streamKey) : onWatchStream(streamKey)}
+                          >
+                            <span className="rc-live">AO VIVO</span> {isWatchingScreen ? 'Parar' : 'Assistir'}
+                          </button>
+                        </div>
                       )}
-                      {!screen && v.cam && (
-                        <button className="rc-tile-live rc-camera-focus" onClick={e => { e.stopPropagation(); onSetFocusedCamera(v.userId); onSetLayout('focus-camera'); }}>
-                          Destacar
-                        </button>
-                      )}
+
                       {v.userId !== userId && (
                         <button className="rc-tile-volume" aria-label={`Volume de ${v.name}`} onClick={e => { e.stopPropagation(); onOpenVolumeModal(v.userId); }}>
                           <IcVolume size={15} />
@@ -432,7 +549,7 @@ export function CallStage({
         {reaction && <div className="rc-reaction-pop" aria-live="polite">{reaction}</div>}
       </div>
 
-      {/* Unified Stage Control Bar (works smoothly inside Fullscreen too!) */}
+      {/* Unified Stage Control Bar */}
       <div className={`rc-floating-call ${controlsHidden ? 'is-hidden' : ''}`}>
         {transmitOpen && (
           <TransmitMenu
@@ -453,11 +570,11 @@ export function CallStage({
           <section className="rc-call-menu" role="dialog" aria-label="Opções da chamada">
             <strong>Visualização</strong>
             <div className="rc-layout-picker" role="group" aria-label="Layout da chamada">
-              {([['mixed', 'Grade'], ['screens', 'Só telas'], ['cameras', 'Só câmeras'], ['focus-screen', 'Destacar tela'], ['focus-camera', 'Destacar câmera'], ['participants', 'Participantes']] as [CallLayout, string][]).map(([layout, label]) => (
-                <button key={layout} type="button" aria-pressed={!cinemaFocused && effectiveLayout === layout}
-                  disabled={!supports(layout)}
-                  className={!cinemaFocused && effectiveLayout === layout ? 'selected' : ''}
-                  onClick={() => { setTheaterMode(false); onSetLayout(layout); setMoreOpen(false); }}>
+              {([['participants', 'Participantes'], ['cameras', 'Só câmeras'], ['focus-camera', 'Destacar câmera']] as [CallLayout, string][]).map(([layout, label]) => (
+                <button key={layout} type="button" aria-pressed={!hasWatchedStage && callLayout === layout}
+                  disabled={layout === 'cameras' || layout === 'focus-camera' ? cameras.length === 0 : false}
+                  className={!hasWatchedStage && callLayout === layout ? 'selected' : ''}
+                  onClick={() => { setTheaterMode(false); onSetPrimaryStream(null); onSetLayout(layout); setMoreOpen(false); }}>
                   <LayoutPreview layout={layout} />{label}
                 </button>
               ))}

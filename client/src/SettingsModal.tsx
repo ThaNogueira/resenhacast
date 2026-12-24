@@ -39,6 +39,7 @@ export type VoicePrefs = AudioPreferences & {
   camDevice: string;
   soundsEnabled: boolean;
   soundVolume: number;
+  viewerSoundsEnabled?: boolean;
 };
 
 export type SettingsSection = 'account' | 'profile' | 'voice' | 'appearance' | 'performance' | 'sounds';
@@ -752,6 +753,15 @@ export function SettingsModal({
                       onChange={(e) => safe(() => onChangePrefs({ soundsEnabled: e.target.checked }))}
                     />
                   </label>
+                  <label className="rc-toggle">
+                    <span>Notificação sonora de espectadores na live</span>
+                    <input
+                      type="checkbox"
+                      checked={prefs.viewerSoundsEnabled !== false}
+                      disabled={!prefs.soundsEnabled}
+                      onChange={(e) => safe(() => onChangePrefs({ viewerSoundsEnabled: e.target.checked }))}
+                    />
+                  </label>
                   <label className="rc-slider-field">
                     <span>Volume dos sons — {prefs.soundVolume}%</span>
                     <input
@@ -777,6 +787,8 @@ export function SettingsModal({
                       ['undeafen', 'Reativar fones'],
                       ['message', 'Mensagem'],
                       ['reaction', 'Reação'],
+                      ['viewerJoin', 'Espectador entrou'],
+                      ['viewerLeave', 'Espectador saiu'],
                     ] as [SoundCue, string][]).map(([cue, label]) => (
                       <button
                         key={cue}
@@ -834,7 +846,16 @@ export function SettingsModal({
                   )}
 
                   <div className="rc-voice-two-col">
-                    <label className="rc-slider-field">
+                    <label className="rc-toggle">
+                    <span>Notificação sonora de espectadores na live</span>
+                    <input
+                      type="checkbox"
+                      checked={prefs.viewerSoundsEnabled !== false}
+                      disabled={!prefs.soundsEnabled}
+                      onChange={(e) => safe(() => onChangePrefs({ viewerSoundsEnabled: e.target.checked }))}
+                    />
+                  </label>
+                  <label className="rc-slider-field">
                       <span>Volume do Microfone — {prefs.inputVolume}%</span>
                       <input
                         type="range"
@@ -845,7 +866,16 @@ export function SettingsModal({
                       />
                     </label>
 
-                    <label className="rc-slider-field">
+                    <label className="rc-toggle">
+                    <span>Notificação sonora de espectadores na live</span>
+                    <input
+                      type="checkbox"
+                      checked={prefs.viewerSoundsEnabled !== false}
+                      disabled={!prefs.soundsEnabled}
+                      onChange={(e) => safe(() => onChangePrefs({ viewerSoundsEnabled: e.target.checked }))}
+                    />
+                  </label>
+                  <label className="rc-slider-field">
                       <span>Volume do Alto-falante — {prefs.outputVolume}%</span>
                       <input
                         type="range"
@@ -933,7 +963,16 @@ export function SettingsModal({
 
                   {!prefs.autoSensitivity && (
                     <div className="rc-gate-box">
-                      <label className="rc-slider-field">
+                      <label className="rc-toggle">
+                    <span>Notificação sonora de espectadores na live</span>
+                    <input
+                      type="checkbox"
+                      checked={prefs.viewerSoundsEnabled !== false}
+                      disabled={!prefs.soundsEnabled}
+                      onChange={(e) => safe(() => onChangePrefs({ viewerSoundsEnabled: e.target.checked }))}
+                    />
+                  </label>
+                  <label className="rc-slider-field">
                         <span>Sensibilidade manual (Noise Gate) — {prefs.sensitivityDb} dB</span>
                         <input
                           type="range"
@@ -1134,6 +1173,15 @@ export function SettingsModal({
                       type="checkbox"
                       checked={prefs.soundsEnabled}
                       onChange={(e) => safe(() => onChangePrefs({ soundsEnabled: e.target.checked }))}
+                    />
+                  </label>
+                  <label className="rc-toggle">
+                    <span>Notificação sonora de espectadores na live</span>
+                    <input
+                      type="checkbox"
+                      checked={prefs.viewerSoundsEnabled !== false}
+                      disabled={!prefs.soundsEnabled}
+                      onChange={(e) => safe(() => onChangePrefs({ viewerSoundsEnabled: e.target.checked }))}
                     />
                   </label>
                   <label className="rc-slider-field">
