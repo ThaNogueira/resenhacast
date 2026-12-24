@@ -732,8 +732,9 @@ export function createCinema(
         startYouTubeItem(c, ytId, ytTitle, a.uid, a.displayName || 'Membro');
       } else if (command === 'duration') {
         if (!s || s.id !== id || (s.sourceType !== 'magnet' && s.sourceType !== 'youtube')) return res.json(snapshot(c));
-        const dur = Number(req.body?.duration);
-        if (Number.isFinite(dur) && dur > 0 && (s.duration <= 0 || (s.sourceType === 'youtube' && Math.abs(s.duration - dur) > 2))) {
+        const dur = Number(req.body?.duration ?? req.body?.position);
+        const allowUpdate = s.duration <= 0 || (canControlSession(s, a) && s.sourceType === 'youtube' && Math.abs(s.duration - dur) > 2);
+        if (Number.isFinite(dur) && dur > 0 && allowUpdate) {
           s.duration = dur;
           s.version = ++serial;
           if (s.sourceType === 'magnet') magnets.setDuration(c, dur);

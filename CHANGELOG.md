@@ -1,5 +1,17 @@
 # Histórico
 
+## 24/12/2026 — YouTube Watch Together: legendas desligadas por padrão + seletor de qualidade e recuperação pós-anúncio/buffering (local, pronto para VPS)
+
+- **Legendas do YouTube desligadas por padrão e botão `CC` integrado ([`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx)):**
+  - Configurado `cc_load_policy: 0` na inicialização do `YT.Player` e descarregamento automático do módulo `captions` (`setOption('captions', 'track', {})` + `unloadModule('captions')`) em `onReady`, `onApiChange` e `onStateChange` enquanto nenhuma faixa estiver selecionada, evitando que legendas ativem sozinhas.
+  - O botão **`CC`** da barra do player agora lista `Desativada` e as faixas de idioma disponíveis no vídeo (`tracklist`), persistindo a preferência individual em `localStorage` (`resenhacast:yt-cc`).
+- **Seletor individual de qualidade no YouTube + proteção anti-dessincronização ([`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx), [`cineminha.css`](client/src/cineminha.css)):**
+  - Adicionado seletor de qualidade tanto na barra inferior (ao lado do `CC`) quanto na aba `Controles` (`Auto`, `2160p (4K)`, `1440p`, `1080p`, `720p`, `480p`, `360p`, `240p`, `144p`), usando `loadVideoById`/`cueVideoById` no timestamp ao vivo da sala para aplicar a qualidade escolhida sem perder sincronia e salvando em `resenhacast:yt-quality`.
+  - Ao sair de buffering (`st === 3 → 1`) por internet lenta, o player executa realinhamento imediato (`alignYT(true)`) ao tempo da sala.
+- **Prioridade do host / maioria com AdBlock durante anúncios locais no browser ([`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx), [`server/src/cinema.ts`](server/src/cinema.ts)):**
+  - Detecção de anúncio ativo via `getVideoData()?.video_id` / duração divergente (`detectYtAd`), suprimindo sobrescrita de duração (`duration`), `seekTo` no anúncio e avanço prematuro da fila (`advance`) enquanto exibe aviso não intrusivo e libera clique no botão nativo *Pular anúncio* (`.cin-yt-shield.is-ad-playing`). Assim que o anúncio termina, o espectador salta instantaneamente para a posição ao vivo do host/sala.
+  - Corrigido o handler `command === 'duration'` em `server/src/cinema.ts` para ler `req.body?.duration ?? req.body?.position` e respeitar permissão de controle quando a duração já existe.
+
 ## 24/12/2026 — Correção da tela preta do YouTube no Cineminha (Electron Desktop + Grid CSS) • Web e Desktop 1.0.39
 
 - **Desktop Windows (`Origin`/`Referer` no YouTube Embed — [`desktop/src/main.js`](desktop/src/main.js), [`desktop/package.json`](desktop/package.json)):**

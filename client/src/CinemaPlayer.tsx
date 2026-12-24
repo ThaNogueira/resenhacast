@@ -17,6 +17,7 @@ declare global {
           events?: {
             onReady?: (e: { target: YTPlayerInstance }) => void;
             onStateChange?: (e: { data: number; target: YTPlayerInstance }) => void;
+            onApiChange?: (e: { target: YTPlayerInstance }) => void;
             onError?: (e: { data?: number }) => void;
           };
         },
@@ -30,14 +31,50 @@ type YTPlayerInstance = {
   playVideo: () => void;
   pauseVideo: () => void;
   seekTo: (sec: number, allowSeekAhead: boolean) => void;
+  loadVideoById?: (opts: { videoId: string; startSeconds?: number; suggestedQuality?: string }) => void;
+  cueVideoById?: (opts: { videoId: string; startSeconds?: number; suggestedQuality?: string }) => void;
   getCurrentTime: () => number;
   getDuration: () => number;
   getPlayerState: () => number;
+  getPlaybackQuality?: () => string;
+  setPlaybackQuality?: (q: string) => void;
+  getAvailableQualityLevels?: () => string[];
+  loadModule?: (mod: string) => void;
+  unloadModule?: (mod: string) => void;
+  getOption?: (mod: string, opt: string) => unknown;
+  setOption?: (mod: string, opt: string, val: unknown) => void;
+  getVideoData?: () => { video_id?: string; title?: string; author?: string };
   setVolume: (vol: number) => void;
   mute: () => void;
   unMute: () => void;
   destroy: () => void;
 };
+const YT_QUALITY_ORDER = ['auto', 'hd2160', 'hd1440', 'hd1080', 'hd720', 'large', 'medium', 'small', 'tiny'] as const;
+const YT_QUALITY_LABELS: Record<string, string> = {
+  auto: 'Auto',
+  default: 'Auto',
+  hd2160: '2160p (4K)',
+  hd1440: '1440p',
+  hd1080: '1080p',
+  hd720: '720p',
+  large: '480p',
+  medium: '360p',
+  small: '240p',
+  tiny: '144p',
+};
+const YT_QUALITY_SHORT: Record<string, string> = {
+  auto: 'Auto',
+  default: 'Auto',
+  hd2160: '4K',
+  hd1440: '1440p',
+  hd1080: '1080p',
+  hd720: '720p',
+  large: '480p',
+  medium: '360p',
+  small: '240p',
+  tiny: '144p',
+};
+type YTCaptionTrack = { languageCode: string; languageName: string };
 let ytApiPromise: Promise<NonNullable<Window['YT']>> | null = null;
 function loadYouTubeApi(): Promise<NonNullable<Window['YT']>> {
   if (window.YT?.Player) return Promise.resolve(window.YT);
@@ -272,7 +309,31 @@ export default function CinemaPlayer({
   const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
   const ytLastSeekRef = useRef(0);
   const ytPlayAttemptAtRef = useRef(0);
+  const ytWasAdRef = useRef(false);
+  const ytAlignRef = useRef<(force?: boolean) => void>(() => {});
   const [ytDuration, setYtDuration] = useState(0);
+  const [ytQualities, setYtQualities] = useState<string[]>(['auto', 'hd1080', 'hd720', 'large', 'medium', 'small']);
+  const [ytQuality, setYtQuality] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('resenhacast:yt-quality');
+      if (saved && saved in YT_QUALITY_LABELS) return saved;
+    } catch {}
+    return 'auto';
+  });
+  const [ytActiveQuality, setYtActiveQuality] = useState('auto');
+  const [ytQualMenuOpen, setYtQualMenuOpen] = useState(false);
+  const [ytCaptions, setYtCaptions] = useState<YTCaptionTrack[]>([]);
+  const [ytCaptionLang, setYtCaptionLang] = useState<string | null>(() => {
+    try {
+      const saved = localStorage.getItem('resenhacast:yt-cc');
+      return saved && saved !== 'off' ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+  const [ytAdPlaying, setYtAdPlaying] = useState(false);
+  const ytPrefsRef = useRef({ quality: ytQuality, captionLang: ytCaptionLang });
+  ytPrefsRef.current = { quality: ytQuality, captionLang: ytCaptionLang };
   const [dragQid, setDragQid] = useState<string | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
   const advanceSentRef = useRef('');
@@ -634,11 +695,61 @@ export default function CinemaPlayer({
     setError(false);
   }, [quality, hlsRevision, s.id]);
 
-  // Reset YouTube host retry on new videoId
+  // Reset YouTube host retry & ad state on new videoId
   useEffect(() => {
     setYtErrorCode(null);
     setYtHostMode('main');
+    setYtAdPlaying(false);
+    setYtCaptions([]);
+    setYtQualMenuOpen(false);
+    ytWasAdRef.current = false;
   }, [s.youtubeId]);
+
+  const readYtTrackList = (p: YTPlayerInstance): YTCaptionTrack[] => {
+    try {
+      const raw = p.getOption?.('captions', 'tracklist');
+      if (!Array.isArray(raw)) return [];
+      const seen = new Set<string>();
+      const list: YTCaptionTrack[] = [];
+      for (const item of raw) {
+        const code = typeof (item as any)?.languageCode === 'string' ? (item as any).languageCode.trim() : '';
+        if (!code || seen.has(code)) continue;
+        seen.add(code);
+        const name = String((item as any)?.languageName || (item as any)?.displayName || code).trim();
+        list.push({ languageCode: code, languageName: name });
+      }
+      return list;
+    } catch {
+      return [];
+    }
+  };
+
+  const applyYtCaptions = (p: YTPlayerInstance, lang: string | null) => {
+    try {
+      const found = readYtTrackList(p);
+      if (found.length) setYtCaptions(found);
+      if (!lang) {
+        p.setOption?.('captions', 'track', {});
+        p.unloadModule?.('captions');
+      } else {
+        p.loadModule?.('captions');
+        p.setOption?.('captions', 'track', { languageCode: lang });
+      }
+    } catch {}
+  };
+
+  const detectYtAd = (p: YTPlayerInstance, sess: NonNullable<CinemaState['session']>, mainId: string) => {
+    try {
+      const vd = p.getVideoData?.();
+      const vdId = typeof vd?.video_id === 'string' ? vd.video_id : '';
+      if (vdId && mainId && vdId !== mainId) return true;
+      const dur = p.getDuration?.() || 0;
+      if (sess.duration > 35 && dur > 0 && dur < Math.min(sess.duration * 0.45, 95) && Math.abs(dur - sess.duration) > 15 && !vd?.title) {
+        return true;
+      }
+    } catch {}
+    return false;
+  };
 
   // Synchronized YouTube IFrame Player API lifecycle (no native YouTube UI controls)
   const ytLatestRef = useRef({ s, offset, volume, muted, canControl, control });
@@ -647,12 +758,16 @@ export default function CinemaPlayer({
   useEffect(() => {
     if (!isYouTube || !s.youtubeId) {
       ytPlayerRef.current = null;
+      ytAlignRef.current = () => {};
       setYtDuration(0);
+      setYtAdPlaying(false);
       if (ytMountRef.current) ytMountRef.current.replaceChildren();
       return;
     }
     let disposed = false;
     let timer = 0;
+    let ccCheckTimer = 0;
+    const mainYtId = s.youtubeId;
     const hostEl = ytMountRef.current;
     if (!hostEl) return;
     hostEl.replaceChildren();
@@ -661,18 +776,40 @@ export default function CinemaPlayer({
     hostEl.appendChild(slot);
     ytLastSeekRef.current = 0;
     ytPlayAttemptAtRef.current = 0;
+    ytWasAdRef.current = false;
     setBusy(true);
     setError(false);
     setBlocked(false);
 
-    const alignYT = () => {
+    const alignYT = (forceResync = false) => {
       const p = ytPlayerRef.current;
-      if (!p) return;
+      if (!p || disposed) return;
       const { s: sess, offset: off, volume: vol, muted: mut, canControl: ctrlAllowed, control: ctrl } = ytLatestRef.current;
       try {
         p.setVolume(Math.min(100, Math.max(0, Math.round(vol * 100))));
         if (mut) p.mute();
         else p.unMute();
+
+        const rawTarget = Math.max(0, sess.position + (sess.playing ? (Date.now() + off - sess.at) / 1000 : 0));
+        const adNow = detectYtAd(p, sess, mainYtId);
+        if (adNow) {
+          ytWasAdRef.current = true;
+          setYtAdPlaying(true);
+          setBusy(false);
+          setBlocked(false);
+          const roomDur = sess.duration > 0 ? sess.duration : 0;
+          setPosition(roomDur > 0 ? Math.min(roomDur, rawTarget) : rawTarget);
+          return;
+        }
+        if (ytWasAdRef.current) {
+          // Returning from a local YouTube ad: immediately jump back to where the host / adblock majority is.
+          ytWasAdRef.current = false;
+          setYtAdPlaying(false);
+          ytLastSeekRef.current = 0;
+          ytPlayAttemptAtRef.current = 0;
+          forceResync = true;
+        }
+
         const dur = p.getDuration?.() || 0;
         if (dur > 0) {
           setYtDuration(dur);
@@ -680,13 +817,29 @@ export default function CinemaPlayer({
             ctrl('duration', dur);
           }
         }
-        const rawTarget = Math.max(0, sess.position + (sess.playing ? (Date.now() + off - sess.at) / 1000 : 0));
-        const target = dur > 0 ? Math.min(dur, rawTarget) : rawTarget;
+        const avail = p.getAvailableQualityLevels?.();
+        if (Array.isArray(avail) && avail.length) {
+          const filtered = YT_QUALITY_ORDER.filter((q) => avail.includes(q));
+          if (filtered.length) setYtQualities(filtered.includes('auto') ? filtered : ['auto', ...filtered]);
+        }
+        const curQual = p.getPlaybackQuality?.();
+        if (curQual) setYtActiveQuality(curQual);
+
+        if (ytPrefsRef.current.captionLang === null) {
+          const activeTrack = p.getOption?.('captions', 'track') as { languageCode?: string } | undefined;
+          if (activeTrack && activeTrack.languageCode) {
+            applyYtCaptions(p, null);
+          }
+        }
+
+        const effectiveDur = dur > 0 ? dur : (sess.duration > 0 ? sess.duration : 0);
+        const target = effectiveDur > 0 ? Math.min(effectiveDur, rawTarget) : rawTarget;
         setPosition(target);
         const st = p.getPlayerState?.();
         const cur = p.getCurrentTime?.() || 0;
         const now = performance.now();
-        if (st !== 3 && Math.abs(cur - target) > 1.8 && now - ytLastSeekRef.current > 1600) {
+        const cooldown = forceResync ? 250 : 1200;
+        if (st !== 3 && (forceResync || Math.abs(cur - target) > 1.4) && now - ytLastSeekRef.current > cooldown) {
           ytLastSeekRef.current = now;
           p.seekTo(target, true);
         }
@@ -707,43 +860,61 @@ export default function CinemaPlayer({
         }
       } catch {}
     };
+    ytAlignRef.current = alignYT;
 
     void loadYouTubeApi()
       .then((YT) => {
         if (disposed || !slot.isConnected) return;
         const playerHost = ytHostMode === 'nocookie' ? 'https://www.youtube-nocookie.com' : 'https://www.youtube.com';
+        const savedQual = ytPrefsRef.current.quality;
+        const initVars: Record<string, string | number> = {
+          controls: 0,
+          disablekb: 1,
+          fs: 0,
+          modestbranding: 1,
+          rel: 0,
+          iv_load_policy: 3,
+          cc_load_policy: 0,
+          playsinline: 1,
+          autoplay: 1,
+          mute: muted ? 1 : 0,
+          enablejsapi: 1,
+          origin: window.location.origin,
+          widget_referrer: window.location.origin,
+        };
+        if (savedQual && savedQual !== 'auto') initVars.vq = savedQual;
         const player = new YT.Player(slot, {
           host: playerHost,
-          videoId: s.youtubeId!,
+          videoId: mainYtId,
           width: '100%',
           height: '100%',
-          playerVars: {
-            controls: 0,
-            disablekb: 1,
-            fs: 0,
-            modestbranding: 1,
-            rel: 0,
-            iv_load_policy: 3,
-            playsinline: 1,
-            autoplay: 1,
-            mute: muted ? 1 : 0,
-            enablejsapi: 1,
-            origin: window.location.origin,
-            widget_referrer: window.location.origin,
-          },
+          playerVars: initVars,
           events: {
             onReady: ({ target }) => {
               if (disposed) { try { target.destroy(); } catch {} return; }
               ytPlayerRef.current = target;
               setBusy(false);
-              alignYT();
-              timer = window.setInterval(alignYT, 300);
+              applyYtCaptions(target, ytPrefsRef.current.captionLang);
+              ccCheckTimer = window.setTimeout(() => {
+                if (!disposed) applyYtCaptions(target, ytPrefsRef.current.captionLang);
+              }, 450);
+              alignYT(true);
+              timer = window.setInterval(() => alignYT(false), 300);
+            },
+            onApiChange: ({ target }) => {
+              if (disposed) return;
+              applyYtCaptions(target, ytPrefsRef.current.captionLang);
             },
             onStateChange: ({ data, target }) => {
               if (disposed) return;
+              const adNow = detectYtAd(target, ytLatestRef.current.s, mainYtId);
               if (data === 1 || data === 2 || data === 5) setBusy(false);
               else if (data === 3) setBusy(true);
               else if (data === 0) {
+                if (adNow) return;
+                const dur = target.getDuration?.() || ytLatestRef.current.s.duration || 0;
+                const cur = target.getCurrentTime?.() || 0;
+                if (dur > 0 && cur < dur - 4) return;
                 if (advanceSentRef.current !== ytLatestRef.current.s.id) {
                   advanceSentRef.current = ytLatestRef.current.s.id;
                   ytLatestRef.current.control('advance');
@@ -752,11 +923,15 @@ export default function CinemaPlayer({
               if (data === 1) {
                 ytPlayAttemptAtRef.current = 0;
                 setBlocked(false);
+                if (!adNow) applyYtCaptions(target, ytPrefsRef.current.captionLang);
+                alignYT(true);
               }
-              try {
-                const dur = target.getDuration?.() || 0;
-                if (dur > 0) setYtDuration(dur);
-              } catch {}
+              if (!adNow) {
+                try {
+                  const dur = target.getDuration?.() || 0;
+                  if (dur > 0) setYtDuration(dur);
+                } catch {}
+              }
             },
             onError: (ev) => {
               if (disposed) return;
@@ -783,6 +958,8 @@ export default function CinemaPlayer({
     return () => {
       disposed = true;
       window.clearInterval(timer);
+      window.clearTimeout(ccCheckTimer);
+      ytAlignRef.current = () => {};
       try { ytPlayerRef.current?.destroy(); } catch {}
       ytPlayerRef.current = null;
       hostEl.replaceChildren();
@@ -1054,6 +1231,73 @@ export default function CinemaPlayer({
     return active.slice(-2).join('\n');
   }, [cues, position]);
 
+  const selectYtCaption = (lang: string | null) => {
+    setYtCaptionLang(lang);
+    try { localStorage.setItem('resenhacast:yt-cc', lang || 'off'); } catch {}
+    if (ytPlayerRef.current) applyYtCaptions(ytPlayerRef.current, lang);
+    setSubMenuOpen(false);
+  };
+
+  const changeYtQuality = (nextQ: string) => {
+    const normalized = nextQ in YT_QUALITY_LABELS ? nextQ : 'auto';
+    setYtQuality(normalized);
+    try { localStorage.setItem('resenhacast:yt-quality', normalized); } catch {}
+    setYtQualMenuOpen(false);
+    const p = ytPlayerRef.current;
+    if (!p || !s.youtubeId || detectYtAd(p, s, s.youtubeId)) return;
+    const qCode = normalized === 'auto' ? 'default' : normalized;
+    const target = Math.max(0, s.position + (s.playing ? (Date.now() + offset - s.at) / 1000 : 0));
+    try {
+      p.setPlaybackQuality?.(qCode);
+      if (s.playing) {
+        p.loadVideoById?.({ videoId: s.youtubeId, startSeconds: target, suggestedQuality: qCode });
+      } else {
+        p.cueVideoById?.({ videoId: s.youtubeId, startSeconds: target, suggestedQuality: qCode });
+      }
+      ytLastSeekRef.current = 0;
+      setBusy(true);
+      setYtActiveQuality(normalized);
+    } catch {}
+  };
+
+  const ytQualityButtonLabel = YT_QUALITY_SHORT[ytQuality === 'auto' ? (ytActiveQuality in YT_QUALITY_SHORT ? ytActiveQuality : 'auto') : ytQuality] || 'Auto';
+  const ytQualityControl = isYouTube ? (
+    <div className={`cin-bar-sub ${ytQualMenuOpen ? 'is-open' : ''}`}>
+      <button
+        type="button"
+        className={`cin-bar-cc-btn ${ytQuality !== 'auto' ? 'is-active' : ''}`}
+        title="Qualidade do YouTube (só para você)"
+        aria-label="Qualidade do YouTube"
+        aria-expanded={ytQualMenuOpen}
+        onClick={(e) => {
+          e.stopPropagation();
+          setSubMenuOpen(false);
+          setYtQualMenuOpen((o) => !o);
+        }}
+      >
+        {ytQuality === 'auto' ? 'Auto' : ytQualityButtonLabel}
+      </button>
+      {ytQualMenuOpen && (
+        <div className="cin-bar-sub-pop" role="menu" onClick={(e) => e.stopPropagation()}>
+          <strong>Qualidade do vídeo</strong>
+          {ytQualities.map((q) => (
+            <button
+              key={q}
+              type="button"
+              className={ytQuality === q ? 'is-selected' : ''}
+              onClick={() => changeYtQuality(q)}
+            >
+              {YT_QUALITY_LABELS[q] || q}
+              {q === 'auto' && ytActiveQuality in YT_QUALITY_SHORT && ytActiveQuality !== 'auto'
+                ? ` (${YT_QUALITY_SHORT[ytActiveQuality]})`
+                : ''}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  ) : null;
+
   const audioTracks = magnetStatus?.audioTracks || [];
   const subtitleControl = (
     <div className={`cin-bar-sub ${subMenuOpen ? 'is-open' : ''}`}>
@@ -1079,12 +1323,17 @@ export default function CinemaPlayer({
       />
       <button
         type="button"
-        className={`cin-bar-cc-btn ${activeSubTrack ? 'is-active' : ''}`}
-        title="Legendas e faixas"
+        className={`cin-bar-cc-btn ${(isYouTube ? ytCaptionLang !== null : !!activeSubTrack) ? 'is-active' : ''}`}
+        title={isYouTube ? 'Legendas do YouTube' : 'Legendas e faixas'}
         aria-label="Legendas"
         aria-expanded={subMenuOpen}
         onClick={(e) => {
           e.stopPropagation();
+          setYtQualMenuOpen(false);
+          if (isYouTube && ytPlayerRef.current) {
+            const found = readYtTrackList(ytPlayerRef.current);
+            if (found.length) setYtCaptions(found);
+          }
           setSubMenuOpen((o) => !o);
         }}
       >
@@ -1092,122 +1341,151 @@ export default function CinemaPlayer({
       </button>
       {subMenuOpen && (
         <div className="cin-bar-sub-pop" role="menu" onClick={(e) => e.stopPropagation()}>
-          <strong>Legendas</strong>
-          <button
-            type="button"
-            className={!effectiveSubId ? 'is-selected' : ''}
-            onClick={() => {
-              setLocalSubId(null);
-              onSelectSubtitle?.(null);
-              setSubMenuOpen(false);
-            }}
-          >
-            Desativada
-          </button>
-          {availableSubs.map((tr) => (
-            <button
-              key={tr.id}
-              type="button"
-              className={effectiveSubId === tr.id ? 'is-selected' : ''}
-              onClick={() => {
-                setLocalSubId(tr.id);
-                onSelectSubtitle?.(tr.id);
-                setSubMenuOpen(false);
-              }}
-            >
-              {tr.label}
-            </button>
-          ))}
-          {onUploadSubtitle && (
-            <button
-              type="button"
-              className="cin-sub-upload-btn"
-              disabled={subBusy}
-              onClick={() => subInputRef.current?.click()}
-            >
-              {subBusy ? 'Enviando…' : '+ Enviar .SRT / .VTT'}
-            </button>
-          )}
-          <div className="cin-sub-prefs">
-            <div className="cin-sub-pref-head">
-              <strong>Estilo da legenda</strong>
+          {isYouTube ? (
+            <>
+              <strong>Legendas do YouTube</strong>
               <button
                 type="button"
-                className="cin-sub-reset"
+                className={ytCaptionLang === null ? 'is-selected' : ''}
+                onClick={() => selectYtCaption(null)}
+              >
+                Desativada
+              </button>
+              {ytCaptions.length > 0 ? (
+                ytCaptions.map((tr) => (
+                  <button
+                    key={tr.languageCode}
+                    type="button"
+                    className={ytCaptionLang === tr.languageCode ? 'is-selected' : ''}
+                    onClick={() => selectYtCaption(tr.languageCode)}
+                  >
+                    {tr.languageName}
+                  </button>
+                ))
+              ) : (
+                <small className="cin-sub-hint">Nenhuma faixa de legenda detectada neste vídeo.</small>
+              )}
+            </>
+          ) : (
+            <>
+              <strong>Legendas</strong>
+              <button
+                type="button"
+                className={!effectiveSubId ? 'is-selected' : ''}
                 onClick={() => {
-                  updateSubStyle('box');
-                  updateSubScale(0.9);
-                  updateSubBottom(5);
+                  setLocalSubId(null);
+                  onSelectSubtitle?.(null);
+                  setSubMenuOpen(false);
                 }}
               >
-                Padrão
+                Desativada
               </button>
-            </div>
-            <div className="cin-sub-styles" role="group" aria-label="Estilo da legenda">
-              <button
-                type="button"
-                className={subStyle === 'box' ? 'is-selected' : ''}
-                onClick={() => updateSubStyle('box')}
-              >
-                Fundo
-              </button>
-              <button
-                type="button"
-                className={subStyle === 'white-outline' ? 'is-selected' : ''}
-                onClick={() => updateSubStyle('white-outline')}
-              >
-                Branca
-              </button>
-              <button
-                type="button"
-                className={subStyle === 'yellow-outline' ? 'is-selected' : ''}
-                onClick={() => updateSubStyle('yellow-outline')}
-              >
-                Amarela
-              </button>
-            </div>
-            <label className="cin-sub-slider">
-              <span>Tamanho <b>{Math.round(subScale * 100)}%</b></span>
-              <input
-                type="range"
-                aria-label="Tamanho da legenda"
-                min="0.65"
-                max="1.6"
-                step="0.05"
-                value={subScale}
-                onChange={(e) => updateSubScale(Number(e.currentTarget.value))}
-              />
-            </label>
-            <label className="cin-sub-slider">
-              <span>Altura <b>{subBottomPct}%</b></span>
-              <input
-                type="range"
-                aria-label="Altura da legenda"
-                min="3"
-                max="45"
-                step="1"
-                value={subBottomPct}
-                onChange={(e) => updateSubBottom(Number(e.currentTarget.value))}
-              />
-            </label>
-            <small className="cin-sub-hint">Dica: arraste a legenda com o mouse para ajustar a altura.</small>
-          </div>
-          {audioTracks.length > 1 && onSelectAudio && (
-            <>
-              <strong style={{ marginTop: 6 }}>Áudio da sala</strong>
-              {audioTracks.map((a) => (
+              {availableSubs.map((tr) => (
                 <button
-                  key={a.index}
+                  key={tr.id}
                   type="button"
-                  className={magnetStatus?.selectedAudioIndex === a.index ? 'is-selected' : ''}
+                  className={effectiveSubId === tr.id ? 'is-selected' : ''}
                   onClick={() => {
-                    onSelectAudio(a.index);
+                    setLocalSubId(tr.id);
+                    onSelectSubtitle?.(tr.id);
                     setSubMenuOpen(false);
                   }}
                 >
-                  {a.title || a.language || `Faixa ${a.index + 1}`}
+                  {tr.label}
                 </button>
               ))}
+              {onUploadSubtitle && (
+                <button
+                  type="button"
+                  className="cin-sub-upload-btn"
+                  disabled={subBusy}
+                  onClick={() => subInputRef.current?.click()}
+                >
+                  {subBusy ? 'Enviando…' : '+ Enviar .SRT / .VTT'}
+                </button>
+              )}
+              <div className="cin-sub-prefs">
+                <div className="cin-sub-pref-head">
+                  <strong>Estilo da legenda</strong>
+                  <button
+                    type="button"
+                    className="cin-sub-reset"
+                    onClick={() => {
+                      updateSubStyle('box');
+                      updateSubScale(0.9);
+                      updateSubBottom(5);
+                    }}
+                  >
+                    Padrão
+                  </button>
+                </div>
+                <div className="cin-sub-styles" role="group" aria-label="Estilo da legenda">
+                  <button
+                    type="button"
+                    className={subStyle === 'box' ? 'is-selected' : ''}
+                    onClick={() => updateSubStyle('box')}
+                  >
+                    Fundo
+                  </button>
+                  <button
+                    type="button"
+                    className={subStyle === 'white-outline' ? 'is-selected' : ''}
+                    onClick={() => updateSubStyle('white-outline')}
+                  >
+                    Branca
+                  </button>
+                  <button
+                    type="button"
+                    className={subStyle === 'yellow-outline' ? 'is-selected' : ''}
+                    onClick={() => updateSubStyle('yellow-outline')}
+                  >
+                    Amarela
+                  </button>
+                </div>
+                <label className="cin-sub-slider">
+                  <span>Tamanho <b>{Math.round(subScale * 100)}%</b></span>
+                  <input
+                    type="range"
+                    aria-label="Tamanho da legenda"
+                    min="0.65"
+                    max="1.6"
+                    step="0.05"
+                    value={subScale}
+                    onChange={(e) => updateSubScale(Number(e.currentTarget.value))}
+                  />
+                </label>
+                <label className="cin-sub-slider">
+                  <span>Altura <b>{subBottomPct}%</b></span>
+                  <input
+                    type="range"
+                    aria-label="Altura da legenda"
+                    min="3"
+                    max="45"
+                    step="1"
+                    value={subBottomPct}
+                    onChange={(e) => updateSubBottom(Number(e.currentTarget.value))}
+                  />
+                </label>
+                <small className="cin-sub-hint">Dica: arraste a legenda com o mouse para ajustar a altura.</small>
+              </div>
+              {audioTracks.length > 1 && onSelectAudio && (
+                <>
+                  <strong style={{ marginTop: 6 }}>Áudio da sala</strong>
+                  {audioTracks.map((a) => (
+                    <button
+                      key={a.index}
+                      type="button"
+                      className={magnetStatus?.selectedAudioIndex === a.index ? 'is-selected' : ''}
+                      onClick={() => {
+                        onSelectAudio(a.index);
+                        setSubMenuOpen(false);
+                      }}
+                    >
+                      {a.title || a.language || `Faixa ${a.index + 1}`}
+                    </button>
+                  ))}
+                </>
+              )}
             </>
           )}
         </div>
@@ -1246,7 +1524,19 @@ export default function CinemaPlayer({
         {isYouTube ? (
           <div className="cin-yt-stage">
             <div ref={ytMountRef} className="cin-yt-frame" />
-            <div className="cin-yt-shield" onClick={toggleInterface} />
+            <div
+              className={`cin-yt-shield ${ytAdPlaying ? 'is-ad-playing' : ''}`}
+              onClick={() => {
+                setSubMenuOpen(false);
+                setYtQualMenuOpen(false);
+                toggleInterface();
+              }}
+            />
+            {ytAdPlaying && (
+              <div className="cin-yt-ad-banner" role="status">
+                Anúncio local no YouTube · a sala continua em {clock(displayPosition)} e você voltará ao tempo da sala ao terminar.
+              </div>
+            )}
           </div>
         ) : (
           <video
@@ -1466,6 +1756,7 @@ export default function CinemaPlayer({
           })()}
         </div>
         <time>{knownDuration > 0 ? clock(knownDuration) : '--:--'}</time>
+        {ytQualityControl}
         {subtitleControl}
         {fullscreenButton}
       </div>
@@ -1620,6 +1911,55 @@ export default function CinemaPlayer({
                 <span>{muted ? 0 : Math.round(volume * 100)}%</span>
               </div>
               {boostFailed && <small role="status">Amplificação indisponível neste dispositivo.</small>}
+              {isYouTube && (
+                <label className="cin-quality">
+                  <svg
+                    width="17"
+                    height="17"
+                    viewBox="0 0 24 24"
+                    strokeWidth="1.7"
+                    stroke="currentColor"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <rect x="2" y="5" width="20" height="14" rx="2" />
+                    <path d="M6 9v6m4-6v6m-4-3h4m4-3v6h1.4a3 3 0 0 0 0-6Z" />
+                  </svg>
+                  <select
+                    aria-label="Qualidade do YouTube"
+                    value={ytQuality}
+                    onPointerDown={() => {
+                      selecting.current = true;
+                    }}
+                    onBlur={() => {
+                      held.current = false;
+                      selecting.current = false;
+                      delayClose();
+                    }}
+                    onClick={() => {
+                      held.current = false;
+                      selecting.current = false;
+                      delayClose();
+                    }}
+                    onChange={(e) => {
+                      held.current = false;
+                      selecting.current = false;
+                      delayClose();
+                      changeYtQuality(e.target.value);
+                    }}
+                  >
+                    {ytQualities.map((q) => (
+                      <option key={q} value={q}>
+                        {YT_QUALITY_LABELS[q] || q}
+                        {q === 'auto' && ytActiveQuality in YT_QUALITY_SHORT && ytActiveQuality !== 'auto'
+                          ? ` · ${YT_QUALITY_SHORT[ytActiveQuality]}`
+                          : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <IcChevronDown size={15} />
+                </label>
+              )}
               {!isMagnet && !isYouTube && (
                 <label className="cin-quality">
                   <svg
