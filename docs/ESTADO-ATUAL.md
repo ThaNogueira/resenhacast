@@ -1,5 +1,15 @@
 # Estado verificado — 24/12/2026
 
+## Produção de 24/12/2026 — Prévia pausada do YouTube com título real no pop-up AO VIVO do Cinex
+
+Web publicado a partir de `3b4590a96278a5c11eb1590ae35cc64f32e13729` (Desktop Windows `1.0.41` consome o build Web atualizado diretamente sem necessidade de recompilar o instalador; iOS segue adiado).
+
+- Troca concluída em produção (~23:33 UTC). Build `59ae97d5713f`, imagem `sha256:06c86f07b954ff4e12761be8a1993417b84f7778081146b698fdacdf652553c5`, release `/opt/resenhacast-releases/3b4590a96278a5c11eb1590ae35cc64f32e13729-20261224T233317Z`. Contêiner `resenhacast` ativo e `healthy`.
+- Backup `/opt/resenhacast-backups/20261224T233317Z` com imagem de rollback (`resenhacast:rollback-20261224T233317Z`), configuração + Caddyfile (`config-and-original-source.tar.gz`, excluindo `data/`) e backup online consistente do SQLite (`dist/backup.js`). Sem alteração de schema (schema v11).
+- Contêiner isolado `resenhacast-check-20261224T233317Z` validado com `/health`, `ffmpeg 8.1.4` e `ffprobe 8.1.4`; saúde local (`http://127.0.0.1:3000/health` → `{"ok":true,"buildId":"59ae97d5713f"}`) e HTTPS (`https://app.resenhacast.online/health` → `{"ok":true,"buildId":"59ae97d5713f"}`) conferidas. `livekit` (`running`) e `caddy` (`active`) preservados sem interrupção.
+- **Desktop Windows (`1.0.41`):** `/desktop-updates/latest.yml` (`version: 1.0.41`) e `ResenhaCast-Setup-1.0.41.exe` (`82912426` bytes) permanecem íntegros em `HTTP 200`, carregando o build Web `59ae97d5713f`.
+- Validações executadas após a última alteração de código (`19f9c58`): `client run build`, `server run build`, `node scripts/smoke-test.mjs` e Playwright E2E (`repro-yt.cjs` com inspeção visual do pop-up `AO VIVO` do `Cinex` exibindo o título real do vídeo e a prévia estilo embed pausado `.rc-live-pop-thumb.is-yt-paused`).
+
 ## Produção de 24/12/2026 — Correção do loop de seeks/stutter, qualidade real (setPlaybackQualityRange), legendas ASR e botão central Play/Pausa
 
 Web e Desktop Windows (`1.0.41`) publicados a partir de `963253b80b605762bf3db052fcae49f56eb195f3` (iOS mantido adiado conforme orientação do usuário).
