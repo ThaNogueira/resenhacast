@@ -1,5 +1,16 @@
 # Estado verificado — 24/12/2026
 
+## Produção de 24/12/2026 — Pacote completo de Quality of Life estilo Discord, spoilers e som padronizado de chamada
+
+Web, Windows 1.0.35 e iOS 1.0.27 (28) publicados de forma sincronizada a partir de `feede6d856f63dcb0986480cd67cf47968f40d09`.
+
+- Troca concluída em produção (~19:16 UTC). Build `f2c1d0824a11`, imagem `sha256:1ee96341d043d2029868a333e3d6e1f815e3532ebcebc87cacccfae2d73d9545`, release `/opt/resenhacast-releases/feede6d856f63dcb0986480cd67cf47968f40d09-20261224T191605Z`. Contêiner `resenhacast` ativo e `healthy`.
+- Backup `/opt/resenhacast-backups/20261224T191605Z` com imagem de rollback (`resenhacast:rollback-20261224T191605Z`), configuração + Caddyfile (`config-and-original-source.tar.gz`, excluindo `data/`) e backup online consistente do SQLite (`dist/backup.js`). Schema atualizado para **v11** (migrations v10 `attachments.spoiler`/`dm_attachments.spoiler` e v11 `pinned_messages`).
+- Contêiner isolado `resenhacast-check-20261224T191605Z` validado com `/health`; saúde local (`http://127.0.0.1:3000/health` → `{"ok":true,"buildId":"f2c1d0824a11"}`) e HTTPS (`https://app.resenhacast.online/health` → `{"ok":true,"buildId":"f2c1d0824a11"}`) conferidas. `livekit` (`running`) e `caddy` (`active`) preservados sem interrupção.
+- **Desktop Windows (`1.0.35`):** `/desktop-updates/latest.yml` (`version: 1.0.35`) e `ResenhaCast-Setup-1.0.35.exe` (`82340237` bytes, `sha512: raLPv+esaI6ctgdLZLBmQqqpYqfthdhoqrHB0/nUYuKFQwj7epPNtBllqIey/3kp7bxui+a7wY5q9G/JwGSGgA==`) publicados e respondendo em `https://app.resenhacast.online/desktop-updates/latest.yml`.
+- **iOS IPA (`1.0.27 (28)`):** [ResenhaCast-iOS-1.0.27.ipa](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.27) de 13.598.465 bytes (SHA-256 `b2a29fc3249ac1d16d1cd0daca5afdcea1c1224e539dbd619518fc924106c5b5`) confirmado após a [execução 51650159418](https://github.com/ThaNogueira/resenhacast/actions/runs/51650159418).
+- Validações locais executadas após a última alteração de código: `client run build`, `server run build`, `node scripts/smoke-test.mjs`, `node scripts/media-unit-test.cjs`, `node scripts/chat-timeline-test.cjs`, `node scripts/stream-state-test.mjs`, e suítes Playwright desktop/mobile (`verify-fixes-qol.cjs` + `verify-all-qol.cjs` com revisão visual de screenshots `12`–`23`). Chamada real multi-dispositivo em rede externa e teste físico em iPhone seguem pendentes no ambiente do usuário.
+
 ## Produção de 24/12/2026 — Legendas de cinema (estilo, tamanho, altura arrastável e deduplicação)
 
 Web, Windows 1.0.34 e iOS 1.0.26 (27) publicados de forma sincronizada a partir de `9344e89f79b6a41b79c805117030398a12f8dc9b`.
