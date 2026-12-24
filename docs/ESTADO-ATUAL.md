@@ -1,5 +1,16 @@
 # Estado verificado — 24/12/2026
 
+## Produção de 24/12/2026 — Correção do loop de seeks/stutter, qualidade real (setPlaybackQualityRange), legendas ASR e botão central Play/Pausa
+
+Web e Desktop Windows (`1.0.41`) publicados a partir de `963253b80b605762bf3db052fcae49f56eb195f3` (iOS mantido adiado conforme orientação do usuário).
+
+- Troca concluída em produção (~22:59 UTC). Build `6c52aaa14f31`, imagem `sha256:f262bbc63ba1c6a6f995519f33ab4cc116cbf8c6421abe921586058ae001b689`, release `/opt/resenhacast-releases/963253b80b605762bf3db052fcae49f56eb195f3-20261224T225822Z`. Contêiner `resenhacast` ativo e `healthy`.
+- Backup `/opt/resenhacast-backups/20261224T225822Z` com imagem de rollback (`resenhacast:rollback-20261224T225822Z`), configuração + Caddyfile (`config-and-original-source.tar.gz`, excluindo `data/`) e backup online consistente do SQLite (`dist/backup.js`). Sem alteração de schema (schema v11).
+- Contêiner isolado `resenhacast-check-20261224T225822Z` validado com `/health`, `ffmpeg 8.1.4` e `ffprobe 8.1.4`; saúde local (`http://127.0.0.1:3000/health` → `{"ok":true,"buildId":"6c52aaa14f31"}`) e HTTPS (`https://app.resenhacast.online/health` → `{"ok":true,"buildId":"6c52aaa14f31"}`) conferidas. `livekit` (`running`) e `caddy` (`active`) preservados sem interrupção.
+- **Desktop Windows (`1.0.41`):** `/desktop-updates/latest.yml` (`version: 1.0.41`) e `ResenhaCast-Setup-1.0.41.exe` (`82912426` bytes, SHA-512 `+fSEXLoKRwbKMLjMqEuc2lexZvkcbk0NeItruECJumbkCmE7fHChkKIfVZeM9TDG/Vk7+5J6Pv4TTaHDZU5MLQ==`) publicados e respondendo `HTTP 200` em `https://app.resenhacast.online/desktop-updates/latest.yml`.
+- **iOS IPA:** intencionalmente não publicado neste ciclo por instrução do usuário.
+- Validações executadas após a última alteração de código (`963253b`): `client run build`, `server run build`, `node --check desktop/src/main.js`, `node scripts/smoke-test.mjs`, Playwright E2E Web (`repro-yt.cjs`: legendas off por padrão, `PAUSADO`/`AO VIVO` pelo botão central `.cin-center-play`, ocultação da interface ao clicar fora, troca de qualidade sem `loadVideoById`, `STEADY_PLAYBACK` de 4,5s com `seeks=0`/`waits=0`/`spinnerVisible=0`), teste ao vivo no Electron real (`desktop/node_modules/electron/dist/electron.exe` confirmando listagem e renderização de legenda automática ASR `kind: "asr"`, desativação limpa e troca real de resolução via `setPlaybackQualityRange` para `1920x1080` e `426x240`) e `verify-cinema-ui.cjs`.
+
 ## Produção de 24/12/2026 — YouTube no Cineminha: legendas OFF por padrão, qualidade individual e recuperação pós-anúncio/buffering
 
 Web e Desktop Windows (`1.0.40`) publicados a partir de `ea6b4ba0300b065db7c4496f3a4d3c8d50012d5b` (iOS mantido adiado conforme orientação do usuário).
