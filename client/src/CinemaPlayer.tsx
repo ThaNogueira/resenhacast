@@ -694,7 +694,7 @@ export default function CinemaPlayer({
           if (st !== 1 && st !== 3) {
             if (!ytPlayAttemptAtRef.current) ytPlayAttemptAtRef.current = now;
             p.playVideo();
-            if (now - ytPlayAttemptAtRef.current > 1300) {
+            if (now - ytPlayAttemptAtRef.current > 2000) {
               setBlocked(true);
               setBusy(false);
             }

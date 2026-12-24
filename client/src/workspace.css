@@ -6927,6 +6927,7 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 }
 .rc-pip-body video,
 .rc-pip-cinema-slot {
+  position: relative;
   width: 100%;
   height: 100%;
 }

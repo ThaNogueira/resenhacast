@@ -1,5 +1,14 @@
 # Histórico
 
+## 24/12/2026 — Correção da tela preta do YouTube no Cineminha (Electron Desktop + Grid CSS) • Web e Desktop 1.0.39
+
+- **Desktop Windows (`Origin`/`Referer` no YouTube Embed — [`desktop/src/main.js`](desktop/src/main.js), [`desktop/package.json`](desktop/package.json)):**
+  - Corrigido o interceptor `onBeforeSendHeaders` no processo principal do Electron que sobrescrevia o cabeçalho `Origin` em chamadas internas `/youtubei/v1/player` e `/youtubei/v1/next` dentro do iframe do YouTube com `https://app.resenhacast.online`, fazendo a API do player retornar `HTTP 403` e travar o reprodutor em tela preta (`state: 3`, `0s`).
+  - Agora apenas navegações `subFrame` iniciais de `/embed/` sem `Referer` HTTP válido recebem `Referer: https://app.resenhacast.online/`, preservando integralmente o `Origin` same-origin das requisições internas do player. Validado ao vivo no Electron real (`desktop/node_modules/electron`) com reprodução em `state: 1` e AdBlocker `@ghostery/adblocker-electron` ativo.
+- **Layout do iframe do YouTube no Cineminha e PiP ([`cineminha.css`](client/src/cineminha.css), [`workspace.css`](client/src/workspace.css), [`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx)):**
+  - Alterado `.cin-yt-stage`, `.cin-yt-frame` e `.cin-yt-slot` para `position: absolute; inset: 0; width: 100%; height: 100%`, acompanhando `<video>` no `.cin-screen` (CSS Grid) para eliminar colapso/encolhimento vertical em qualquer tamanho de tela ou sobreposição.
+  - Garantido `position: relative` em `.cin-yt-err-box` e `.rc-pip-cinema-slot`, além de janela de graça de `2000ms` para resposta de autoplay antes de exibir o botão manual.
+
 ## 24/12/2026 — Badge `Tocando` padronizado, YouTube Watch Together com busca no Cineminha e AdBlock no Desktop • Desktop 1.0.38 e iOS 1.0.30 (31)
 
 - **Badge `Tocando` e equalizador animado padronizados ([`StreamBadge.tsx`](client/src/StreamBadge.tsx), [`Workspace.tsx`](client/src/Workspace.tsx), [`workspace.css`](client/src/workspace.css)):**

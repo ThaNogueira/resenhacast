@@ -272,9 +272,12 @@ function setupPermissionsAndScreenCapture() {
     callback({ cancel: false });
   });
   ses.webRequest.onBeforeSendHeaders({ urls: ['https://*.youtube.com/*', 'https://*.youtube-nocookie.com/*'] }, (details, callback) => {
-    if (/youtube(?:-nocookie)?\.com\/(embed|iframe_api|youtubei)/i.test(details.url || '')) {
-      details.requestHeaders.Referer = appOrigin + '/';
-      details.requestHeaders.Origin = appOrigin;
+    // Only ensure a valid HTTPS Referer on initial embed sub_frame loads; never overwrite Origin/Referer on internal /youtubei/ XHRs (causes HTTP 403).
+    if (details.resourceType === 'subFrame' && /youtube(?:-nocookie)?\.com\/embed\//i.test(details.url || '')) {
+      const ref = details.requestHeaders.Referer || details.requestHeaders.referer || '';
+      if (!/^https?:\/\//i.test(ref)) {
+        details.requestHeaders.Referer = appOrigin + '/';
+      }
     }
     callback({ requestHeaders: details.requestHeaders });
   });
