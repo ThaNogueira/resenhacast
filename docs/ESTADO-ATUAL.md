@@ -1,4 +1,14 @@
-# Estado verificado — 21/12/2026
+# Estado verificado — 24/12/2026
+
+## Produção de 24/12/2026 — Multistream voluntário, AO VIVO, PiP interno, Cineminha e Magnet Links
+
+Web, Windows 1.0.26 e iOS 1.0.18 (19) publicados a partir de `dd9164368bc9afc05b1d81382e1e2944c4e72585`. As mudanças atendem à Web e ao Desktop; o IPA nativo acompanha a revisão.
+
+- Troca iniciada às 03:35:26 UTC (com autorização do usuário; havia 1 sala com 2 participantes antes da troca). Build `50e0b3a673df`, imagem `sha256:4b54df658286a868f1fc741d292ac97aee2ca1ef88844ac7760d42f109336abb`. Release `/opt/resenhacast-releases/dd9164368bc9afc05b1d81382e1e2944c4e72585-20261224T033118Z`.
+- Backup `/opt/resenhacast-backups/20261224T033118Z` com imagem anterior (`resenhacast:rollback-20261224T033118Z`), Compose, configuração (sem `data/`), `latest.yml.prev` e backup online do SQLite (`dist/backup.js`). Sem alteração de schema (schema v9). Imagem isolada validada com `/health` e `ffmpeg 8.1.4`.
+- Aplicação `running healthy`, `livekit` `running`, `caddy` `active`. Saúde local e HTTPS (`{"ok":true,"buildId":"50e0b3a673df"}`), raiz `200`, `/api/auth/me` sem sessão `401` e `/desktop-updates/latest.yml` `200` (`version: 1.0.26`).
+- [IPA sem assinatura](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.18) de 13.598.463 bytes (SHA-256 `fdd13e142a39e8d40eb4e63d22982f2385915b3fdd3a1b37d74ed6ced11779bf`) confirmado após a [execução 51501022485](https://github.com/ThaNogueira/resenhacast/actions/runs/51501022485).
+- Builds de cliente/servidor, `smoke-test.mjs`, `media-unit-test.cjs`, `chat-timeline-test.cjs` e `stream-state-test.mjs` passaram. Testes manuais em dois dispositivos reais (LiveKit real, PiP por toque, miniaturas, sons e comparação de FPS) e instalação opcional de `webtorrent` na VPS seguem pendentes.
 
 ## Produção de 21/12/2026 — Chat e cadência da transmissão
 
