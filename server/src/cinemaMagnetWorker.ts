@@ -115,6 +115,7 @@ let state = {
   playbackMode: 'hls' as 'direct' | 'hls',
   seekSeq: 0,
   hlsRevision: 0,
+  hlsTag: '',
   hlsBaseOffset: 0,
   hlsFinished: false,
   readySeconds: 0,
@@ -145,6 +146,7 @@ let hlsDir = '';
 let hlsRunId = 0;
 let seekSeq = 0;
 let hlsBaseOffset = 0;
+let hlsTag = '';
 let hlsFinished = false;
 let subExtractTimer = 0;
 let lastSubExtractProgress = -1;
@@ -177,7 +179,8 @@ function stopHlsProcess() {
 async function countHlsReadySeconds(dir: string): Promise<number> {
   try {
     const entries = await readdir(dir);
-    const segs = entries.filter((n) => /^seg_\d+\.ts$/i.test(n));
+    const prefix = hlsTag ? `seg_${hlsTag}_` : 'seg_';
+    const segs = entries.filter((n) => n.startsWith(prefix) && n.endsWith('.ts'));
     // Each segment is 4s; subtract 1 partial segment unless finished writing.
     if (segs.length === 0) return 0;
     return hlsFinished ? Math.max(segs.length * 4, 4) : Math.max(0, (segs.length - 1) * 4);
@@ -227,7 +230,9 @@ async function startHlsPipeline(startSec: number) {
   hlsFinished = false;
   hlsRunId++;
   hlsBaseOffset = Math.max(0, Math.floor(startSec));
-  const runDir = path.join(cacheRoot, 'hls', `r_${hlsRunId}`);
+  const tag = `${infoHash.slice(0, 8)}_${state.selectedFileIndex ?? 0}_${hlsRunId}_${Date.now().toString(36)}`;
+  hlsTag = tag;
+  const runDir = path.join(cacheRoot, 'hls', `r_${tag}`);
   hlsDir = runDir;
   await mkdir(runDir, { recursive: true, mode: 0o700 });
 
@@ -235,7 +240,7 @@ async function startHlsPipeline(startSec: number) {
   try {
     const allRuns = await readdir(path.join(cacheRoot, 'hls'));
     for (const old of allRuns) {
-      if (old !== `r_${hlsRunId}`) {
+      if (old !== `r_${tag}`) {
         await rm(path.join(cacheRoot, 'hls', old), { recursive: true, force: true }).catch(() => {});
       }
     }
@@ -289,7 +294,7 @@ async function startHlsPipeline(startSec: number) {
     '-hls_list_size', '0',
     '-hls_playlist_type', 'event',
     '-hls_flags', 'independent_segments+temp_file',
-    '-hls_segment_filename', path.join(runDir, 'seg_%04d.ts'),
+    '-hls_segment_filename', path.join(runDir, `seg_${tag}_%04d.ts`),
     path.join(runDir, 'playlist.m3u8'),
   ];
 
@@ -304,6 +309,13 @@ async function startHlsPipeline(startSec: number) {
     if (hlsRunId !== thisRun) return;
     hlsProc = null;
     if (code === 0) {
+      const readyNow = await countHlsReadySeconds(runDir);
+      const reachedEof = state.duration <= 0 || hlsBaseOffset + readyNow >= state.duration - 16;
+      if (!reachedEof) {
+        // Early HTTP EOF before full download completed: continue encoding cleanly from current point
+        void startHlsPipeline(hlsBaseOffset + readyNow);
+        return;
+      }
       hlsFinished = true;
       // Ensure playlist ends cleanly with ENDLIST so browsers stop polling
       const m3u8Path = path.join(runDir, 'playlist.m3u8');
@@ -319,6 +331,7 @@ async function startHlsPipeline(startSec: number) {
         hlsFinished: true,
         readyForRoom: readySeconds > 0,
         hlsRevision: thisRun,
+        hlsTag: tag,
         hlsBaseOffset,
         status: 'ready',
         message: 'Episódio pronto na cópia local.',
@@ -332,6 +345,7 @@ async function startHlsPipeline(startSec: number) {
     playbackMode: 'hls',
     seekSeq,
     hlsRevision: thisRun,
+    hlsTag: tag,
     hlsBaseOffset,
     hlsFinished: false,
     readySeconds: 0,
@@ -504,7 +518,7 @@ const server = http.createServer(async (req, res) => {
 
   if (pathname.startsWith('/hls/')) {
     const fileName = path.basename(pathname);
-    if (!hlsDir || !/^(?:playlist\.m3u8|seg_\d+\.ts)$/i.test(fileName)) {
+    if (!hlsDir || !/^(?:playlist\.m3u8|seg_[a-z0-9_]+_\d+\.ts)$/i.test(fileName)) {
       res.writeHead(404).end();
       return;
     }
@@ -515,7 +529,8 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, {
         'Content-Type': isManifest ? 'application/vnd.apple.mpegurl' : 'video/mp2t',
         'Content-Length': String(st.size),
-        'Cache-Control': isManifest ? 'private, no-store' : 'private, max-age=3600',
+        'Cache-Control': 'private, no-store, no-cache, must-revalidate',
+        'Pragma': 'no-cache',
         'X-Content-Type-Options': 'nosniff',
       });
       res.end(await readFile(target));

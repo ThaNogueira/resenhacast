@@ -347,8 +347,13 @@ export default function CinemaPlayer({
   }, [volume, muted, quality]);
   const isHlsMagnet = isMagnet && s.playbackMode === 'hls' && !!hlsUrl;
   const hlsRevision = s.hlsRevision || 0;
+  const hlsTag = s.hlsTag || '';
   const hlsBaseOffset = isHlsMagnet ? (s.hlsBaseOffset || 0) : 0;
-  const activeSrc = isHlsMagnet ? `${hlsUrl}?rev=${hlsRevision}` : isMagnet ? base : `${base}/${quality}`;
+  const activeSrc = isHlsMagnet
+    ? `${hlsUrl}${hlsUrl?.includes('?') ? '&' : '?'}tag=${encodeURIComponent(hlsTag || String(hlsRevision))}`
+    : isMagnet
+      ? base
+      : `${base}/${quality}`;
 
   // Manage Hls.js lifecycle for progressive synced Magnet streams
   useEffect(() => {
@@ -358,8 +363,9 @@ export default function CinemaPlayer({
       hlsRef.current.destroy();
       hlsRef.current = null;
     }
-    if (!isHlsMagnet || s.buffering) {
-      if (isHlsMagnet && s.buffering) {
+    setMediaBufferedEnd(0);
+    if (!isHlsMagnet || s.buffering || (s.sourceType === 'magnet' && !hlsTag)) {
+      if (isHlsMagnet) {
         el.removeAttribute('src');
         el.load();
       }
@@ -470,8 +476,8 @@ export default function CinemaPlayer({
       const delta = desiredMediaTime - el.currentTime;
       const ended = effectiveDuration > 0 && target >= effectiveDuration;
       const seekableEnd = el.seekable.length > 0 ? el.seekable.end(el.seekable.length - 1) : 0;
-      const maxWindowSec = Math.max(seekableEnd, s.hlsReadySeconds ?? magnetStatus?.readySeconds ?? 0);
-      const canLocalSeek = !isHlsMagnet || desiredMediaTime <= maxWindowSec;
+      // Never clamp el.currentTime past real el.seekable.end (which snaps to EOF/0:00)
+      const canLocalSeek = !isHlsMagnet || (seekableEnd > 0 && desiredMediaTime <= seekableEnd + 0.25);
       if (canLocalSeek &&
           Math.abs(delta) > (s.playing ? 0.85 : 0.12) &&
           (!s.playing || performance.now() - lastSeek > 2200) &&

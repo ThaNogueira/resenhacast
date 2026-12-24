@@ -1,5 +1,12 @@
 # Histórico
 
+## 24/12/2026 — Isolamento anti-cache HTTP por torrent/seek (`hlsTag`) e trava de `seekableEnd` • Desktop 1.0.31 e iOS 1.0.23 (24)
+
+- **Fim da reutilização de buffer entre torrents/episódios e seeks ([`cinemaMagnetWorker.ts`](server/src/cinemaMagnetWorker.ts), [`cinemaMagnet.ts`](server/src/cinemaMagnet.ts), [`cinema.ts`](server/src/cinema.ts), [`Cineminha.tsx`](client/src/Cineminha.tsx), [`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx)):**
+  - Segmentos `.ts` agora carregam prefixo único por execução (`seg_<runTag>_%04d.ts`), rota `/magnet/hls/<tag>/playlist.m3u8` validada contra a sessão ativa e `Cache-Control: private, no-store, no-cache`, impedindo que o cache HTTP do navegador reproduza fragmentos do início ou de outro torrent.
+  - Trocar de Magnet Link ou selecionar outro episódio encerra imediatamente a sessão `magnet` anterior na sala e limpa o estado visual antes de carregar o novo torrent.
+  - Corrigida trava em `CinemaPlayer.align()` para nunca aplicar `el.currentTime` além de `el.seekable.end()` (eliminando o salto para o fim quando a playlist de destino acabou de reiniciar), além de limpeza de `magnet-cache` / `magnet-tmp` na VPS no deploy.
+
 ## 24/12/2026 — Seek real no Magnet, barra de buffer YouTube e match de legenda por episódio • Desktop 1.0.30 e iOS 1.0.22 (23)
 
 - **Seek funcional e sincronia travada no Magnet Link ([`cinemaMagnetWorker.ts`](server/src/cinemaMagnetWorker.ts), [`cinemaMagnet.ts`](server/src/cinemaMagnet.ts), [`cinema.ts`](server/src/cinema.ts), [`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx)):**

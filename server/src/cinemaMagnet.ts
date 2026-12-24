@@ -77,6 +77,7 @@ export type MagnetSessionSnapshot = {
   playbackMode: 'direct' | 'hls';
   seekSeq?: number;
   hlsRevision: number;
+  hlsTag?: string;
   hlsBaseOffset: number;
   hlsFinished?: boolean;
   readySeconds: number;
@@ -311,6 +312,7 @@ export class MagnetManager {
       duration: 0,
       playbackMode: 'hls',
       hlsRevision: 0,
+      hlsTag: '',
       hlsBaseOffset: 0,
       readySeconds: 0,
       readyForRoom: false,
@@ -423,6 +425,10 @@ export class MagnetManager {
     entry.snapshot = {
       ...entry.snapshot,
       selectedFileIndex: fileIndex,
+      seekSeq: ++entry.seekSeq,
+      hlsTag: '',
+      hlsBaseOffset: 0,
+      hlsFinished: false,
       readyForRoom: false,
       readySeconds: 0,
       permanentVideoId: null,
@@ -492,13 +498,13 @@ export class MagnetManager {
       seekSeq: nextSeq,
       readyForRoom: false,
       readySeconds: 0,
+      hlsTag: '',
       hlsBaseOffset: Math.max(0, Math.floor(targetSec)),
       hlsFinished: false,
       status: 'buffering',
       updatedAt: Date.now(),
     };
     try { entry.worker.send({ type: 'seek', seconds: targetSec, seekSeq: nextSeq }); } catch {}
-    this.onUpdate(channelId, entry.snapshot);
     return true;
   }
 
@@ -541,9 +547,10 @@ export class MagnetManager {
     return this.proxyWorker(entry, '/stream', req, res);
   }
 
-  proxyHls(channelId: string, fileName: string, req: Request, res: Response): boolean {
+  proxyHls(channelId: string, fileName: string, req: Request, res: Response, tag?: string): boolean {
     const entry = this.sessions.get(channelId);
     if (!entry || !entry.port) return false;
+    if (tag && entry.snapshot.hlsTag && tag !== entry.snapshot.hlsTag) return false;
     return this.proxyWorker(entry, `/hls/${encodeURIComponent(fileName)}`, req, res);
   }
 

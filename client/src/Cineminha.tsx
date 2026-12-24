@@ -40,6 +40,7 @@ export type MagnetSnapshot = {
   duration: number;
   playbackMode: 'direct' | 'hls';
   hlsRevision: number;
+  hlsTag?: string;
   hlsBaseOffset: number;
   hlsFinished?: boolean;
   readySeconds: number;
@@ -71,6 +72,7 @@ export type CinemaState = {
     remux?: boolean;
     playbackMode?: 'direct' | 'hls';
     hlsRevision?: number;
+    hlsTag?: string;
     hlsBaseOffset?: number;
     hlsReadySeconds?: number;
     hlsFinished?: boolean;
@@ -383,6 +385,8 @@ export default function Cineminha({
     if (!uri) return;
     setMagnetBusy(true);
     setError('');
+    setMagnetStatus(null);
+    setHoveredFile(null);
     try {
       const res = await api<{ magnet: MagnetSnapshot }>(root + '/magnet/start', 'POST', {
         uri,
@@ -671,7 +675,13 @@ export default function Cineminha({
               <CinemaPlayer
                 key={current.id}
                 base={session.sourceType === 'magnet' ? '/api' + root + '/magnet/stream' : videoUrl(current.id)}
-                hlsUrl={session.sourceType === 'magnet' ? '/api' + root + '/magnet/hls/playlist.m3u8' : undefined}
+                hlsUrl={
+                  session.sourceType === 'magnet'
+                    ? (session.hlsTag
+                        ? `/api${root}/magnet/hls/${session.hlsTag}/playlist.m3u8`
+                        : `/api${root}/magnet/hls/playlist.m3u8`)
+                    : undefined
+                }
                 isMagnet={session.sourceType === 'magnet'}
                 magnetStatus={magnetStatus}
                 video={current}

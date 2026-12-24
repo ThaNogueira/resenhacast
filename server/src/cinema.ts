@@ -26,6 +26,7 @@ type Session = {
   remux?: boolean;
   playbackMode?: 'direct' | 'hls';
   hlsRevision?: number;
+  hlsTag?: string;
   hlsBaseOffset?: number;
   hlsReadySeconds?: number;
   hlsFinished?: boolean;
@@ -79,14 +80,20 @@ export function createCinema(
           s.duration = snap.duration;
           changed = true;
         }
-        if (s.hlsRevision !== snap.hlsRevision || s.hlsBaseOffset !== snap.hlsBaseOffset || s.playbackMode !== snap.playbackMode) {
+        if (
+          s.hlsRevision !== snap.hlsRevision ||
+          s.hlsTag !== snap.hlsTag ||
+          s.hlsBaseOffset !== snap.hlsBaseOffset ||
+          s.playbackMode !== snap.playbackMode
+        ) {
           s.playbackMode = snap.playbackMode;
           s.hlsRevision = snap.hlsRevision;
+          s.hlsTag = snap.hlsTag;
           s.hlsBaseOffset = snap.hlsBaseOffset;
           s.hlsReadySeconds = snap.readySeconds;
           s.hlsFinished = !!snap.hlsFinished;
           s.bufferedUntil = snap.playbackMode === 'hls'
-            ? (snap.hlsFinished && s.duration > 0 ? s.duration : snap.hlsBaseOffset + snap.readySeconds)
+            ? (snap.hlsFinished && s.hlsBaseOffset === 0 && s.duration > 0 ? s.duration : snap.hlsBaseOffset + snap.readySeconds)
             : (snap.totalSize > 0 && s.duration > 0 ? (snap.downloaded / snap.totalSize) * s.duration : 0);
           changed = true;
         } else if (
@@ -96,7 +103,7 @@ export function createCinema(
           s.hlsReadySeconds = snap.readySeconds;
           s.hlsFinished = !!snap.hlsFinished;
           s.bufferedUntil = snap.playbackMode === 'hls'
-            ? (snap.hlsFinished && s.duration > 0 ? s.duration : snap.hlsBaseOffset + snap.readySeconds)
+            ? (snap.hlsFinished && s.hlsBaseOffset === 0 && s.duration > 0 ? s.duration : snap.hlsBaseOffset + snap.readySeconds)
             : (snap.totalSize > 0 && s.duration > 0 ? (snap.downloaded / snap.totalSize) * s.duration : 0);
           changed = true;
         }
@@ -212,6 +219,17 @@ export function createCinema(
     const p = Math.min(s.duration, s.position + (s.playing ? (Date.now() - s.at) / 1000 : 0));
     run('UPDATE cinema_videos SET resume=? WHERE id=?', p >= s.duration - 1 ? 0 : p, s.id);
   }
+  function resetMagnetRoomSession(c: string) {
+    subtitles.clear(c);
+    lastThumbAt.delete(c);
+    const s = sessions.get(c);
+    if (s && s.sourceType === 'magnet') {
+      serial++;
+      sessions.delete(c);
+      notify(c, { type: 'cinema:presence', channelId: c, active: false });
+      publish(c);
+    }
+  }
   function clear(c: string) {
     magnets.stop(c, true);
     subtitles.clear(c);
@@ -268,6 +286,7 @@ export function createCinema(
       const storageMode = req.body?.storageMode === 'permanent' ? 'permanent' : 'temp';
       const quality = req.body?.quality === '480' || req.body?.quality === '1080' ? req.body.quality : '720';
       try {
+        resetMagnetRoomSession(c);
         const snap = await magnets.start(c, a.uid, uri, { storageMode, quality });
         res.json({ magnet: snap });
       } catch (err) {
@@ -305,6 +324,7 @@ export function createCinema(
     action((req, res, c) => {
       const idx = Number(req.body?.index);
       if (!Number.isInteger(idx) || idx < 0) return fail(400, 'Arquivo inválido.');
+      resetMagnetRoomSession(c);
       const snap = magnets.selectFile(c, idx);
       if (!snap) return fail(404, 'Arquivo não encontrado no torrent.');
       res.json({ magnet: snap });
@@ -322,6 +342,14 @@ export function createCinema(
     action((req, res, c) => {
       if (!magnets.streamSelected(c, req, res)) {
         return fail(404, 'Nenhum vídeo magnet pronto para reprodução.');
+      }
+    }),
+  );
+  router.get(
+    '/:channel/magnet/hls/:tag/:file',
+    action((req, res, c) => {
+      if (!magnets.proxyHls(c, String(req.params.file), req, res, String(req.params.tag))) {
+        return fail(404, 'Segmento HLS indisponível.');
       }
     }),
   );
@@ -444,7 +472,11 @@ export function createCinema(
           remux: snap.playbackMode === 'hls',
           playbackMode: snap.playbackMode,
           hlsRevision: snap.hlsRevision,
+          hlsTag: snap.hlsTag,
           hlsBaseOffset: snap.hlsBaseOffset,
+          hlsReadySeconds: snap.readySeconds,
+          hlsFinished: !!snap.hlsFinished,
+          bufferedUntil: snap.hlsBaseOffset + snap.readySeconds,
           subtitles: availSubs,
           activeSubtitleId: pickDefaultSub(availSubs),
         };
@@ -473,6 +505,7 @@ export function createCinema(
             if (s.sourceType === 'magnet' && magnets.requestSeek(c, position)) {
               s.playing = false;
               s.buffering = true;
+              s.hlsTag = '';
               s.hlsBaseOffset = Math.floor(position);
               s.hlsReadySeconds = 0;
               s.hlsFinished = false;
