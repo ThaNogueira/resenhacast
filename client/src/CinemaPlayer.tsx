@@ -210,6 +210,7 @@ export default function CinemaPlayer({
   }, []);
   const media = useRef<HTMLVideoElement>(null);
   const frame = useRef<HTMLDivElement>(null);
+  const screenRef = useRef<HTMLDivElement>(null);
   const [localVolume, setLocalVolume] = useState(() => {
     try {
       const saved = Number(localStorage.getItem('resenhacast:cinema-volume'));
@@ -235,6 +236,43 @@ export default function CinemaPlayer({
   const [cues, setCues] = useState<VttCue[]>([]);
   const [subBusy, setSubBusy] = useState(false);
   const [subTick, setSubTick] = useState(0);
+  const [subStyle, setSubStyle] = useState<'box' | 'white-outline' | 'yellow-outline'>(() => {
+    try {
+      const v = localStorage.getItem('resenhacast:sub-style');
+      if (v === 'white-outline' || v === 'yellow-outline' || v === 'box') return v;
+    } catch {}
+    return 'box';
+  });
+  const [subScale, setSubScale] = useState<number>(() => {
+    try {
+      const v = Number(localStorage.getItem('resenhacast:sub-scale'));
+      if (Number.isFinite(v) && v >= 0.6 && v <= 1.7) return v;
+    } catch {}
+    return 0.9;
+  });
+  const [subBottomPct, setSubBottomPct] = useState<number>(() => {
+    try {
+      const v = Number(localStorage.getItem('resenhacast:sub-bottom'));
+      if (Number.isFinite(v) && v >= 3 && v <= 45) return v;
+    } catch {}
+    return 5;
+  });
+  const [subDragging, setSubDragging] = useState(false);
+  const subDragRef = useRef<{ startY: number; startBottom: number } | null>(null);
+  const updateSubStyle = (next: 'box' | 'white-outline' | 'yellow-outline') => {
+    setSubStyle(next);
+    try { localStorage.setItem('resenhacast:sub-style', next); } catch {}
+  };
+  const updateSubScale = (next: number) => {
+    const clamped = Math.round(Math.max(0.65, Math.min(1.6, next)) * 100) / 100;
+    setSubScale(clamped);
+    try { localStorage.setItem('resenhacast:sub-scale', String(clamped)); } catch {}
+  };
+  const updateSubBottom = (next: number) => {
+    const clamped = Math.round(Math.max(3, Math.min(45, next)));
+    setSubBottomPct(clamped);
+    try { localStorage.setItem('resenhacast:sub-bottom', String(clamped)); } catch {}
+  };
   const [quality, setQuality] = useState(() => {
     if (isMagnet) return 'magnet';
     const lighter = v.qualities.find((q) => q.height === 720 && q.status === 'ready');
@@ -758,6 +796,70 @@ export default function CinemaPlayer({
               {subBusy ? 'Enviando…' : '+ Enviar .SRT / .VTT'}
             </button>
           )}
+          <div className="cin-sub-prefs">
+            <div className="cin-sub-pref-head">
+              <strong>Estilo da legenda</strong>
+              <button
+                type="button"
+                className="cin-sub-reset"
+                onClick={() => {
+                  updateSubStyle('box');
+                  updateSubScale(0.9);
+                  updateSubBottom(5);
+                }}
+              >
+                Padrão
+              </button>
+            </div>
+            <div className="cin-sub-styles" role="group" aria-label="Estilo da legenda">
+              <button
+                type="button"
+                className={subStyle === 'box' ? 'is-selected' : ''}
+                onClick={() => updateSubStyle('box')}
+              >
+                Fundo
+              </button>
+              <button
+                type="button"
+                className={subStyle === 'white-outline' ? 'is-selected' : ''}
+                onClick={() => updateSubStyle('white-outline')}
+              >
+                Branca
+              </button>
+              <button
+                type="button"
+                className={subStyle === 'yellow-outline' ? 'is-selected' : ''}
+                onClick={() => updateSubStyle('yellow-outline')}
+              >
+                Amarela
+              </button>
+            </div>
+            <label className="cin-sub-slider">
+              <span>Tamanho <b>{Math.round(subScale * 100)}%</b></span>
+              <input
+                type="range"
+                aria-label="Tamanho da legenda"
+                min="0.65"
+                max="1.6"
+                step="0.05"
+                value={subScale}
+                onChange={(e) => updateSubScale(Number(e.currentTarget.value))}
+              />
+            </label>
+            <label className="cin-sub-slider">
+              <span>Altura <b>{subBottomPct}%</b></span>
+              <input
+                type="range"
+                aria-label="Altura da legenda"
+                min="3"
+                max="45"
+                step="1"
+                value={subBottomPct}
+                onChange={(e) => updateSubBottom(Number(e.currentTarget.value))}
+              />
+            </label>
+            <small className="cin-sub-hint">Dica: arraste a legenda com o mouse para ajustar a altura.</small>
+          </div>
           {audioTracks.length > 1 && onSelectAudio && (
             <>
               <strong style={{ marginTop: 6 }}>Áudio da sala</strong>
@@ -808,7 +910,7 @@ export default function CinemaPlayer({
         }
       }}
     >
-      <div className="cin-screen">
+      <div className="cin-screen" ref={screenRef}>
         <video
           onClick={toggleInterface}
           ref={media}
@@ -822,7 +924,40 @@ export default function CinemaPlayer({
           onError={() => { if (!isHlsMagnet && !s.buffering) setError(true); }}
         />
         {activeCueText && (
-          <div className="cin-subtitles" aria-live="off">
+          <div
+            className={`cin-subtitles cin-sub-style-${subStyle} ${subDragging ? 'is-dragging' : ''}`}
+            style={{
+              ['--sub-scale' as string]: String(subScale),
+              ['--sub-bottom' as string]: String(subBottomPct),
+            }}
+            title="Arraste para cima ou para baixo para ajustar a altura"
+            aria-live="off"
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              wake();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              subDragRef.current = { startY: e.clientY, startBottom: subBottomPct };
+              setSubDragging(true);
+            }}
+            onPointerMove={(e) => {
+              if (!subDragRef.current) return;
+              wake();
+              const h = screenRef.current?.clientHeight || 420;
+              const deltaPct = ((subDragRef.current.startY - e.clientY) / Math.max(180, h)) * 100;
+              updateSubBottom(subDragRef.current.startBottom + deltaPct);
+            }}
+            onPointerUp={(e) => {
+              if (!subDragRef.current) return;
+              subDragRef.current = null;
+              setSubDragging(false);
+              try { e.currentTarget.releasePointerCapture(e.pointerId); } catch {}
+            }}
+            onPointerCancel={() => {
+              subDragRef.current = null;
+              setSubDragging(false);
+            }}
+          >
             {activeCueText.split('\n').map((line, i) => (
               <div key={i} className="cin-sub-line">{line}</div>
             ))}

@@ -1,5 +1,12 @@
 # Histórico
 
+## 24/12/2026 — Estilo, tamanho e altura arrastável das legendas no Cineminha • Desktop 1.0.34 e iOS 1.0.26 (27)
+
+- **Personalização completa das legendas ([`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx), [`cineminha.css`](client/src/cineminha.css)):**
+  - **Estilos no menu `CC`:** escolha entre **Fundo** (caixa escura translúcida), **Branca** (texto branco transparente com contorno preto nítido) e **Amarela** (clássico de cinema com contorno preto).
+  - **Tamanho e altura persistentes:** sliders de **Tamanho** (`65%–160%`) e **Altura** (`3%–45%`) no menu `CC`, botão `Padrão` e posição inicial mais baixa próxima ao rodapé (`5%`).
+  - **Ajuste direto com o mouse:** quando os controles estão ativos, é possível arrastar a própria legenda verticalmente com o mouse ou toque para posicionar em qualquer altura do vídeo.
+
 ## 24/12/2026 — Correção definitiva do layout e deduplicação das legendas no Cineminha • Desktop 1.0.33 e iOS 1.0.25 (26)
 
 - **Legendas em formato padrão de cinema sem empilhamento nem quebra por palavra ([`cineminha.css`](client/src/cineminha.css), [`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx), [`cinemaSubtitles.ts`](server/src/cinemaSubtitles.ts)):**
