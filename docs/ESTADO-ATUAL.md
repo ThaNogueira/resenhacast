@@ -1,5 +1,16 @@
 # Estado verificado — 24/12/2026
 
+## Produção de 24/12/2026 — Controle lateral do Cineminha em 3 abas, fila coletiva, modais nativos e permissões
+
+Web, Windows 1.0.36 e iOS 1.0.28 (29) publicados de forma sincronizada a partir de `665ed37a0c70ce388f58c2c75b34a35ea99a9100`.
+
+- Troca concluída em produção (~19:56 UTC). Build `b4ca199770e3`, imagem `sha256:fc9f57f29799feb95e5c0d091dbacc30d9db45d0dad479657b77f8bdb11b7ba8`, release `/opt/resenhacast-releases/665ed37a0c70ce388f58c2c75b34a35ea99a9100-20261224T195556Z`. Contêiner `resenhacast` ativo e `healthy`.
+- Backup `/opt/resenhacast-backups/20261224T195556Z` com imagem de rollback (`resenhacast:rollback-20261224T195556Z`), configuração + Caddyfile (`config-and-original-source.tar.gz`, excluindo `data/`) e backup online consistente do SQLite (`dist/backup.js`). Sem alteração de schema (schema v11).
+- Contêiner isolado `resenhacast-check-20261224T195556Z` validado com `/health`, `ffmpeg 8.1.4` e `ffprobe 8.1.4`; saúde local (`http://127.0.0.1:3000/health` → `{"ok":true,"buildId":"b4ca199770e3"}`) e HTTPS (`https://app.resenhacast.online/health` → `{"ok":true,"buildId":"b4ca199770e3"}`) conferidas. `livekit` (`running`) e `caddy` (`active`) preservados sem interrupção.
+- **Desktop Windows (`1.0.36`):** `/desktop-updates/latest.yml` (`version: 1.0.36`) e `ResenhaCast-Setup-1.0.36.exe` (`82340413` bytes, SHA-512 `ji6vCMPww8GS34zs+LQogzoYBrmbl21eunqKfli4//VgNdu/XlTWVOgl/SqQk5+v0WgNM3ueq3yqQasj4UhTeA==`) publicados e respondendo em `https://app.resenhacast.online/desktop-updates/latest.yml`.
+- **iOS IPA (`1.0.28 (29)`):** [ResenhaCast-iOS-1.0.28.ipa](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.28) de 13.598.466 bytes (SHA-256 `f6c20b2993aecd16cc1e2d09d3eb201e2e4608c74b580598d209350371a08140`) confirmado após a [execução 51656677262](https://github.com/ThaNogueira/resenhacast/actions/runs/51656677262).
+- Validações locais executadas após a última alteração de código: `client run build`, `server run build`, `node scripts/smoke-test.mjs` (incluindo fila do Cineminha e permissões `PERM.ADMINISTRATOR` vs criador vs membro), `node scripts/media-unit-test.cjs`, `node scripts/chat-timeline-test.cjs`, `node scripts/stream-state-test.mjs`, `node scripts/chat-scroll-test.cjs` e suíte Playwright desktop/mobile (`verify-cinema-ui.cjs` com revisão visual dos prints em `1366×768` e `390×844` e stub local do módulo LiveKit). Chamada real multi-dispositivo em rede externa e teste físico em iPhone seguem pendentes no ambiente do usuário.
+
 ## Produção de 24/12/2026 — Pacote completo de Quality of Life estilo Discord, spoilers e som padronizado de chamada
 
 Web, Windows 1.0.35 e iOS 1.0.27 (28) publicados de forma sincronizada a partir de `feede6d856f63dcb0986480cd67cf47968f40d09`.
