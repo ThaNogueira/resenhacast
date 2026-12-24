@@ -196,7 +196,9 @@ export const RemoteAudio = memo(function RemoteAudio({
         }
         const source = ctx.createMediaStreamSource(stream);
         const gain = ctx.createGain();
-        gain.gain.value = muted ? 0 : remoteGainValue(volume, voice);
+        const initialGain = muted ? 0 : remoteGainValue(volume, voice);
+        gain.gain.setValueAtTime(initialGain, ctx.currentTime);
+        gain.gain.value = initialGain;
         const limiter = ctx.createDynamicsCompressor();
         limiter.threshold.value = voice ? -6 : -3.5;
         limiter.knee.value = 5;
@@ -258,11 +260,13 @@ export const RemoteAudio = memo(function RemoteAudio({
     const el = elRef.current;
     if (gainRef.current) {
       const gain = gainRef.current;
+      const now = gain.context.currentTime;
+      gain.gain.cancelScheduledValues(now);
       if (muted || volume <= 0) {
-        gain.gain.cancelScheduledValues(gain.context.currentTime);
+        gain.gain.setValueAtTime(0, now);
         gain.gain.value = 0;
       } else {
-        gain.gain.setTargetAtTime(remoteGainValue(volume, voice), gain.context.currentTime, 0.008);
+        gain.gain.setTargetAtTime(remoteGainValue(volume, voice), now, 0.008);
       }
     }
     if (el) {

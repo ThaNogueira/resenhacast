@@ -1,5 +1,21 @@
 # Histórico
 
+## 24/12/2026 — Magnet sincronizado (HLS 720p/seek/multi-áudio/legendas/.srt), árvore de pastas e toggles nativos • Desktop 1.0.29 e iOS 1.0.21 (22)
+
+- **Pipeline HLS sincronizado + buffer coletivo no Magnet Link ([`cinemaMagnetWorker.ts`](server/src/cinemaMagnetWorker.ts), [`cinemaMagnet.ts`](server/src/cinemaMagnet.ts), [`cinema.ts`](server/src/cinema.ts), [`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx)):**
+  - Adicionado pré-buffer sincronizado na sala (`buffering` coletivo até os primeiros segmentos H.264/AAC ficarem prontos), eliminando o loop no início (`0:00`) e a dessincronização entre espectadores.
+  - Um único pipeline FFmpeg compartilhado gera segmentos HLS (`720p` H.264 8-bit recomendado, `480p` ou `1080p`) consumidos via `hls.js` / Safari nativo por todos os participantes, além de suporte real a seek (`-ss` sobre `/raw` com HTTP `206 Partial Content`) sem retornar ao início.
+  - Adicionada seleção de faixas de áudio embutidas (ex.: Dual-Audio JAP/ENG) para a sala.
+- **Legendas embutidas, do torrent e upload externo de `.SRT`/`.VTT`/`.ASS` ([`cinemaSubtitles.ts`](server/src/cinemaSubtitles.ts), [`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx)):**
+  - Extração automática de legendas de texto embutidas no `.mkv` (ASS/SRT) e arquivos `.srt`/`.ass`/`.vtt` do próprio torrent em WebVTT sincronizado com o relógio coletivo.
+  - Novo botão `CC` na barra do player com troca de legenda e envio de arquivo externo (`.srt`/`.vtt`/`.ass`) compartilhado em tempo real com a sala.
+- **Nova tela minimalista do Magnet, árvore de pastas e toggles nativos ([`Cineminha.tsx`](client/src/Cineminha.tsx), [`cineminha.css`](client/src/cineminha.css)):**
+  - Ao abrir `Magnet Link`, lê automaticamente o link da área de transferência quando disponível ou abre tela minimalista focada para colar o magnet.
+  - Lista de episódios/arquivos em árvore hierárquica de pastas expansíveis, com detalhes ao passar o mouse (tamanho, formato e modo).
+  - Dois toggles no padrão visual do ResenhaCast: **Cópia temporária local (6 h)** e **Cópia permanente no ResenhaCast** (salva na biblioteca definitiva assim que o download concluir).
+- **Correção definitiva do Mute de áudio no streaming ([`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx), [`CallStage.tsx`](client/src/CallStage.tsx), [`components.tsx`](client/src/components.tsx)):**
+  - Corrigido ganho Web Audio que ignorava o estado `muted` no `CinemaPlayer` e no `RemoteAudio`, e adicionado botão clicável de Mute diretamente nos controles da transmissão no palco (`CallStage`).
+
 ## 24/12/2026 — Magnet isolado sem crash, Auto-PiP 4 cantos, pré-call mutado/surdo e polimento visual • Desktop 1.0.28 e iOS 1.0.20 (21)
 
 - **Worker BitTorrent isolado sem crash no Alpine (`musl`) ([`cinemaMagnetWorker.ts`](server/src/cinemaMagnetWorker.ts), [`cinemaMagnet.ts`](server/src/cinemaMagnet.ts), [`Dockerfile`](Dockerfile)):**

@@ -1,12 +1,13 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readFile } from 'node:fs/promises';
+import { mkdir, open, readFile, copyFile, link, stat } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { all, one, run } from './database.js';
 import { createProcessor, cinemaRoot, metadata, space, tmdb, videoPath } from './cinemaMedia.js';
 import { MagnetManager } from './cinemaMagnet.js';
+import { UploadedSubtitleStore, type SubtitleTrackMeta } from './cinemaSubtitles.js';
 
 const exec = promisify(execFile);
 const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg';
@@ -15,6 +16,7 @@ type Session = {
   id: string;
   position: number;
   playing: boolean;
+  buffering?: boolean;
   at: number;
   duration: number;
   version: number;
@@ -22,6 +24,11 @@ type Session = {
   sourceType?: 'library' | 'magnet';
   title?: string;
   remux?: boolean;
+  playbackMode?: 'direct' | 'hls';
+  hlsRevision?: number;
+  hlsBaseOffset?: number;
+  subtitles?: SubtitleTrackMeta[];
+  activeSubtitleId?: string | null;
 };
 type Access = { uid: string; manageChannels: boolean; canDeleteVideos: boolean };
 const BLOCK = 4 * 1024 ** 2;
@@ -49,17 +56,87 @@ export function createCinema(
   const refresh = (channel: string) => notify(channel, { type: 'cinema:library', channelId: channel });
   const worker = createProcessor(refresh);
   const lastThumbAt = new Map<string, number>();
-  const magnets = new MagnetManager((channel, snap) => {
-    if (snap && snap.duration > 0) {
+  const subtitles = new UploadedSubtitleStore(path.join(cinemaRoot, 'subtitles'));
+  const buildSubList = (channel: string) => [
+    ...magnets.listAvailableSubtitles(channel),
+    ...subtitles.list(channel),
+  ];
+  const pickDefaultSub = (list: SubtitleTrackMeta[]): string | null => {
+    const pt = list.find((t) => /^(?:por|pt)/i.test(t.language) || /portugu|pt[-_ ]?br/i.test(t.label));
+    if (pt) return pt.id;
+    const tor = list.find((t) => t.source === 'torrent');
+    return tor?.id ?? null;
+  };
+  const magnets = new MagnetManager(
+    (channel, snap) => {
       const s = sessions.get(channel);
-      if (s && s.sourceType === 'magnet' && s.duration <= 0) {
-        s.duration = snap.duration;
-        s.version = ++serial;
-        publish(channel);
+      if (snap && s && s.sourceType === 'magnet') {
+        let changed = false;
+        if (snap.duration > 0 && s.duration <= 0) {
+          s.duration = snap.duration;
+          changed = true;
+        }
+        if (s.hlsRevision !== snap.hlsRevision || s.hlsBaseOffset !== snap.hlsBaseOffset || s.playbackMode !== snap.playbackMode) {
+          s.playbackMode = snap.playbackMode;
+          s.hlsRevision = snap.hlsRevision;
+          s.hlsBaseOffset = snap.hlsBaseOffset;
+          changed = true;
+        }
+        const nextSubs = [...magnets.listAvailableSubtitles(channel), ...subtitles.list(channel)];
+        if (nextSubs.length !== (s.subtitles?.length || 0)) {
+          s.subtitles = nextSubs;
+          if (s.activeSubtitleId === undefined && nextSubs.length > 0) {
+            s.activeSubtitleId = pickDefaultSub(nextSubs);
+          }
+          changed = true;
+        }
+        // Collective pre-buffer sync gate: only flip playing=true once initial / seek buffer is ready
+        if (s.buffering && snap.readyForRoom) {
+          s.buffering = false;
+          s.playing = true;
+          s.at = Date.now();
+          changed = true;
+        }
+        if (changed) {
+          s.version = ++serial;
+          publish(channel);
+        }
       }
-    }
-    notify(channel, { type: 'cinema:magnet', channelId: channel, magnet: snap });
-  }, path.join(cinemaRoot, 'magnet-tmp'));
+      notify(channel, { type: 'cinema:magnet', channelId: channel, magnet: snap });
+    },
+    path.join(cinemaRoot, 'magnet-cache'),
+    async (channel, snap, localFilePath) => {
+      const info = await stat(localFilePath).catch(() => null);
+      if (!info || !info.size || info.size > space()) return null;
+      const selFile = snap.files.find((f) => f.index === snap.selectedFileIndex);
+      const rawTitle = (selFile?.name || snap.name || 'Torrent').replace(/\.[^.]+$/, '').slice(0, 180) || 'Torrent';
+      const id = randomUUID();
+      const destDir = videoPath(id);
+      await mkdir(destDir, { recursive: true, mode: 0o700 });
+      const destFile = path.join(destDir, 'source');
+      try {
+        await link(localFilePath, destFile);
+      } catch {
+        await copyFile(localFilePath, destFile);
+      }
+      const fp = `magnet-${snap.infoHash}-${snap.selectedFileIndex ?? 0}`;
+      run(
+        "INSERT INTO cinema_videos(id,channel_id,owner,title,fingerprint,size,received,status,updated) VALUES(?,?,?,?,?,?,?,'queued',?)",
+        id,
+        channel,
+        snap.starterId,
+        rawTitle,
+        fp,
+        info.size,
+        info.size,
+        Date.now(),
+      );
+      worker.wake();
+      enrich(id, channel, rawTitle);
+      refresh(channel);
+      return id;
+    },
+  );
   async function captureServerThumb(channel: string, s: Session, force = false) {
     if (!onThumb || s.sourceType === 'magnet') return;
     const now = Date.now();
@@ -118,7 +195,8 @@ export function createCinema(
     run('UPDATE cinema_videos SET resume=? WHERE id=?', p >= s.duration - 1 ? 0 : p, s.id);
   }
   function clear(c: string) {
-    magnets.stop(c);
+    magnets.stop(c, true);
+    subtitles.clear(c);
     lastThumbAt.delete(c);
     const s = sessions.get(c);
     if (s) {
@@ -169,12 +247,39 @@ export function createCinema(
     action(async (req, res, c, a) => {
       limit('cinema-magnet:' + a.uid, 10, 60000);
       const uri = text(req.body?.uri, 10, 4096, 'Magnet Link');
+      const storageMode = req.body?.storageMode === 'permanent' ? 'permanent' : 'temp';
+      const quality = req.body?.quality === '480' || req.body?.quality === '1080' ? req.body.quality : '720';
       try {
-        const snap = await magnets.start(c, a.uid, uri);
+        const snap = await magnets.start(c, a.uid, uri, { storageMode, quality });
         res.json({ magnet: snap });
       } catch (err) {
         return fail(400, err instanceof Error ? err.message : 'Magnet Link inválido.');
       }
+    }),
+  );
+  router.post(
+    '/:channel/magnet/mode',
+    action((req, res, c) => {
+      const s = sessions.get(c);
+      const currentPos = s && s.sourceType === 'magnet'
+        ? Math.max(0, s.position + (s.playing ? (Date.now() - s.at) / 1000 : 0))
+        : 0;
+      const snap = magnets.updateMode(c, {
+        storageMode: req.body?.storageMode === 'permanent' ? 'permanent' : req.body?.storageMode === 'temp' ? 'temp' : undefined,
+        quality: req.body?.quality === '480' || req.body?.quality === '720' || req.body?.quality === '1080' ? req.body.quality : undefined,
+        audioIndex: Number.isInteger(req.body?.audioIndex) && req.body.audioIndex >= 0 ? Number(req.body.audioIndex) : undefined,
+        resumeAt: currentPos,
+      });
+      if (!snap) return fail(404, 'Nenhum torrent carregado.');
+      if (s && s.sourceType === 'magnet' && (typeof req.body?.audioIndex === 'number' || req.body?.quality)) {
+        s.buffering = !snap.readyForRoom;
+        s.playing = snap.readyForRoom;
+        s.position = currentPos;
+        s.at = Date.now();
+        s.version = ++serial;
+        publish(c);
+      }
+      res.json({ magnet: snap });
     }),
   );
   router.post(
@@ -190,7 +295,7 @@ export function createCinema(
   router.post(
     '/:channel/magnet/stop',
     action((_req, res, c) => {
-      magnets.stop(c);
+      magnets.stop(c, true);
       res.json({ ok: true });
     }),
   );
@@ -200,6 +305,66 @@ export function createCinema(
       if (!magnets.streamSelected(c, req, res)) {
         return fail(404, 'Nenhum vídeo magnet pronto para reprodução.');
       }
+    }),
+  );
+  router.get(
+    '/:channel/magnet/hls/:file',
+    action((req, res, c) => {
+      if (!magnets.proxyHls(c, String(req.params.file), req, res)) {
+        return fail(404, 'Segmento HLS indisponível.');
+      }
+    }),
+  );
+  router.get(
+    '/:channel/magnet/sub/:subKey',
+    action((req, res, c) => {
+      if (!magnets.proxySubtitle(c, String(req.params.subKey), req, res)) {
+        return fail(404, 'Legenda indisponível.');
+      }
+    }),
+  );
+  router.post(
+    '/:channel/subtitles',
+    action(async (req, res, c, a) => {
+      limit('cinema-subs:' + a.uid, 15, 60000);
+      const name = text(req.body?.name, 1, 140, 'Nome da legenda');
+      const content = typeof req.body?.content === 'string' ? req.body.content : '';
+      if (!content || Buffer.byteLength(content, 'utf8') > 2 * 1024 * 1024) {
+        return fail(400, 'Arquivo de legenda inválido ou maior que 2 MiB.');
+      }
+      const track = await subtitles.add(c, name, Buffer.from(content, 'utf8'));
+      const s = sessions.get(c);
+      if (s) {
+        s.subtitles = buildSubList(c);
+        s.activeSubtitleId = track.id;
+        s.version = ++serial;
+        publish(c);
+      }
+      res.json({ track, subtitles: buildSubList(c) });
+    }),
+  );
+  router.post(
+    '/:channel/subtitles/active',
+    action((req, res, c) => {
+      const subId = typeof req.body?.subId === 'string' ? req.body.subId.slice(0, 80) : null;
+      const s = sessions.get(c);
+      if (s) {
+        s.activeSubtitleId = subId || null;
+        s.version = ++serial;
+        publish(c);
+      }
+      res.json({ activeSubtitleId: subId || null });
+    }),
+  );
+  router.get(
+    '/:channel/subtitles/:subFile',
+    action(async (req, res, c) => {
+      const filePath = subtitles.resolvePath(c, String(req.params.subFile));
+      if (!filePath) return fail(404, 'Legenda não encontrada.');
+      res.set({ 'Content-Type': 'text/vtt; charset=utf-8', 'Cache-Control': 'private, no-store' });
+      res.sendFile(filePath, (err) => {
+        if (err && !res.headersSent) res.status(404).end();
+      });
     }),
   );
   router.get(
@@ -246,17 +411,24 @@ export function createCinema(
         }
         if (s) save(s);
         const now = Date.now();
+        const availSubs = buildSubList(c);
         const nextSession: Session = {
-          id: 'magnet:' + snap.infoHash,
+          id: 'magnet:' + snap.infoHash + ':' + snap.selectedFileIndex,
           position: 0,
-          playing: true,
+          playing: snap.readyForRoom,
+          buffering: !snap.readyForRoom,
           duration: snap.duration || 0,
           at: now,
           version: ++serial,
           starterId: a.uid,
           sourceType: 'magnet',
-          title: snap.name || file.name,
-          remux: !file.compatible && file.remuxable,
+          title: file.name.replace(/\.[^.]+$/, '') || snap.name,
+          remux: snap.playbackMode === 'hls',
+          playbackMode: snap.playbackMode,
+          hlsRevision: snap.hlsRevision,
+          hlsBaseOffset: snap.hlsBaseOffset,
+          subtitles: availSubs,
+          activeSubtitleId: pickDefaultSub(availSubs),
         };
         sessions.set(c, nextSession);
         if (!s) notify(c, { type: 'cinema:presence', channelId: c, active: true });
@@ -280,9 +452,14 @@ export function createCinema(
             if (!Number.isFinite(position) || position < 0 || (s.duration > 0 && position > s.duration))
               return fail(400, 'Posição inválida.');
             s.position = position;
+            if (s.sourceType === 'magnet' && magnets.requestSeek(c, position)) {
+              s.playing = false;
+              s.buffering = true;
+              s.hlsBaseOffset = Math.floor(position);
+            }
           } else {
             s.position = command === 'play' && s.duration > 0 && p >= s.duration ? 0 : (s.duration > 0 ? Math.min(p, s.duration) : p);
-            s.playing = command === 'play';
+            s.playing = s.buffering ? false : command === 'play';
           }
           s.at = now;
           s.version = ++serial;

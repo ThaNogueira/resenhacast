@@ -4,7 +4,7 @@ import type { RadioState, StreamViewer, Voice } from './community';
 import {
   IcCam, IcChevronDown, IcClose, IcExpand, IcGrid, IcHeadphones, IcHeadphonesOff, IcMic, IcMicOff,
   IcMinimize, IcMore, IcPhoneOff, IcPip, IcScreen, IcSoundpad, IcTheater,
-  IcVolume,
+  IcVolume, IcVolumeOff,
 } from './icons';
 import { type MediaRoom, type Quality, type ScreenFocus } from './livekit';
 import { CyberLounge } from './CyberLounge';
@@ -381,18 +381,26 @@ export function CallStage({
               </button>
             )}
             {!isSelfScreen && (
-              <label className="rc-stage-vol">
-                <IcVolume size={14} />
+              <div className="rc-stage-vol">
+                <button
+                  type="button"
+                  className="rc-stage-chip"
+                  title={prefs.screenMuted || prefs.screenVol <= 0 ? 'Reativar áudio da transmissão' : 'Silenciar transmissão'}
+                  aria-label={prefs.screenMuted || prefs.screenVol <= 0 ? `Reativar áudio de ${v.name}` : `Silenciar transmissão de ${v.name}`}
+                  onClick={() => onSetPeerAudio(v.userId, { screenMuted: !prefs.screenMuted })}
+                >
+                  {prefs.screenMuted || prefs.screenVol <= 0 ? <IcVolumeOff size={14} /> : <IcVolume size={14} />}
+                </button>
                 <input
                   aria-label={`Volume da transmissão de ${v.name}`}
                   type="range"
                   min={0}
                   max={100}
-                  value={prefs.screenVol}
-                  onChange={e => onSetPeerAudio(v.userId, { screenVol: Number(e.target.value) })}
+                  value={prefs.screenMuted ? 0 : prefs.screenVol}
+                  onChange={e => onSetPeerAudio(v.userId, { screenVol: Number(e.target.value), screenMuted: false })}
                 />
-                <span>{prefs.screenVol}%</span>
-              </label>
+                <span>{prefs.screenMuted ? 0 : prefs.screenVol}%</span>
+              </div>
             )}
             <StageIcon title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'} active={isFullscreen} onClick={() => void toggleFullscreen()}>
               {isFullscreen ? <IcMinimize size={17} /> : <IcExpand size={17} />}

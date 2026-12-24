@@ -1,14 +1,15 @@
 // Gerenciador de sessões Magnet Link no servidor principal.
-// Delega todo o motor BitTorrent a `cinemaMagnetWorker.js` em processo filho isolado,
-// garantindo que falhas ou exceções de torrent jamais derrubem o servidor de chamadas/chat.
+// Delega WebTorrent e transcodificação/remux HLS a `cinemaMagnetWorker.js` em processo filho isolado.
+// Suporta cópia local temporária (TTL 6h) e promoção automática para cópia permanente no Cineminha.
 
 import { fork, type ChildProcess } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Request, Response } from 'express';
+import type { SubtitleTrackMeta } from './cinemaSubtitles.js';
 
 export type MagnetStatus =
   | 'idle'
@@ -22,13 +23,41 @@ export type MagnetStatus =
   | 'incompatible_format'
   | 'error';
 
+export type MagnetStorageMode = 'temp' | 'permanent';
+export type MagnetQuality = '480' | '720' | '1080';
+
 export type MagnetFileInfo = {
   index: number;
   name: string;
+  relativePath: string;
   size: number;
+  ext: string;
   compatible: boolean;
   remuxable: boolean;
   mime: string;
+};
+
+export type MagnetSubFileInfo = {
+  index: number;
+  name: string;
+  relativePath: string;
+  size: number;
+};
+
+export type MagnetAudioTrack = {
+  index: number;
+  streamIndex: number;
+  language: string;
+  title: string;
+  codec: string;
+};
+
+export type MagnetEmbeddedSub = {
+  index: number;
+  streamIndex: number;
+  language: string;
+  title: string;
+  codec: string;
 };
 
 export type MagnetSessionSnapshot = {
@@ -37,17 +66,42 @@ export type MagnetSessionSnapshot = {
   name: string;
   message: string;
   engineAvailable: boolean;
+  storageMode: MagnetStorageMode;
+  quality: MagnetQuality;
   peers: number;
   downloadSpeed: number;
   progress: number;
   downloaded: number;
   totalSize: number;
   duration: number;
+  playbackMode: 'direct' | 'hls';
+  hlsRevision: number;
+  hlsBaseOffset: number;
+  readySeconds: number;
+  readyForRoom: boolean;
+  selectedAudioIndex: number;
+  audioTracks: MagnetAudioTrack[];
+  embeddedSubs: MagnetEmbeddedSub[];
+  torrentSubs: MagnetSubFileInfo[];
   files: MagnetFileInfo[];
   selectedFileIndex: number | null;
+  selectedFilePath?: string;
+  downloadComplete: boolean;
+  permanentVideoId?: string | null;
+  permanentSaving?: boolean;
   starterId: string;
   updatedAt: number;
 };
+
+const DEFAULT_TRACKERS = [
+  'udp://tracker.opentrackr.org:1337/announce',
+  'udp://open.stealth.si:80/announce',
+  'udp://tracker.torrent.eu.org:451/announce',
+  'udp://exodus.desync.com:6969/announce',
+  'wss://tracker.openwebtorrent.com',
+];
+
+const TEMP_TTL_MS = 6 * 3600 * 1000; // 6 hours local temp retention
 
 export function validateMagnetUri(raw: unknown): {
   uri: string;
@@ -75,10 +129,11 @@ export function validateMagnetUri(raw: unknown): {
   }
   if (!infoHash) return null;
   const dn = (params.get('dn') || '').replace(/[\r\n\x00-\x1f\x7f]/g, ' ').trim().slice(0, 180);
-  const trackers = params
+  const provided = params
     .getAll('tr')
     .filter((tr) => /^(?:udp|https?|wss?):\/\/\S+$/i.test(tr.trim()))
-    .slice(0, 16);
+    .slice(0, 12);
+  const trackers = [...new Set([...provided, ...DEFAULT_TRACKERS])].slice(0, 16);
   return { uri: trimmed, infoHash, displayName: dn, trackers };
 }
 
@@ -86,22 +141,55 @@ type ActiveMagnet = {
   snapshot: MagnetSessionSnapshot;
   worker: ChildProcess;
   port: number;
-  tempDir: string;
+  cacheDir: string;
   stopping?: boolean;
+  permanentTriggered?: boolean;
 };
 
 const workerFile = path.join(path.dirname(fileURLToPath(import.meta.url)), 'cinemaMagnetWorker.js');
 
 export class MagnetManager {
   private readonly sessions = new Map<string, ActiveMagnet>();
+  private readonly sweepTimer: NodeJS.Timeout;
 
   constructor(
     private readonly onUpdate: (channelId: string, snap: MagnetSessionSnapshot | null) => void,
-    private readonly tempRoot: string,
-  ) {}
+    private readonly cacheRoot: string,
+    private readonly onPromotePermanent?: (channelId: string, snap: MagnetSessionSnapshot, localFilePath: string) => Promise<string | null>,
+  ) {
+    mkdirSync(this.cacheRoot, { recursive: true, mode: 0o700 });
+    this.sweepTimer = setInterval(() => void this.cleanExpiredCache(), 30 * 60 * 1000);
+    this.sweepTimer.unref?.();
+    setImmediate(() => void this.cleanExpiredCache());
+  }
 
   getSnapshot(channelId: string): MagnetSessionSnapshot | null {
     return this.sessions.get(channelId)?.snapshot || null;
+  }
+
+  listAvailableSubtitles(channelId: string): SubtitleTrackMeta[] {
+    const snap = this.sessions.get(channelId)?.snapshot;
+    if (!snap) return [];
+    const out: SubtitleTrackMeta[] = [];
+    for (const s of snap.embeddedSubs) {
+      out.push({
+        id: `emb_${s.index}`,
+        label: s.title || s.language || `Legenda ${s.index + 1}`,
+        language: s.language || '',
+        source: 'embedded',
+        url: `/api/cinema/${channelId}/magnet/sub/emb_${s.index}.vtt`,
+      });
+    }
+    for (const s of snap.torrentSubs) {
+      out.push({
+        id: `tor_${s.index}`,
+        label: `${path.basename(s.name)} (Torrent)`,
+        language: '',
+        source: 'torrent',
+        url: `/api/cinema/${channelId}/magnet/sub/tor_${s.index}.vtt`,
+      });
+    }
+    return out;
   }
 
   async isEngineAvailable(): Promise<boolean> {
@@ -113,11 +201,53 @@ export class MagnetManager {
     }
   }
 
-  async start(channelId: string, starterId: string, rawUri: string): Promise<MagnetSessionSnapshot> {
+  private async touchMeta(cacheDir: string, storageMode: MagnetStorageMode) {
+    try {
+      await mkdir(cacheDir, { recursive: true, mode: 0o700 });
+      await writeFile(
+        path.join(cacheDir, '.rc-cache.json'),
+        JSON.stringify({
+          storageMode,
+          updatedAt: Date.now(),
+          expiresAt: Date.now() + TEMP_TTL_MS,
+        }),
+        'utf8',
+      );
+    } catch { /* ignore */ }
+  }
+
+  async cleanExpiredCache() {
+    try {
+      const entries = await readdir(this.cacheRoot, { withFileTypes: true });
+      const activeDirs = new Set([...this.sessions.values()].map((s) => path.resolve(s.cacheDir)));
+      const now = Date.now();
+      for (const ent of entries) {
+        if (!ent.isDirectory()) continue;
+        const dir = path.resolve(this.cacheRoot, ent.name);
+        if (activeDirs.has(dir)) continue;
+        try {
+          const raw = await readFile(path.join(dir, '.rc-cache.json'), 'utf8');
+          const parsed = JSON.parse(raw);
+          if (typeof parsed.expiresAt === 'number' && parsed.expiresAt > now) continue;
+        } catch { /* no valid metadata -> expire old folders > 6h */ }
+        await rm(dir, { recursive: true, force: true }).catch(() => {});
+      }
+    } catch { /* ignore */ }
+  }
+
+  async start(
+    channelId: string,
+    starterId: string,
+    rawUri: string,
+    options?: { storageMode?: MagnetStorageMode; quality?: MagnetQuality },
+  ): Promise<MagnetSessionSnapshot> {
     const parsed = validateMagnetUri(rawUri);
     if (!parsed) throw new Error('Magnet Link inválido. Use um link contendo xt=urn:btih:...');
 
-    this.stop(channelId);
+    const storageMode: MagnetStorageMode = options?.storageMode === 'permanent' ? 'permanent' : 'temp';
+    const quality: MagnetQuality = options?.quality === '480' || options?.quality === '1080' ? options.quality : '720';
+
+    this.stop(channelId, true);
     const now = Date.now();
     const available = await this.isEngineAvailable();
     if (!available) {
@@ -127,14 +257,26 @@ export class MagnetManager {
         name: parsed.displayName || parsed.infoHash.slice(0, 12),
         message: 'Motor BitTorrent (webtorrent) indisponível neste servidor.',
         engineAvailable: false,
+        storageMode,
+        quality,
         peers: 0,
         downloadSpeed: 0,
         progress: 0,
         downloaded: 0,
         totalSize: 0,
         duration: 0,
+        playbackMode: 'hls',
+        hlsRevision: 0,
+        hlsBaseOffset: 0,
+        readySeconds: 0,
+        readyForRoom: false,
+        selectedAudioIndex: 0,
+        audioTracks: [],
+        embeddedSubs: [],
+        torrentSubs: [],
         files: [],
         selectedFileIndex: null,
+        downloadComplete: false,
         starterId,
         updatedAt: now,
       };
@@ -142,22 +284,35 @@ export class MagnetManager {
       return snap;
     }
 
-    mkdirSync(this.tempRoot, { recursive: true, mode: 0o700 });
-    const tempDir = path.join(this.tempRoot, `${channelId}-${parsed.infoHash}`);
+    const cacheDir = path.join(this.cacheRoot, parsed.infoHash);
+    await this.touchMeta(cacheDir, storageMode);
+
     const initialSnap: MagnetSessionSnapshot = {
       status: 'metadata',
       infoHash: parsed.infoHash,
       name: parsed.displayName || 'Obtendo metadados…',
-      message: 'Iniciando processo isolado do torrent…',
+      message: 'Conectando ao torrent e obtendo lista de pastas…',
       engineAvailable: true,
+      storageMode,
+      quality,
       peers: 0,
       downloadSpeed: 0,
       progress: 0,
       downloaded: 0,
       totalSize: 0,
       duration: 0,
+      playbackMode: 'hls',
+      hlsRevision: 0,
+      hlsBaseOffset: 0,
+      readySeconds: 0,
+      readyForRoom: false,
+      selectedAudioIndex: 0,
+      audioTracks: [],
+      embeddedSubs: [],
+      torrentSubs: [],
       files: [],
       selectedFileIndex: null,
+      downloadComplete: false,
       starterId,
       updatedAt: now,
     };
@@ -167,15 +322,17 @@ export class MagnetManager {
       [
         channelId,
         parsed.infoHash,
-        tempDir,
+        cacheDir,
         starterId,
         encodeURIComponent(parsed.uri),
         encodeURIComponent(JSON.stringify(parsed.trackers)),
+        storageMode,
+        quality,
       ],
       { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] },
     );
 
-    const entry: ActiveMagnet = { snapshot: initialSnap, worker, port: 0, tempDir };
+    const entry: ActiveMagnet = { snapshot: initialSnap, worker, port: 0, cacheDir };
     this.sessions.set(channelId, entry);
     this.onUpdate(channelId, initialSnap);
 
@@ -188,15 +345,53 @@ export class MagnetManager {
       if (this.sessions.get(channelId) !== entry) return;
       if (msg?.type === 'state' && msg.snapshot) {
         if (typeof msg.port === 'number' && msg.port > 0) entry.port = msg.port;
-        const duration = entry.snapshot.duration > 0 ? entry.snapshot.duration : (msg.snapshot.duration || 0);
-        entry.snapshot = { ...msg.snapshot, duration, name: entry.snapshot.name === 'Obtendo metadados…' ? (msg.snapshot.name || parsed.displayName || 'Obtendo metadados…') : msg.snapshot.name };
+        const prev = entry.snapshot;
+        const duration = prev.duration > 0 && !(msg.snapshot.duration > 0) ? prev.duration : (msg.snapshot.duration || 0);
+        entry.snapshot = {
+          ...msg.snapshot,
+          duration,
+          permanentVideoId: prev.permanentVideoId ?? null,
+          permanentSaving: prev.permanentSaving ?? false,
+          name: prev.name !== 'Obtendo metadados…' && !msg.snapshot.name ? prev.name : (msg.snapshot.name || parsed.displayName || 'Obtendo metadados…'),
+        };
+
+        // Trigger permanent import into Cineminha library as soon as download completes
+        if (
+          entry.snapshot.storageMode === 'permanent' &&
+          entry.snapshot.downloadComplete &&
+          entry.snapshot.selectedFilePath &&
+          !entry.permanentTriggered &&
+          this.onPromotePermanent
+        ) {
+          entry.permanentTriggered = true;
+          entry.snapshot.permanentSaving = true;
+          const filePath = entry.snapshot.selectedFilePath;
+          const snapCopy = entry.snapshot;
+          void this.onPromotePermanent(channelId, snapCopy, filePath)
+            .then((videoId) => {
+              if (this.sessions.get(channelId) === entry) {
+                entry.snapshot = {
+                  ...entry.snapshot,
+                  permanentSaving: false,
+                  permanentVideoId: videoId,
+                };
+                this.onUpdate(channelId, entry.snapshot);
+              }
+            })
+            .catch(() => {
+              if (this.sessions.get(channelId) === entry) {
+                entry.snapshot = { ...entry.snapshot, permanentSaving: false };
+                this.onUpdate(channelId, entry.snapshot);
+              }
+            });
+        }
+
         this.onUpdate(channelId, entry.snapshot);
       }
     });
 
     worker.on('exit', (code, signal) => {
       if (this.sessions.get(channelId) !== entry) return;
-      void rm(tempDir, { recursive: true, force: true }).catch(() => {});
       if (entry.stopping) return;
       entry.snapshot = {
         ...entry.snapshot,
@@ -215,15 +410,84 @@ export class MagnetManager {
     if (!entry) return null;
     const file = entry.snapshot.files.find((f) => f.index === fileIndex);
     if (!file) return null;
+    entry.permanentTriggered = false;
     entry.snapshot = {
       ...entry.snapshot,
       selectedFileIndex: fileIndex,
+      readyForRoom: false,
+      readySeconds: 0,
+      permanentVideoId: null,
+      permanentSaving: false,
       status: file.compatible || file.remuxable ? 'buffering' : 'incompatible_format',
       updatedAt: Date.now(),
     };
+    void this.touchMeta(entry.cacheDir, entry.snapshot.storageMode);
     try { entry.worker.send({ type: 'select', index: fileIndex }); } catch {}
     this.onUpdate(channelId, entry.snapshot);
     return entry.snapshot;
+  }
+
+  updateMode(
+    channelId: string,
+    patch: { storageMode?: MagnetStorageMode; quality?: MagnetQuality; audioIndex?: number; resumeAt?: number },
+  ): MagnetSessionSnapshot | null {
+    const entry = this.sessions.get(channelId);
+    if (!entry) return null;
+    const prevMode = entry.snapshot.storageMode;
+    if (patch.storageMode) entry.snapshot = { ...entry.snapshot, storageMode: patch.storageMode };
+    if (patch.quality) entry.snapshot = { ...entry.snapshot, quality: patch.quality };
+    if (typeof patch.audioIndex === 'number') entry.snapshot = { ...entry.snapshot, selectedAudioIndex: patch.audioIndex };
+    void this.touchMeta(entry.cacheDir, entry.snapshot.storageMode);
+    try { entry.worker.send({ type: 'mode', ...patch }); } catch {}
+
+    // If user switched to permanent AFTER file already finished downloading, promote right away!
+    if (
+      prevMode !== 'permanent' &&
+      entry.snapshot.storageMode === 'permanent' &&
+      entry.snapshot.downloadComplete &&
+      entry.snapshot.selectedFilePath &&
+      !entry.permanentTriggered &&
+      this.onPromotePermanent
+    ) {
+      entry.permanentTriggered = true;
+      entry.snapshot.permanentSaving = true;
+      const fp = entry.snapshot.selectedFilePath;
+      const sc = entry.snapshot;
+      void this.onPromotePermanent(channelId, sc, fp).then((vid) => {
+        if (this.sessions.get(channelId) === entry) {
+          entry.snapshot = { ...entry.snapshot, permanentSaving: false, permanentVideoId: vid };
+          this.onUpdate(channelId, entry.snapshot);
+        }
+      });
+    }
+
+    this.onUpdate(channelId, entry.snapshot);
+    return entry.snapshot;
+  }
+
+  /**
+   * Garante seek em HLS/remux: se a posição solicitada ainda não foi codificada no cache HLS,
+   * reinicia o pipeline em `targetSec` e retorna `true` para que o relógio aguarde o novo buffer.
+   */
+  requestSeek(channelId: string, targetSec: number): boolean {
+    const entry = this.sessions.get(channelId);
+    if (!entry || entry.snapshot.playbackMode !== 'hls') return false;
+    const { hlsBaseOffset, readySeconds } = entry.snapshot;
+    const maxEncoded = hlsBaseOffset + readySeconds;
+    if (targetSec >= hlsBaseOffset && targetSec <= maxEncoded - 2) {
+      return false; // Already encoded on disk -> instant seek
+    }
+    entry.snapshot = {
+      ...entry.snapshot,
+      readyForRoom: false,
+      readySeconds: 0,
+      hlsBaseOffset: Math.max(0, Math.floor(targetSec)),
+      status: 'buffering',
+      updatedAt: Date.now(),
+    };
+    try { entry.worker.send({ type: 'seek', seconds: targetSec }); } catch {}
+    this.onUpdate(channelId, entry.snapshot);
+    return true;
   }
 
   setDuration(channelId: string, duration: number) {
@@ -235,13 +499,12 @@ export class MagnetManager {
     }
   }
 
-  streamSelected(channelId: string, req: Request, res: Response): boolean {
-    const entry = this.sessions.get(channelId);
-    if (!entry || !entry.port || entry.snapshot.selectedFileIndex === null) return false;
+  private proxyWorker(entry: ActiveMagnet, upstreamPath: string, req: Request, res: Response): boolean {
+    if (!entry.port) return false;
     const headers: Record<string, string> = {};
     if (typeof req.headers.range === 'string') headers.range = req.headers.range;
     const proxyReq = http.request(
-      { host: '127.0.0.1', port: entry.port, path: '/stream', method: 'GET', headers },
+      { host: '127.0.0.1', port: entry.port, path: upstreamPath, method: 'GET', headers },
       (upstream) => {
         res.status(upstream.statusCode || 200);
         for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'cache-control', 'x-content-type-options']) {
@@ -260,20 +523,43 @@ export class MagnetManager {
     return true;
   }
 
-  stop(channelId: string) {
+  streamSelected(channelId: string, req: Request, res: Response): boolean {
+    const entry = this.sessions.get(channelId);
+    if (!entry || !entry.port || entry.snapshot.selectedFileIndex === null) return false;
+    return this.proxyWorker(entry, '/stream', req, res);
+  }
+
+  proxyHls(channelId: string, fileName: string, req: Request, res: Response): boolean {
+    const entry = this.sessions.get(channelId);
+    if (!entry || !entry.port) return false;
+    return this.proxyWorker(entry, `/hls/${encodeURIComponent(fileName)}`, req, res);
+  }
+
+  proxySubtitle(channelId: string, subKey: string, req: Request, res: Response): boolean {
+    const entry = this.sessions.get(channelId);
+    if (!entry || !entry.port) return false;
+    return this.proxyWorker(entry, `/sub/${encodeURIComponent(subKey)}`, req, res);
+  }
+
+  stop(channelId: string, preserveTemp = true) {
     const entry = this.sessions.get(channelId);
     if (!entry) return;
     entry.stopping = true;
     this.sessions.delete(channelId);
-    try { entry.worker.send({ type: 'stop' }); } catch {}
+    const preserve = preserveTemp && entry.snapshot.storageMode === 'temp';
+    if (preserve) void this.touchMeta(entry.cacheDir, 'temp');
+    try { entry.worker.send({ type: 'stop', preserveCache: preserve }); } catch {}
     setTimeout(() => {
       try { if (!entry.worker.killed) entry.worker.kill('SIGKILL'); } catch {}
     }, 1200).unref?.();
-    void rm(entry.tempDir, { recursive: true, force: true }).catch(() => {});
+    if (!preserve) {
+      void rm(entry.cacheDir, { recursive: true, force: true }).catch(() => {});
+    }
     this.onUpdate(channelId, null);
   }
 
   destroy() {
-    for (const channelId of [...this.sessions.keys()]) this.stop(channelId);
+    clearInterval(this.sweepTimer);
+    for (const channelId of [...this.sessions.keys()]) this.stop(channelId, true);
   }
 }

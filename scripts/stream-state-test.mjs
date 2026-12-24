@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { StreamRegistry, parseStreamKey, parseThumbDataUrl } from '../server/dist/streamState.js';
 import { validateMagnetUri, MagnetManager } from '../server/dist/cinemaMagnet.js';
+import { toWebVtt } from '../server/dist/cinemaSubtitles.js';
 
 // parseStreamKey
 assert.deepEqual(parseStreamKey('screen:user-1'), { kind: 'screen', targetId: 'user-1', key: 'screen:user-1' });
@@ -46,9 +47,18 @@ const m1 = validateMagnetUri(validHex);
 assert.ok(m1);
 assert.equal(m1.infoHash, '0123456789abcdef0123456789abcdef01234567');
 assert.equal(m1.displayName, 'Big Buck Bunny');
-assert.equal(m1.trackers.length, 1);
+assert.ok(m1.trackers.length >= 1 && m1.trackers.includes('udp://tracker.example:6969'));
 assert.equal(validateMagnetUri('https://example.com/file.mp4'), null);
 assert.equal(validateMagnetUri('magnet:?xt=urn:btih:short'), null);
+
+// SRT / ASS subtitle conversion to WebVTT
+const vttFromSrt = toWebVtt('1\r\n00:01:02,345 --> 00:01:05,678\r\nOlá, galera!\r\n');
+assert.ok(vttFromSrt.startsWith('WEBVTT'));
+assert.ok(vttFromSrt.includes('00:01:02.345 --> 00:01:05.678'));
+assert.ok(vttFromSrt.includes('Olá, galera!'));
+const vttFromAss = toWebVtt('[Events]\nDialogue: 0,0:02:10.50,0:02:12.00,Default,,0,0,0,,{\\an8}Teste ASS\\NLinha 2\n');
+assert.ok(vttFromAss.includes('00:02:10.500 --> 00:02:12.000'));
+assert.ok(vttFromAss.includes('Teste ASS\nLinha 2'));
 
 // MagnetManager loads webtorrent when installed and initializes metadata state cleanly
 const updates = [];

@@ -1,6 +1,37 @@
-﻿import { useEffect, useRef, useState } from 'react';
+﻿import { useEffect, useMemo, useRef, useState } from 'react';
+import Hls from 'hls.js';
 import { IcExpand, IcMinimize, IcVolume, IcVolumeOff, IcClose, IcStop, IcChevronDown, IcGrid } from './icons';
-import type { CinemaState, Video } from './Cineminha';
+import type { CinemaState, MagnetSnapshot, Video } from './Cineminha';
+
+type VttCue = { start: number; end: number; text: string };
+
+function parseVttTime(raw: string): number {
+  const parts = raw.trim().replace(',', '.').split(':');
+  if (parts.length === 3) return Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
+  if (parts.length === 2) return Number(parts[0]) * 60 + Number(parts[1]);
+  return NaN;
+}
+
+function parseWebVtt(raw: string): VttCue[] {
+  const cues: VttCue[] = [];
+  const blocks = raw.replace(/\r\n?/g, '\n').split(/\n{2,}/);
+  for (const block of blocks) {
+    const lines = block.split('\n').filter(Boolean);
+    const tsIdx = lines.findIndex((l) => l.includes('-->'));
+    if (tsIdx === -1) continue;
+    const [a, b] = lines[tsIdx].split('-->').map((s) => s.trim().split(/\s+/)[0]);
+    const start = parseVttTime(a);
+    const end = parseVttTime(b);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+    const text = lines
+      .slice(tsIdx + 1)
+      .join('\n')
+      .replace(/<[^>]+>/g, '')
+      .trim();
+    if (text) cues.push({ start, end, text });
+  }
+  return cues;
+}
 
 const filmGain = 1.5;
 // Leave quiet samples linear and round off peaks above 80% of full scale.
@@ -55,11 +86,16 @@ type Props = {
   session: NonNullable<CinemaState['session']>;
   video: Video;
   base: string;
+  hlsUrl?: string;
   isMagnet?: boolean;
+  magnetStatus?: MagnetSnapshot | null;
   offset: number;
   control: (command: string, position?: number) => void;
   onLeave: () => void;
   request: (height: number) => Promise<void>;
+  onUploadSubtitle?: (name: string, content: string) => Promise<void>;
+  onSelectSubtitle?: (subId: string | null) => void;
+  onSelectAudio?: (audioIndex: number) => void;
   volume?: number;
   muted?: boolean;
   onVolumeChange?: (v: number) => void;
@@ -69,11 +105,16 @@ export default function CinemaPlayer({
   session: s,
   video: v,
   base,
+  hlsUrl,
   isMagnet = false,
+  magnetStatus,
   offset,
   control,
   request,
   onLeave,
+  onUploadSubtitle,
+  onSelectSubtitle,
+  onSelectAudio,
   volume: extVolume,
   muted: extMuted,
   onVolumeChange,
@@ -167,8 +208,16 @@ export default function CinemaPlayer({
     onVolumeChange?.(clamped);
   };
   const currentVolume = useRef(volume);
+  const currentMuted = useRef(muted);
   const [boostFailed, setBoostFailed] = useState(false);
   const gain = useRef<GainNode>();
+  const hlsRef = useRef<Hls | null>(null);
+  const subInputRef = useRef<HTMLInputElement>(null);
+  const [subMenuOpen, setSubMenuOpen] = useState(false);
+  const [localSubId, setLocalSubId] = useState<string | null | undefined>(undefined);
+  const [cues, setCues] = useState<VttCue[]>([]);
+  const [subBusy, setSubBusy] = useState(false);
+  const [subTick, setSubTick] = useState(0);
   const [quality, setQuality] = useState(() => {
     if (isMagnet) return 'magnet';
     const lighter = v.qualities.find((q) => q.height === 720 && q.status === 'ready');
@@ -237,11 +286,14 @@ export default function CinemaPlayer({
         const level = context.createGain();
         const limiter = context.createWaveShaper();
         limiter.curve = peakCurve;
-        level.gain.value = currentVolume.current * filmGain / 3;
+        const initGain = currentMuted.current ? 0 : (currentVolume.current * filmGain) / 3;
+        level.gain.setValueAtTime(initGain, context.currentTime);
+        level.gain.value = initGain;
         level.connect(limiter).connect(context.destination);
         context.createMediaElementSource(el).connect(level);
         gain.current = level;
         el.volume = 1;
+        el.muted = currentMuted.current;
       } catch {
         setBoostFailed(true);
         void context.close();
@@ -265,15 +317,107 @@ export default function CinemaPlayer({
   }, []);
   useEffect(() => {
     currentVolume.current = volume;
+    currentMuted.current = muted;
     const level = gain.current;
-    if (level) level.gain.setTargetAtTime(volume * filmGain / 3, level.context.currentTime, 0.01);
-    else if (media.current) media.current.volume = Math.min(1, volume);
-  }, [volume, quality]);
+    if (level) {
+      const now = level.context.currentTime;
+      level.gain.cancelScheduledValues(now);
+      if (muted || volume <= 0) {
+        level.gain.setValueAtTime(0, now);
+        level.gain.value = 0;
+      } else {
+        level.gain.setTargetAtTime((volume * filmGain) / 3, now, 0.008);
+      }
+    }
+    if (media.current) {
+      media.current.muted = muted;
+      if (!level) media.current.volume = muted ? 0 : Math.min(1, volume);
+    }
+  }, [volume, muted, quality]);
+  const isHlsMagnet = isMagnet && s.playbackMode === 'hls' && !!hlsUrl;
+  const hlsRevision = s.hlsRevision || 0;
+  const hlsBaseOffset = isHlsMagnet ? (s.hlsBaseOffset || 0) : 0;
+  const activeSrc = isHlsMagnet ? `${hlsUrl}?rev=${hlsRevision}` : isMagnet ? base : `${base}/${quality}`;
+
+  // Manage Hls.js lifecycle for progressive synced Magnet streams
+  useEffect(() => {
+    const el = media.current;
+    if (!el) return;
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
+    if (!isHlsMagnet || s.buffering) {
+      if (isHlsMagnet && s.buffering) {
+        el.removeAttribute('src');
+        el.load();
+      }
+      return;
+    }
+    setBusy(true);
+    setError(false);
+    if (Hls.isSupported()) {
+      const hls = new Hls({
+        enableWorker: true,
+        lowLatencyMode: false,
+        backBufferLength: 60,
+        maxBufferLength: 30,
+        manifestLoadingRetryDelay: 1200,
+        fragLoadingRetryDelay: 1000,
+      });
+      hlsRef.current = hls;
+      hls.loadSource(activeSrc);
+      hls.attachMedia(el);
+      hls.on(Hls.Events.ERROR, (_ev, data) => {
+        if (data.fatal) {
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
+          else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+          else setError(true);
+        }
+      });
+      return () => {
+        hls.destroy();
+        if (hlsRef.current === hls) hlsRef.current = null;
+      };
+    }
+    el.src = activeSrc;
+    return () => {
+      el.removeAttribute('src');
+    };
+  }, [isHlsMagnet, activeSrc, s.buffering]);
+
+  useEffect(() => {
+    if (!isMagnet || magnetStatus?.downloadComplete) return;
+    const t = window.setInterval(() => setSubTick((n) => n + 1), 15000);
+    return () => window.clearInterval(t);
+  }, [isMagnet, magnetStatus?.downloadComplete]);
+
+  const availableSubs = s.subtitles || [];
+  const effectiveSubId = localSubId !== undefined ? localSubId : (s.activeSubtitleId ?? null);
+  const activeSubTrack = availableSubs.find((t) => t.id === effectiveSubId) || null;
+
+  useEffect(() => {
+    if (!activeSubTrack) {
+      setCues([]);
+      return;
+    }
+    const ctrl = new AbortController();
+    fetch(`${activeSubTrack.url}${activeSubTrack.url.includes('?') ? '&' : '?'}t=${subTick}`, { signal: ctrl.signal })
+      .then((r) => (r.ok ? r.text() : ''))
+      .then((txt) => {
+        if (!ctrl.signal.aborted) setCues(txt ? parseWebVtt(txt) : []);
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setCues([]);
+      });
+    return () => ctrl.abort();
+  }, [activeSubTrack?.id, activeSubTrack?.url, subTick]);
+
   useEffect(() => {
     setBusy(true);
     setBlocked(false);
     setError(false);
-  }, [quality]);
+  }, [quality, hlsRevision]);
   useEffect(() => {
     const el = media.current!;
     let lastSeek = -Infinity;
@@ -281,6 +425,11 @@ export default function CinemaPlayer({
       starting = false;
     function align() {
       const effectiveDuration = s.duration > 0 ? s.duration : (Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0);
+      if (s.buffering) {
+        if (!el.paused) el.pause();
+        setPosition(s.position);
+        return;
+      }
       const rawTarget = Math.max(0, s.position + (s.playing ? (Date.now() + offset - s.at) / 1000 : 0));
       const target = effectiveDuration > 0 ? Math.min(effectiveDuration, rawTarget) : rawTarget;
       setPosition(target);
@@ -289,18 +438,21 @@ export default function CinemaPlayer({
       if (isMagnet && s.duration <= 0 && Number.isFinite(el.duration) && el.duration > 0) {
         control('duration', el.duration);
       }
-      const delta = target - el.currentTime;
+      const desiredMediaTime = Math.max(0, target - hlsBaseOffset);
+      const delta = desiredMediaTime - el.currentTime;
       const ended = effectiveDuration > 0 && target >= effectiveDuration;
-      if (Math.abs(delta) > (s.playing ? 0.65 : 0.08) &&
+      const canLocalSeek = !isHlsMagnet || (el.seekable.length > 0 && desiredMediaTime <= el.seekable.end(el.seekable.length - 1));
+      if (canLocalSeek &&
+          Math.abs(delta) > (s.playing ? 0.85 : 0.12) &&
           (!s.playing || performance.now() - lastSeek > 3000) &&
           (!s.playing || el.paused || el.readyState >= 3)) {
         try {
-          el.currentTime = target;
+          el.currentTime = desiredMediaTime;
           lastSeek = performance.now();
-        } catch { /* live remux stream may not support seeking */ }
+        } catch { /* ignore unseekable range */ }
       }
       const speed =
-        s.playing && Math.abs(delta) > 0.12 && Math.abs(delta) < 0.65 ? 1 + Math.sign(delta) * 0.045 : 1;
+        s.playing && Math.abs(delta) > 0.18 && Math.abs(delta) < 0.85 ? 1 + Math.sign(delta) * 0.045 : 1;
       if (el.playbackRate !== speed) el.playbackRate = speed;
       if (!s.playing || ended) {
         el.pause();
@@ -330,7 +482,7 @@ export default function CinemaPlayer({
       el.removeEventListener('canplay', align);
       document.removeEventListener('visibilitychange', align);
     };
-  }, [s, offset, quality, blocked]);
+  }, [s, offset, quality, blocked, hlsBaseOffset, isHlsMagnet]);
   function change(value: string) {
     setAutomatic(value === 'auto');
     if (value === 'auto') {
@@ -469,6 +621,109 @@ export default function CinemaPlayer({
       </div>
     </div>
   );
+  const activeCueText = useMemo(() => {
+    if (!cues.length) return '';
+    const t = position;
+    return cues.filter((c) => t >= c.start && t <= c.end).map((c) => c.text).join('\n');
+  }, [cues, position]);
+
+  const audioTracks = magnetStatus?.audioTracks || [];
+  const subtitleControl = (
+    <div className={`cin-bar-sub ${subMenuOpen ? 'is-open' : ''}`}>
+      <input
+        ref={subInputRef}
+        type="file"
+        hidden
+        accept=".srt,.vtt,.ass,.ssa,text/plain"
+        onChange={async (e) => {
+          const file = e.currentTarget.files?.[0];
+          e.currentTarget.value = '';
+          if (!file || !onUploadSubtitle) return;
+          setSubBusy(true);
+          try {
+            const content = await file.text();
+            await onUploadSubtitle(file.name, content);
+            setLocalSubId(undefined);
+            setSubMenuOpen(false);
+          } catch { /* ignore */ } finally {
+            setSubBusy(false);
+          }
+        }}
+      />
+      <button
+        type="button"
+        className={`cin-bar-cc-btn ${activeSubTrack ? 'is-active' : ''}`}
+        title="Legendas e faixas"
+        aria-label="Legendas"
+        aria-expanded={subMenuOpen}
+        onClick={(e) => {
+          e.stopPropagation();
+          setSubMenuOpen((o) => !o);
+        }}
+      >
+        CC
+      </button>
+      {subMenuOpen && (
+        <div className="cin-bar-sub-pop" role="menu" onClick={(e) => e.stopPropagation()}>
+          <strong>Legendas</strong>
+          <button
+            type="button"
+            className={!effectiveSubId ? 'is-selected' : ''}
+            onClick={() => {
+              setLocalSubId(null);
+              onSelectSubtitle?.(null);
+              setSubMenuOpen(false);
+            }}
+          >
+            Desativada
+          </button>
+          {availableSubs.map((tr) => (
+            <button
+              key={tr.id}
+              type="button"
+              className={effectiveSubId === tr.id ? 'is-selected' : ''}
+              onClick={() => {
+                setLocalSubId(tr.id);
+                onSelectSubtitle?.(tr.id);
+                setSubMenuOpen(false);
+              }}
+            >
+              {tr.label}
+            </button>
+          ))}
+          {onUploadSubtitle && (
+            <button
+              type="button"
+              className="cin-sub-upload-btn"
+              disabled={subBusy}
+              onClick={() => subInputRef.current?.click()}
+            >
+              {subBusy ? 'Enviando…' : '+ Enviar .SRT / .VTT'}
+            </button>
+          )}
+          {audioTracks.length > 1 && onSelectAudio && (
+            <>
+              <strong style={{ marginTop: 6 }}>Áudio da sala</strong>
+              {audioTracks.map((a) => (
+                <button
+                  key={a.index}
+                  type="button"
+                  className={magnetStatus?.selectedAudioIndex === a.index ? 'is-selected' : ''}
+                  onClick={() => {
+                    onSelectAudio(a.index);
+                    setSubMenuOpen(false);
+                  }}
+                >
+                  {a.title || a.language || `Faixa ${a.index + 1}`}
+                </button>
+              ))}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div
       className={
@@ -500,25 +755,43 @@ export default function CinemaPlayer({
         <video
           onClick={toggleInterface}
           ref={media}
-          src={isMagnet ? base : base + '/' + quality}
+          src={isHlsMagnet ? undefined : activeSrc}
           playsInline
           preload="auto"
           muted={muted}
           onWaiting={() => setBusy(true)}
           onCanPlay={() => setBusy(false)}
           onPlaying={() => setBusy(false)}
-          onError={() => setError(true)}
+          onError={() => { if (!isHlsMagnet && !s.buffering) setError(true); }}
         />
-        {busy && !error && !blocked && (
-          <span className="cin-spinner" role="status" aria-label="Carregando vídeo" />
+        {activeCueText && (
+          <div className="cin-subtitles" aria-live="off">
+            {activeCueText.split('\n').map((line, i) => (
+              <span key={i}>{line}</span>
+            ))}
+          </div>
         )}
+        {s.buffering ? (
+          <div className="cin-buffer-gate" role="status">
+            <span className="cin-spinner" aria-hidden="true" />
+            <strong>Preparando buffer sincronizado para a sala…</strong>
+            {magnetStatus && (
+              <small>
+                {magnetStatus.message} · Peers: {magnetStatus.peers} · {Math.round(magnetStatus.downloadSpeed / 1024)} KiB/s · Cópia: {Math.round(magnetStatus.progress * 100)}%
+              </small>
+            )}
+          </div>
+        ) : busy && !error && !blocked ? (
+          <span className="cin-spinner" role="status" aria-label="Carregando vídeo" />
+        ) : null}
         {error ? (
           <button className="rc-secondary" onClick={toggle}>
-            Falha ao reproduzir · Trocar qualidade
+            Falha ao reproduzir · Abrir opções
           </button>
         ) : (
           blocked &&
-          s.playing && (
+          s.playing &&
+          !s.buffering && (
             <button
               className="rc-primary"
               onClick={() => {
@@ -536,7 +809,7 @@ export default function CinemaPlayer({
       <div className="cin-host">
         <img src="/cinex.webp" alt="" width="30" />
         <strong>Cinex</strong>
-        <b className="rc-live">{playing ? 'AO VIVO' : position >= s.duration ? 'FIM' : 'PAUSADO'}</b>
+        <b className="rc-live">{s.buffering ? 'BUFFER' : playing ? 'AO VIVO' : knownDuration > 0 && position >= knownDuration ? 'FIM' : 'PAUSADO'}</b>
         <span>{v.metadata?.name || v.title}</span>
       </div>
       {!drawer && (
@@ -591,6 +864,7 @@ export default function CinemaPlayer({
           />
         </div>
         <time>{knownDuration > 0 ? clock(knownDuration) : '--:--'}</time>
+        {subtitleControl}
         {fullscreenButton}
       </div>
       {drawer && (

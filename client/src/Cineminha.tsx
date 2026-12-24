@@ -5,6 +5,55 @@ import { IcClose, IcFilm, IcFolder, IcPlus, IcTrash, IcSearch, IcChevronDown } f
 import CinemaPlayer, { clock } from './CinemaPlayer';
 import './cineminha.css';
 
+export type CinemaSubtitleTrack = {
+  id: string;
+  label: string;
+  language: string;
+  source: 'embedded' | 'torrent' | 'uploaded';
+  url: string;
+};
+
+export type MagnetFileItem = {
+  index: number;
+  name: string;
+  relativePath: string;
+  size: number;
+  ext: string;
+  compatible: boolean;
+  remuxable?: boolean;
+  mime: string;
+};
+
+export type MagnetSnapshot = {
+  status: string;
+  infoHash: string;
+  name: string;
+  message: string;
+  engineAvailable: boolean;
+  storageMode: 'temp' | 'permanent';
+  quality: '480' | '720' | '1080';
+  peers: number;
+  downloadSpeed: number;
+  progress: number;
+  downloaded: number;
+  totalSize: number;
+  duration: number;
+  playbackMode: 'direct' | 'hls';
+  hlsRevision: number;
+  hlsBaseOffset: number;
+  readySeconds: number;
+  readyForRoom: boolean;
+  selectedAudioIndex: number;
+  audioTracks: { index: number; streamIndex: number; language: string; title: string; codec: string }[];
+  embeddedSubs: { index: number; streamIndex: number; language: string; title: string; codec: string }[];
+  torrentSubs: { index: number; name: string; relativePath: string; size: number }[];
+  files: MagnetFileItem[];
+  selectedFileIndex: number | null;
+  downloadComplete: boolean;
+  permanentVideoId?: string | null;
+  permanentSaving?: boolean;
+};
+
 export type CinemaState = {
   version: number;
   now: number;
@@ -14,10 +63,16 @@ export type CinemaState = {
     duration: number;
     at: number;
     playing: boolean;
+    buffering?: boolean;
     version: number;
     sourceType?: 'library' | 'magnet';
     title?: string;
     remux?: boolean;
+    playbackMode?: 'direct' | 'hls';
+    hlsRevision?: number;
+    hlsBaseOffset?: number;
+    subtitles?: CinemaSubtitleTrack[];
+    activeSubtitleId?: string | null;
   };
 };
 export type Video = {
@@ -263,30 +318,31 @@ export default function Cineminha({
   const [active, setActive] = useState('');
   const [magnetOpen, setMagnetOpen] = useState(false);
   const [magnetUri, setMagnetUri] = useState('');
-  const [magnetStatus, setMagnetStatus] = useState<{
-    status: string;
-    name: string;
-    message: string;
-    engineAvailable: boolean;
-    peers: number;
-    downloadSpeed: number;
-    progress: number;
-    files: { index: number; name: string; size: number; compatible: boolean; remuxable?: boolean; mime: string }[];
-    selectedFileIndex: number | null;
-  } | null>(null);
+  const [magnetStorageMode, setMagnetStorageMode] = useState<'temp' | 'permanent'>('temp');
+  const [magnetQuality, setMagnetQuality] = useState<'480' | '720' | '1080'>('720');
+  const [collapsedDirs, setCollapsedDirs] = useState<Record<string, boolean>>({});
+  const [hoveredFile, setHoveredFile] = useState<MagnetFileItem | null>(null);
+  const [magnetStatus, setMagnetStatus] = useState<MagnetSnapshot | null>(null);
   const [magnetBusy, setMagnetBusy] = useState(false);
+  const magnetInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (magnetEvent !== undefined) setMagnetStatus(magnetEvent as typeof magnetStatus);
+    if (magnetEvent !== undefined) setMagnetStatus((magnetEvent as MagnetSnapshot | null) || null);
   }, [magnetEvent]);
 
   useEffect(() => {
     if (!magnetOpen) return;
-    let active = true;
-    void api<{ magnet: typeof magnetStatus }>(root + '/magnet')
-      .then((res) => { if (active && res.magnet) setMagnetStatus(res.magnet); })
+    let mounted = true;
+    void api<{ magnet: MagnetSnapshot | null }>(root + '/magnet')
+      .then((res) => {
+        if (mounted && res.magnet) {
+          setMagnetStatus(res.magnet);
+          setMagnetStorageMode(res.magnet.storageMode || 'temp');
+          setMagnetQuality(res.magnet.quality || '720');
+        }
+      })
       .catch(() => {});
-    return () => { active = false; };
+    return () => { mounted = false; };
   }, [magnetOpen, root]);
 
   useEffect(() => {
@@ -318,17 +374,54 @@ export default function Cineminha({
     };
   }, [stage, channelId, event?.session?.id]);
 
-  async function submitMagnet() {
-    if (!magnetUri.trim()) return;
+  async function submitMagnet(explicitUri?: string) {
+    const uri = (explicitUri ?? magnetUri).trim();
+    if (!uri) return;
     setMagnetBusy(true);
     setError('');
     try {
-      const res = await api<{ magnet: NonNullable<typeof magnetStatus> }>(root + '/magnet/start', 'POST', { uri: magnetUri.trim() });
+      const res = await api<{ magnet: MagnetSnapshot }>(root + '/magnet/start', 'POST', {
+        uri,
+        storageMode: magnetStorageMode,
+        quality: magnetQuality,
+      });
+      setCollapsedDirs({});
       setMagnetStatus(res.magnet);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Magnet Link inválido.');
     } finally {
       setMagnetBusy(false);
+    }
+  }
+
+  async function openMagnetModal() {
+    if (magnetOpen) {
+      setMagnetOpen(false);
+      return;
+    }
+    setMagnetOpen(true);
+    if (!magnetUri && !magnetStatus && navigator.clipboard?.readText) {
+      try {
+        const clip = (await navigator.clipboard.readText()).trim();
+        if (clip.toLowerCase().startsWith('magnet:?xt=')) {
+          setMagnetUri(clip);
+          void submitMagnet(clip);
+          return;
+        }
+      } catch { /* clipboard read denied or empty — focus input */ }
+    }
+    requestAnimationFrame(() => magnetInputRef.current?.focus());
+  }
+
+  async function updateMagnetPrefs(patch: { storageMode?: 'temp' | 'permanent'; quality?: '480' | '720' | '1080'; audioIndex?: number }) {
+    if (patch.storageMode) setMagnetStorageMode(patch.storageMode);
+    if (patch.quality) setMagnetQuality(patch.quality);
+    if (!magnetStatus) return;
+    try {
+      const res = await api<{ magnet: MagnetSnapshot }>(root + '/magnet/mode', 'POST', patch);
+      setMagnetStatus(res.magnet);
+    } catch (err) {
+      report(err);
     }
   }
   const [adding, setAdding] = useState(false);
@@ -574,7 +667,9 @@ export default function Cineminha({
               <CinemaPlayer
                 key={current.id}
                 base={session.sourceType === 'magnet' ? '/api' + root + '/magnet/stream' : videoUrl(current.id)}
+                hlsUrl={session.sourceType === 'magnet' ? '/api' + root + '/magnet/hls/playlist.m3u8' : undefined}
                 isMagnet={session.sourceType === 'magnet'}
+                magnetStatus={magnetStatus}
                 video={current}
                 session={session}
                 offset={offset}
@@ -582,6 +677,15 @@ export default function Cineminha({
                 request={async (height) => {
                   if (!(await change('/videos/' + current.id + '/quality', 'POST', { height })))
                     throw Error();
+                }}
+                onUploadSubtitle={async (name, content) => {
+                  await api(root + '/subtitles', 'POST', { name, content });
+                }}
+                onSelectSubtitle={(subId) => {
+                  void api(root + '/subtitles/active', 'POST', { subId }).catch(() => {});
+                }}
+                onSelectAudio={(audioIndex) => {
+                  void updateMagnetPrefs({ audioIndex });
                 }}
                 onLeave={onLeave}
                 volume={volume}
@@ -636,7 +740,7 @@ export default function Cineminha({
                       e.target.value = '';
                     }}
                   />
-                  <button className="rc-secondary" onClick={() => setMagnetOpen(!magnetOpen)}>
+                  <button className={magnetOpen ? 'rc-primary' : 'rc-secondary'} onClick={() => void openMagnetModal()}>
                     Magnet Link
                   </button>
                   <button className="rc-secondary" onClick={() => setAdding(!adding)}>
@@ -999,20 +1103,131 @@ export default function Cineminha({
                 </p>
               </div>
             )}
-            {magnetOpen && (
-              <div className="cin-detail cin-magnet-panel">
-                <div className="cin-grow">
-                  <h3>Reproduzir por Magnet Link</h3>
-                  <small>Use apenas links cuja distribuição e reprodução sejam autorizadas. Reprodução progressiva via HTTP Range quando o motor BitTorrent estiver ativo no servidor.</small>
-                  <div className="cin-row" style={{ marginTop: 10 }}>
+            {magnetOpen && (() => {
+              type TreeFolder = { name: string; path: string; children: Map<string, TreeFolder>; files: MagnetFileItem[]; totalSize: number };
+              const rootNode: TreeFolder = { name: '', path: '', children: new Map(), files: [], totalSize: 0 };
+              for (const f of magnetStatus?.files || []) {
+                const segs = (f.relativePath || f.name).split('/').filter(Boolean);
+                const fileName = segs.pop() || f.name;
+                let cur = rootNode;
+                let accPath = '';
+                for (const dir of segs) {
+                  accPath = accPath ? `${accPath}/${dir}` : dir;
+                  let next = cur.children.get(dir);
+                  if (!next) {
+                    next = { name: dir, path: accPath, children: new Map(), files: [], totalSize: 0 };
+                    cur.children.set(dir, next);
+                  }
+                  cur.totalSize += f.size;
+                  cur = next;
+                }
+                cur.totalSize += f.size;
+                cur.files.push({ ...f, name: fileName });
+              }
+              const renderFolder = (node: TreeFolder, depth = 0): ReactNode => {
+                const subDirs = [...node.children.values()];
+                const isCollapsed = !!collapsedDirs[node.path];
+                return (
+                  <div key={node.path || 'root'} className="cin-tree-group">
+                    {node.path && (
+                      <button
+                        type="button"
+                        className="cin-tree-folder"
+                        style={{ paddingLeft: 8 + depth * 14 }}
+                        aria-expanded={!isCollapsed}
+                        onClick={() => setCollapsedDirs((p) => ({ ...p, [node.path]: !isCollapsed }))}
+                      >
+                        <IcChevronDown size={13} style={{ transform: isCollapsed ? 'rotate(-90deg)' : 'none' }} />
+                        <IcFolder size={14} />
+                        <span className="cin-tree-name">{node.name}</span>
+                        <small>{bytes(node.totalSize)}</small>
+                      </button>
+                    )}
+                    {!isCollapsed && (
+                      <>
+                        {subDirs.map((child) => renderFolder(child, node.path ? depth + 1 : depth))}
+                        {node.files.map((f) => {
+                          const selectedFile = magnetStatus?.selectedFileIndex === f.index;
+                          return (
+                            <button
+                              key={f.index}
+                              type="button"
+                              className={`cin-tree-file ${selectedFile ? 'is-selected' : ''}`}
+                              style={{ paddingLeft: 10 + (node.path ? depth + 1 : depth) * 14 }}
+                              title={`${f.relativePath}\nTamanho: ${bytes(f.size)}\n${f.compatible ? 'Reprodução direta (HTTP Range)' : 'Adaptação H.264 720p sincronizada + busca rápida'}`}
+                              onMouseEnter={() => setHoveredFile(f)}
+                              onMouseLeave={() => setHoveredFile((cur) => (cur?.index === f.index ? null : cur))}
+                              onFocus={() => setHoveredFile(f)}
+                              onClick={() =>
+                                void api<{ magnet: MagnetSnapshot }>(root + '/magnet/select', 'POST', { index: f.index }).then((r) =>
+                                  setMagnetStatus(r.magnet),
+                                )
+                              }
+                            >
+                              <PlayIcon />
+                              <span className="cin-tree-name">{f.name}</span>
+                              <span className="cin-tree-badge">{f.ext.replace('.', '').toUpperCase()}</span>
+                              <small>{bytes(f.size)}</small>
+                            </button>
+                          );
+                        })}
+                      </>
+                    )}
+                  </div>
+                );
+              };
+
+              const selFile = magnetStatus?.files.find((f) => f.index === magnetStatus.selectedFileIndex);
+              const inspectedFile = hoveredFile || selFile || null;
+
+              return (
+                <section className="cin-magnet-shell" aria-label="Reproduzir por Magnet Link">
+                  <div className="cin-magnet-head">
+                    <div>
+                      <h3>Magnet Link</h3>
+                      <small>Cole o magnet abaixo para abrir os arquivos e baixar a cópia local em alta velocidade.</small>
+                    </div>
+                    <div className="cin-row">
+                      <select
+                        className="cin-magnet-quality"
+                        aria-label="Qualidade do stream torrent"
+                        value={magnetQuality}
+                        onChange={(e) => void updateMagnetPrefs({ quality: e.target.value as '480' | '720' | '1080' })}
+                      >
+                        <option value="720">720p (Recomendado)</option>
+                        <option value="480">480p (Buffer leve)</option>
+                        <option value="1080">1080p (Original)</option>
+                      </select>
+                      <button type="button" className="rc-icon" aria-label="Fechar painel Magnet" onClick={() => setMagnetOpen(false)}>
+                        <IcClose size={16} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="cin-magnet-input-row">
                     <input
-                      className="cin-grow"
+                      ref={magnetInputRef}
                       type="text"
                       value={magnetUri}
                       onChange={(e) => setMagnetUri(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && magnetUri.trim()) void submitMagnet();
+                      }}
                       placeholder="magnet:?xt=urn:btih:..."
                       aria-label="Magnet Link"
                     />
+                    <button
+                      type="button"
+                      className="rc-secondary"
+                      onClick={async () => {
+                        try {
+                          const clip = (await navigator.clipboard.readText()).trim();
+                          if (clip) setMagnetUri(clip);
+                        } catch { magnetInputRef.current?.focus(); }
+                      }}
+                    >
+                      Colar
+                    </button>
                     <button type="button" className="rc-primary" disabled={magnetBusy || !magnetUri.trim()} onClick={() => void submitMagnet()}>
                       {magnetBusy ? 'Verificando…' : 'Carregar'}
                     </button>
@@ -1020,12 +1235,42 @@ export default function Cineminha({
                       <button
                         type="button"
                         className="rc-secondary"
-                        onClick={() => { void api(root + '/magnet/stop', 'POST').catch(() => {}); setMagnetStatus(null); }}
+                        onClick={() => {
+                          void api(root + '/magnet/stop', 'POST').catch(() => {});
+                          setMagnetStatus(null);
+                          setHoveredFile(null);
+                        }}
                       >
                         Parar
                       </button>
                     )}
                   </div>
+
+                  <div className="cin-magnet-toggles">
+                    <label className="rc-toggle">
+                      <span>
+                        <strong>Cópia temporária local</strong>
+                        <span className="rc-toggle-sub">Mantém o arquivo em cache local por 6 h para máxima velocidade e seek rápido.</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={magnetStorageMode === 'temp'}
+                        onChange={(e) => void updateMagnetPrefs({ storageMode: e.target.checked ? 'temp' : 'permanent' })}
+                      />
+                    </label>
+                    <label className="rc-toggle">
+                      <span>
+                        <strong>Cópia permanente no ResenhaCast</strong>
+                        <span className="rc-toggle-sub">Salva este episódio na biblioteca definitiva da sala assim que o download concluir.</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={magnetStorageMode === 'permanent'}
+                        onChange={(e) => void updateMagnetPrefs({ storageMode: e.target.checked ? 'permanent' : 'temp' })}
+                      />
+                    </label>
+                  </div>
+
                   {magnetStatus && (
                     <div className="cin-magnet-status" role="status">
                       <div className="cin-row">
@@ -1034,7 +1279,7 @@ export default function Cineminha({
                           {({
                             metadata: 'Obtendo metadados',
                             searching_peers: 'Procurando peers',
-                            preparing: 'Preparando vídeo',
+                            preparing: 'Preparando arquivos',
                             buffering: 'Carregando buffer',
                             ready: 'Pronto para reprodução',
                             low_buffer: 'Buffer insuficiente',
@@ -1047,51 +1292,61 @@ export default function Cineminha({
                       <small>{magnetStatus.message}</small>
                       {magnetStatus.engineAvailable && (
                         <small>
-                          Peers: {magnetStatus.peers} · Velocidade: {(magnetStatus.downloadSpeed / 1024).toFixed(0)} KiB/s · Buffer: {Math.round(magnetStatus.progress * 100)}%
+                          Peers: {magnetStatus.peers} · Velocidade: {(magnetStatus.downloadSpeed / 1024).toFixed(0)} KiB/s · Cópia local: {Math.round(magnetStatus.progress * 100)}%
+                          {magnetStatus.readySeconds > 0 && ` · Buffer sala: ${magnetStatus.readySeconds}s`}
+                          {magnetStatus.permanentSaving && ' · Salvando na biblioteca…'}
+                          {magnetStatus.permanentVideoId && ' · Salvo permanentemente!'}
                         </small>
                       )}
-                      {magnetStatus.files.length > 1 && (
-                        <div className="cin-magnet-files">
-                          {magnetStatus.files.map((f) => (
-                            <button
-                              key={f.index}
-                              type="button"
-                              className={magnetStatus.selectedFileIndex === f.index ? 'rc-primary' : 'rc-secondary'}
-                              onClick={() => void api<{ magnet: NonNullable<typeof magnetStatus> }>(root + '/magnet/select', 'POST', { index: f.index }).then((r) => setMagnetStatus(r.magnet))}
-                            >
-                              {f.name} ({bytes(f.size)})
-                            </button>
-                          ))}
+
+                      {magnetStatus.files.length > 0 && (
+                        <div className="cin-tree-wrap">
+                          <div className="cin-tree">{renderFolder(rootNode)}</div>
+                          {inspectedFile && (
+                            <div className="cin-tree-hover-bar">
+                              <strong>{inspectedFile.name}</strong>
+                              <span>
+                                {bytes(inspectedFile.size)} · {inspectedFile.ext.replace('.', '').toUpperCase()} ·{' '}
+                                {inspectedFile.compatible ? 'Direto HTTP Range' : 'Remux/Transcode sincronizado'}
+                                {magnetStatus.embeddedSubs.length > 0 && inspectedFile.index === magnetStatus.selectedFileIndex
+                                  ? ` · ${magnetStatus.embeddedSubs.length} legenda(s) embutida(s)`
+                                  : magnetStatus.torrentSubs.length > 0
+                                    ? ` · ${magnetStatus.torrentSubs.length} .srt/.ass no torrent`
+                                    : ''}
+                              </span>
+                            </div>
+                          )}
                         </div>
                       )}
+
                       {magnetStatus.engineAvailable &&
                         magnetStatus.selectedFileIndex !== null &&
-                        ['buffering', 'ready', 'low_buffer'].includes(magnetStatus.status) && (() => {
-                          const selFile = magnetStatus.files.find((f) => f.index === magnetStatus.selectedFileIndex);
-                          if (!selFile || (!selFile.compatible && !selFile.remuxable)) return null;
-                          return (
-                            <div className="cin-row" style={{ marginTop: 8 }}>
-                              <button
-                                type="button"
-                                className="rc-primary"
-                                onClick={() => {
-                                  if (session && !confirm('Trocar o vídeo que a sala está assistindo?')) return;
-                                  void control('start-magnet');
-                                }}
-                              >
-                                <PlayIcon /> {session?.sourceType === 'magnet' ? 'Abrir player da sala' : 'Iniciar na sala'}
-                              </button>
-                              {selFile.remuxable && !selFile.compatible && (
-                                <small>Contêiner será adaptado em tempo real (seek limitado durante buffer).</small>
-                              )}
-                            </div>
-                          );
-                        })()}
+                        selFile &&
+                        (selFile.compatible || selFile.remuxable) &&
+                        !['unavailable', 'error', 'incompatible_format'].includes(magnetStatus.status) && (
+                          <div className="cin-row" style={{ marginTop: 8 }}>
+                            <button
+                              type="button"
+                              className="rc-primary"
+                              onClick={() => {
+                                if (session && session.id !== 'magnet:' + magnetStatus.infoHash + ':' + magnetStatus.selectedFileIndex) {
+                                  if (!confirm('Trocar o vídeo que a sala está assistindo?')) return;
+                                }
+                                void control('start-magnet');
+                              }}
+                            >
+                              <PlayIcon /> {session?.sourceType === 'magnet' ? 'Abrir player da sala' : 'Iniciar na sala'}
+                            </button>
+                            {!magnetStatus.readyForRoom && (
+                              <small>Ao iniciar, a sala aguarda automaticamente os primeiros segundos do buffer para começar sincronizada.</small>
+                            )}
+                          </div>
+                        )}
                     </div>
                   )}
-                </div>
-              </div>
-            )}
+                </section>
+              );
+            })()}
             {library && (
               <small>
                 {bytes(library.free)} livres para vídeos · Envie apenas conteúdo autorizado. Para retomar,
