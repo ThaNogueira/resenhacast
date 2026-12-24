@@ -1,6 +1,6 @@
 # Histórico
 
-## 24/12/2026 — Multistream voluntário, AO VIVO, PiP interno, Cineminha independente e Magnet Links
+## 24/12/2026 — Multistream voluntário, AO VIVO, PiP interno, Cineminha e Magnet Links • Desktop 1.0.26 e iOS 1.0.18 (19)
 
 - **Participação independente nas transmissões ([`livekit.ts`](client/src/livekit.ts), [`Workspace.tsx`](client/src/Workspace.tsx), [`CallStage.tsx`](client/src/CallStage.tsx)):**
   - Entrar em uma call não assiste automaticamente a nenhuma transmissão nem ao Cineminha.
