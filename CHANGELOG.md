@@ -1,6 +1,6 @@
 # Histórico
 
-## 24/12/2026 — Prévia pausada do YouTube com título real no pop-up AO VIVO do Cinex (local, pronto para VPS)
+## 24/12/2026 — Prévia pausada do YouTube com título real no pop-up AO VIVO do Cinex • Web em produção (Desktop 1.0.41)
 
 - **Miniatura, título em tempo real e card estilo embed pausado do YouTube no pop-up do `Cinex` ([`cinema.ts`](server/src/cinema.ts), [`community.ts`](server/src/community.ts), [`client/src/community.ts`](client/src/community.ts), [`StreamBadge.tsx`](client/src/StreamBadge.tsx), [`Workspace.tsx`](client/src/Workspace.tsx), [`workspace.css`](client/src/workspace.css)):**
   - `captureServerThumb` agora obtém a miniatura estática do YouTube (`hqdefault.jpg`/`mqdefault.jpg`) ao iniciar ou trocar vídeo na sala, e `cinema:presence` + `GET /api/servers/:serverId` propagam `cinemaMeta` (`title`, `sourceType`, `youtubeId`) para todos os membros do servidor.
