@@ -1,5 +1,16 @@
 # Estado verificado — 24/12/2026
 
+## Produção de 24/12/2026 — Correção da tela preta do YouTube no Cineminha (Desktop + Web)
+
+Web e Desktop Windows (`1.0.39`) publicados a partir de `a9343c25a6d8340500c44bf3107e11606f25e299` (build iOS propositalmente adiado conforme solicitação explícita do usuário para priorizar Web VPS e Desktop Windows).
+
+- Troca concluída em produção (~22:08 UTC). Build `19c42b9eaa70`, imagem `sha256:a3b4b516d51606dfcb2252ed699e7c93daa9c48d1c81f4ffdd4b7815dec5d8b2`, release `/opt/resenhacast-releases/a9343c25a6d8340500c44bf3107e11606f25e299-20261224T220721Z`. Contêiner `resenhacast` ativo e `healthy`.
+- Backup `/opt/resenhacast-backups/20261224T220721Z` com imagem de rollback (`resenhacast:rollback-20261224T220721Z`), configuração + Caddyfile (`config-and-original-source.tar.gz`, excluindo `data/`) e backup online consistente do SQLite (`dist/backup.js`). Sem alteração de schema (schema v11).
+- Contêiner isolado `resenhacast-check-20261224T220721Z` validado com `/health`, `ffmpeg 8.1.4` e `ffprobe 8.1.4`; saúde local (`http://127.0.0.1:3000/health` → `{"ok":true,"buildId":"19c42b9eaa70"}`), Web (`https://app.resenhacast.online/` → `200`, `/api/auth/me` → `401`) e `/health` HTTPS conferidos. `livekit` (`running`) e `caddy` (`active`) preservados sem interrupção.
+- **Desktop Windows (`1.0.39`):** `/desktop-updates/latest.yml` (`version: 1.0.39`) e `ResenhaCast-Setup-1.0.39.exe` (`82911668` bytes, SHA-512 `x7WglBByB0KLQ/rIttEyRf7S/3o6lZGoIXEmiCr9n6AOgkDDafs7g1acWDc54YsgxDxmANR+GFyc1hm4MriN/g==`) publicados e respondendo `HTTP 200` em `https://app.resenhacast.online/desktop-updates/latest.yml`.
+- **iOS IPA:** intencionalmente não publicado neste ciclo por instrução explícita do usuário (`4886a8f` anterior gerou tag `ios-v1.0.30`, que falhou na execução CI `51672311305`; iOS retomará apenas quando solicitado).
+- Validações locais executadas após a última alteração de código: `client run build`, `server run build`, `node --check desktop/src/main.js`, reprodução ao vivo no Electron real (`desktop/node_modules/electron/dist/electron.exe` com reprodução de vídeo do YouTube em `state: 1` e AdBlocker ativo), Playwright E2E no Edge com 2 usuários (`cinScreen` / `cinYtStage` / `iframe` em `720×401` e PiP `358×201`, inspeção visual via screenshot + `verify-cinema-ui.cjs`), `node scripts/smoke-test.mjs`, `node --experimental-strip-types scripts/media-unit-test.cjs`, `node scripts/chat-timeline-test.cjs`, `node scripts/stream-state-test.mjs` e `node scripts/chat-scroll-test.cjs`.
+
 ## Produção de 24/12/2026 — Controle lateral do Cineminha em 3 abas, fila coletiva, modais nativos e permissões
 
 Web, Windows 1.0.36 e iOS 1.0.28 (29) publicados de forma sincronizada a partir de `665ed37a0c70ce388f58c2c75b34a35ea99a9100`.
