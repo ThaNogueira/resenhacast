@@ -1,5 +1,15 @@
 # Histórico
 
+## 24/12/2026 — Badge `Tocando` padronizado, YouTube Watch Together com busca no Cineminha e AdBlock no Desktop • Desktop 1.0.38 e iOS 1.0.30 (31)
+
+- **Badge `Tocando` e equalizador animado padronizados ([`StreamBadge.tsx`](client/src/StreamBadge.tsx), [`Workspace.tsx`](client/src/Workspace.tsx), [`workspace.css`](client/src/workspace.css)):**
+  - Texto suavizado para **`Tocando`** (sem caixa alta agressiva), especificidade corrigida contra `.rc-app-shell button` e `.rc-live-row-wrap > button:first-child` para manter tamanho compacto e idêntico nos canais de voz, na lista `BOTS` e no pop-up do `Radex`.
+  - Equalizador `.rc-eq-mini` mantido ativo e sincronizado entre sidebar, hover e pop-up sempre que as animações não estiverem explicitamente desativadas nas preferências (`data-perf-animations="off"`).
+- **Mini-Navegador YouTube Watch Together + AdBlock Desktop + Sync robusto ([`cinemaYoutube.ts`](server/src/cinemaYoutube.ts), [`cinema.ts`](server/src/cinema.ts), [`Cineminha.tsx`](client/src/Cineminha.tsx), [`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx), [`cineminha.css`](client/src/cineminha.css), [`desktop/src/main.js`](desktop/src/main.js), [`desktop/package.json`](desktop/package.json)):**
+  - Nova rota autenticada `GET /api/cinema/:serverId/:channel/youtube/search?q=...` (sem chave de API, com cache em memória) e botão **`▶ YouTube`** na tela principal e na aba **`Conteúdo`** do Cineminha para pesquisar vídeos por nome ou colar links, adicionar à fila ou assistir em sincronia coletiva.
+  - Hardening do player sincronizado no Cineminha: montagem em slot interno isolado (`cin-yt-slot`) evitando corrupção de DOM ao trocar vídeos na fila, fallback automático `youtube.com` ↔ `youtube-nocookie.com`, detecção de bloqueio de autoplay com botão de desbloqueio e ajuste anti-drift com debounce.
+  - **Bloqueio de anúncios e correção de Erro 150/153 no Desktop Windows:** integrado `@ghostery/adblocker-electron`, filtro imediato em `session.webRequest.onBeforeRequest`, ajuste de `Referer`/`Origin` em `onBeforeSendHeaders` e observer de auto-skip em subframes do YouTube (`did-frame-finish-load`).
+
 ## 24/12/2026 — Novo Radinho 24h (Multi-API + Hero 3D), Bot Radex, avatar Cinex e Cineminha completo • Desktop 1.0.37 e iOS 1.0.29 (30)
 
 - **Revamp visual do Radinho com banner 3D do Radex ([`radex-hero.webp`](client/public/radex-hero.webp), [`RadinhoModal.tsx`](client/src/RadinhoModal.tsx), [`workspace.css`](client/src/workspace.css)):**

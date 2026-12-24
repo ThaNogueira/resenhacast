@@ -444,6 +444,8 @@ try {
     const ytQueued = await member.request(`/cinema/${voiceChannel.id}/queue`, 'POST', { sourceType: 'youtube', youtubeUrl: 'https://youtu.be/dQw4w9WgXcQ', title: 'YouTube Smoke' }, 201);
     assert.equal(ytQueued.queue.length, 1);
     assert.equal(ytQueued.queue[0].youtubeId, 'dQw4w9WgXcQ');
+    const ytSearch = await member.request(`/cinema/${voiceChannel.id}/youtube/search?q=${encodeURIComponent('https://youtu.be/dQw4w9WgXcQ')}`);
+    assert.ok(Array.isArray(ytSearch.items) && ytSearch.items.length >= 1 && ytSearch.items[0].videoId === 'dQw4w9WgXcQ');
     const ytStarted = await owner.request(`/cinema/${voiceChannel.id}/control`, 'POST', { command: 'start-youtube', youtubeUrl: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ', title: 'BBB YouTube' });
     assert.equal(ytStarted.session.id, 'yt:aqz-KE-bpKQ');
     assert.equal(ytStarted.session.sourceType, 'youtube');

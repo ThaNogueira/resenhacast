@@ -4149,7 +4149,7 @@ export default function Workspace() {
               {liveRadios.length > 1 && (
                 <button className="rc-radex-badge" onClick={() => setRadexProfile(true)}>
                   <span className="rc-eq-mini" aria-hidden="true"><i /><i /><i /></span>
-                  <span>TOCANDO</span>
+                  <span>Tocando</span>
                 </button>
               )}
             </div>
@@ -4430,7 +4430,7 @@ export default function Workspace() {
       {liveRadios.map(({ channel, radio }) => (
         <button key={channel.id} className="rc-secondary" onClick={() => listenRadex(channel)}>
           <IcRadio size={18} /> Ouvir {radio.stationName} em {channel.name}
-          <span className="rc-radex-badge"><span className="rc-eq-mini" aria-hidden="true"><i /><i /><i /></span><span>TOCANDO</span></span>
+          <span className="rc-radex-badge"><span className="rc-eq-mini" aria-hidden="true"><i /><i /><i /></span><span>Tocando</span></span>
         </button>
       ))}
       <button className="rc-primary" onClick={() => { setRadexProfile(false); setMembersOpen(false); setRadinhoOpen(true); }}>Abrir Radinho</button>

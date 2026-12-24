@@ -8,6 +8,7 @@ import { all, one, run } from './database.js';
 import { createProcessor, cinemaRoot, metadata, space, tmdb, videoPath } from './cinemaMedia.js';
 import { MagnetManager } from './cinemaMagnet.js';
 import { UploadedSubtitleStore, type SubtitleTrackMeta } from './cinemaSubtitles.js';
+import { searchYouTubeVideos } from './cinemaYoutube.js';
 
 const exec = promisify(execFile);
 const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg';
@@ -504,6 +505,16 @@ export function createCinema(
       })
       .catch(() => console.warn('[cinema] TMDB indisponível'));
   }
+  router.get(
+    '/:channel/youtube/search',
+    action(async (req, res, c, a) => {
+      limit('cinema-yt-search:' + a.uid, 30, 60000);
+      const q = String(req.query.q || '').trim().slice(0, 160);
+      const items = q ? await searchYouTubeVideos(q) : [];
+      void c;
+      res.json({ items });
+    }),
+  );
   router.get(
     '/:channel/magnet',
     action(async (_req, res, c) => {

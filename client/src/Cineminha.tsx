@@ -120,6 +120,14 @@ export type CinemaState = {
     activeSubtitleId?: string | null;
   };
 };
+export type YouTubeSearchItem = {
+  videoId: string;
+  title: string;
+  author: string;
+  duration: string;
+  views: string;
+  thumbnail: string;
+};
 export type Video = {
   id: string;
   title: string;
@@ -527,6 +535,17 @@ export default function Cineminha({
     }
   }
   const [adding, setAdding] = useState(false);
+  const [ytBrowserOpen, setYtBrowserOpen] = useState(false);
+  const [ytQuery, setYtQuery] = useState('');
+  const [ytResults, setYtResults] = useState<YouTubeSearchItem[]>([]);
+  const [ytSearching, setYtSearching] = useState(false);
+  const ytInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!open) {
+      setYtBrowserOpen(false);
+      setMagnetOpen(false);
+    }
+  }, [open]);
   const [progress, setProgress] = useState<{ name: string; sent: number; size: number } | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const uploading = useRef(false);
@@ -743,12 +762,33 @@ export default function Cineminha({
       return false;
     }
   }
-  async function queueYouTube(youtubeUrl: string) {
+  async function searchYouTube(q: string): Promise<YouTubeSearchItem[]> {
+    const trimmed = q.trim();
+    if (!trimmed) return [];
+    const res = await api<{ items: YouTubeSearchItem[] }>(root + '/youtube/search?q=' + encodeURIComponent(trimmed));
+    return Array.isArray(res.items) ? res.items : [];
+  }
+  async function runYtBrowserSearch(raw?: string) {
+    const q = (raw ?? ytQuery).trim();
+    if (!q) return;
+    setYtSearching(true);
+    setError('');
+    try {
+      const items = await searchYouTube(q);
+      setYtResults(items);
+    } catch (e) {
+      report(e);
+    } finally {
+      setYtSearching(false);
+    }
+  }
+  async function queueYouTube(youtubeUrl: string, title?: string) {
     setError('');
     try {
       const next = await api<CinemaState>(root + '/queue', 'POST', {
         sourceType: 'youtube',
         youtubeUrl,
+        ...(title ? { title } : {}),
       });
       sync(next);
       const added = next.queue?.[next.queue.length - 1];
@@ -768,7 +808,7 @@ export default function Cineminha({
       });
       return;
     }
-    void control('start-youtube', 0, undefined, false, { youtubeUrl });
+    void control('start-youtube', 0, undefined, false, { youtubeUrl, ...(title && title !== 'Vídeo do YouTube' ? { title } : {}) });
   }
   async function selectMagnetFile(fileIndex: number) {
     setError('');
@@ -941,8 +981,9 @@ export default function Cineminha({
                 onWatchMagnetFile={(idx, title) => watchMagnetFile(idx, title)}
                 cachedTorrents={cachedTorrents}
                 magnetBusy={magnetBusy}
-                onQueueYouTube={(url) => queueYouTube(url)}
-                onWatchYouTube={(url) => watchYouTube(url)}
+                onSearchYouTube={searchYouTube}
+                onQueueYouTube={(url, title) => queueYouTube(url, title)}
+                onWatchYouTube={(url, title) => watchYouTube(url, title)}
                 onPlayQueueItem={playQueueItem}
                 onReorderQueue={reorderQueue}
                 onRemoveQueueItem={removeQueueItem}
@@ -1014,7 +1055,25 @@ export default function Cineminha({
                       e.target.value = '';
                     }}
                   />
-                  <button className={magnetOpen ? 'rc-primary' : 'rc-secondary'} onClick={() => void openMagnetModal()}>
+                  <button
+                    type="button"
+                    className={ytBrowserOpen ? 'rc-primary' : 'rc-secondary'}
+                    onClick={() => {
+                      const next = !ytBrowserOpen;
+                      if (next) setMagnetOpen(false);
+                      setYtBrowserOpen(next);
+                      if (next) requestAnimationFrame(() => ytInputRef.current?.focus());
+                    }}
+                  >
+                    ▶ YouTube
+                  </button>
+                  <button
+                    className={magnetOpen ? 'rc-primary' : 'rc-secondary'}
+                    onClick={() => {
+                      setYtBrowserOpen(false);
+                      void openMagnetModal();
+                    }}
+                  >
                     Magnet Link
                   </button>
                   <button className="rc-secondary" onClick={() => setAdding(!adding)}>
@@ -1094,6 +1153,95 @@ export default function Cineminha({
                 />
                 <button className="rc-primary">Criar</button>
               </form>
+            )}
+            {ytBrowserOpen && (
+              <section className="cin-yt-browser" aria-label="Navegador YouTube Watch Together">
+                <header className="cin-yt-browser-head">
+                  <div>
+                    <strong>▶ YouTube Watch Together</strong>
+                    <small>Pesquise um vídeo ou cole o link para assistir em sincronia e pausa coletiva com a sala.</small>
+                  </div>
+                  <button type="button" className="rc-icon" aria-label="Fechar navegador YouTube" onClick={() => setYtBrowserOpen(false)}>
+                    <IcClose size={16} />
+                  </button>
+                </header>
+                <form
+                  className="cin-yt-browser-bar"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void runYtBrowserSearch();
+                  }}
+                >
+                  <label className="cin-search cin-grow">
+                    <IcSearch size={15} />
+                    <input
+                      ref={ytInputRef}
+                      type="text"
+                      placeholder="Pesquisar vídeos no YouTube ou colar link https://youtu.be/..."
+                      aria-label="Pesquisar no YouTube"
+                      value={ytQuery}
+                      onChange={(e) => setYtQuery(e.target.value)}
+                    />
+                  </label>
+                  <button type="submit" className="rc-primary" disabled={!ytQuery.trim() || ytSearching}>
+                    {ytSearching ? 'Buscando…' : 'Buscar'}
+                  </button>
+                  {/^https?:\/\/\S+$/i.test(ytQuery.trim()) && (
+                    <button
+                      type="button"
+                      className="rc-secondary"
+                      onClick={() => {
+                        watchYouTube(ytQuery.trim());
+                        setYtQuery('');
+                        setYtBrowserOpen(false);
+                      }}
+                    >
+                      ▶ Tocar link
+                    </button>
+                  )}
+                </form>
+                {ytSearching && !ytResults.length && (
+                  <p className="cin-yt-browser-status">Buscando vídeos no YouTube…</p>
+                )}
+                {ytResults.length > 0 && (
+                  <div className="cin-yt-results">
+                    {ytResults.map((item) => {
+                      const ytUrl = `https://www.youtube.com/watch?v=${item.videoId}`;
+                      return (
+                        <article key={item.videoId} className="cin-yt-card">
+                          <div className="cin-yt-thumb">
+                            <img src={item.thumbnail} alt="" loading="lazy" />
+                            {item.duration && <span className="cin-tag">{item.duration}</span>}
+                          </div>
+                          <div className="cin-yt-card-body">
+                            <strong title={item.title}>{item.title}</strong>
+                            <small>{[item.author, item.views].filter(Boolean).join(' · ')}</small>
+                            <div className="cin-yt-card-actions">
+                              <button
+                                type="button"
+                                className="rc-secondary"
+                                onClick={() => void queueYouTube(ytUrl, item.title)}
+                              >
+                                <IcPlus size={14} /> Fila
+                              </button>
+                              <button
+                                type="button"
+                                className="rc-primary"
+                                onClick={() => {
+                                  watchYouTube(ytUrl, item.title);
+                                  setYtBrowserOpen(false);
+                                }}
+                              >
+                                <PlayIcon /> Assistir
+                              </button>
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
             )}
             <div className="cin-tools">
               <nav>
@@ -1854,7 +2002,10 @@ export default function Cineminha({
                           if (target.kind === 'replace-library') {
                             void control('start', 0, target.video.id, target.resume);
                           } else if (target.kind === 'replace-youtube') {
-                            void control('start-youtube', 0, undefined, false, { youtubeUrl: target.youtubeUrl });
+                            void control('start-youtube', 0, undefined, false, {
+                              youtubeUrl: target.youtubeUrl,
+                              ...(target.title && target.title !== 'Vídeo do YouTube' ? { title: target.title } : {}),
+                            });
                           } else {
                             void control('start-magnet');
                           }
@@ -1873,7 +2024,7 @@ export default function Cineminha({
                         if (target.kind === 'replace-library') {
                           void queueLibrary(target.video, target.resume);
                         } else if (target.kind === 'replace-youtube') {
-                          void queueYouTube(target.youtubeUrl);
+                          void queueYouTube(target.youtubeUrl, target.title);
                         } else {
                           void queueMagnet({
                             magnetUri: target.magnetUri,

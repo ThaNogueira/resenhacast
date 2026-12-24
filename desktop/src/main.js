@@ -12,8 +12,13 @@ const {
   nativeImage,
   session,
   shell,
+  webFrameMain,
 } = require('electron');
 const { autoUpdater } = require('electron-updater');
+let ElectronBlocker = null;
+try {
+  ({ ElectronBlocker } = require('@ghostery/adblocker-electron'));
+} catch {}
 
 const APP_URL = process.env.RESENHACAST_URL || 'https://app.resenhacast.online';
 const presence = require('./discord-presence').createPresence();
@@ -158,6 +163,36 @@ function createMainWindow() {
     sendUpdaterState({});
   });
 
+  mainWindow.webContents.on('did-frame-finish-load', (_event, isMainFrame, frameProcessId, frameRoutingId) => {
+    if (isMainFrame) return;
+    try {
+      const frame = webFrameMain.fromId(frameProcessId, frameRoutingId);
+      if (!frame || frame.isDestroyed()) return;
+      if (!/^https:\/\/(?:www\.)?(?:youtube|youtube-nocookie)\.com\/embed\//i.test(frame.url || '')) return;
+      void frame.executeJavaScript(`(() => {
+        if (window.__rcYtAdGuard) return;
+        window.__rcYtAdGuard = true;
+        const st = document.createElement('style');
+        st.textContent = '.ytp-ad-overlay-container,.ytp-ad-message-container,.ytp-pause-overlay,.ytp-watermark,.ytp-cards-teaser{display:none!important;opacity:0!important;pointer-events:none!important}';
+        (document.head || document.documentElement).appendChild(st);
+        const sweep = () => {
+          try {
+            document.querySelectorAll('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern,.ytp-ad-overlay-close-button').forEach(b => b && b.click && b.click());
+            const player = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+            const vid = document.querySelector('video');
+            if (player && player.classList.contains('ad-showing') && vid) {
+              vid.muted = true;
+              if (Number.isFinite(vid.duration) && vid.duration > 0 && vid.currentTime < vid.duration - 0.1) {
+                vid.currentTime = vid.duration;
+              }
+            }
+          } catch {}
+        };
+        sweep();
+        new MutationObserver(sweep).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+      })()`, true).catch(() => {});
+    } catch {}
+  });
   mainWindow.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
     if (mainFrame && !inPlace) { resetStream(); presence.update(null); }
   });
@@ -226,6 +261,39 @@ function createTray() {
 
 function setupPermissionsAndScreenCapture() {
   const ses = session.defaultSession;
+  const appOrigin = new URL(APP_URL).origin;
+  const ytAdPattern = /(^|\.)(doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google\.com)$|youtube(?:-nocookie)?\.com\/(pagead|ptracking|api\/stats\/ads|get_midroll_info|pcs\/activeview)/i;
+  let blockerEnabled = false;
+  ses.webRequest.onBeforeRequest((details, callback) => {
+    if (!blockerEnabled && ytAdPattern.test(details.url || '')) {
+      callback({ cancel: true });
+      return;
+    }
+    callback({ cancel: false });
+  });
+  ses.webRequest.onBeforeSendHeaders({ urls: ['https://*.youtube.com/*', 'https://*.youtube-nocookie.com/*'] }, (details, callback) => {
+    if (/youtube(?:-nocookie)?\.com\/(embed|iframe_api|youtubei)/i.test(details.url || '')) {
+      details.requestHeaders.Referer = appOrigin + '/';
+      details.requestHeaders.Origin = appOrigin;
+    }
+    callback({ requestHeaders: details.requestHeaders });
+  });
+  if (ElectronBlocker && typeof fetch === 'function') {
+    const cachePath = path.join(app.getPath('userData'), 'rc-adblocker.bin');
+    ElectronBlocker.fromPrebuiltAdsAndTracking(fetch, {
+      path: cachePath,
+      read: fs.promises.readFile,
+      write: fs.promises.writeFile,
+    })
+      .then((blocker) => {
+        blockerEnabled = true;
+        blocker.enableBlockingInSession(ses);
+        appendUpdaterLog('INFO', 'YouTube/Web AdBlocker habilitado na sessão desktop.');
+      })
+      .catch((err) => {
+        appendUpdaterLog('WARN', 'AdBlocker fallback ativo (' + (err && err.message ? err.message : 'offline') + ').');
+      });
+  }
   ses.setPermissionRequestHandler((_wc, permission, callback) => {
     const allowed = new Set([
       'media',

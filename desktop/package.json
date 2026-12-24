@@ -1,6 +1,6 @@
 {
   "name": "resenhacast-desktop",
-  "version": "1.0.37",
+  "version": "1.0.38",
   "description": "ResenhaCast Desktop para Windows — Voz, vídeo, telas e comunidades em baixa latência.",
   "main": "src/main.js",
   "author": "ResenhaCast",
@@ -11,6 +11,7 @@
     "dist:win": "electron-builder --win nsis --x64"
   },
   "dependencies": {
+    "@ghostery/adblocker-electron": "^2.20.3",
     "electron-updater": "^6.3.9"
   },
   "devDependencies": {

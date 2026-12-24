@@ -1,7 +1,7 @@
 ﻿import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Hls from 'hls.js';
 import { IcExpand, IcMinimize, IcVolume, IcVolumeOff, IcClose, IcStop, IcChevronDown, IcGrid, IcFolder, IcFilm, IcSearch, IcPlus, IcTrash, IcCrown, IcLink } from './icons';
-import { displayTitle, type CachedTorrent, type CinemaQueueItem, type CinemaState, type MagnetFileItem, type MagnetSnapshot, type Video } from './Cineminha';
+import { displayTitle, type CachedTorrent, type CinemaQueueItem, type CinemaState, type MagnetFileItem, type MagnetSnapshot, type Video, type YouTubeSearchItem } from './Cineminha';
 
 declare global {
   interface Window {
@@ -17,7 +17,7 @@ declare global {
           events?: {
             onReady?: (e: { target: YTPlayerInstance }) => void;
             onStateChange?: (e: { data: number; target: YTPlayerInstance }) => void;
-            onError?: () => void;
+            onError?: (e: { data?: number }) => void;
           };
         },
       ) => YTPlayerInstance;
@@ -188,8 +188,9 @@ type Props = {
   onWatchMagnetFile?: (index: number, title: string) => Promise<void> | void;
   cachedTorrents?: CachedTorrent[];
   magnetBusy?: boolean;
-  onQueueYouTube?: (url: string) => Promise<boolean> | void;
-  onWatchYouTube?: (url: string) => void;
+  onSearchYouTube?: (q: string) => Promise<YouTubeSearchItem[]>;
+  onQueueYouTube?: (url: string, title?: string) => Promise<boolean> | void;
+  onWatchYouTube?: (url: string, title?: string) => void;
   onPlayQueueItem: (qid: string) => Promise<void> | void;
   onReorderQueue: (qid: string, toIndex: number) => Promise<void> | void;
   onRemoveQueueItem: (qid: string) => Promise<void> | void;
@@ -236,6 +237,7 @@ export default function CinemaPlayer({
   onWatchMagnetFile,
   cachedTorrents = [],
   magnetBusy = false,
+  onSearchYouTube,
   onQueueYouTube,
   onWatchYouTube,
   onPlayQueueItem,
@@ -260,10 +262,16 @@ export default function CinemaPlayer({
   const [magnetDraft, setMagnetDraft] = useState('');
   const [ytDraft, setYtDraft] = useState('');
   const [ytBusy, setYtBusy] = useState(false);
+  const [ytResults, setYtResults] = useState<YouTubeSearchItem[]>([]);
+  const [ytSearching, setYtSearching] = useState(false);
+  const [ytErrorCode, setYtErrorCode] = useState<number | null>(null);
+  const [ytHostMode, setYtHostMode] = useState<'main' | 'nocookie'>('main');
   const [miniCollapsedDirs, setMiniCollapsedDirs] = useState<Record<string, boolean>>({});
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const ytMountRef = useRef<HTMLDivElement>(null);
   const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
+  const ytLastSeekRef = useRef(0);
+  const ytPlayAttemptAtRef = useRef(0);
   const [ytDuration, setYtDuration] = useState(0);
   const [dragQid, setDragQid] = useState<string | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
@@ -626,6 +634,12 @@ export default function CinemaPlayer({
     setError(false);
   }, [quality, hlsRevision, s.id]);
 
+  // Reset YouTube host retry on new videoId
+  useEffect(() => {
+    setYtErrorCode(null);
+    setYtHostMode('main');
+  }, [s.youtubeId]);
+
   // Synchronized YouTube IFrame Player API lifecycle (no native YouTube UI controls)
   const ytLatestRef = useRef({ s, offset, volume, muted, canControl, control });
   ytLatestRef.current = { s, offset, volume, muted, canControl, control };
@@ -634,12 +648,19 @@ export default function CinemaPlayer({
     if (!isYouTube || !s.youtubeId) {
       ytPlayerRef.current = null;
       setYtDuration(0);
+      if (ytMountRef.current) ytMountRef.current.replaceChildren();
       return;
     }
     let disposed = false;
     let timer = 0;
     const hostEl = ytMountRef.current;
     if (!hostEl) return;
+    hostEl.replaceChildren();
+    const slot = document.createElement('div');
+    slot.className = 'cin-yt-slot';
+    hostEl.appendChild(slot);
+    ytLastSeekRef.current = 0;
+    ytPlayAttemptAtRef.current = 0;
     setBusy(true);
     setError(false);
     setBlocked(false);
@@ -662,22 +683,37 @@ export default function CinemaPlayer({
         const rawTarget = Math.max(0, sess.position + (sess.playing ? (Date.now() + off - sess.at) / 1000 : 0));
         const target = dur > 0 ? Math.min(dur, rawTarget) : rawTarget;
         setPosition(target);
-        const cur = p.getCurrentTime?.() || 0;
-        if (Math.abs(cur - target) > 1.6) p.seekTo(target, true);
         const st = p.getPlayerState?.();
+        const cur = p.getCurrentTime?.() || 0;
+        const now = performance.now();
+        if (st !== 3 && Math.abs(cur - target) > 1.8 && now - ytLastSeekRef.current > 1600) {
+          ytLastSeekRef.current = now;
+          p.seekTo(target, true);
+        }
         if (sess.playing) {
-          if (st !== 1 && st !== 3) p.playVideo();
-        } else if (st === 1) {
-          p.pauseVideo();
+          if (st !== 1 && st !== 3) {
+            if (!ytPlayAttemptAtRef.current) ytPlayAttemptAtRef.current = now;
+            p.playVideo();
+            if (now - ytPlayAttemptAtRef.current > 1300) {
+              setBlocked(true);
+              setBusy(false);
+            }
+          } else {
+            ytPlayAttemptAtRef.current = 0;
+          }
+        } else {
+          ytPlayAttemptAtRef.current = 0;
+          if (st === 1) p.pauseVideo();
         }
       } catch {}
     };
 
     void loadYouTubeApi()
       .then((YT) => {
-        if (disposed || !ytMountRef.current) return;
-        const player = new YT.Player(ytMountRef.current, {
-          host: 'https://www.youtube-nocookie.com',
+        if (disposed || !slot.isConnected) return;
+        const playerHost = ytHostMode === 'nocookie' ? 'https://www.youtube-nocookie.com' : 'https://www.youtube.com';
+        const player = new YT.Player(slot, {
+          host: playerHost,
           videoId: s.youtubeId!,
           width: '100%',
           height: '100%',
@@ -690,8 +726,10 @@ export default function CinemaPlayer({
             iv_load_policy: 3,
             playsinline: 1,
             autoplay: 1,
+            mute: muted ? 1 : 0,
             enablejsapi: 1,
             origin: window.location.origin,
+            widget_referrer: window.location.origin,
           },
           events: {
             onReady: ({ target }) => {
@@ -711,17 +749,25 @@ export default function CinemaPlayer({
                   ytLatestRef.current.control('advance');
                 }
               }
-              if (data === 1) setBlocked(false);
+              if (data === 1) {
+                ytPlayAttemptAtRef.current = 0;
+                setBlocked(false);
+              }
               try {
                 const dur = target.getDuration?.() || 0;
                 if (dur > 0) setYtDuration(dur);
               } catch {}
             },
-            onError: () => {
-              if (!disposed) {
-                setBusy(false);
-                setError(true);
+            onError: (ev) => {
+              if (disposed) return;
+              const code = Number(ev?.data || 0) || null;
+              if (ytHostMode === 'main' && (code === 101 || code === 150 || code === 153 || code === 5)) {
+                setYtHostMode('nocookie');
+                return;
               }
+              setBusy(false);
+              setYtErrorCode(code);
+              setError(true);
             },
           },
         });
@@ -739,8 +785,9 @@ export default function CinemaPlayer({
       window.clearInterval(timer);
       try { ytPlayerRef.current?.destroy(); } catch {}
       ytPlayerRef.current = null;
+      hostEl.replaceChildren();
     };
-  }, [isYouTube, s.youtubeId]);
+  }, [isYouTube, s.youtubeId, ytHostMode]);
 
   useEffect(() => {
     if (isYouTube) return;
@@ -1276,9 +1323,30 @@ export default function CinemaPlayer({
           <span className="cin-spinner" role="status" aria-label="Carregando vídeo" />
         ) : null}
         {error ? (
-          <button className="rc-secondary" onClick={toggle}>
-            Falha ao reproduzir · Abrir opções
-          </button>
+          isYouTube && s.youtubeId ? (
+            <div className="cin-yt-err-box" role="alert">
+              <strong>
+                {ytErrorCode === 101 || ytErrorCode === 150
+                  ? 'Este vídeo tem incorporação bloqueada pelo autor.'
+                  : 'Não foi possível reproduzir este vídeo no player.'}
+              </strong>
+              <div className="cin-row">
+                <button className="rc-secondary" onClick={toggle}>Trocar vídeo</button>
+                <a
+                  className="rc-primary"
+                  href={`https://www.youtube.com/watch?v=${s.youtubeId}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Abrir no YouTube ↗
+                </a>
+              </div>
+            </div>
+          ) : (
+            <button className="rc-secondary" onClick={toggle}>
+              Falha ao reproduzir · Abrir opções
+            </button>
+          )
         ) : (
           blocked &&
           s.playing &&
@@ -1996,21 +2064,29 @@ export default function CinemaPlayer({
                     className="cin-mini-yt-form"
                     onSubmit={(e) => {
                       e.preventDefault();
-                      const url = ytDraft.trim();
-                      if (!url || ytBusy) return;
-                      setYtBusy(true);
-                      void Promise.resolve(onQueueYouTube?.(url))
-                        .then((ok) => {
-                          if (ok !== false) setYtDraft('');
-                        })
-                        .finally(() => setYtBusy(false));
+                      const q = ytDraft.trim();
+                      if (!q || ytSearching) return;
+                      if (/^https?:\/\/\S+$/i.test(q) && !onSearchYouTube) {
+                        setYtBusy(true);
+                        void Promise.resolve(onQueueYouTube?.(q))
+                          .then((ok) => { if (ok !== false) setYtDraft(''); })
+                          .finally(() => setYtBusy(false));
+                        return;
+                      }
+                      if (onSearchYouTube) {
+                        setYtSearching(true);
+                        void onSearchYouTube(q)
+                          .then((items) => setYtResults(items))
+                          .catch(() => setYtResults([]))
+                          .finally(() => setYtSearching(false));
+                      }
                     }}
                   >
                     <label className="cin-mini-search">
-                      <IcLink size={14} />
+                      <IcSearch size={14} />
                       <input
-                        type="url"
-                        placeholder="https://youtube.com/watch?v=... ou youtu.be/..."
+                        type="text"
+                        placeholder="Pesquisar no YouTube ou colar link…"
                         aria-label="Link do YouTube"
                         value={ytDraft}
                         onChange={(e) => setYtDraft(e.target.value)}
@@ -2020,14 +2096,29 @@ export default function CinemaPlayer({
                       <button
                         type="submit"
                         className="cin-mini-cta"
-                        disabled={!ytDraft.trim() || ytBusy}
+                        disabled={!ytDraft.trim() || ytSearching || ytBusy}
                       >
-                        {ytBusy ? 'Carregando…' : '+ Adicionar à fila'}
+                        {ytSearching ? 'Buscando…' : 'Buscar'}
+                      </button>
+                      <button
+                        type="button"
+                        className="cin-mini-cta"
+                        disabled={!ytDraft.trim() || ytBusy || !/^https?:\/\/\S+$/i.test(ytDraft.trim())}
+                        onClick={() => {
+                          const url = ytDraft.trim();
+                          if (!url) return;
+                          setYtBusy(true);
+                          void Promise.resolve(onQueueYouTube?.(url))
+                            .then((ok) => { if (ok !== false) setYtDraft(''); })
+                            .finally(() => setYtBusy(false));
+                        }}
+                      >
+                        + Adicionar à fila
                       </button>
                       <button
                         type="button"
                         className="cin-mini-cta is-primary"
-                        disabled={!ytDraft.trim() || ytBusy}
+                        disabled={!ytDraft.trim() || ytBusy || !/^https?:\/\/\S+$/i.test(ytDraft.trim())}
                         onClick={() => {
                           const url = ytDraft.trim();
                           if (!url) return;
@@ -2039,11 +2130,48 @@ export default function CinemaPlayer({
                       </button>
                     </div>
                   </form>
-                  <div className="cin-mini-yt-note">
-                    <strong>YouTube sincronizado no Cinex</strong>
-                    <p>Reproduz em sincronia para todos na sala usando os controles próprios do Cineminha (sem exibir os controles nativos do player do YouTube).</p>
-                    <small>Nota: anúncios exibidos pelo YouTube seguem as configurações da sua conta/sessão no navegador (sem bloqueador interno de terceiros).</small>
-                  </div>
+                  {ytResults.length > 0 ? (
+                    <div className="cin-mini-list cin-mini-yt-results">
+                      {ytResults.map((item) => {
+                        const url = `https://www.youtube.com/watch?v=${item.videoId}`;
+                        return (
+                          <div key={item.videoId} className="cin-mini-item cin-mini-yt-row">
+                            <img src={item.thumbnail} alt="" className="cin-mini-yt-thumb" loading="lazy" />
+                            <div className="cin-mini-meta">
+                              <strong title={item.title}>{item.title}</strong>
+                              <span>{[item.author, item.duration].filter(Boolean).join(' · ')}</span>
+                            </div>
+                            <div className="cin-mini-actions">
+                              <button
+                                type="button"
+                                className="cin-mini-btn"
+                                title="Adicionar à fila"
+                                aria-label={`Adicionar ${item.title} à fila`}
+                                onClick={() => void onQueueYouTube?.(url, item.title)}
+                              >
+                                <IcPlus size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                className="cin-mini-btn is-play"
+                                title={canControl ? 'Tocar ou enfileirar' : 'Adicionar à fila'}
+                                aria-label={`Assistir ${item.title}`}
+                                onClick={() => onWatchYouTube?.(url, item.title)}
+                              >
+                                ▶
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="cin-mini-yt-note">
+                      <strong>YouTube Watch Together</strong>
+                      <p>Pesquise qualquer vídeo ou cole um link para assistir em sincronia coletiva de play, pausa e barra de tempo com os controles do Cineminha.</p>
+                      <small>No aplicativo Desktop Windows, o bloqueio de anúncios integrado funciona automaticamente no player do YouTube.</small>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

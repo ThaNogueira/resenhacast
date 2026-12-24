@@ -417,7 +417,7 @@ export function RadioBadge({
         }}
       >
         <span className="rc-eq-mini" aria-hidden="true"><i /><i /><i /></span>
-        <span>TOCANDO</span>
+        <span>Tocando</span>
       </button>
       {open && createPortal(
         <div
@@ -437,7 +437,7 @@ export function RadioBadge({
                 <strong>Radex</strong>
                 <span className={`rc-radex-badge ${listening ? 'is-listening' : ''}`}>
                   <span className="rc-eq-mini" aria-hidden="true"><i /><i /><i /></span>
-                  <span>TOCANDO</span>
+                  <span>Tocando</span>
                 </span>
               </div>
               <small>
