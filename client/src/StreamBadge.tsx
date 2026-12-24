@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Avatar } from './components';
 import type { StreamViewer } from './community';
@@ -127,6 +127,7 @@ export function LiveBadge({
   onWatch,
   onStopWatch,
   onFocus,
+  children,
 }: {
   name: string;
   avatar: string;
@@ -140,6 +141,7 @@ export function LiveBadge({
   onWatch: () => void;
   onStopWatch?: () => void;
   onFocus?: () => void;
+  children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [thumbFailed, setThumbFailed] = useState('');
@@ -200,7 +202,12 @@ export function LiveBadge({
   const countText = viewers.length === 1 ? '1 espectador' : `${viewers.length} espectadores`;
 
   return (
-    <>
+    <span
+      className="rc-live-row-wrap"
+      onPointerEnter={(e) => { if (e.pointerType !== 'touch') scheduleOpen(); }}
+      onPointerLeave={(e) => { if (e.pointerType !== 'touch') scheduleClose(); }}
+    >
+      {children}
       <button
         ref={btnRef}
         type="button"
@@ -208,8 +215,6 @@ export function LiveBadge({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`Transmissão AO VIVO de ${name}`}
-        onPointerEnter={(e) => { if (e.pointerType !== 'touch') scheduleOpen(); }}
-        onPointerLeave={(e) => { if (e.pointerType !== 'touch') scheduleClose(); }}
         onClick={(e) => {
           e.stopPropagation();
           if (open) setOpen(false);
@@ -296,6 +301,6 @@ export function LiveBadge({
         </div>,
         document.body,
       )}
-    </>
+    </span>
   );
 }

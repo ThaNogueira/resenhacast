@@ -237,9 +237,13 @@
 .rc-dot { width: 6px; height: 6px; background: var(--ok); border-radius: 1px; margin-left: 4px; box-shadow: 0 0 8px var(--ok); }
 
 .rc-voice-person { display: flex; align-items: center; padding-left: 22px; min-height: 30px; gap: 4px; padding-right: 4px; animation: rcFadeIn .18s ease; }
-.rc-voice-person > button:first-child { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; padding: 3px 6px; border-radius: 2px; background: none; border: 0; color: var(--text-dim); font-size: 12px; text-align: left; transition: background .14s ease, color .14s ease; }
-.rc-voice-person > button:first-child:hover { background: rgba(255,255,255,.06); color: var(--text); }
-.rc-voice-person > button > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.rc-live-row-wrap { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.rc-voice-person > button:first-child,
+.rc-live-row-wrap > button:first-child { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; padding: 3px 6px; border-radius: 2px; background: none; border: 0; color: var(--text-dim); font-size: 12px; text-align: left; transition: background .14s ease, color .14s ease; }
+.rc-voice-person > button:first-child:hover,
+.rc-live-row-wrap > button:first-child:hover { background: rgba(255,255,255,.06); color: var(--text); }
+.rc-voice-person > button > span:nth-child(2),
+.rc-live-row-wrap > button:first-child > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .rc-voice-person svg { flex-shrink: 0; }
 
 .rc-live {

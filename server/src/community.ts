@@ -907,7 +907,16 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
       return;
     }
     for (const c of clients) if (c.voice?.channelId === id && membership(c.session.user.id,c.voice.serverId)) send(c,event);
-  },fail,singleLineText,limit);
+  },fail,singleLineText,limit, (channelId, ownerId, mime, data) => {
+    const row = one<{ server_id: string }>('SELECT server_id FROM channels WHERE id=?', channelId);
+    if (!row) return;
+    const streamKey = `cinema:${channelId}`;
+    const updatedAt = Date.now();
+    streams.setThumb(channelId, streamKey, {
+      mime, data, updatedAt, ownerId, channelId, serverId: row.server_id,
+    });
+    broadcast(row.server_id, { type: 'stream:thumb', serverId: row.server_id, channelId, streamKey, updatedAt });
+  });
   api.use('/cinema', cinema.router);
   api.get('/auth/me', route((_req, res) => { const u = me(res).user; res.json({ user: { ...u, server_tag: serverTagOf(u.id, u.server_tag_id) } }); }));
   api.put('/auth/me/server-tag', route((req, res) => {

@@ -1,5 +1,17 @@
 # Histórico
 
+## 24/12/2026 — Correção completa: WebTorrent no servidor, 6 layouts no palco e sons MP3 oficiais • Desktop 1.0.27 e iOS 1.0.19 (20)
+
+- **Magnet Links reais no Cineminha ([`cinemaMagnet.ts`](server/src/cinemaMagnet.ts), [`cinema.ts`](server/src/cinema.ts), [`Cineminha.tsx`](client/src/Cineminha.tsx), [`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx)):**
+  - Adicionado `webtorrent` (`^3.0.21`) diretamente em `server/package.json` / `package-lock.json` para habilitar busca de peers/DHT e download sequencial apenas do arquivo selecionado.
+  - Novo comando sincronizado `start-magnet` no Cineminha: vídeos Magnet agora rodam dentro do player coletivo (`CinemaPlayer`) no palco principal (com Play/Pause/Seek sincronizados, volume, PiP, contador de espectadores e som de entrada/saída), incluindo remux FFmpeg em tempo real para `.mkv`/`.mov`/`.avi` e liberação imediata do cliente WebTorrent quando ocioso.
+- **Restauração dos 6 layouts e correções no palco ([`CallStage.tsx`](client/src/CallStage.tsx), [`Workspace.tsx`](client/src/Workspace.tsx), [`StreamBadge.tsx`](client/src/StreamBadge.tsx)):**
+  - Restauradas todas as 6 visualizações (`Grade`, `Só telas`, `Só câmeras`, `Destacar tela`, `Destacar câmera`, `Participantes`) e o botão `Destacar` nos cards de câmera.
+  - Corrigida limpeza de `watchedStreams` quando uma live encerra (impedindo re-entrada automática ao reiniciar) e adicionado hover na área inteira do participante em transmissão na barra lateral.
+  - Miniaturas do Cineminha agora também são capturadas pelo servidor no início (`cover.jpg`) e a cada 120s com `ffmpeg`.
+- **14 sons MP3 oficiais (`client/public/sounds/*.mp3`, [`sounds.ts`](client/src/sounds.ts), [`SettingsModal.tsx`](client/src/SettingsModal.tsx)):**
+  - Integrados todos os áudios de `F:\resenha sons` (`startup`, `join`, `leave`, `mute`, `unmute`, `screenStart`, `screenStop`, `viewerJoin`, `viewerLeave`, `cinemaStart`, `cinemaEnd`, `mention`/`dm`, `error`, `ringtone`) com cache em `AudioBuffer`, compressor e fallback Web Audio.
+
 ## 24/12/2026 — Multistream voluntário, AO VIVO, PiP interno, Cineminha e Magnet Links • Desktop 1.0.26 e iOS 1.0.18 (19)
 
 - **Participação independente nas transmissões ([`livekit.ts`](client/src/livekit.ts), [`Workspace.tsx`](client/src/Workspace.tsx), [`CallStage.tsx`](client/src/CallStage.tsx)):**

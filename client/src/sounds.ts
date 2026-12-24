@@ -1,7 +1,9 @@
-// Original Web Audio synthesizer for ResenhaCast UI cues.
-// Warm, glass-marimba / soft-synth harmonic tones with gentle envelopes (never harsh or piercing).
+// Sound engine for ResenhaCast UI cues:
+// Uses the official custom MP3 audio files in /sounds/*.mp3 routed through a gentle
+// DynamicsCompressorNode, with Web Audio synthesized fallbacks for auxiliary cues.
 
 export type SoundCue =
+  | 'startup'
   | 'join'
   | 'leave'
   | 'peerJoin'
@@ -14,19 +16,43 @@ export type SoundCue =
   | 'camOff'
   | 'screenStart'
   | 'screenStop'
+  | 'viewerJoin'
+  | 'viewerLeave'
+  | 'cinemaStart'
+  | 'cinemaEnd'
   | 'message'
   | 'dm'
   | 'mention'
   | 'reaction'
   | 'radio'
-  | 'viewerJoin'
-  | 'viewerLeave';
+  | 'error'
+  | 'ringtone';
+
+const SOUND_FILES: Partial<Record<SoundCue, { url: string; gain: number }>> = {
+  startup: { url: '/sounds/startup.mp3', gain: 0.72 },
+  join: { url: '/sounds/join-call.mp3', gain: 0.85 },
+  leave: { url: '/sounds/leave-call.mp3', gain: 0.85 },
+  mute: { url: '/sounds/mute-mic.mp3', gain: 0.85 },
+  unmute: { url: '/sounds/unmute-mic.mp3', gain: 0.85 },
+  screenStart: { url: '/sounds/stream-start.mp3', gain: 0.82 },
+  screenStop: { url: '/sounds/end-live.mp3', gain: 0.82 },
+  viewerJoin: { url: '/sounds/spec-join.mp3', gain: 0.75 },
+  viewerLeave: { url: '/sounds/spec-leave.mp3', gain: 0.75 },
+  cinemaStart: { url: '/sounds/cinema-start.mp3', gain: 0.80 },
+  cinemaEnd: { url: '/sounds/cinema-end.mp3', gain: 0.80 },
+  mention: { url: '/sounds/alert.mp3', gain: 0.85 },
+  dm: { url: '/sounds/alert.mp3', gain: 0.80 },
+  error: { url: '/sounds/error.mp3', gain: 0.85 },
+  ringtone: { url: '/sounds/ringtone.mp3', gain: 0.75 },
+};
 
 let ctx: AudioContext | null = null;
 let cueOut: DynamicsCompressorNode | null = null;
 let masterEnabled = true;
 let masterVolume = 1.0; // 0..1
 const lastPlayed = new Map<string, number>();
+const decodedBuffers = new Map<string, AudioBuffer>();
+const inflightLoads = new Map<string, Promise<AudioBuffer | null>>();
 
 export function setSoundPreferences(enabled: boolean, volumePct: number) {
   masterEnabled = enabled;
@@ -37,7 +63,11 @@ function getContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!AC) return null;
-  if (!ctx || ctx.state === 'closed') { ctx = new AC(); cueOut = null; }
+  if (!ctx || ctx.state === 'closed') {
+    ctx = new AC();
+    cueOut = null;
+    decodedBuffers.clear();
+  }
   if (!cueOut) {
     cueOut = ctx.createDynamicsCompressor();
     cueOut.threshold.value = -4;
@@ -53,6 +83,38 @@ function getContext(): AudioContext | null {
   return ctx;
 }
 
+async function loadAudioBuffer(c: AudioContext, url: string): Promise<AudioBuffer | null> {
+  const cached = decodedBuffers.get(url);
+  if (cached) return cached;
+  const existing = inflightLoads.get(url);
+  if (existing) return existing;
+  const promise = fetch(url)
+    .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject(new Error(`HTTP ${res.status}`))))
+    .then((buf) => c.decodeAudioData(buf))
+    .then((decoded) => {
+      decodedBuffers.set(url, decoded);
+      inflightLoads.delete(url);
+      return decoded;
+    })
+    .catch(() => {
+      inflightLoads.delete(url);
+      return null;
+    });
+  inflightLoads.set(url, promise);
+  return promise;
+}
+
+function playBuffer(c: AudioContext, buffer: AudioBuffer, gainScale: number) {
+  if (!masterEnabled || masterVolume <= 0 || c.state === 'closed') return;
+  const src = c.createBufferSource();
+  src.buffer = buffer;
+  const gain = c.createGain();
+  gain.gain.value = Math.max(0.0001, Math.min(1.5, masterVolume * gainScale));
+  src.connect(gain);
+  gain.connect(cueOut || c.destination);
+  src.start();
+}
+
 interface ToneSpec {
   freq: number;
   endFreq?: number;
@@ -60,7 +122,7 @@ interface ToneSpec {
   dur: number;
   gain: number;
   type?: OscillatorType;
-  overtone?: number; // multiplier for subtle crystalline harmonic
+  overtone?: number;
   lpf?: number;
 }
 
@@ -113,105 +175,96 @@ function scheduleTone(c: AudioContext, baseTime: number, spec: ToneSpec) {
   }
 }
 
-const CUES: Record<SoundCue, ToneSpec[]> = {
-  // Warm ascending maj9 glass-marimba bloom (C5 -> E5 -> G5 -> D6)
+const FALLBACK_TONES: Record<SoundCue, ToneSpec[]> = {
+  startup: [
+    { freq: 523.25, delay: 0.00, dur: 0.18, gain: 0.12, overtone: 2, lpf: 3400 },
+    { freq: 783.99, delay: 0.08, dur: 0.26, gain: 0.12, overtone: 2, lpf: 4000 },
+  ],
   join: [
     { freq: 523.25, delay: 0.00, dur: 0.20, gain: 0.14, overtone: 2, lpf: 3400 },
     { freq: 659.25, delay: 0.06, dur: 0.22, gain: 0.13, overtone: 2, lpf: 3600 },
     { freq: 783.99, delay: 0.12, dur: 0.26, gain: 0.12, overtone: 2, lpf: 3800 },
-    { freq: 1174.66, delay: 0.18, dur: 0.34, gain: 0.10, overtone: 1.5, lpf: 4200 },
   ],
-  // Gentle descending resolution (G5 -> D5 -> C5)
   leave: [
     { freq: 783.99, delay: 0.00, dur: 0.17, gain: 0.12, overtone: 2, lpf: 2600 },
-    { freq: 587.33, delay: 0.07, dur: 0.19, gain: 0.11, overtone: 2, lpf: 2200 },
-    { freq: 523.25, delay: 0.14, dur: 0.28, gain: 0.11, lpf: 1800 },
+    { freq: 523.25, delay: 0.10, dur: 0.24, gain: 0.11, lpf: 1800 },
   ],
-  // Soft two-note glass tap when a friend joins your voice room
   peerJoin: [
     { freq: 659.25, delay: 0.00, dur: 0.14, gain: 0.09, overtone: 2, lpf: 3000 },
     { freq: 987.77, delay: 0.065, dur: 0.22, gain: 0.09, overtone: 2, lpf: 3400 },
   ],
-  // Subtle descending tap when a friend leaves your voice room
   peerLeave: [
     { freq: 739.99, delay: 0.00, dur: 0.13, gain: 0.08, lpf: 2200 },
     { freq: 493.88, delay: 0.065, dur: 0.20, gain: 0.08, lpf: 1800 },
   ],
-  // Soft damped wooden/glass down-pop for mic mute
-  mute: [
-    { freq: 480, endFreq: 310, delay: 0.00, dur: 0.085, gain: 0.13, type: 'triangle', lpf: 1500 },
-  ],
-  // Crisp warm upward micro-chime for mic unmute
-  unmute: [
-    { freq: 440, endFreq: 660, delay: 0.00, dur: 0.09, gain: 0.12, overtone: 2, lpf: 3200 },
-  ],
-  // Cozy soundproof low-pass drop for deafen
+  mute: [{ freq: 480, endFreq: 310, delay: 0.00, dur: 0.085, gain: 0.13, type: 'triangle', lpf: 1500 }],
+  unmute: [{ freq: 440, endFreq: 660, delay: 0.00, dur: 0.09, gain: 0.12, overtone: 2, lpf: 3200 }],
   deafen: [
     { freq: 523.25, delay: 0.00, dur: 0.11, gain: 0.12, lpf: 1800 },
     { freq: 329.63, endFreq: 246.94, delay: 0.055, dur: 0.18, gain: 0.13, type: 'triangle', lpf: 1100 },
   ],
-  // Bright airy opening chime for undeafen
   undeafen: [
     { freq: 392.00, delay: 0.00, dur: 0.12, gain: 0.10, lpf: 2600 },
     { freq: 587.33, delay: 0.05, dur: 0.16, gain: 0.11, overtone: 2, lpf: 3600 },
     { freq: 783.99, delay: 0.10, dur: 0.24, gain: 0.10, overtone: 2, lpf: 4200 },
   ],
-  // Subtle optical chime for camera on/off
   camOn: [
     { freq: 587.33, delay: 0.00, dur: 0.10, gain: 0.09, overtone: 2, lpf: 3200 },
     { freq: 880.00, delay: 0.045, dur: 0.16, gain: 0.09, lpf: 3600 },
   ],
-  camOff: [
-    { freq: 659.25, endFreq: 440.00, delay: 0.00, dur: 0.12, gain: 0.09, lpf: 2000 },
-  ],
-  // Luminous Y2K chord shimmer for screen share start
+  camOff: [{ freq: 659.25, endFreq: 440.00, delay: 0.00, dur: 0.12, gain: 0.09, lpf: 2000 }],
   screenStart: [
     { freq: 587.33, delay: 0.00, dur: 0.22, gain: 0.10, overtone: 2, lpf: 3500 },
     { freq: 880.00, delay: 0.05, dur: 0.26, gain: 0.10, overtone: 2, lpf: 4000 },
-    { freq: 1174.66, delay: 0.10, dur: 0.34, gain: 0.09, overtone: 1.5, lpf: 4400 },
   ],
   screenStop: [
     { freq: 880.00, delay: 0.00, dur: 0.14, gain: 0.09, lpf: 2400 },
     { freq: 587.33, delay: 0.06, dur: 0.22, gain: 0.09, lpf: 1900 },
   ],
-  // Ultra-gentle water-glass droplet for incoming chat message
-  message: [
-    { freq: 783.99, endFreq: 1046.50, delay: 0.00, dur: 0.09, gain: 0.065, lpf: 3200 },
-  ],
-  // Distinct crisp crystal chime for incoming direct message (D5 -> A5 -> D6)
-  dm: [
-    { freq: 587.33, delay: 0.00, dur: 0.13, gain: 0.12, overtone: 2, lpf: 4000 },
-    { freq: 880.00, delay: 0.07, dur: 0.16, gain: 0.12, overtone: 2, lpf: 4400 },
-    { freq: 1174.66, delay: 0.14, dur: 0.22, gain: 0.095, overtone: 1.5, lpf: 4800 },
-  ],
-  // Bright attention ping for @mentions, @roles, @everyone and @here (A5 -> E6)
-  mention: [
-    { freq: 880.00, delay: 0.00, dur: 0.12, gain: 0.135, overtone: 2, lpf: 4600 },
-    { freq: 1318.51, delay: 0.075, dur: 0.24, gain: 0.125, overtone: 1.5, lpf: 5000 },
-  ],
-  // Tiny sparkle chime for call reactions
-  reaction: [
-    { freq: 880.00, delay: 0.00, dur: 0.09, gain: 0.06, overtone: 2, lpf: 3800 },
-    { freq: 1318.51, delay: 0.045, dur: 0.15, gain: 0.055, lpf: 4200 },
-  ],
-  // Warm analog tuner click + harmonic hum for Radinho
-  radio: [
-    { freq: 330.00, endFreq: 493.88, delay: 0.00, dur: 0.14, gain: 0.09, type: 'triangle', lpf: 2200 },
-    { freq: 659.25, delay: 0.06, dur: 0.22, gain: 0.08, overtone: 2, lpf: 3000 },
-  ],
-  // Soft airy double chime heard only by the broadcaster when someone starts watching their live
   viewerJoin: [
     { freq: 783.99, delay: 0.00, dur: 0.11, gain: 0.08, overtone: 2, lpf: 3800 },
     { freq: 1046.50, delay: 0.055, dur: 0.19, gain: 0.085, overtone: 1.5, lpf: 4200 },
   ],
-  // Subtle muted drop heard only by the broadcaster when someone stops watching their live
   viewerLeave: [
     { freq: 698.46, delay: 0.00, dur: 0.10, gain: 0.065, lpf: 2400 },
     { freq: 523.25, delay: 0.05, dur: 0.16, gain: 0.065, lpf: 1900 },
   ],
+  cinemaStart: [
+    { freq: 523.25, delay: 0.00, dur: 0.18, gain: 0.10, overtone: 2, lpf: 3500 },
+    { freq: 783.99, delay: 0.08, dur: 0.24, gain: 0.10, overtone: 2, lpf: 4000 },
+  ],
+  cinemaEnd: [
+    { freq: 783.99, delay: 0.00, dur: 0.16, gain: 0.09, lpf: 2400 },
+    { freq: 523.25, delay: 0.08, dur: 0.22, gain: 0.09, lpf: 1900 },
+  ],
+  message: [{ freq: 783.99, endFreq: 1046.50, delay: 0.00, dur: 0.09, gain: 0.065, lpf: 3200 }],
+  dm: [
+    { freq: 587.33, delay: 0.00, dur: 0.13, gain: 0.12, overtone: 2, lpf: 4000 },
+    { freq: 880.00, delay: 0.07, dur: 0.16, gain: 0.12, overtone: 2, lpf: 4400 },
+  ],
+  mention: [
+    { freq: 880.00, delay: 0.00, dur: 0.12, gain: 0.135, overtone: 2, lpf: 4600 },
+    { freq: 1318.51, delay: 0.075, dur: 0.24, gain: 0.125, overtone: 1.5, lpf: 5000 },
+  ],
+  reaction: [
+    { freq: 880.00, delay: 0.00, dur: 0.09, gain: 0.06, overtone: 2, lpf: 3800 },
+    { freq: 1318.51, delay: 0.045, dur: 0.15, gain: 0.055, lpf: 4200 },
+  ],
+  radio: [
+    { freq: 330.00, endFreq: 493.88, delay: 0.00, dur: 0.14, gain: 0.09, type: 'triangle', lpf: 2200 },
+    { freq: 659.25, delay: 0.06, dur: 0.22, gain: 0.08, overtone: 2, lpf: 3000 },
+  ],
+  error: [
+    { freq: 320, endFreq: 210, delay: 0.00, dur: 0.16, gain: 0.12, type: 'triangle', lpf: 1600 },
+  ],
+  ringtone: [
+    { freq: 783.99, delay: 0.00, dur: 0.18, gain: 0.10, overtone: 2, lpf: 3800 },
+    { freq: 1046.50, delay: 0.18, dur: 0.24, gain: 0.10, overtone: 2, lpf: 4000 },
+  ],
 };
 
 const COOLDOWN_MS: Partial<Record<SoundCue, number>> = {
+  startup: 10_000,
   message: 1100,
   dm: 900,
   mention: 700,
@@ -220,7 +273,20 @@ const COOLDOWN_MS: Partial<Record<SoundCue, number>> = {
   peerLeave: 400,
   viewerJoin: 500,
   viewerLeave: 500,
+  error: 1200,
+  ringtone: 1500,
 };
+
+let preloaded = false;
+export function preloadSounds() {
+  if (preloaded || typeof window === 'undefined') return;
+  const c = getContext();
+  if (!c) return;
+  preloaded = true;
+  for (const spec of Object.values(SOUND_FILES)) {
+    if (spec) void loadAudioBuffer(c, spec.url);
+  }
+}
 
 export function playSound(cue: SoundCue) {
   if (!masterEnabled || masterVolume <= 0) return;
@@ -231,7 +297,46 @@ export function playSound(cue: SoundCue) {
 
   const c = getContext();
   if (!c) return;
-  const tones = CUES[cue];
+  const fileSpec = SOUND_FILES[cue];
+  if (fileSpec) {
+    const cached = decodedBuffers.get(fileSpec.url);
+    if (cached) {
+      playBuffer(c, cached, fileSpec.gain);
+      return;
+    }
+    void loadAudioBuffer(c, fileSpec.url).then((decoded) => {
+      if (decoded) {
+        playBuffer(c, decoded, fileSpec.gain);
+      } else {
+        const tones = FALLBACK_TONES[cue];
+        const base = c.currentTime + 0.005;
+        for (const tone of tones) scheduleTone(c, base, tone);
+      }
+    });
+    return;
+  }
+
+  const tones = FALLBACK_TONES[cue];
   const base = c.currentTime + 0.005;
   for (const tone of tones) scheduleTone(c, base, tone);
+}
+
+let startupPlayed = false;
+export function playStartupOnce() {
+  if (startupPlayed || typeof window === 'undefined') return;
+  startupPlayed = true;
+  const c = getContext();
+  if (!c) return;
+  preloadSounds();
+  if (c.state === 'running') {
+    playSound('startup');
+    return;
+  }
+  const onUnlock = () => {
+    window.removeEventListener('pointerdown', onUnlock);
+    window.removeEventListener('keydown', onUnlock);
+    void c.resume().then(() => playSound('startup')).catch(() => {});
+  };
+  window.addEventListener('pointerdown', onUnlock, { once: true });
+  window.addEventListener('keydown', onUnlock, { once: true });
 }

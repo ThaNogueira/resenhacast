@@ -212,7 +212,7 @@ export function CallStage({
   const screens = callPeers.filter(v => v.screen);
   const cameras = callPeers.filter(v => v.cam);
 
-  // Build list of streams the user has VOLUNTARILY chosen to watch (excluding one currently minimized in PiP).
+  // Build list of streams the user has VOLUNTARILY chosen to watch (excluding one minimized in PiP).
   const watchedEntries: WatchedEntry[] = [];
   for (const key of watchedStreams) {
     if (key === pipStreamKey) continue;
@@ -225,18 +225,33 @@ export function CallStage({
     }
   }
 
-  const activePrimary = primaryStream && watchedEntries.some(e => e.streamKey === primaryStream)
-    ? watchedEntries.find(e => e.streamKey === primaryStream)!
+  const supports = (layout: CallLayout) => {
+    if (layout === 'screens' || layout === 'focus-screen') return watchedEntries.length > 0;
+    if (layout === 'cameras' || layout === 'focus-camera') return cameras.length > 0;
+    return true;
+  };
+  const effectiveLayout: CallLayout = supports(callLayout) ? callLayout : (watchedEntries.length > 0 ? 'mixed' : 'participants');
+
+  const showWatchedOnStage = watchedEntries.length > 0 && (effectiveLayout === 'mixed' || effectiveLayout === 'screens' || effectiveLayout === 'focus-screen');
+  const activePrimary = showWatchedOnStage
+    ? (primaryStream && watchedEntries.find(e => e.streamKey === primaryStream))
+      || (effectiveLayout === 'focus-screen' ? watchedEntries[0] : null)
     : null;
-  const hasWatchedStage = watchedEntries.length > 0;
+
   const focusCamera = cameras.find(v => v.userId === focusedCamera) || cameras[0] || null;
-  const isCamFocus = !hasWatchedStage && callLayout === 'focus-camera' && !!focusCamera;
-  const isFocus = hasWatchedStage || isCamFocus;
-  const anyVisualMedia = hasWatchedStage || screens.length > 0 || cameras.length > 0 || cinemaActive;
+  const isCamFocus = effectiveLayout === 'focus-camera' && !!focusCamera;
+  const isFocus = showWatchedOnStage || isCamFocus;
+  const anyVisualMedia = showWatchedOnStage || screens.length > 0 || cameras.length > 0 || cinemaActive;
 
   const personPrefs = (id: string) => audioPrefs[id] || DEFAULT_PREFS;
 
-  const participantTiles = callLayout === 'cameras' ? cameras : callPeers;
+  const participantTiles = effectiveLayout === 'cameras'
+    ? cameras
+    : isCamFocus
+      ? callPeers.filter(v => v.userId !== focusCamera?.userId)
+      : callPeers;
+
+  const showParticipantGrid = effectiveLayout !== 'screens' && (!isFocus || !theaterMode);
   const gridColsClass = !isFocus && participantTiles.length === 1
     ? 'single-tile'
     : !isFocus && participantTiles.length === 2
@@ -267,7 +282,11 @@ export function CallStage({
                   type="button"
                   className="rc-stage-chip"
                   title={activePrimary?.streamKey === entry.streamKey ? 'Voltar para grade' : 'Destacar'}
-                  onClick={() => onSetPrimaryStream(activePrimary?.streamKey === entry.streamKey ? null : entry.streamKey)}
+                  onClick={() => {
+                    const nextPrimary = activePrimary?.streamKey === entry.streamKey ? null : entry.streamKey;
+                    onSetPrimaryStream(nextPrimary);
+                    onSetLayout(nextPrimary ? 'focus-screen' : 'mixed');
+                  }}
                 >
                   <IcGrid size={13} />
                 </button>
@@ -323,12 +342,16 @@ export function CallStage({
               type="button"
               className="rc-stage-chip"
               title={isPrimary ? 'Voltar para grade' : 'Destacar transmissão'}
-              onClick={() => onSetPrimaryStream(isPrimary ? null : entry.streamKey)}
+              onClick={() => {
+                const nextPrimary = isPrimary ? null : entry.streamKey;
+                onSetPrimaryStream(nextPrimary);
+                onSetLayout(nextPrimary ? 'focus-screen' : 'mixed');
+              }}
             >
               <IcGrid size={13} /> {!compact && (isPrimary ? 'Grade' : 'Destacar')}
             </button>
           )}
-          {!compact && (
+          {!compact && effectiveLayout !== 'screens' && (
             <button type="button" className="rc-stage-chip" onClick={() => setTheaterMode(t => !t)} title={theaterMode ? 'Mostrar participantes' : 'Modo teatro'}>
               <IcTheater size={13} /> {theaterMode ? 'Faixa' : 'Teatro'}
             </button>
@@ -386,7 +409,7 @@ export function CallStage({
   return (
     <div ref={shellRef} className={`rc-call-shell ${isFullscreen ? 'is-fullscreen' : ''} ${theaterMode && isFocus ? 'theater' : ''}`}>
       <div className={`rc-call-content ${controlsHidden ? 'controls-folded' : ''}`} onClickCapture={closePopovers}>
-        {!anyVisualMedia && callLayout !== 'participants' ? (
+        {!anyVisualMedia && effectiveLayout === 'mixed' ? (
           <CyberLounge
             peers={callPeers}
             meId={userId}
@@ -400,7 +423,7 @@ export function CallStage({
           />
         ) : (
           <>
-            {hasWatchedStage && (
+            {showWatchedOnStage && (
               activePrimary ? (
                 <div className="rc-multistream-focus">
                   <div className="rc-multistream-main">
@@ -431,7 +454,7 @@ export function CallStage({
                   {focusCamera.userId === userId ? 'Sua câmera tá ligada' : `Câmera de ${focusCamera.name}`}
                 </div>
                 <div className="rc-stream-top-actions">
-                  <button type="button" className="rc-stage-chip" onClick={() => { onSetLayout('participants'); setTheaterMode(false); }}>
+                  <button type="button" className="rc-stage-chip" onClick={() => { onSetLayout('mixed'); setTheaterMode(false); }}>
                     <IcGrid size={14} /> Grade
                   </button>
                   <button type="button" className="rc-stage-chip" onClick={() => setTheaterMode(t => !t)}>
@@ -451,7 +474,7 @@ export function CallStage({
               </div>
             )}
 
-            {isFocus && (
+            {isFocus && effectiveLayout !== 'screens' && (
               <div className="rc-strip-divider">
                 <button
                   type="button"
@@ -464,10 +487,10 @@ export function CallStage({
               </div>
             )}
 
-            {(!isFocus || !theaterMode) && (
-              <div className={`rc-video-grid rc-layout-${isFocus ? 'strip' : 'participants'} ${isFocus ? 'with-stream' : gridColsClass}`}>
+            {showParticipantGrid && (
+              <div className={`rc-video-grid rc-layout-${isFocus ? 'strip' : effectiveLayout} ${isFocus ? 'with-stream' : gridColsClass}`}>
                 {/* Available Cinex card in the participants grid when cinema is active & NOT watched */}
-                {cinemaActive && !watchedStreams.includes(cinemaKey) && (
+                {cinemaActive && effectiveLayout !== 'cameras' && !watchedStreams.includes(cinemaKey) && (
                   <div
                     className="rc-video-tile rc-available-stream-tile"
                     onClick={() => onWatchStream(cinemaKey)}
@@ -501,8 +524,8 @@ export function CallStage({
                       className={`rc-video-tile ${v.speaking ? 'speaking' : ''}`}
                       key={v.userId}
                       onClick={() => {
-                        // Clicking a participant NEVER auto-opens their live stream.
-                        if (v.cam && !isFocus) { onSetFocusedCamera(v.userId); onSetLayout('focus-camera'); setTheaterMode(false); }
+                        // Clicking a participant NEVER auto-opens their live stream; only focuses camera if camera is active.
+                        if (v.cam) { onSetFocusedCamera(v.userId); onSetLayout('focus-camera'); setTheaterMode(false); }
                       }}
                       onContextMenu={event => { event.preventDefault(); onOpenParticipantMenu(v, { x: event.clientX, y: event.clientY }); }}
                     >
@@ -531,6 +554,16 @@ export function CallStage({
                             <span className="rc-live">AO VIVO</span> {isWatchingScreen ? 'Parar' : 'Assistir'}
                           </button>
                         </div>
+                      )}
+
+                      {v.cam && (
+                        <button
+                          type="button"
+                          className="rc-tile-live rc-camera-focus"
+                          onClick={e => { e.stopPropagation(); onSetFocusedCamera(v.userId); onSetLayout('focus-camera'); setTheaterMode(false); }}
+                        >
+                          Destacar
+                        </button>
                       )}
 
                       {v.userId !== userId && (
@@ -570,11 +603,28 @@ export function CallStage({
           <section className="rc-call-menu" role="dialog" aria-label="Opções da chamada">
             <strong>Visualização</strong>
             <div className="rc-layout-picker" role="group" aria-label="Layout da chamada">
-              {([['participants', 'Participantes'], ['cameras', 'Só câmeras'], ['focus-camera', 'Destacar câmera']] as [CallLayout, string][]).map(([layout, label]) => (
-                <button key={layout} type="button" aria-pressed={!hasWatchedStage && callLayout === layout}
-                  disabled={layout === 'cameras' || layout === 'focus-camera' ? cameras.length === 0 : false}
-                  className={!hasWatchedStage && callLayout === layout ? 'selected' : ''}
-                  onClick={() => { setTheaterMode(false); onSetPrimaryStream(null); onSetLayout(layout); setMoreOpen(false); }}>
+              {([
+                ['mixed', 'Grade'],
+                ['screens', 'Só telas'],
+                ['cameras', 'Só câmeras'],
+                ['focus-screen', 'Destacar tela'],
+                ['focus-camera', 'Destacar câmera'],
+                ['participants', 'Participantes'],
+              ] as [CallLayout, string][]).map(([layout, label]) => (
+                <button
+                  key={layout}
+                  type="button"
+                  aria-pressed={effectiveLayout === layout}
+                  disabled={!supports(layout)}
+                  className={effectiveLayout === layout ? 'selected' : ''}
+                  onClick={() => {
+                    setTheaterMode(false);
+                    if (layout !== 'focus-screen') onSetPrimaryStream(null);
+                    else if (!primaryStream && watchedEntries[0]) onSetPrimaryStream(watchedEntries[0].streamKey);
+                    onSetLayout(layout);
+                    setMoreOpen(false);
+                  }}
+                >
                   <LayoutPreview layout={layout} />{label}
                 </button>
               ))}

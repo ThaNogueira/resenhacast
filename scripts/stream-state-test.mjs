@@ -50,13 +50,15 @@ assert.equal(m1.trackers.length, 1);
 assert.equal(validateMagnetUri('https://example.com/file.mp4'), null);
 assert.equal(validateMagnetUri('magnet:?xt=urn:btih:short'), null);
 
-// MagnetManager reports unavailable cleanly when webtorrent is not installed
+// MagnetManager loads webtorrent when installed and initializes metadata state cleanly
 const updates = [];
 const manager = new MagnetManager((ch, snap) => updates.push({ ch, snap }), '/tmp/rc-magnet-test');
 const snap = await manager.start('c1', 'u1', validHex);
-assert.equal(snap.status, 'unavailable');
-assert.equal(snap.engineAvailable, false);
+assert.equal(snap.engineAvailable, true);
+assert.equal(snap.status, 'metadata');
+assert.equal(snap.infoHash, '0123456789abcdef0123456789abcdef01234567');
 manager.stop('c1');
 assert.equal(manager.getSnapshot('c1'), null);
+manager.destroy();
 
-console.log('PASS: stream state, viewer deduplication, thumbnail validation/cleanup and magnet validation');
+console.log('PASS: stream state, viewer deduplication, thumbnail validation/cleanup and live webtorrent magnet manager');

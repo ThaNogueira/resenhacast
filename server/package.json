@@ -12,6 +12,7 @@
   "dependencies": {
     "express": "^4.21.2",
     "livekit-server-sdk": "^2.9.0",
+    "webtorrent": "^3.0.21",
     "ws": "^8.18.0"
   },
   "devDependencies": {

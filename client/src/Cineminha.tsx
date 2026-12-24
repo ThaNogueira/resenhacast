@@ -15,6 +15,9 @@ export type CinemaState = {
     at: number;
     playing: boolean;
     version: number;
+    sourceType?: 'library' | 'magnet';
+    title?: string;
+    remux?: boolean;
   };
 };
 export type Video = {
@@ -268,7 +271,7 @@ export default function Cineminha({
     peers: number;
     downloadSpeed: number;
     progress: number;
-    files: { index: number; name: string; size: number; compatible: boolean; mime: string }[];
+    files: { index: number; name: string; size: number; compatible: boolean; remuxable?: boolean; mime: string }[];
     selectedFileIndex: number | null;
   } | null>(null);
   const [magnetBusy, setMagnetBusy] = useState(false);
@@ -408,7 +411,26 @@ export default function Cineminha({
     }, 15000);
     return () => clearInterval(timer);
   }, [processing, connected, stage, open, reload]);
-  const current = videos.find((v) => v.id === session?.id);
+  const current: Video | undefined = session?.sourceType === 'magnet'
+    ? {
+        id: session.id,
+        title: session.title || 'Magnet Link',
+        folder: null,
+        editable: false,
+        status: 'ready',
+        size: 0,
+        received: 0,
+        original: 'video/mp4',
+        height: 720,
+        duration: session.duration,
+        thumb: 0,
+        last_played: null,
+        resume: 0,
+        error: null,
+        qualities: [],
+        metadata: null,
+      }
+    : videos.find((v) => v.id === session?.id);
   const selected = videos.find((v) => v.id === active);
   const query = normalize(search.trim());
   const entries = !open
@@ -454,12 +476,12 @@ export default function Cineminha({
         }),
       );
       setActive('');
-      if (command === 'start') {
+      if (command === 'start' || command === 'start-magnet') {
         setSearch('');
         setFilter('all');
         onWatch();
       }
-      if (command === 'start' || command === 'stop') await reload();
+      if (command === 'start' || command === 'start-magnet' || command === 'stop') await reload();
     } catch (e) {
       report(e);
       void reload();
@@ -551,7 +573,8 @@ export default function Cineminha({
             {session && current && offset !== undefined ? (
               <CinemaPlayer
                 key={current.id}
-                base={videoUrl(current.id)}
+                base={session.sourceType === 'magnet' ? '/api' + root + '/magnet/stream' : videoUrl(current.id)}
+                isMagnet={session.sourceType === 'magnet'}
                 video={current}
                 session={session}
                 offset={offset}
@@ -1005,7 +1028,22 @@ export default function Cineminha({
                   </div>
                   {magnetStatus && (
                     <div className="cin-magnet-status" role="status">
-                      <strong>{magnetStatus.name}</strong>
+                      <div className="cin-row">
+                        <strong className="cin-grow">{magnetStatus.name}</strong>
+                        <span className="rc-live">
+                          {({
+                            metadata: 'Obtendo metadados',
+                            searching_peers: 'Procurando peers',
+                            preparing: 'Preparando vídeo',
+                            buffering: 'Carregando buffer',
+                            ready: 'Pronto para reprodução',
+                            low_buffer: 'Buffer insuficiente',
+                            unavailable: 'Fonte indisponível',
+                            incompatible_format: 'Formato incompatível',
+                            error: 'Erro de reprodução',
+                          } as Record<string, string>)[magnetStatus.status] || magnetStatus.status}
+                        </span>
+                      </div>
                       <small>{magnetStatus.message}</small>
                       {magnetStatus.engineAvailable && (
                         <small>
@@ -1028,15 +1066,27 @@ export default function Cineminha({
                       )}
                       {magnetStatus.engineAvailable &&
                         magnetStatus.selectedFileIndex !== null &&
-                        (magnetStatus.status === 'ready' || magnetStatus.status === 'buffering') &&
-                        magnetStatus.files.find((f) => f.index === magnetStatus.selectedFileIndex)?.compatible && (
-                          <video
-                            src={`/api${root}/magnet/stream?f=${magnetStatus.selectedFileIndex}`}
-                            controls
-                            playsInline
-                            style={{ width: '100%', maxHeight: 340, marginTop: 8, borderRadius: 6, background: '#050608' }}
-                          />
-                        )}
+                        ['buffering', 'ready', 'low_buffer'].includes(magnetStatus.status) && (() => {
+                          const selFile = magnetStatus.files.find((f) => f.index === magnetStatus.selectedFileIndex);
+                          if (!selFile || (!selFile.compatible && !selFile.remuxable)) return null;
+                          return (
+                            <div className="cin-row" style={{ marginTop: 8 }}>
+                              <button
+                                type="button"
+                                className="rc-primary"
+                                onClick={() => {
+                                  if (session && !confirm('Trocar o vídeo que a sala está assistindo?')) return;
+                                  void control('start-magnet');
+                                }}
+                              >
+                                <PlayIcon /> {session?.sourceType === 'magnet' ? 'Abrir player da sala' : 'Iniciar na sala'}
+                              </button>
+                              {selFile.remuxable && !selFile.compatible && (
+                                <small>Contêiner será adaptado em tempo real (seek limitado durante buffer).</small>
+                              )}
+                            </div>
+                          );
+                        })()}
                     </div>
                   )}
                 </div>

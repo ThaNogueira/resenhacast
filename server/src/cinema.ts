@@ -1,12 +1,28 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { randomUUID } from 'node:crypto';
-import { mkdir, open } from 'node:fs/promises';
+import { mkdir, open, readFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import path from 'node:path';
 import { all, one, run } from './database.js';
 import { createProcessor, cinemaRoot, metadata, space, tmdb, videoPath } from './cinemaMedia.js';
 import { MagnetManager } from './cinemaMagnet.js';
 
-type Session = { id: string; position: number; playing: boolean; at: number; duration: number; version: number; starterId?: string };
+const exec = promisify(execFile);
+const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg';
+
+type Session = {
+  id: string;
+  position: number;
+  playing: boolean;
+  at: number;
+  duration: number;
+  version: number;
+  starterId?: string;
+  sourceType?: 'library' | 'magnet';
+  title?: string;
+  remux?: boolean;
+};
 type Access = { uid: string; manageChannels: boolean; canDeleteVideos: boolean };
 const BLOCK = 4 * 1024 ** 2;
 const heights = (h: number, original: boolean) => [
@@ -19,6 +35,7 @@ export function createCinema(
   fail: (status: number, message: string) => never,
   text: (value: unknown, min: number, max: number, label: string) => string,
   limit: (key: string, max: number, ms: number) => void,
+  onThumb?: (channel: string, ownerId: string, mime: string, data: Buffer) => void,
 ) {
   const router = express.Router();
   const sessions = new Map<string, Session>();
@@ -31,9 +48,46 @@ export function createCinema(
   let serial = 0;
   const refresh = (channel: string) => notify(channel, { type: 'cinema:library', channelId: channel });
   const worker = createProcessor(refresh);
+  const lastThumbAt = new Map<string, number>();
   const magnets = new MagnetManager((channel, snap) => {
+    if (snap && snap.duration > 0) {
+      const s = sessions.get(channel);
+      if (s && s.sourceType === 'magnet' && s.duration <= 0) {
+        s.duration = snap.duration;
+        s.version = ++serial;
+        publish(channel);
+      }
+    }
     notify(channel, { type: 'cinema:magnet', channelId: channel, magnet: snap });
   }, path.join(cinemaRoot, 'magnet-tmp'));
+  async function captureServerThumb(channel: string, s: Session, force = false) {
+    if (!onThumb || s.sourceType === 'magnet') return;
+    const now = Date.now();
+    if (!force && now - (lastThumbAt.get(channel) || 0) < 115_000) return;
+    lastThumbAt.set(channel, now);
+    const ownerId = s.starterId || '';
+    const pos = Math.max(0, s.position + (s.playing ? (now - s.at) / 1000 : 0));
+    try {
+      const sourceFile = path.join(videoPath(s.id), 'source');
+      const { stdout } = await exec(ffmpeg, [
+        '-nostdin', '-v', 'error', '-ss', String(Math.floor(pos)),
+        '-i', sourceFile, '-frames:v', '1', '-vf', 'scale=320:-2',
+        '-q:v', '6', '-f', 'image2', '-vcodec', 'mjpeg', 'pipe:1',
+      ], { encoding: 'buffer', maxBuffer: 512 * 1024, timeout: 8000, windowsHide: true });
+      if (stdout.length > 0 && stdout.length <= 96 * 1024) {
+        onThumb(channel, ownerId, 'image/jpeg', stdout);
+        return;
+      }
+    } catch { /* fall back to cover.jpg */ }
+    if (force) {
+      try {
+        const cover = await readFile(path.join(videoPath(s.id), 'cover.jpg'));
+        if (cover.length > 0 && cover.length <= 96 * 1024) {
+          onThumb(channel, ownerId, 'image/jpeg', cover);
+        }
+      } catch { /* no cover yet */ }
+    }
+  }
   const action =
     (fn: (req: Request, res: Response, c: string, a: Access) => unknown) =>
     (req: Request, res: Response, next: NextFunction) => {
@@ -59,11 +113,13 @@ export function createCinema(
     return row.id as string;
   }
   function save(s: Session) {
+    if (s.sourceType === 'magnet' || s.duration <= 0) return;
     const p = Math.min(s.duration, s.position + (s.playing ? (Date.now() - s.at) / 1000 : 0));
     run('UPDATE cinema_videos SET resume=? WHERE id=?', p >= s.duration - 1 ? 0 : p, s.id);
   }
   function clear(c: string) {
     magnets.stop(c);
+    lastThumbAt.delete(c);
     const s = sessions.get(c);
     if (s) {
       save(s);
@@ -74,7 +130,7 @@ export function createCinema(
   }
   function snapshot(c: string) {
     const s = sessions.get(c);
-    if (s?.playing && s.position + (Date.now() - s.at) / 1000 >= s.duration) {
+    if (s?.playing && s.duration > 0 && s.position + (Date.now() - s.at) / 1000 >= s.duration) {
       s.playing = false;
       s.position = s.duration;
       s.version = ++serial;
@@ -166,7 +222,7 @@ export function createCinema(
         if (s) save(s);
         const now = Date.now();
         const p = req.body.resume === true ? v.resume : 0;
-        sessions.set(c, {
+        const nextSession: Session = {
           id: v.id,
           position: p,
           playing: true,
@@ -174,9 +230,44 @@ export function createCinema(
           at: now,
           version: ++serial,
           starterId: a.uid,
-        });
+          sourceType: 'library',
+        };
+        sessions.set(c, nextSession);
         run('UPDATE cinema_videos SET last_played=?,resume=? WHERE id=?', now, p, v.id);
         if (!s) notify(c, { type: 'cinema:presence', channelId: c, active: true });
+        void captureServerThumb(c, nextSession, true);
+      } else if (command === 'start-magnet') {
+        const snap = magnets.getSnapshot(c);
+        if (!snap || snap.selectedFileIndex === null) return fail(409, 'Carregue um Magnet Link e selecione um arquivo.');
+        const file = snap.files.find((f) => f.index === snap.selectedFileIndex);
+        if (!file || (!file.compatible && !file.remuxable)) return fail(400, 'Formato incompatível para reprodução.');
+        if (!snap.engineAvailable || snap.status === 'unavailable' || snap.status === 'error') {
+          return fail(409, snap.message || 'Fonte indisponível.');
+        }
+        if (s) save(s);
+        const now = Date.now();
+        const nextSession: Session = {
+          id: 'magnet:' + snap.infoHash,
+          position: 0,
+          playing: true,
+          duration: snap.duration || 0,
+          at: now,
+          version: ++serial,
+          starterId: a.uid,
+          sourceType: 'magnet',
+          title: snap.name || file.name,
+          remux: !file.compatible && file.remuxable,
+        };
+        sessions.set(c, nextSession);
+        if (!s) notify(c, { type: 'cinema:presence', channelId: c, active: true });
+      } else if (command === 'duration') {
+        if (!s || s.id !== id || s.sourceType !== 'magnet') return res.json(snapshot(c));
+        const dur = Number(req.body?.duration);
+        if (Number.isFinite(dur) && dur > 0 && s.duration <= 0) {
+          s.duration = dur;
+          s.version = ++serial;
+          magnets.setDuration(c, dur);
+        }
       } else {
         if (!s || s.id !== id || version !== s.version) return fail(409, 'A sessão mudou. Tente de novo.');
         if (command === 'stop') {
@@ -186,11 +277,11 @@ export function createCinema(
           const now = Date.now();
           const p = s.position + (s.playing ? (now - s.at) / 1000 : 0);
           if (command === 'seek') {
-            if (!Number.isFinite(position) || position < 0 || position > s.duration)
+            if (!Number.isFinite(position) || position < 0 || (s.duration > 0 && position > s.duration))
               return fail(400, 'Posição inválida.');
             s.position = position;
           } else {
-            s.position = command === 'play' && p >= s.duration ? 0 : Math.min(p, s.duration);
+            s.position = command === 'play' && s.duration > 0 && p >= s.duration ? 0 : (s.duration > 0 ? Math.min(p, s.duration) : p);
             s.playing = command === 'play';
           }
           s.at = now;
@@ -458,6 +549,7 @@ export function createCinema(
       snapshot(c);
       save(s);
       publish(c);
+      void captureServerThumb(c, s, false);
     }
   }, 15000);
   tick.unref();

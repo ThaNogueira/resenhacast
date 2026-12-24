@@ -779,16 +779,24 @@ export function SettingsModal({
                   <h3>Testar toques</h3>
                   <div className="rc-sound-test-grid">
                     {([
+                      ['startup', 'Abrir ResenhaCast'],
                       ['join', 'Entrar na call'],
                       ['leave', 'Sair da call'],
                       ['mute', 'Mutar mic'],
                       ['unmute', 'Ativar mic'],
                       ['deafen', 'Ensurdecer'],
                       ['undeafen', 'Reativar fones'],
-                      ['message', 'Mensagem'],
-                      ['reaction', 'Reação'],
+                      ['screenStart', 'Iniciar live'],
+                      ['screenStop', 'Encerrar live'],
+                      ['cinemaStart', 'Iniciar Cineminha'],
+                      ['cinemaEnd', 'Encerrar Cineminha'],
                       ['viewerJoin', 'Espectador entrou'],
                       ['viewerLeave', 'Espectador saiu'],
+                      ['mention', 'Alerta / Menção'],
+                      ['message', 'Mensagem'],
+                      ['reaction', 'Reação'],
+                      ['error', 'Erro'],
+                      ['ringtone', 'Toque (Chamada)'],
                     ] as [SoundCue, string][]).map(([cue, label]) => (
                       <button
                         key={cue}

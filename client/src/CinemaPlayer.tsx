@@ -10,6 +10,7 @@ const peakCurve = Float32Array.from({ length: 4097 }, (_, i) => {
 });
 
 export function clock(seconds: number) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '00:00';
   const n = Math.max(0, Math.floor(seconds));
   const pad = (v: number) => String(v).padStart(2, '0');
   return (n >= 3600 ? Math.floor(n / 3600) + ':' : '') + pad(Math.floor(n / 60) % 60) + ':' + pad(n % 60);
@@ -39,18 +40,22 @@ function JumpIcon({ forward = false }: { forward?: boolean }) {
     </svg>
   );
 }
-const fill = (fraction: number) => ({
-  backgroundImage:
-    'linear-gradient(to right, var(--accent-neon) ' +
-    fraction * 100 +
-    '%, #ffffff52 ' +
-    fraction * 100 +
-    '%)',
-});
+const fill = (fraction: number) => {
+  const pct = Number.isFinite(fraction) ? Math.max(0, Math.min(1, fraction)) * 100 : 0;
+  return {
+    backgroundImage:
+      'linear-gradient(to right, var(--accent-neon) ' +
+      pct +
+      '%, #ffffff52 ' +
+      pct +
+      '%)',
+  };
+};
 type Props = {
   session: NonNullable<CinemaState['session']>;
   video: Video;
   base: string;
+  isMagnet?: boolean;
   offset: number;
   control: (command: string, position?: number) => void;
   onLeave: () => void;
@@ -64,6 +69,7 @@ export default function CinemaPlayer({
   session: s,
   video: v,
   base,
+  isMagnet = false,
   offset,
   control,
   request,
@@ -164,6 +170,7 @@ export default function CinemaPlayer({
   const [boostFailed, setBoostFailed] = useState(false);
   const gain = useRef<GainNode>();
   const [quality, setQuality] = useState(() => {
+    if (isMagnet) return 'magnet';
     const lighter = v.qualities.find((q) => q.height === 720 && q.status === 'ready');
     if (lighter && (!v.original || v.height > 1080 || window.innerWidth < 700)) return '720';
     return v.original ? 'original' : String(v.qualities.find((q) => q.status === 'ready')?.height);
@@ -178,7 +185,7 @@ export default function CinemaPlayer({
   const wanted = v.qualities.find((q) => q.height === pending);
   const readyFormats = v.qualities.filter(q => q.status === 'ready').map(q => q.height).join(',');
   useEffect(() => {
-    if (!automatic || !busy || !s.playing || error || blocked) return;
+    if (isMagnet || !automatic || !busy || !s.playing || error || blocked) return;
     const controller = new AbortController();
     const formats = readyFormats.split(',').filter(Boolean);
     if (v.original) formats.push('original');
@@ -273,20 +280,24 @@ export default function CinemaPlayer({
     let disposed = false,
       starting = false;
     function align() {
-      const target = Math.min(
-        s.duration,
-        Math.max(0, s.position + (s.playing ? (Date.now() + offset - s.at) / 1000 : 0)),
-      );
+      const effectiveDuration = s.duration > 0 ? s.duration : (Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0);
+      const rawTarget = Math.max(0, s.position + (s.playing ? (Date.now() + offset - s.at) / 1000 : 0));
+      const target = effectiveDuration > 0 ? Math.min(effectiveDuration, rawTarget) : rawTarget;
       setPosition(target);
       if (!s.playing && !el.paused) el.pause();
       if (!el.readyState || el.seeking || el.error) return;
+      if (isMagnet && s.duration <= 0 && Number.isFinite(el.duration) && el.duration > 0) {
+        control('duration', el.duration);
+      }
       const delta = target - el.currentTime;
-      const ended = target >= s.duration;
+      const ended = effectiveDuration > 0 && target >= effectiveDuration;
       if (Math.abs(delta) > (s.playing ? 0.65 : 0.08) &&
           (!s.playing || performance.now() - lastSeek > 3000) &&
           (!s.playing || el.paused || el.readyState >= 3)) {
-        el.currentTime = target;
-        lastSeek = performance.now();
+        try {
+          el.currentTime = target;
+          lastSeek = performance.now();
+        } catch { /* live remux stream may not support seeking */ }
       }
       const speed =
         s.playing && Math.abs(delta) > 0.12 && Math.abs(delta) < 0.65 ? 1 + Math.sign(delta) * 0.045 : 1;
@@ -335,9 +346,10 @@ export default function CinemaPlayer({
       void request(Number(value)).catch(() => setPending(undefined));
     }
   }
+  const knownDuration = s.duration > 0 ? s.duration : (Number.isFinite(media.current?.duration) && media.current!.duration > 0 ? media.current!.duration : 0);
   const displayPosition = scrub ?? position;
   const preview = scrub ?? hoverTime;
-  const playing = s.playing && position < s.duration;
+  const playing = s.playing && (knownDuration <= 0 || position < knownDuration);
   const playbackLabel = playing ? 'Pausar' : 'Reproduzir';
   const playbackButton = (
     <button
@@ -488,7 +500,7 @@ export default function CinemaPlayer({
         <video
           onClick={toggleInterface}
           ref={media}
-          src={base + '/' + quality}
+          src={isMagnet ? base : base + '/' + quality}
           playsInline
           preload="auto"
           muted={muted}
@@ -537,17 +549,18 @@ export default function CinemaPlayer({
         {barVolumeControl}
         <time>{clock(displayPosition)}</time>
         <div className="cin-track">
-          {preview !== undefined && visible && (
-            <output style={{ left: 'clamp(34px,' + (100 * preview) / s.duration + '%,calc(100% - 34px))' }}>
+          {preview !== undefined && visible && knownDuration > 0 && (
+            <output style={{ left: 'clamp(34px,' + (100 * preview) / knownDuration + '%,calc(100% - 34px))' }}>
               {clock(preview)}
             </output>
           )}
           <input
-            style={fill(displayPosition / s.duration)}
+            style={fill(knownDuration > 0 ? displayPosition / knownDuration : 0)}
             aria-valuetext={clock(displayPosition)}
             onPointerMove={(e) => {
+              if (knownDuration <= 0) return;
               const rect = e.currentTarget.getBoundingClientRect();
-              setHoverTime(Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)) * s.duration);
+              setHoverTime(Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)) * knownDuration);
             }}
             onPointerLeave={() => setHoverTime(undefined)}
             onPointerDown={(e) => {
@@ -560,23 +573,24 @@ export default function CinemaPlayer({
             aria-label="Posição da sala"
             type="range"
             min="0"
-            max={s.duration}
+            max={knownDuration || 1}
             step="0.1"
+            disabled={knownDuration <= 0}
             value={scrub ?? position}
             onChange={(e) => setScrub(Number(e.currentTarget.value))}
             onPointerUp={(e) => {
-              control('seek', Number(e.currentTarget.value));
+              if (knownDuration > 0) control('seek', Number(e.currentTarget.value));
               setScrub(undefined);
             }}
             onPointerCancel={() => setScrub(undefined)}
             onBlur={() => setScrub(undefined)}
             onKeyUp={() => {
-              if (scrub !== undefined) control('seek', scrub);
+              if (scrub !== undefined && knownDuration > 0) control('seek', scrub);
               setScrub(undefined);
             }}
           />
         </div>
-        <time>{clock(s.duration)}</time>
+        <time>{knownDuration > 0 ? clock(knownDuration) : '--:--'}</time>
         {fullscreenButton}
       </div>
       {drawer && (
@@ -663,7 +677,8 @@ export default function CinemaPlayer({
                 <span>{muted ? 0 : Math.round(volume * 100)}%</span>
               </div>
               {boostFailed && <small role="status">Amplificação indisponível neste dispositivo.</small>}
-              <label className="cin-quality">
+              {!isMagnet && (
+                <label className="cin-quality">
                 <svg
                   width="17"
                   height="17"
@@ -716,6 +731,7 @@ export default function CinemaPlayer({
                 </select>
                 <IcChevronDown size={15} />
               </label>
+              )}
               <div className="cin-shortcuts">
                 {fullscreenButton}
                 <button onClick={onLeave} title="Voltar à chamada" aria-label="Voltar à chamada">

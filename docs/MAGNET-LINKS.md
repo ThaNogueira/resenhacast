@@ -29,38 +29,16 @@ No Resenha Cast, **não** integramos catálogos externos não autorizados nem cr
 
 ## 3. Implementação atual no repositório
 
+- **`server/package.json`:** inclui `webtorrent` (`^3.0.21`) como dependência real do servidor, garantindo instalação automática na imagem Docker de produção.
 - **`server/src/cinemaMagnet.ts`:**
   - `validateMagnetUri()`: valida `magnet:?xt=urn:btih:...` (SHA-1 hex de 40 caracteres ou Base32 de 32 caracteres), sanitiza `dn` e limita/valida trackers (`udp://`, `http://`, `https://`, `ws://`, `wss://`).
-  - `MagnetManager`: gerencia sessões por canal com estados explícitos:
-    - `metadata`, `searching_peers`, `preparing`, `buffering`, `ready`, `low_buffer`, `unavailable`, `incompatible_format`, `error`.
-  - Lista arquivos de vídeo em torrents multi-arquivo e permite seleção explícita.
-  - Endpoint `GET /api/cinema/:channel/magnet/stream` com suporte a **HTTP Range Requests (206)**, `Accept-Ranges: bytes`, `Cache-Control: private, no-store` e `X-Content-Type-Options: nosniff`.
-  - Limpeza automática (`destroy({ destroyStore: true })`) ao parar a sessão ou quando o último participante sai do canal de voz.
-- **Endpoints REST em `server/src/cinema.ts` (mesma autorização do Cineminha):**
-  - `GET /api/cinema/:channel/magnet` — estado atual e disponibilidade do motor.
-  - `POST /api/cinema/:channel/magnet/start` — valida e inicia a sessão.
-  - `POST /api/cinema/:channel/magnet/select` — escolhe o arquivo de vídeo.
-  - `POST /api/cinema/:channel/magnet/stop` — encerra e limpa temporários.
-  - `GET /api/cinema/:channel/magnet/stream` — entrega progressiva via HTTP Range.
-- **Frontend (`client/src/Cineminha.tsx`):**
-  - Painel **Magnet Link** na biblioteca do Cineminha com campo validado, status, contagem de peers, velocidade, progresso do buffer, seletor de arquivo e botão **Parar**.
+  - `MagnetManager`: gerencia sessões por canal com estados explícitos (`metadata`, `searching_peers`, `preparing`, `buffering`, `ready`, `low_buffer`, `unavailable`, `incompatible_format`, `error`), deseleciona arquivos não escolhidos para evitar desperdício de banda, usa `ffprobe` para detectar duração e destrói o cliente WebTorrent + pasta temporária ao encerrar.
+  - Endpoint `GET /api/cinema/:channel/magnet/stream` com suporte a **HTTP Range Requests (206)** para `.mp4`/`.m4v`/`.webm` e **remux em tempo real via FFmpeg** (`frag_keyframe+empty_moov+default_base_moof`) para contêineres `.mkv`/`.mov`/`.avi`.
+- **Integração coletiva em `server/src/cinema.ts` e `client/src/Cineminha.tsx`:**
+  - `POST /api/cinema/:channel/control` com `command: "start-magnet"` inicia uma sessão sincronizada coletiva no `CinemaPlayer` (palco principal, PiP, grade multistream, contador de espectadores e volume vertical sincronizado), e `command: "duration"` sincroniza a duração real detectada pelo player.
 
-## 4. Como habilitar o motor BitTorrent em produção
+## 4. Requisitos em produção
 
-O pacote `webtorrent` é carregado dinamicamente para não inflar nem quebrar o build quando ausente. Para ativar a reprodução progressiva real na VPS:
-
-```bash
-cd /opt/resenhacast/server
-npm install --no-save webtorrent
-```
-
-Verifique também:
-- Espaço livre em `CINEMA_DIR/magnet-tmp` (recomenda-se monitorar quota de disco).
-- Regras de firewall/saída da VPS para conexões TCP/UDP BitTorrent (se desejado DHT/peers externos).
-- Para contêineres **MKV/HEVC**, navegadores geralmente exigem remux ou transcodificação via FFmpeg (já presente na imagem Docker) para MP4 H.264/AAC; atualmente o sistema sinaliza `incompatible_format` com orientação clara e prioriza reprodução direta para `.mp4`, `.m4v` e `.webm`.
-
-## 5. Limitações conhecidas
-
-- **Sem `webtorrent` instalado neste ambiente local/sandbox:** o motor retorna explicitamente `status: "unavailable"` com mensagem orientativa (sem simulação nem vídeo falso).
-- **Codecs/contêineres:** reprodução direta via navegador funciona para MP4 (H.264/AAC) e WebM (VP8/VP9/AV1 + Opus). MKV/HEVC/AC3/DTS ainda não possuem pipeline de remux/transcodificação em tempo real neste módulo.
-- **Segurança:** nunca permitir acesso público aos arquivos em `magnet-tmp`; o streaming sempre passa pela autorização de sessão e canal de voz do Cineminha.
+- Espaço livre em `CINEMA_DIR/magnet-tmp` (limpeza automática ao parar a sessão ou sair da chamada).
+- Regras de firewall/saída da VPS para conexões TCP/UDP BitTorrent (DHT/trackers/peers).
+- **Limitação conhecida:** em contêineres remuxados em tempo real (`.mkv`/`.avi`), o seek aleatório durante o buffer inicial pode ser limitado pelo navegador; arquivos `.mp4`/`.webm` suportam seek completo via HTTP `Range`.

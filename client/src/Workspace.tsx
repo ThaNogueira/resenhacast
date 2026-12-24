@@ -32,7 +32,7 @@ import type { DesktopUpdaterState } from './vite-env';
 import type { CallLayout } from './CallStage';
 import { ChatPanel, createChatDraft } from './ChatPanel';
 import { ConversationTabs, targetKey, type ConversationTab, type TabTarget } from './ConversationTabs';
-import { playSound, setSoundPreferences } from './sounds';
+import { playSound, playStartupOnce, setSoundPreferences } from './sounds';
 import { LiveBadge } from './StreamBadge';
 import { StreamPip } from './StreamPip';
 import type { ServerSettingsTab } from './ServerSettingsModal';
@@ -483,7 +483,7 @@ export default function Workspace() {
     try { return localStorage.getItem('resenhacast:cinema-muted') === '1'; } catch { return false; }
   });
   const pendingWatchRef = useRef<string | null>(null);
-  const [callLayout, setCallLayout] = useState<CallLayout>('participants');
+  const [callLayout, setCallLayout] = useState<CallLayout>('mixed');
   const [focusedCamera, setFocusedCamera] = useState<string | null>(null);
   const isDesktopApp = Boolean(window.resenhaDesktop?.isDesktop);
   const [transmitOpen, setTransmitOpen] = useState(false);
@@ -537,6 +537,7 @@ export default function Workspace() {
       setWatchCinema(true);
     }
     setPipHidden(false);
+    setCallLayout(prev => (prev === 'participants' || prev === 'cameras') ? 'mixed' : prev);
     setCallView(true);
     socket.current?.send({ type: 'stream:watch', streamKey });
   }
@@ -684,7 +685,10 @@ export default function Workspace() {
   const micTestGeneration = useRef(0);
   const deafenRestore = useRef(false);
   const callGeneration = useRef(0);
-  const notifyError = useCallback((e: unknown) => { setError(e instanceof Error ? e.message : String(e)); }, []);
+  const notifyError = useCallback((e: unknown) => {
+    playSound('error');
+    setError(e instanceof Error ? e.message : String(e));
+  }, []);
   const blocked = useCallback(() => setAudioBlocked(true), []);
   const unblocked = useCallback(() => setAudioBlocked(false), []);
   const unlockRemoteAudio = useCallback(async () => {
@@ -1133,7 +1137,7 @@ export default function Workspace() {
     setCall(null); setJoining(true); setConnection('connecting'); setCallView(true);
     setWatching(null); setWatchedStreams([]); setPrimaryStream(null); setPipStreamKey(null); setPipHidden(false);
     setFocusedCamera(null); setTransmitOpen(false);
-    setCallLayout('participants');
+    setCallLayout('mixed');
     pendingWatchRef.current = watchStreamKey || null;
     setDeafened(false); deafenRestore.current = false; setAudioBlocked(false);
     socket.current.send({ type: 'voice:join', channelId: channel.id });
@@ -1420,6 +1424,13 @@ export default function Workspace() {
         playSound('peerJoin');
       }
       const voice: Voice = event.voice;
+      if (!voice.screen && voice.channelId === current.current.call?.channelId) {
+        const sk = `screen:${voice.userId}`;
+        local.setScreenSubscribed(voice.userId, false);
+        setWatchedStreams(prev => prev.includes(sk) ? prev.filter(k => k !== sk) : prev);
+        setPrimaryStream(prev => prev === sk ? null : prev);
+        setPipStreamKey(prev => prev === sk ? null : prev);
+      }
       setVoices(previous => {
         const i = previous.findIndex(v => v.userId === voice.userId);
         if (i < 0) return [...previous, voice];
@@ -1434,6 +1445,13 @@ export default function Workspace() {
       if (event.channelId === current.current.call?.channelId && event.userId !== current.current.user?.id && !current.current.deafened) {
         playSound('peerLeave');
       }
+      if (event.channelId === current.current.call?.channelId) {
+        const sk = `screen:${event.userId}`;
+        local.setScreenSubscribed(event.userId, false);
+        setWatchedStreams(prev => prev.includes(sk) ? prev.filter(k => k !== sk) : prev);
+        setPrimaryStream(prev => prev === sk ? null : prev);
+        setPipStreamKey(prev => prev === sk ? null : prev);
+      }
       setVoices(previous => previous.filter(v => !(v.userId === event.userId && v.channelId === event.channelId)));
     }
     else if (event.type === 'voice:snapshot') setVoices(previous => [...previous.filter(v => !event.voices.some((next: Voice) => next.userId === v.userId)), ...event.voices]);
@@ -1445,6 +1463,9 @@ export default function Workspace() {
     }
     else if (event.type === 'cinema:state' && event.channelId === current.current.call?.channelId) {
       const id = event.session?.id || null;
+      const prevId = cinemaId.current;
+      if (id && !prevId && !current.current.deafened) playSound('cinemaStart');
+      if (!id && prevId && !current.current.deafened) playSound('cinemaEnd');
       // Never auto-watch a cinema session on start or join; only clean up when it ends.
       if (!id) {
         const key = `cinema:${event.channelId}`;
@@ -1522,7 +1543,7 @@ export default function Workspace() {
         }
       })().catch(e => { if (generation === callGeneration.current) { disconnect(); notifyError(e); } });
     } else if (event.type === 'voice:ended') { if (current.current.call) playSound('leave'); endLocalCall(); if (event.reason) setNotice(event.reason); }
-    else if (event.type === 'error') { setJoining(false); if (!current.current.call) setCallView(false); setError(event.message); }
+    else if (event.type === 'error') { setJoining(false); if (!current.current.call) setCallView(false); playSound('error'); setError(event.message); }
     else if (event.type === 'reaction' && event.channelId === current.current.call?.channelId) { if (event.userId !== current.current.user?.id && !current.current.deafened) playSound('reaction'); setReaction(event.emoji); }
   };
 
@@ -1706,6 +1727,9 @@ export default function Workspace() {
     }).catch(notifyError);
     return () => { cancelled = true; };
   }, [user?.id, loadServers, loadExpressions, loadFriends, loadDms, notifyError]);
+  useEffect(() => {
+    if (user?.id) playStartupOnce();
+  }, [user?.id]);
 
   useEffect(() => { if (user && serverId) safe(() => loadDetail(serverId)); }, [serverId, user?.id, loadDetail]);
 
@@ -2632,10 +2656,6 @@ export default function Workspace() {
                     </div>
                     {liveCinemas.some(ch => ch.id === channel.id) && (
                       <div className="rc-voice-person">
-                        <button type="button" onClick={() => setCinexProfile(true)} aria-label="Perfil do Cinex">
-                          <img src="/cinex.webp" alt="" width="24" height="24" />
-                          <span>Cinex</span>
-                        </button>
                         <LiveBadge
                           name="Cinex"
                           avatar="/cinex.webp"
@@ -2648,16 +2668,16 @@ export default function Workspace() {
                           onWatch={() => watchCinex(channel)}
                           onFocus={() => { setPipStreamKey(prev => prev === `cinema:${channel.id}` ? null : prev); setCallView(true); }}
                           onStopWatch={() => unwatchStream(`cinema:${channel.id}`)}
-                        />
+                        >
+                          <button type="button" onClick={() => setCinexProfile(true)} aria-label="Perfil do Cinex">
+                            <img src="/cinex.webp" alt="" width="24" height="24" />
+                            <span>Cinex</span>
+                          </button>
+                        </LiveBadge>
                       </div>
                     )}
                     {channel.type === 'voice' && channelVoices.map(v => <div className="rc-voice-person" key={v.userId} onContextMenu={event => { event.preventDefault(); setVoiceContextTarget({ voice: v, x: event.clientX, y: event.clientY }); }}>
-                      <button onClick={() => { if (v.userId !== user.id && call?.channelId === v.channelId) setVolumeUser(v.userId); else safe(() => joinVoice(channel)); }} title={v.name}>
-                        <Avatar avatar={avatar(v.avatar, v.name)} size={24} speaking={v.speaking} />
-                        <span>{v.name}{v.userId === user.id ? ' (você)' : ''}</span>
-                        {(!v.mic || v.deafened) && <IcMicOff size={17} />}{v.deafened && <IcHeadphonesOff size={17} />}{v.cam && <IcCam size={16} />}
-                      </button>
-                      {v.screen && (
+                      {v.screen ? (
                         <LiveBadge
                           name={v.name}
                           avatar={v.avatar}
@@ -2671,7 +2691,19 @@ export default function Workspace() {
                           onWatch={() => safe(() => joinVoice(channel, `screen:${v.userId}`))}
                           onFocus={() => { setPipStreamKey(prev => prev === `screen:${v.userId}` ? null : prev); setCallView(true); }}
                           onStopWatch={() => unwatchStream(`screen:${v.userId}`)}
-                        />
+                        >
+                          <button onClick={() => { if (v.userId !== user.id && call?.channelId === v.channelId) setVolumeUser(v.userId); else safe(() => joinVoice(channel)); }} title={v.name}>
+                            <Avatar avatar={avatar(v.avatar, v.name)} size={24} speaking={v.speaking} />
+                            <span>{v.name}{v.userId === user.id ? ' (você)' : ''}</span>
+                            {(!v.mic || v.deafened) && <IcMicOff size={17} />}{v.deafened && <IcHeadphonesOff size={17} />}{v.cam && <IcCam size={16} />}
+                          </button>
+                        </LiveBadge>
+                      ) : (
+                        <button onClick={() => { if (v.userId !== user.id && call?.channelId === v.channelId) setVolumeUser(v.userId); else safe(() => joinVoice(channel)); }} title={v.name}>
+                          <Avatar avatar={avatar(v.avatar, v.name)} size={24} speaking={v.speaking} />
+                          <span>{v.name}{v.userId === user.id ? ' (você)' : ''}</span>
+                          {(!v.mic || v.deafened) && <IcMicOff size={17} />}{v.deafened && <IcHeadphonesOff size={17} />}{v.cam && <IcCam size={16} />}
+                        </button>
                       )}
                     </div>)}
                   </div>;
