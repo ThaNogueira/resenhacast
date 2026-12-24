@@ -1,7 +1,68 @@
-﻿import { useEffect, useMemo, useRef, useState } from 'react';
+﻿import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Hls from 'hls.js';
 import { IcExpand, IcMinimize, IcVolume, IcVolumeOff, IcClose, IcStop, IcChevronDown, IcGrid, IcFolder, IcFilm, IcSearch, IcPlus, IcTrash, IcCrown, IcLink } from './icons';
-import { displayTitle, type CinemaQueueItem, type CinemaState, type MagnetSnapshot, type Video } from './Cineminha';
+import { displayTitle, type CachedTorrent, type CinemaQueueItem, type CinemaState, type MagnetFileItem, type MagnetSnapshot, type Video } from './Cineminha';
+
+declare global {
+  interface Window {
+    YT?: {
+      Player: new (
+        el: HTMLElement | string,
+        opts: {
+          host?: string;
+          videoId: string;
+          width?: string | number;
+          height?: string | number;
+          playerVars?: Record<string, string | number>;
+          events?: {
+            onReady?: (e: { target: YTPlayerInstance }) => void;
+            onStateChange?: (e: { data: number; target: YTPlayerInstance }) => void;
+            onError?: () => void;
+          };
+        },
+      ) => YTPlayerInstance;
+      PlayerState?: { ENDED: number; PLAYING: number; PAUSED: number; BUFFERING: number; CUED: number };
+    };
+    onYouTubeIframeAPIReady?: () => void;
+  }
+}
+type YTPlayerInstance = {
+  playVideo: () => void;
+  pauseVideo: () => void;
+  seekTo: (sec: number, allowSeekAhead: boolean) => void;
+  getCurrentTime: () => number;
+  getDuration: () => number;
+  getPlayerState: () => number;
+  setVolume: (vol: number) => void;
+  mute: () => void;
+  unMute: () => void;
+  destroy: () => void;
+};
+let ytApiPromise: Promise<NonNullable<Window['YT']>> | null = null;
+function loadYouTubeApi(): Promise<NonNullable<Window['YT']>> {
+  if (window.YT?.Player) return Promise.resolve(window.YT);
+  if (ytApiPromise) return ytApiPromise;
+  ytApiPromise = new Promise((resolve, reject) => {
+    const prevReady = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => {
+      prevReady?.();
+      if (window.YT?.Player) resolve(window.YT);
+      else reject(new Error('YouTube Player API indisponível'));
+    };
+    const existing = document.querySelector('script[src*="youtube.com/iframe_api"]');
+    if (!existing) {
+      const s = document.createElement('script');
+      s.src = 'https://www.youtube.com/iframe_api';
+      s.async = true;
+      s.onerror = () => {
+        ytApiPromise = null;
+        reject(new Error('Falha ao carregar YouTube IFrame API'));
+      };
+      document.head.appendChild(s);
+    }
+  });
+  return ytApiPromise;
+}
 
 type VttCue = { start: number; end: number; text: string };
 
@@ -116,9 +177,19 @@ type Props = {
   offset: number;
   control: (command: string, position?: number) => void;
   onLeave: () => void;
+  uploadProgress?: { name: string; sent: number; size: number } | null;
+  onOpenLibrary?: () => void;
+  onUploadVideo?: (file: File) => Promise<void> | void;
   onQueueVideo: (video: Video) => Promise<void> | void;
   onSwitchVideo: (video: Video) => void;
-  onQueueMagnet: (uri: string) => Promise<boolean> | void;
+  onQueueMagnet: (opts?: { magnetUri?: string; title?: string; fileIndex?: number | null }) => Promise<boolean> | void;
+  onLoadMagnet?: (uri: string, targetFileIndex?: number | null) => Promise<void> | void;
+  onSelectMagnetFile?: (index: number) => Promise<unknown> | void;
+  onWatchMagnetFile?: (index: number, title: string) => Promise<void> | void;
+  cachedTorrents?: CachedTorrent[];
+  magnetBusy?: boolean;
+  onQueueYouTube?: (url: string) => Promise<boolean> | void;
+  onWatchYouTube?: (url: string) => void;
   onPlayQueueItem: (qid: string) => Promise<void> | void;
   onReorderQueue: (qid: string, toIndex: number) => Promise<void> | void;
   onRemoveQueueItem: (qid: string) => Promise<void> | void;
@@ -154,9 +225,19 @@ export default function CinemaPlayer({
   control,
   request,
   onLeave,
+  uploadProgress,
+  onOpenLibrary,
+  onUploadVideo,
   onQueueVideo,
   onSwitchVideo,
   onQueueMagnet,
+  onLoadMagnet,
+  onSelectMagnetFile,
+  onWatchMagnetFile,
+  cachedTorrents = [],
+  magnetBusy = false,
+  onQueueYouTube,
+  onWatchYouTube,
   onPlayQueueItem,
   onReorderQueue,
   onRemoveQueueItem,
@@ -171,12 +252,19 @@ export default function CinemaPlayer({
 }: Props) {
   const [drawer, setDrawer] = useState(false);
   const [drawerTab, setDrawerTab] = useState<'controls' | 'content' | 'queue'>('controls');
+  const [contentSource, setContentSource] = useState<'library' | 'magnet' | 'youtube'>('library');
   const drawerTabRef = useRef(drawerTab);
   drawerTabRef.current = drawerTab;
   const [libFilter, setLibFilter] = useState('all');
   const [libSearch, setLibSearch] = useState('');
   const [magnetDraft, setMagnetDraft] = useState('');
-  const [magnetDraftBusy, setMagnetDraftBusy] = useState(false);
+  const [ytDraft, setYtDraft] = useState('');
+  const [ytBusy, setYtBusy] = useState(false);
+  const [miniCollapsedDirs, setMiniCollapsedDirs] = useState<Record<string, boolean>>({});
+  const uploadInputRef = useRef<HTMLInputElement>(null);
+  const ytMountRef = useRef<HTMLDivElement>(null);
+  const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
+  const [ytDuration, setYtDuration] = useState(0);
   const [dragQid, setDragQid] = useState<string | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
   const advanceSentRef = useRef('');
@@ -438,18 +526,22 @@ export default function CinemaPlayer({
       if (!level) media.current.volume = muted ? 0 : Math.min(1, volume);
     }
   }, [volume, muted, quality]);
+  const isYouTube = s.sourceType === 'youtube' && !!s.youtubeId;
   const isHlsMagnet = isMagnet && s.playbackMode === 'hls' && !!hlsUrl;
   const hlsRevision = s.hlsRevision || 0;
   const hlsTag = s.hlsTag || '';
   const hlsBaseOffset = isHlsMagnet ? (s.hlsBaseOffset || 0) : 0;
-  const activeSrc = isHlsMagnet
-    ? `${hlsUrl}${hlsUrl?.includes('?') ? '&' : '?'}tag=${encodeURIComponent(hlsTag || String(hlsRevision))}`
-    : isMagnet
-      ? base
-      : `${base}/${quality}`;
+  const activeSrc = isYouTube
+    ? ''
+    : isHlsMagnet
+      ? `${hlsUrl}${hlsUrl?.includes('?') ? '&' : '?'}tag=${encodeURIComponent(hlsTag || String(hlsRevision))}`
+      : isMagnet
+        ? base
+        : `${base}/${quality}`;
 
   // Manage Hls.js lifecycle for progressive synced Magnet streams
   useEffect(() => {
+    if (isYouTube) return;
     const el = media.current;
     if (!el) return;
     if (hlsRef.current) {
@@ -532,9 +624,128 @@ export default function CinemaPlayer({
     setBusy(true);
     setBlocked(false);
     setError(false);
-  }, [quality, hlsRevision]);
+  }, [quality, hlsRevision, s.id]);
+
+  // Synchronized YouTube IFrame Player API lifecycle (no native YouTube UI controls)
+  const ytLatestRef = useRef({ s, offset, volume, muted, canControl, control });
+  ytLatestRef.current = { s, offset, volume, muted, canControl, control };
+
   useEffect(() => {
+    if (!isYouTube || !s.youtubeId) {
+      ytPlayerRef.current = null;
+      setYtDuration(0);
+      return;
+    }
+    let disposed = false;
+    let timer = 0;
+    const hostEl = ytMountRef.current;
+    if (!hostEl) return;
+    setBusy(true);
+    setError(false);
+    setBlocked(false);
+
+    const alignYT = () => {
+      const p = ytPlayerRef.current;
+      if (!p) return;
+      const { s: sess, offset: off, volume: vol, muted: mut, canControl: ctrlAllowed, control: ctrl } = ytLatestRef.current;
+      try {
+        p.setVolume(Math.min(100, Math.max(0, Math.round(vol * 100))));
+        if (mut) p.mute();
+        else p.unMute();
+        const dur = p.getDuration?.() || 0;
+        if (dur > 0) {
+          setYtDuration(dur);
+          if (ctrlAllowed && (sess.duration <= 0 || Math.abs(sess.duration - dur) > 2)) {
+            ctrl('duration', dur);
+          }
+        }
+        const rawTarget = Math.max(0, sess.position + (sess.playing ? (Date.now() + off - sess.at) / 1000 : 0));
+        const target = dur > 0 ? Math.min(dur, rawTarget) : rawTarget;
+        setPosition(target);
+        const cur = p.getCurrentTime?.() || 0;
+        if (Math.abs(cur - target) > 1.6) p.seekTo(target, true);
+        const st = p.getPlayerState?.();
+        if (sess.playing) {
+          if (st !== 1 && st !== 3) p.playVideo();
+        } else if (st === 1) {
+          p.pauseVideo();
+        }
+      } catch {}
+    };
+
+    void loadYouTubeApi()
+      .then((YT) => {
+        if (disposed || !ytMountRef.current) return;
+        const player = new YT.Player(ytMountRef.current, {
+          host: 'https://www.youtube-nocookie.com',
+          videoId: s.youtubeId!,
+          width: '100%',
+          height: '100%',
+          playerVars: {
+            controls: 0,
+            disablekb: 1,
+            fs: 0,
+            modestbranding: 1,
+            rel: 0,
+            iv_load_policy: 3,
+            playsinline: 1,
+            autoplay: 1,
+            enablejsapi: 1,
+            origin: window.location.origin,
+          },
+          events: {
+            onReady: ({ target }) => {
+              if (disposed) { try { target.destroy(); } catch {} return; }
+              ytPlayerRef.current = target;
+              setBusy(false);
+              alignYT();
+              timer = window.setInterval(alignYT, 300);
+            },
+            onStateChange: ({ data, target }) => {
+              if (disposed) return;
+              if (data === 1 || data === 2 || data === 5) setBusy(false);
+              else if (data === 3) setBusy(true);
+              else if (data === 0) {
+                if (advanceSentRef.current !== ytLatestRef.current.s.id) {
+                  advanceSentRef.current = ytLatestRef.current.s.id;
+                  ytLatestRef.current.control('advance');
+                }
+              }
+              if (data === 1) setBlocked(false);
+              try {
+                const dur = target.getDuration?.() || 0;
+                if (dur > 0) setYtDuration(dur);
+              } catch {}
+            },
+            onError: () => {
+              if (!disposed) {
+                setBusy(false);
+                setError(true);
+              }
+            },
+          },
+        });
+        ytPlayerRef.current = player;
+      })
+      .catch(() => {
+        if (!disposed) {
+          setBusy(false);
+          setError(true);
+        }
+      });
+
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      try { ytPlayerRef.current?.destroy(); } catch {}
+      ytPlayerRef.current = null;
+    };
+  }, [isYouTube, s.youtubeId]);
+
+  useEffect(() => {
+    if (isYouTube) return;
     const el = media.current!;
+    if (!el) return;
     let lastSeek = -Infinity;
     let disposed = false,
       starting = false;
@@ -629,7 +840,9 @@ export default function CinemaPlayer({
       void request(Number(value)).catch(() => setPending(undefined));
     }
   }
-  const knownDuration = s.duration > 0 ? s.duration : (Number.isFinite(media.current?.duration) && media.current!.duration > 0 ? media.current!.duration : 0);
+  const knownDuration = isYouTube
+    ? (s.duration > 0 ? s.duration : ytDuration)
+    : (s.duration > 0 ? s.duration : (Number.isFinite(media.current?.duration) && media.current!.duration > 0 ? media.current!.duration : 0));
   const displayPosition = scrub ?? position;
   const preview = scrub ?? hoverTime;
   const playing = s.playing && (knownDuration <= 0 || position < knownDuration);
@@ -983,25 +1196,32 @@ export default function CinemaPlayer({
       }}
     >
       <div className="cin-screen" ref={screenRef}>
-        <video
-          onClick={toggleInterface}
-          ref={media}
-          src={isHlsMagnet ? undefined : activeSrc}
-          playsInline
-          preload="auto"
-          muted={muted}
-          onWaiting={() => setBusy(true)}
-          onCanPlay={() => setBusy(false)}
-          onPlaying={() => setBusy(false)}
-          onEnded={() => {
-            if (knownDuration > 0 && position < knownDuration - 3) return;
-            if (advanceSentRef.current !== s.id) {
-              advanceSentRef.current = s.id;
-              control('advance');
-            }
-          }}
-          onError={() => { if (!isHlsMagnet && !s.buffering) setError(true); }}
-        />
+        {isYouTube ? (
+          <div className="cin-yt-stage">
+            <div ref={ytMountRef} className="cin-yt-frame" />
+            <div className="cin-yt-shield" onClick={toggleInterface} />
+          </div>
+        ) : (
+          <video
+            onClick={toggleInterface}
+            ref={media}
+            src={isHlsMagnet ? undefined : activeSrc}
+            playsInline
+            preload="auto"
+            muted={muted}
+            onWaiting={() => setBusy(true)}
+            onCanPlay={() => setBusy(false)}
+            onPlaying={() => setBusy(false)}
+            onEnded={() => {
+              if (knownDuration > 0 && position < knownDuration - 3) return;
+              if (advanceSentRef.current !== s.id) {
+                advanceSentRef.current = s.id;
+                control('advance');
+              }
+            }}
+            onError={() => { if (!isHlsMagnet && !s.buffering) setError(true); }}
+          />
+        )}
         {activeCueText && (
           <div
             className={`cin-subtitles cin-sub-style-${subStyle} ${subDragging ? 'is-dragging' : ''}`}
@@ -1066,6 +1286,14 @@ export default function CinemaPlayer({
             <button
               className="rc-primary"
               onClick={() => {
+                if (isYouTube) {
+                  try {
+                    if (!muted) ytPlayerRef.current?.unMute();
+                    ytPlayerRef.current?.playVideo();
+                    setBlocked(false);
+                  } catch { setError(true); }
+                  return;
+                }
                 void media.current
                   ?.play()
                   .then(() => setBlocked(false))
@@ -1217,7 +1445,19 @@ export default function CinemaPlayer({
           }}
         >
           <div className="cin-drawer-head">
-            <strong className="cin-grow">Cinex</strong>
+            <button
+              type="button"
+              className="cin-drawer-brand"
+              title="Abrir biblioteca do Cineminha (enviar vídeos e organizar pastas)"
+              onClick={() => {
+                setDrawer(false);
+                onOpenLibrary?.();
+              }}
+            >
+              <img src="/cinex.webp" width="18" height="18" alt="" />
+              <strong>Cinex</strong>
+              <span>Biblioteca ↗</span>
+            </button>
             <button className="rc-icon" aria-label="Fechar painel" onClick={toggle}>
               <IcClose size={16} />
             </button>
@@ -1312,7 +1552,7 @@ export default function CinemaPlayer({
                 <span>{muted ? 0 : Math.round(volume * 100)}%</span>
               </div>
               {boostFailed && <small role="status">Amplificação indisponível neste dispositivo.</small>}
-              {!isMagnet && (
+              {!isMagnet && !isYouTube && (
                 <label className="cin-quality">
                   <svg
                     width="17"
@@ -1423,127 +1663,389 @@ export default function CinemaPlayer({
 
           {drawerTab === 'content' && (
             <div className="cin-tab-pane cin-mini-lib">
-              <form
-                className="cin-mini-magnet"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const uri = magnetDraft.trim();
-                  if (!uri || magnetDraftBusy) return;
-                  setMagnetDraftBusy(true);
-                  void Promise.resolve(onQueueMagnet(uri))
-                    .then((ok) => {
-                      if (ok !== false) setMagnetDraft('');
-                    })
-                    .finally(() => setMagnetDraftBusy(false));
-                }}
-              >
-                <IcLink size={13} />
-                <input
-                  type="text"
-                  placeholder="Colar magnet:? para pôr na fila…"
-                  aria-label="Magnet link para fila"
-                  value={magnetDraft}
-                  onChange={(e) => setMagnetDraft(e.target.value)}
-                />
-                <button type="submit" disabled={!magnetDraft.trim() || magnetDraftBusy}>
-                  {magnetDraftBusy ? '…' : '+ Fila'}
-                </button>
-              </form>
-              <label className="cin-mini-search">
-                <IcSearch size={14} />
-                <input
-                  type="search"
-                  placeholder="Buscar na biblioteca…"
-                  aria-label="Buscar na mini biblioteca"
-                  value={libSearch}
-                  onChange={(e) => setLibSearch(e.target.value)}
-                />
-              </label>
-              <div className="cin-mini-chips" role="tablist" aria-label="Pastas e filtros">
+              <div className="cin-content-sources" role="tablist" aria-label="Origem de mídia">
                 <button
                   type="button"
-                  className={libFilter === 'all' ? 'is-selected' : ''}
-                  onClick={() => setLibFilter('all')}
+                  role="tab"
+                  aria-selected={contentSource === 'library'}
+                  className={contentSource === 'library' ? 'is-selected' : ''}
+                  onClick={() => setContentSource('library')}
                 >
-                  Tudo
+                  <IcFilm size={12} /> Biblioteca
                 </button>
                 <button
                   type="button"
-                  className={libFilter === 'recent' ? 'is-selected' : ''}
-                  onClick={() => setLibFilter('recent')}
+                  role="tab"
+                  aria-selected={contentSource === 'magnet'}
+                  className={contentSource === 'magnet' ? 'is-selected' : ''}
+                  onClick={() => setContentSource('magnet')}
                 >
-                  Últimos assistidos
+                  <IcLink size={12} /> Magnet
                 </button>
-                {folders.map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    className={libFilter === f.id ? 'is-selected' : ''}
-                    onClick={() => setLibFilter(f.id)}
-                  >
-                    <IcFolder size={12} /> {f.name}
-                  </button>
-                ))}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={contentSource === 'youtube'}
+                  className={contentSource === 'youtube' ? 'is-selected' : ''}
+                  onClick={() => setContentSource('youtube')}
+                >
+                  ▶ YouTube
+                </button>
               </div>
-              <div className="cin-mini-list">
-                {miniVideos.length === 0 ? (
-                  <div className="cin-mini-empty">
-                    <IcFilm size={22} />
-                    <span>Nenhum vídeo encontrado nesta pasta.</span>
+
+              {contentSource === 'library' && (
+                <>
+                  <div className="cin-mini-top-row">
+                    <label className="cin-mini-search cin-grow">
+                      <IcSearch size={14} />
+                      <input
+                        type="search"
+                        placeholder="Buscar na biblioteca…"
+                        aria-label="Buscar na mini biblioteca"
+                        value={libSearch}
+                        onChange={(e) => setLibSearch(e.target.value)}
+                      />
+                    </label>
+                    {onUploadVideo && (
+                      <>
+                        <input
+                          ref={uploadInputRef}
+                          hidden
+                          type="file"
+                          accept="video/mp4,video/webm,video/quicktime,.mkv,.m4v"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) void onUploadVideo(file);
+                            e.target.value = '';
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="cin-mini-upload-btn"
+                          disabled={!!uploadProgress}
+                          title="Enviar novo vídeo para a biblioteca"
+                          onClick={() => uploadInputRef.current?.click()}
+                        >
+                          <IcPlus size={13} /> <span>{uploadProgress ? 'Enviando…' : 'Enviar'}</span>
+                        </button>
+                      </>
+                    )}
                   </div>
-                ) : (
-                  miniVideos.map((item) => {
-                    const thumbSrc = item.metadata?.poster || (item.thumb ? `${videoUrl(item.id)}/cover` : null);
-                    const folderName = item.folder ? folderMap.get(item.folder) : undefined;
-                    const isPlayingNow = item.id === s.id;
-                    return (
-                      <div key={item.id} className={`cin-mini-item ${isPlayingNow ? 'is-live' : ''}`}>
-                        <div className="cin-mini-thumb">
-                          {thumbSrc ? <img src={thumbSrc} alt="" loading="lazy" /> : <IcFilm size={15} />}
-                        </div>
-                        <div className="cin-mini-meta">
-                          <strong title={displayTitle(item)}>{displayTitle(item)}</strong>
+                  {uploadProgress && (
+                    <div className="cin-mini-upload-prog" role="status">
+                      <span>{uploadProgress.name} · {Math.floor((100 * uploadProgress.sent) / Math.max(1, uploadProgress.size))}%</span>
+                      <progress value={uploadProgress.sent} max={uploadProgress.size} />
+                    </div>
+                  )}
+                  <div className="cin-mini-chips" role="tablist" aria-label="Pastas e filtros">
+                    <button
+                      type="button"
+                      className={libFilter === 'all' ? 'is-selected' : ''}
+                      onClick={() => setLibFilter('all')}
+                    >
+                      Tudo
+                    </button>
+                    <button
+                      type="button"
+                      className={libFilter === 'recent' ? 'is-selected' : ''}
+                      onClick={() => setLibFilter('recent')}
+                    >
+                      Últimos assistidos
+                    </button>
+                    {folders.map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        className={libFilter === f.id ? 'is-selected' : ''}
+                        onClick={() => setLibFilter(f.id)}
+                      >
+                        <IcFolder size={12} /> {f.name}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="cin-mini-list">
+                    {miniVideos.length === 0 ? (
+                      <div className="cin-mini-empty">
+                        <IcFilm size={22} />
+                        <span>Nenhum vídeo encontrado nesta pasta.</span>
+                      </div>
+                    ) : (
+                      miniVideos.map((item) => {
+                        const thumbSrc = item.metadata?.poster || (item.thumb ? `${videoUrl(item.id)}/cover` : null);
+                        const folderName = item.folder ? folderMap.get(item.folder) : undefined;
+                        const isPlayingNow = item.id === s.id;
+                        return (
+                          <div key={item.id} className={`cin-mini-item ${isPlayingNow ? 'is-live' : ''}`}>
+                            <div className="cin-mini-thumb">
+                              {thumbSrc ? <img src={thumbSrc} alt="" loading="lazy" /> : <IcFilm size={15} />}
+                            </div>
+                            <div className="cin-mini-meta">
+                              <strong title={displayTitle(item)}>{displayTitle(item)}</strong>
+                              <span>
+                                {[
+                                  item.duration > 0 ? clock(item.duration) : null,
+                                  item.height > 0 ? `${item.height}p` : null,
+                                  folderName,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </span>
+                            </div>
+                            <div className="cin-mini-actions">
+                              {isPlayingNow ? (
+                                <span className="cin-mini-live-tag">NO AR</span>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="cin-mini-btn"
+                                    title="Adicionar à fila"
+                                    aria-label={`Adicionar ${displayTitle(item)} à fila`}
+                                    onClick={() => void onQueueVideo(item)}
+                                  >
+                                    <IcPlus size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="cin-mini-btn is-play"
+                                    title={canControl ? 'Tocar ou adicionar à fila' : 'Adicionar à fila'}
+                                    aria-label={`Selecionar ${displayTitle(item)}`}
+                                    onClick={() => onSwitchVideo(item)}
+                                  >
+                                    ▶
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </>
+              )}
+
+              {contentSource === 'magnet' && (() => {
+                type MiniTreeDir = { name: string; path: string; dirs: Map<string, MiniTreeDir>; files: MagnetFileItem[] };
+                const rootDir: MiniTreeDir = { name: '', path: '', dirs: new Map(), files: [] };
+                for (const f of magnetStatus?.files || []) {
+                  const parts = (f.relativePath || f.name).replace(/\\/g, '/').split('/').filter(Boolean);
+                  let cur = rootDir;
+                  for (let i = 0; i < parts.length - 1; i++) {
+                    const seg = parts[i];
+                    const nextPath = cur.path ? `${cur.path}/${seg}` : seg;
+                    let child = cur.dirs.get(seg);
+                    if (!child) {
+                      child = { name: seg, path: nextPath, dirs: new Map(), files: [] };
+                      cur.dirs.set(seg, child);
+                    }
+                    cur = child;
+                  }
+                  cur.files.push(f);
+                }
+                const renderMiniDir = (node: MiniTreeDir, depth = 0): ReactNode => {
+                  const dirs = Array.from(node.dirs.values()).sort((a, b) => a.name.localeCompare(b.name));
+                  const files = [...node.files].sort((a, b) => a.name.localeCompare(b.name));
+                  return (
+                    <>
+                      {dirs.map((d) => {
+                        const closed = !!miniCollapsedDirs[d.path];
+                        return (
+                          <div key={d.path} className="cin-mini-dir">
+                            <button
+                              type="button"
+                              className="cin-mini-dir-btn"
+                              style={{ paddingLeft: 6 + depth * 12 }}
+                              onClick={() => setMiniCollapsedDirs((prev) => ({ ...prev, [d.path]: !closed }))}
+                            >
+                              <IcFolder size={12} />
+                              <span>{d.name}</span>
+                              <small>{closed ? '▸' : '▾'}</small>
+                            </button>
+                            {!closed && renderMiniDir(d, depth + 1)}
+                          </div>
+                        );
+                      })}
+                      {files.map((f) => {
+                        const supported = f.compatible || f.remuxable;
+                        const cleanTitle = f.name.replace(/\.[^.]+$/, '');
+                        const isSelectedFile = magnetStatus?.selectedFileIndex === f.index;
+                        const isLiveFile = isSelectedFile && s.id === `magnet:${magnetStatus?.infoHash}:${f.index}`;
+                        const fmtSize = f.size >= 1024 ** 3 ? `${(f.size / 1024 ** 3).toFixed(1)} GiB` : `${Math.ceil(f.size / 1024 ** 2)} MiB`;
+                        return (
+                          <div
+                            key={f.index}
+                            className={`cin-mini-item ${isLiveFile ? 'is-live' : isSelectedFile ? 'is-selected' : ''}`}
+                            style={{ marginLeft: depth * 10 }}
+                          >
+                            <div className="cin-mini-meta">
+                              <strong title={f.relativePath || f.name}>{f.name}</strong>
+                              <span>{fmtSize} · {f.ext.replace('.', '').toUpperCase()}</span>
+                            </div>
+                            <div className="cin-mini-actions">
+                              {isLiveFile ? (
+                                <span className="cin-mini-live-tag">NO AR</span>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="cin-mini-btn"
+                                    disabled={!supported}
+                                    title={supported ? 'Adicionar arquivo à fila' : 'Formato incompatível'}
+                                    aria-label={`Adicionar ${f.name} à fila`}
+                                    onClick={() => void onQueueMagnet({ title: cleanTitle, fileIndex: f.index })}
+                                  >
+                                    <IcPlus size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="cin-mini-btn is-play"
+                                    disabled={!supported}
+                                    title={supported ? (canControl ? 'Tocar ou enfileirar' : 'Adicionar à fila') : 'Formato incompatível'}
+                                    aria-label={`Selecionar ${f.name}`}
+                                    onClick={() => {
+                                      if (onWatchMagnetFile) void onWatchMagnetFile(f.index, cleanTitle);
+                                      else void onSelectMagnetFile?.(f.index);
+                                    }}
+                                  >
+                                    ▶
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </>
+                  );
+                };
+                return (
+                  <div className="cin-mini-magnet-pane">
+                    <form
+                      className="cin-mini-magnet"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const uri = magnetDraft.trim();
+                        if (!uri || magnetBusy) return;
+                        void onLoadMagnet?.(uri);
+                      }}
+                    >
+                      <IcLink size={13} />
+                      <input
+                        type="text"
+                        placeholder="Colar magnet:? para explorar pastas…"
+                        aria-label="Magnet link para explorar"
+                        value={magnetDraft}
+                        onChange={(e) => setMagnetDraft(e.target.value)}
+                      />
+                      <button type="submit" disabled={!magnetDraft.trim() || magnetBusy}>
+                        {magnetBusy ? '…' : 'Carregar'}
+                      </button>
+                    </form>
+                    {cachedTorrents.length > 0 && (
+                      <div className="cin-mini-chips" role="group" aria-label="Torrents em cache">
+                        {cachedTorrents.map((t) => (
+                          <button
+                            key={t.infoHash}
+                            type="button"
+                            className={magnetStatus?.infoHash === t.infoHash ? 'is-selected' : ''}
+                            title={t.name}
+                            onClick={() => {
+                              setMagnetDraft(t.uri);
+                              void onLoadMagnet?.(t.uri, t.selectedFileIndex);
+                            }}
+                          >
+                            {t.name.slice(0, 18)}{t.name.length > 18 ? '…' : ''}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {magnetStatus ? (
+                      <>
+                        <div className="cin-mini-magnet-status">
+                          <strong title={magnetStatus.name}>{magnetStatus.name}</strong>
                           <span>
-                            {[
-                              item.duration > 0 ? clock(item.duration) : null,
-                              item.height > 0 ? `${item.height}p` : null,
-                              folderName,
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
+                            {magnetStatus.peers} peers · {Math.round(magnetStatus.progress * 100)}%
+                            {magnetStatus.downloadSpeed > 0 ? ` · ${(magnetStatus.downloadSpeed / 1024).toFixed(0)} KiB/s` : ''}
                           </span>
                         </div>
-                        <div className="cin-mini-actions">
-                          {isPlayingNow ? (
-                            <span className="cin-mini-live-tag">NO AR</span>
+                        <div className="cin-mini-list">
+                          {magnetStatus.files.length > 0 ? (
+                            renderMiniDir(rootDir)
                           ) : (
-                            <>
-                              <button
-                                type="button"
-                                className="cin-mini-btn"
-                                title="Adicionar à fila"
-                                aria-label={`Adicionar ${displayTitle(item)} à fila`}
-                                onClick={() => void onQueueVideo(item)}
-                              >
-                                <IcPlus size={13} />
-                              </button>
-                              <button
-                                type="button"
-                                className="cin-mini-btn is-play"
-                                title={canControl ? 'Tocar ou adicionar à fila' : 'Adicionar à fila'}
-                                aria-label={`Selecionar ${displayTitle(item)}`}
-                                onClick={() => onSwitchVideo(item)}
-                              >
-                                ▶
-                              </button>
-                            </>
+                            <div className="cin-mini-empty">
+                              <span className="cin-spinner" aria-hidden="true" />
+                              <span>{magnetStatus.message || 'Obtendo lista de pastas e arquivos…'}</span>
+                            </div>
                           )}
                         </div>
+                      </>
+                    ) : (
+                      <div className="cin-mini-empty">
+                        <IcLink size={20} />
+                        <span>Cole um Magnet Link acima para listar todas as pastas e episódios e enviar direto para a fila.</span>
                       </div>
-                    );
-                  })
-                )}
-              </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {contentSource === 'youtube' && (
+                <div className="cin-mini-yt-pane">
+                  <form
+                    className="cin-mini-yt-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const url = ytDraft.trim();
+                      if (!url || ytBusy) return;
+                      setYtBusy(true);
+                      void Promise.resolve(onQueueYouTube?.(url))
+                        .then((ok) => {
+                          if (ok !== false) setYtDraft('');
+                        })
+                        .finally(() => setYtBusy(false));
+                    }}
+                  >
+                    <label className="cin-mini-search">
+                      <IcLink size={14} />
+                      <input
+                        type="url"
+                        placeholder="https://youtube.com/watch?v=... ou youtu.be/..."
+                        aria-label="Link do YouTube"
+                        value={ytDraft}
+                        onChange={(e) => setYtDraft(e.target.value)}
+                      />
+                    </label>
+                    <div className="cin-mini-yt-actions">
+                      <button
+                        type="submit"
+                        className="cin-mini-cta"
+                        disabled={!ytDraft.trim() || ytBusy}
+                      >
+                        {ytBusy ? 'Carregando…' : '+ Adicionar à fila'}
+                      </button>
+                      <button
+                        type="button"
+                        className="cin-mini-cta is-primary"
+                        disabled={!ytDraft.trim() || ytBusy}
+                        onClick={() => {
+                          const url = ytDraft.trim();
+                          if (!url) return;
+                          onWatchYouTube?.(url);
+                          setYtDraft('');
+                        }}
+                      >
+                        ▶ Tocar agora
+                      </button>
+                    </div>
+                  </form>
+                  <div className="cin-mini-yt-note">
+                    <strong>YouTube sincronizado no Cinex</strong>
+                    <p>Reproduz em sincronia para todos na sala usando os controles próprios do Cineminha (sem exibir os controles nativos do player do YouTube).</p>
+                    <small>Nota: anúncios exibidos pelo YouTube seguem as configurações da sua conta/sessão no navegador (sem bloqueador interno de terceiros).</small>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1618,7 +2120,7 @@ export default function CinemaPlayer({
                       <div className="cin-queue-meta">
                         <strong title={item.title}>{item.title}</strong>
                         <span>
-                          {item.sourceType === 'magnet' ? 'Magnet · ' : ''}
+                          {item.sourceType === 'magnet' ? 'Magnet · ' : item.sourceType === 'youtube' ? 'YouTube · ' : ''}
                           {item.duration > 0 ? `${clock(item.duration)} · ` : ''}
                           Por {item.addedByName}
                         </span>

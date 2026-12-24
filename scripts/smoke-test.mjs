@@ -437,14 +437,37 @@ try {
     assert.equal(jumped.queue.length, 1);
     // Original queuer (member) controls playback of qvid3 once it starts!
     await member.request(`/cinema/${voiceChannel.id}/control`, 'POST', { command: 'pause', id: 'qvid3', version: jumped.session.version });
-    // Admin advances to next queued video (qvid1) and stops cleanly
+    // Admin advances to next queued video (qvid1), tests YouTube queueing/start and radioChannels in server detail
     const nextRes = await owner.request(`/cinema/${voiceChannel.id}/queue/next`, 'POST', {});
     assert.equal(nextRes.session.id, 'qvid1');
     assert.equal(nextRes.queue.length, 0);
-    await owner.request(`/cinema/${voiceChannel.id}/control`, 'POST', { command: 'stop', id: 'qvid1', version: nextRes.session.version });
+    const ytQueued = await member.request(`/cinema/${voiceChannel.id}/queue`, 'POST', { sourceType: 'youtube', youtubeUrl: 'https://youtu.be/dQw4w9WgXcQ', title: 'YouTube Smoke' }, 201);
+    assert.equal(ytQueued.queue.length, 1);
+    assert.equal(ytQueued.queue[0].youtubeId, 'dQw4w9WgXcQ');
+    const ytStarted = await owner.request(`/cinema/${voiceChannel.id}/control`, 'POST', { command: 'start-youtube', youtubeUrl: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ', title: 'BBB YouTube' });
+    assert.equal(ytStarted.session.id, 'yt:aqz-KE-bpKQ');
+    assert.equal(ytStarted.session.sourceType, 'youtube');
+    await owner.request(`/cinema/${voiceChannel.id}/control`, 'POST', { command: 'stop', id: 'yt:aqz-KE-bpKQ', version: ytStarted.session.version });
+
+    a2.send({ type: 'radio:set', stationName: 'Radio Teste', streamUrl: 'https://stream.example.test/radio.mp3' });
+    await b2.next('radio:update');
+    const srvDetailWithRadio = await owner.request(`/servers/${server.id}`);
+    assert.equal(srvDetailWithRadio.radioChannels.length, 1);
+    assert.equal(srvDetailWithRadio.radioChannels[0].stationName, 'Radio Teste');
+    a2.send({ type: 'radio:set', streamUrl: '' });
+    await b2.next('radio:update');
     a2.ws.terminate();
     b2.ws.terminate();
-    console.log('PASS: cineminha collective queue, admin reorder/play-now/delete and starter vs member permissions');
+    console.log('PASS: cineminha collective queue, YouTube source, admin/starter permissions, and Radex radioChannels');
+    await anon.request('/radio/stations?category=destaques', 'GET', undefined, 401);
+    const radioTop = await owner.request('/radio/stations?category=destaques&limit=24');
+    assert.ok(Array.isArray(radioTop.stations) && radioTop.stations.length >= 6);
+    for (const st of radioTop.stations) {
+      assert.ok(typeof st.url === 'string' && st.url.startsWith('https://'), `Expected https stream url, got ${st.url}`);
+    }
+    const radioBr = await owner.request('/radio/stations?category=brasil&country=BR&limit=24');
+    assert.ok(Array.isArray(radioBr.stations) && radioBr.stations.length >= 4);
+    console.log('PASS: /api/radio/stations multi-API directory and HTTPS enforcement');
   }
   assert.equal((await owner.request('/auth/me')).user.display_name,'Owner Test');
   assert.equal((await owner.request(`/servers/${server.id}`)).members.length,2);

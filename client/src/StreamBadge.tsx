@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Avatar } from './components';
-import type { StreamViewer } from './community';
-import { IcEye, IcFilm, IcScreen } from './icons';
+import type { RadioState, StreamViewer } from './community';
+import { IcEye, IcFilm, IcRadio, IcScreen, IcVolume, IcVolumeOff } from './icons';
 
 function clampPosition(rect: DOMRect, width: number, height: number, align: 'right' | 'top' = 'right') {
   const pad = 10;
@@ -298,6 +298,222 @@ export function LiveBadge({
               >
                 {isSelf ? 'Ver minha transmissão' : 'Ver transmissão'}
               </button>
+            )}
+          </div>
+        </div>,
+        document.body,
+      )}
+    </span>
+  );
+}
+
+/**
+ * Indicador TOCANDO para o bot Radex na lista de chamada / membros, com equalizador animado e pop-up de estação.
+ * Ouvir a rádio da sala é sempre opt-in individual do usuário.
+ */
+export function RadioBadge({
+  radio,
+  channelName,
+  listening,
+  volume,
+  onListen,
+  onStopListen,
+  onVolume,
+  onOpenRadinho,
+  children,
+}: {
+  radio: RadioState;
+  channelName?: string;
+  listening: boolean;
+  volume?: number;
+  onListen: () => void;
+  onStopListen: () => void;
+  onVolume?: (v: number) => void;
+  onOpenRadinho?: () => void;
+  children?: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const [artFailed, setArtFailed] = useState('');
+  const [pos, setPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
+  const wrapRef = useRef<HTMLSpanElement>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  const openTimer = useRef<number>();
+  const closeTimer = useRef<number>();
+
+  const updatePos = () => {
+    const el = btnRef.current || wrapRef.current;
+    if (!el) return;
+    setPos(clampPosition(el.getBoundingClientRect(), 268, 232, 'right'));
+  };
+
+  const openNow = () => {
+    clearTimeout(closeTimer.current);
+    clearTimeout(openTimer.current);
+    updatePos();
+    setOpen(true);
+  };
+  const scheduleOpen = () => {
+    clearTimeout(closeTimer.current);
+    clearTimeout(openTimer.current);
+    openTimer.current = window.setTimeout(() => {
+      updatePos();
+      setOpen(true);
+    }, 180);
+  };
+  const scheduleClose = () => {
+    clearTimeout(openTimer.current);
+    clearTimeout(closeTimer.current);
+    closeTimer.current = window.setTimeout(() => setOpen(false), 220);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (wrapRef.current?.contains(target) || popRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('pointerdown', onDocDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDocDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  useEffect(() => () => {
+    clearTimeout(openTimer.current);
+    clearTimeout(closeTimer.current);
+  }, []);
+
+  const showArt = radio.favicon && artFailed !== radio.favicon;
+
+  return (
+    <span
+      ref={wrapRef}
+      className="rc-live-row-wrap rc-radex-row-wrap"
+      onPointerEnter={(e) => { if (e.pointerType !== 'touch') scheduleOpen(); }}
+      onPointerLeave={(e) => { if (e.pointerType !== 'touch') scheduleClose(); }}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (open) setOpen(false);
+        else openNow();
+      }}
+    >
+      {children}
+      <button
+        ref={btnRef}
+        type="button"
+        className={`rc-radex-badge ${listening ? 'is-listening' : ''}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`Radex tocando ${radio.stationName}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (open) setOpen(false);
+          else openNow();
+        }}
+      >
+        <span className="rc-eq-mini" aria-hidden="true"><i /><i /><i /></span>
+        <span>TOCANDO</span>
+      </button>
+      {open && createPortal(
+        <div
+          ref={popRef}
+          className="rc-live-popover rc-radex-popover"
+          role="dialog"
+          aria-label={`Radex tocando ${radio.stationName}`}
+          style={{ left: pos.left, top: pos.top }}
+          onPointerEnter={() => clearTimeout(closeTimer.current)}
+          onPointerLeave={scheduleClose}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="rc-live-pop-head">
+            <Avatar avatar="/radex.webp" size={32} />
+            <div className="rc-live-pop-meta">
+              <div className="rc-live-pop-title">
+                <strong>Radex</strong>
+                <span className={`rc-radex-badge ${listening ? 'is-listening' : ''}`}>
+                  <span className="rc-eq-mini" aria-hidden="true"><i /><i /><i /></span>
+                  <span>TOCANDO</span>
+                </span>
+              </div>
+              <small>
+                Por {radio.startedByName}{channelName ? ` · ${channelName}` : ''}
+              </small>
+            </div>
+          </div>
+
+          <div className="rc-radex-pop-station">
+            <div className="rc-radex-pop-art">
+              {showArt ? (
+                <img src={radio.favicon} alt="" onError={() => setArtFailed(radio.favicon)} />
+              ) : (
+                <img src="/radex.webp" alt="Radex" />
+              )}
+            </div>
+            <div className="rc-radex-pop-info">
+              <strong title={radio.stationName}>{radio.stationName}</strong>
+              <small>{listening ? 'Você está ouvindo na call' : 'Clique abaixo para ouvir'}</small>
+            </div>
+          </div>
+
+          {listening && typeof volume === 'number' && onVolume && (
+            <div className="rc-radex-pop-vol">
+              {volume <= 0 ? <IcVolumeOff size={15} /> : <IcVolume size={15} />}
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={volume}
+                aria-label="Volume do Radinho"
+                onChange={(e) => onVolume(Number(e.target.value))}
+              />
+              <span>{volume}%</span>
+            </div>
+          )}
+
+          <div className="rc-live-pop-actions">
+            {listening ? (
+              <>
+                <button
+                  type="button"
+                  className="rc-secondary rc-danger-text"
+                  onClick={() => { setOpen(false); onStopListen(); }}
+                >
+                  Parar de ouvir
+                </button>
+                {onOpenRadinho && (
+                  <button
+                    type="button"
+                    className="rc-secondary"
+                    onClick={() => { setOpen(false); onOpenRadinho(); }}
+                  >
+                    <IcRadio size={14} /> Trocar rádio
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="rc-primary"
+                  onClick={() => { setOpen(false); onListen(); }}
+                >
+                  <IcVolume size={14} /> Ouvir radinho
+                </button>
+                {onOpenRadinho && (
+                  <button
+                    type="button"
+                    className="rc-secondary"
+                    onClick={() => { setOpen(false); onOpenRadinho(); }}
+                  >
+                    Trocar
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>,

@@ -2218,3 +2218,205 @@
   pointer-events: none;
   animation: cin-slide 0.16s ease-out;
 }
+
+/* YouTube IFrame inside Cineminha + Cinex brand button + Conteúdo sub-views */
+.cin-yt-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: #000;
+  overflow: hidden;
+}
+.cin-yt-frame,
+.cin-yt-frame iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  pointer-events: none;
+  display: block;
+}
+.cin-yt-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: transparent;
+  cursor: pointer;
+}
+.cin-controls .cin-drawer-brand {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  min-height: 28px;
+  padding: 2px 6px;
+  gap: 7px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.cin-controls .cin-drawer-brand img {
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+.cin-controls .cin-drawer-brand strong {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #f6f7fb;
+  padding: 0;
+}
+.cin-controls .cin-drawer-brand span {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--accent-neon, #c4b5fd);
+}
+.cin-content-sources {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  flex-shrink: 0;
+}
+.cin-controls .cin-content-sources button {
+  min-height: 26px;
+  padding: 0 6px;
+  gap: 4px;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #b4bcd0;
+}
+.cin-controls .cin-content-sources button.is-selected {
+  background: var(--accent-soft, rgba(167, 139, 250, 0.22));
+  color: var(--accent-neon, #c4b5fd);
+  border: 1px solid rgba(167, 139, 250, 0.35);
+}
+.cin-mini-top-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.cin-controls .cin-mini-upload-btn {
+  min-height: 29px;
+  padding: 0 9px;
+  gap: 5px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--accent-soft, rgba(167, 139, 250, 0.2));
+  color: var(--accent-neon, #c4b5fd);
+  flex-shrink: 0;
+}
+.cin-mini-upload-prog {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 11px;
+  color: #c1c6d1;
+  flex-shrink: 0;
+}
+.cin-mini-upload-prog progress {
+  width: 100%;
+  height: 4px;
+}
+.cin-mini-magnet-pane,
+.cin-mini-yt-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  flex: 1;
+}
+.cin-mini-magnet-status {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+.cin-mini-magnet-status strong {
+  font-size: 11.5px;
+  color: #f6f7fb;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cin-mini-magnet-status span {
+  font-size: 10.5px;
+  color: #9ba3b4;
+}
+.cin-mini-dir {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cin-controls .cin-mini-dir-btn {
+  min-height: 24px;
+  padding: 2px 6px;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #d0d5e2;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.cin-controls .cin-mini-dir-btn small {
+  border: 0;
+  margin: 0 0 0 auto;
+  padding: 0;
+  font-size: 10px;
+}
+.cin-mini-item.is-selected {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.08);
+}
+.cin-mini-yt-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.cin-mini-yt-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.cin-controls .cin-mini-cta.is-primary {
+  background: var(--accent-neon, #a78bfa);
+  color: #101217;
+}
+.cin-mini-yt-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.cin-mini-yt-note strong {
+  font-size: 12px;
+  color: #f6f7fb;
+}
+.cin-mini-yt-note p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #c1c6d1;
+}
+.cin-controls .cin-mini-yt-note small {
+  border: 0;
+  margin: 2px 0 0;
+  padding: 0;
+  font-size: 10px;
+  line-height: 1.35;
+  color: #8f98aa;
+}

@@ -63,6 +63,7 @@ export function CallStage({
   avatarOf,
   deafened,
   radioPlaying,
+  radioListening,
   roomRadio,
   callLayout,
   watchedStreams,
@@ -91,6 +92,7 @@ export function CallStage({
   onStopScreen,
   onChangeScreenAudio,
   onOpenRadinho,
+  onToggleRadioListen,
   onOpenCinema,
   cinemaActive,
   cinemaRef,
@@ -106,6 +108,7 @@ export function CallStage({
   avatarOf: (value: string, name: string) => string;
   deafened: boolean;
   radioPlaying: boolean;
+  radioListening?: boolean;
   roomRadio: RadioState | null;
   callLayout: CallLayout;
   watchedStreams: string[];
@@ -134,6 +137,7 @@ export function CallStage({
   onStopScreen: () => void;
   onChangeScreenAudio: (on: boolean) => void;
   onOpenRadinho: () => void;
+  onToggleRadioListen?: () => void;
   onOpenCinema: () => void;
   cinemaActive: boolean;
   cinemaRef: (element: HTMLDivElement | null) => void;
@@ -420,9 +424,11 @@ export function CallStage({
             meId={userId}
             avatarOf={avatarOf}
             radioActive={radioPlaying}
+            radioListening={radioListening}
             roomRadio={roomRadio}
             onSelectPeer={onOpenVolumeModal}
             onOpenRadinho={onOpenRadinho}
+            onToggleRadioListen={onToggleRadioListen}
             onOpenCinema={onOpenCinema}
             cinemaActive={cinemaActive}
           />

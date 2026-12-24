@@ -74,8 +74,9 @@ export type MagnetSnapshot = {
 
 export type CinemaQueueItem = {
   qid: string;
-  sourceType: 'library' | 'magnet';
+  sourceType: 'library' | 'magnet' | 'youtube';
   videoId?: string;
+  youtubeId?: string;
   magnetUri?: string;
   magnetInfoHash?: string;
   magnetFileIndex?: number;
@@ -104,7 +105,8 @@ export type CinemaState = {
     version: number;
     starterId?: string;
     starterName?: string;
-    sourceType?: 'library' | 'magnet';
+    sourceType?: 'library' | 'magnet' | 'youtube';
+    youtubeId?: string;
     title?: string;
     remux?: boolean;
     playbackMode?: 'direct' | 'hls';
@@ -167,6 +169,11 @@ type PendingConfirm =
       fileIndex?: number | null;
     }
   | {
+      kind: 'replace-youtube';
+      youtubeUrl: string;
+      title: string;
+    }
+  | {
       kind: 'delete-folder';
       folderId: string;
       folderName: string;
@@ -178,6 +185,7 @@ type Props = {
   onWatch: () => void;
   onLeave: () => void;
   open: boolean;
+  onOpen?: () => void;
   event: CinemaState | null;
   magnetEvent?: Record<string, any> | null;
   revision: number;
@@ -356,6 +364,7 @@ export default function Cineminha({
   channelId,
   channelName,
   open,
+  onOpen,
   event,
   magnetEvent,
   revision,
@@ -410,7 +419,7 @@ export default function Cineminha({
   }, [magnetEvent]);
 
   useEffect(() => {
-    if (!open || !magnetOpen) return;
+    if (!connected || (!magnetOpen && !stage)) return;
     let mounted = true;
     void api<{ magnet: MagnetSnapshot | null; cached?: CachedTorrent[] }>(root + '/magnet')
       .then((res) => {
@@ -424,7 +433,7 @@ export default function Cineminha({
       })
       .catch(() => {});
     return () => { mounted = false; };
-  }, [open, magnetOpen, root]);
+  }, [connected, open, magnetOpen, stage, root]);
 
   useEffect(() => {
     if (!stage || !open && !event?.session) return;
@@ -608,10 +617,10 @@ export default function Cineminha({
     }, 15000);
     return () => clearInterval(timer);
   }, [processing, connected, stage, open, reload]);
-  const current: Video | undefined = session?.sourceType === 'magnet'
+  const current: Video | undefined = session?.sourceType === 'magnet' || session?.sourceType === 'youtube'
     ? {
         id: session.id,
-        title: session.title || 'Magnet Link',
+        title: session.title || (session.sourceType === 'youtube' ? 'YouTube' : 'Magnet Link'),
         folder: null,
         editable: false,
         status: 'ready',
@@ -660,7 +669,7 @@ export default function Cineminha({
       return false;
     }
   }
-  async function control(command: string, position?: number, id = session?.id, resume = false) {
+  async function control(command: string, position?: number, id = session?.id, resume = false, extra?: { youtubeUrl?: string; title?: string }) {
     setError('');
     try {
       sync(
@@ -669,16 +678,17 @@ export default function Cineminha({
           position,
           id,
           resume,
+          ...extra,
           version: session?.version,
         }),
       );
       setActive('');
-      if (command === 'start' || command === 'start-magnet') {
+      if (command === 'start' || command === 'start-magnet' || command === 'start-youtube') {
         setSearch('');
         setFilter('all');
         onWatch();
       }
-      if (command === 'start' || command === 'start-magnet' || command === 'stop') await reload();
+      if (command === 'start' || command === 'start-magnet' || command === 'start-youtube' || command === 'stop') await reload();
     } catch (e) {
       report(e);
       void reload();
@@ -732,6 +742,57 @@ export default function Cineminha({
       report(e);
       return false;
     }
+  }
+  async function queueYouTube(youtubeUrl: string) {
+    setError('');
+    try {
+      const next = await api<CinemaState>(root + '/queue', 'POST', {
+        sourceType: 'youtube',
+        youtubeUrl,
+      });
+      sync(next);
+      const added = next.queue?.[next.queue.length - 1];
+      flashNotice(added?.title ? `"${added.title}" adicionado à fila.` : 'Vídeo do YouTube adicionado à fila.');
+      return true;
+    } catch (e) {
+      report(e);
+      return false;
+    }
+  }
+  function watchYouTube(youtubeUrl: string, title = 'Vídeo do YouTube') {
+    if (session) {
+      setPendingConfirm({
+        kind: 'replace-youtube',
+        youtubeUrl,
+        title,
+      });
+      return;
+    }
+    void control('start-youtube', 0, undefined, false, { youtubeUrl });
+  }
+  async function selectMagnetFile(fileIndex: number) {
+    setError('');
+    try {
+      const res = await api<{ magnet: MagnetSnapshot }>(root + '/magnet/select', 'POST', { index: fileIndex });
+      setMagnetStatus(res.magnet);
+      return res.magnet;
+    } catch (e) {
+      report(e);
+      return null;
+    }
+  }
+  async function watchMagnetFile(fileIndex: number, title: string) {
+    const snap = await selectMagnetFile(fileIndex);
+    if (!snap) return;
+    if (session && session.id !== 'magnet:' + snap.infoHash + ':' + fileIndex) {
+      setPendingConfirm({
+        kind: 'replace-magnet',
+        title,
+        fileIndex,
+      });
+      return;
+    }
+    void control('start-magnet');
   }
   async function playQueueItem(qid: string) {
     setError('');
@@ -869,9 +930,19 @@ export default function Cineminha({
                 canControl={canControl}
                 offset={offset}
                 control={control}
+                uploadProgress={progress}
+                onOpenLibrary={() => onOpen?.()}
+                onUploadVideo={(file) => upload(file)}
                 onQueueVideo={(v) => queueLibrary(v, false)}
                 onSwitchVideo={(v) => watch(v, false)}
-                onQueueMagnet={(uri) => queueMagnet({ magnetUri: uri })}
+                onQueueMagnet={(opts) => queueMagnet(opts)}
+                onLoadMagnet={(uri, fileIdx) => submitMagnet(uri, fileIdx)}
+                onSelectMagnetFile={(idx) => selectMagnetFile(idx)}
+                onWatchMagnetFile={(idx, title) => watchMagnetFile(idx, title)}
+                cachedTorrents={cachedTorrents}
+                magnetBusy={magnetBusy}
+                onQueueYouTube={(url) => queueYouTube(url)}
+                onWatchYouTube={(url) => watchYouTube(url)}
                 onPlayQueueItem={playQueueItem}
                 onReorderQueue={reorderQueue}
                 onRemoveQueueItem={removeQueueItem}
@@ -1782,6 +1853,8 @@ export default function Cineminha({
                           setPendingConfirm(null);
                           if (target.kind === 'replace-library') {
                             void control('start', 0, target.video.id, target.resume);
+                          } else if (target.kind === 'replace-youtube') {
+                            void control('start-youtube', 0, undefined, false, { youtubeUrl: target.youtubeUrl });
                           } else {
                             void control('start-magnet');
                           }
@@ -1799,6 +1872,8 @@ export default function Cineminha({
                         setPendingConfirm(null);
                         if (target.kind === 'replace-library') {
                           void queueLibrary(target.video, target.resume);
+                        } else if (target.kind === 'replace-youtube') {
+                          void queueYouTube(target.youtubeUrl);
                         } else {
                           void queueMagnet({
                             magnetUri: target.magnetUri,

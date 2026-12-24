@@ -8,6 +8,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
 import { all, db, one, run, transaction } from './database.js';
 import { createCinema } from './cinema.js';
+import { queryRadioStations } from './radio.js';
 import { StreamRegistry, parseStreamKey, parseThumbDataUrl, MAX_THUMB_BYTES } from './streamState.js';
 import {
   attachServerExtras, canManageExpressions, hasPerm, indexGifBytes, isBannedFromServer,
@@ -566,7 +567,7 @@ export function createCommunity(app: Express) {
     if (![...clients].some(c => c.voice?.channelId === voice.channelId)) cinema.clear(voice.channelId);
     broadcast(voice.serverId, { type: 'voice:leave', userId: voice.userId, channelId: voice.channelId });
     if (![...clients].some(c => c.voice?.channelId === voice.channelId) && channelRadios.delete(voice.channelId)) {
-      broadcast(voice.serverId, { type: 'radio:update', channelId: voice.channelId, radio: null });
+      broadcast(voice.serverId, { type: 'radio:update', channelId: voice.channelId, serverId: voice.serverId, radio: null });
     }
     if (rtc) {
       try { await rtc.removeParticipant(voice.channelId, voice.userId); }
@@ -1102,6 +1103,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
         .map(u => ({ ...u, server_tag: serverTagOf(u.id), joined_at: Number(u.joined_at || 0), role_ids: roleMap.get(u.id) || [], online: online.has(u.id) })),
       voices: [...clients].flatMap(c => c.voice?.serverId === serverId ? [c.voice] : []),
       cinemaChannels: cinema.activeChannels().filter(id => one('SELECT 1 FROM channels WHERE id=? AND server_id=?', id, serverId)),
+      radioChannels: [...channelRadios.values()].filter(r => r.serverId === serverId),
       streamViewers: streams.serverViewers(all<{ id: string }>('SELECT id FROM channels WHERE server_id=? AND type=?', serverId, 'voice').map(r => r.id)),
       streamThumbs: streams.serverThumbs(all<{ id: string }>('SELECT id FROM channels WHERE server_id=? AND type=?', serverId, 'voice').map(r => r.id)),
     });
@@ -1159,6 +1161,18 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
       'Content-Length': String(thumb.data.length),
     });
     res.end(thumb.data);
+  }));
+  api.get('/radio/stations', route(async (req, res) => {
+    const user = me(res).user;
+    limit(`radio-browse:${user.id}`, 45, 60_000);
+    const result = await queryRadioStations({
+      category: req.query.category,
+      country: req.query.country,
+      q: req.query.q,
+      offset: req.query.offset,
+      limit: req.query.limit,
+    });
+    res.json(result);
   }));
   api.patch('/servers/:id', route((req, res) => {
     const serverId = String(req.params.id);
@@ -2175,7 +2189,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
               const streamUrl = typeof msg.streamUrl === 'string' ? msg.streamUrl.trim() : '';
               if (!streamUrl) {
                 channelRadios.delete(client.voice.channelId);
-                broadcast(client.voice.serverId, { type: 'radio:update', channelId: client.voice.channelId, radio: null });
+                broadcast(client.voice.serverId, { type: 'radio:update', channelId: client.voice.channelId, serverId: client.voice.serverId, radio: null });
               } else {
                 if (streamUrl.length > 500 || !/^https:\/\/\S+$/i.test(streamUrl)) fail(400, 'URL da rádio inválida.');
                 const stationName = text(msg.stationName, 1, 80, 'Estação');
@@ -2191,7 +2205,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
                   updatedAt: Date.now(),
                 };
                 channelRadios.set(client.voice.channelId, radio);
-                broadcast(client.voice.serverId, { type: 'radio:update', channelId: client.voice.channelId, radio });
+                broadcast(client.voice.serverId, { type: 'radio:update', channelId: client.voice.channelId, serverId: client.voice.serverId, radio });
               }
             } else if (msg.type === 'reaction' && client.voice) {
               limit(`reaction:${session.user.id}`, 2, 1000);

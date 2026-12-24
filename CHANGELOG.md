@@ -1,5 +1,24 @@
 # Histórico
 
+## 24/12/2026 — Novo Radinho 24h (Multi-API + Hero 3D), Bot Radex, avatar Cinex e Cineminha completo • Desktop 1.0.37 e iOS 1.0.29 (30)
+
+- **Revamp visual do Radinho com banner 3D do Radex ([`radex-hero.webp`](client/public/radex-hero.webp), [`RadinhoModal.tsx`](client/src/RadinhoModal.tsx), [`workspace.css`](client/src/workspace.css)):**
+  - Novo banner hero 3D `.rc-radinho-hero` (mais compacto que o do Cineminha, com o mascote quadrado Y2K `Radex` sobre uma mesinha de madeira no tema escuro oficial), seletor `Na sala / Só pra mim`, botão para colar **URL HTTPS** direta de streaming e botão de áudio local no topo.
+  - Layout em grade responsiva (2 colunas no desktop e 1 no mobile), barra de busca + filtro por país, 17 abas de categorias e estilos (`Em alta 24h`, `Favoritas`, `Brasil`, `Internacional`, `Lo-Fi & Chill`, `Sertanejo & Forró`, `Pagode & Samba`, `MPB & Brasilidades`, `Pop & Hits`, `Rock & Metal`, `Eletrônica & Synth`, `Hip-Hop & Rap`, `Animes & Games`, `Jazz & Blues`, `Flashback 80s/90s`, `Clássica`, `Notícias & Esportes`), paginação *Carregar mais estações* e deck inferior com controle de volume e mudo.
+- **Agregador multi-API de rádios no backend ([`server/src/radio.ts`](server/src/radio.ts), [`community.ts`](server/src/community.ts)):**
+  - Novo endpoint autenticado `GET /api/radio/stations` com cache em memória combinando **4 fontes** sem anúncios intrusivos: curadoria verificada 24h (Hunter.FM, 89 FM, Antena 1, Saudade FM, Radio Paradise, Nightride FM, NTS, FluxFM Chillhop, Radio France FIP), **SomaFM** (`api.somafm.com/channels.json`), **OnlineRadios API** (`onlineradios.app/api/v1`) e **Radio-Browser** com failover entre espelhos (`de1`, `fi1`, `nl1`, `at1`).
+  - Filtragem estrita de streams diretos em **`https://`** compatíveis com `<audio>` em navegadores desktop/mobile e deduplicação automática por URL e nome.
+- **Bot Radex e experiência opt-in do Radinho ([`radex.webp`](client/public/radex.webp), [`StreamBadge.tsx`](client/src/StreamBadge.tsx), [`Workspace.tsx`](client/src/Workspace.tsx), [`CyberLounge.tsx`](client/src/CyberLounge.tsx), [`RadinhoModal.tsx`](client/src/RadinhoModal.tsx), [`icons.tsx`](client/src/icons.tsx), [`community.ts`](server/src/community.ts)):**
+  - Criado o mascote quadrado Y2K `Radex` (`client/public/radex.webp`, com grade horizontal, mostrador retrô e visual alinhado ao `Cinex`) e atualizado o ícone `IcRadio`.
+  - Radinho integrado como bot `Radex` na seção `BOTS — 2`, na lista do canal de voz e no `CyberLounge`, exibindo badge **`TOCANDO`** com equalizador animado e pop-up contextual com estação atual, volume e controles.
+  - **Áudio opt-in individual:** entrar em uma call ou outro usuário ligar a rádio não inicia reprodução automática; cada participante escolhe quando ouvir clicando em **Ouvir radinho** / **Parar de ouvir** no pop-up do `Radex`.
+  - Adicionado `radioChannels` em `GET /api/servers/:serverId` e `serverId` em `radio:update` para visibilidade fora da call.
+- **Correção do avatar do Cinex ([`components.tsx`](client/src/components.tsx)):**
+  - `Avatar` agora reconhece rotas locais de imagem (`/cinex.webp`, `/radex.webp`), corrigindo o pop-up do `Cinex` que exibia o caminho em texto no lugar da imagem.
+- **Aba `Conteúdo` completa, botão `Cinex Biblioteca ↗` e YouTube sincronizado ([`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx), [`Cineminha.tsx`](client/src/Cineminha.tsx), [`cinema.ts`](server/src/cinema.ts), [`cineminha.css`](client/src/cineminha.css)):**
+  - Adicionado botão clicável **Cinex Biblioteca ↗** no topo do menu lateral do player para abrir a biblioteca completa (upload e organização de pastas) mesmo durante uma reprodução.
+  - Aba `Conteúdo` reorganizada em 3 sub-abas dentro do menu lateral: **`Biblioteca`** (busca, filtros, pastas e botão rápido de envio/upload de vídeo), **`Magnet`** (colar link e explorar a árvore de pastas/arquivos reais do torrent com ações diretas `+ Fila` e `▶ Tocar`) e **`YouTube`** (`start-youtube` + fila coletiva sincronizada com IFrame Player `controls=0` controlado pelos controles do Cineminha).
+
 ## 24/12/2026 — Controle lateral do Cineminha em 3 abas, fila coletiva, modais nativos e permissões • Desktop 1.0.36 e iOS 1.0.28 (29)
 
 - **Menu lateral em 3 abas no player do Cineminha ([`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx), [`cineminha.css`](client/src/cineminha.css)):**

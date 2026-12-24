@@ -92,7 +92,7 @@ export interface Message {
   reply_to?: ReplyPreview | null;
   reactions?: MessageReaction[];
 }
-export interface Detail { server: Community; categories: Category[]; channels: Channel[]; members: Member[]; voices: Voice[]; roles?: ServerRole[]; cinemaChannels?: string[]; streamViewers?: Record<string, Record<string, StreamViewer[]>>; streamThumbs?: Record<string, Record<string, number>> }
+export interface Detail { server: Community; categories: Category[]; channels: Channel[]; members: Member[]; voices: Voice[]; roles?: ServerRole[]; cinemaChannels?: string[]; radioChannels?: RadioState[]; streamViewers?: Record<string, Record<string, StreamViewer[]>>; streamThumbs?: Record<string, Record<string, number>> }
 
 export interface ServerEmoji {
   id: string;

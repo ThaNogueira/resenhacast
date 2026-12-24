@@ -33,7 +33,7 @@ import type { CallLayout } from './CallStage';
 import { ChatPanel, createChatDraft } from './ChatPanel';
 import { ConversationTabs, targetKey, type ConversationTab, type TabTarget } from './ConversationTabs';
 import { playSound, playStartupOnce, setSoundPreferences } from './sounds';
-import { LiveBadge } from './StreamBadge';
+import { LiveBadge, RadioBadge } from './StreamBadge';
 import { StreamPip } from './StreamPip';
 import type { ServerSettingsTab } from './ServerSettingsModal';
 import { applyPerformance, loadPerformance, type PerformancePrefs } from './performance';
@@ -765,6 +765,9 @@ export default function Workspace() {
   const [radinhoOpen, setRadinhoOpen] = useState(false);
   const [cinemaOpen, setCinemaOpen] = useState(false);
   const [cinexProfile, setCinexProfile] = useState(false);
+  const [radexProfile, setRadexProfile] = useState(false);
+  const [listenRadio, setListenRadio] = useState(false);
+  const pendingRadioListenRef = useRef<string | null>(null);
   const changingAudio = useRef(false);
   const [cinemaState, setCinemaState] = useState<CinemaState | null>(null);
   const [cinemaMagnet, setCinemaMagnet] = useState<Record<string, any> | null>(null);
@@ -1213,8 +1216,9 @@ export default function Workspace() {
     setCall(null); setCallView(false); setWatching(null); setFocusedCamera(null);
     setWatchedStreams([]); setPrimaryStream(null); setPipStreamKey(null); setPipHidden(false);
     pendingWatchRef.current = null;
+    pendingRadioListenRef.current = null;
     closeDockPopovers(); setJoining(false); setConnection('disconnected');
-    setRoomRadio(null); setAudioBlocked(false);
+    setRoomRadio(null); setListenRadio(false); setAudioBlocked(false);
   }
   function disconnect() { if (current.current.call) playSound('leave'); socket.current?.send({ type: 'voice:leave' }); endLocalCall(); }
   async function toggleMicWithSound() {
@@ -1853,7 +1857,21 @@ export default function Workspace() {
       }
     }
     else if (event.type === 'radio:update') {
-      if (event.channelId === current.current.call?.channelId) setRoomRadio(event.radio || null);
+      const nextRadio = event.radio || null;
+      const srvId = event.serverId || nextRadio?.serverId || detail?.server.id || current.current.call?.serverId || '';
+      if (srvId) {
+        const patchDetail = (d: Detail): Detail => {
+          const prevList = d.radioChannels || [];
+          const filtered = prevList.filter(r => r.channelId !== event.channelId);
+          return { ...d, radioChannels: nextRadio ? [...filtered, nextRadio] : filtered };
+        };
+        setDetail(prev => (prev && prev.server.id === srvId ? patchDetail(prev) : prev));
+        setServerDetails(prev => (prev[srvId] ? { ...prev, [srvId]: patchDetail(prev[srvId]) } : prev));
+      }
+      if (event.channelId === current.current.call?.channelId) {
+        setRoomRadio(nextRadio);
+        if (!nextRadio) setListenRadio(false);
+      }
     }
     else if (event.type === 'voice:joined') {
       const generation = ++callGeneration.current;
@@ -1886,6 +1904,10 @@ export default function Workspace() {
           const targetKey = pendingWatchRef.current;
           pendingWatchRef.current = null;
           watchStream(targetKey);
+        }
+        if (pendingRadioListenRef.current === event.channelId) {
+          pendingRadioListenRef.current = null;
+          setListenRadio(true);
         }
       })().catch(e => { if (generation === callGeneration.current) { disconnect(); notifyError(e); } });
     } else if (event.type === 'voice:ended') { if (current.current.call) playSound('leave'); endLocalCall(); if (event.reason) setNotice(event.reason); }
@@ -2034,7 +2056,7 @@ export default function Workspace() {
     return () => window.clearInterval(id);
   }, []);
 
-  const activeRadioUrl = watchCinema && callView && cinemaState?.session ? '' : localRadio?.url || roomRadio?.streamUrl || '';
+  const activeRadioUrl = watchCinema && callView && cinemaState?.session ? '' : (localRadio?.url || (listenRadio && roomRadio?.streamUrl ? roomRadio.streamUrl : ''));
   useEffect(() => {
     const el = radioAudioRef.current;
     if (!el) return;
@@ -2568,6 +2590,12 @@ export default function Workspace() {
   const owner = detail?.server.owner_id === user.id;
   const liveCinemas = detail?.channels.filter(ch => ch.type === 'voice' &&
     (call?.channelId === ch.id ? !!cinemaState?.session : detail.cinemaChannels?.includes(ch.id))) || [];
+  const liveRadios = (detail?.channels.filter(ch => ch.type === 'voice') || [])
+    .map(ch => ({
+      channel: ch,
+      radio: call?.channelId === ch.id ? roomRadio : (detail?.radioChannels?.find(r => r.channelId === ch.id) || null),
+    }))
+    .filter((entry): entry is { channel: Channel; radio: RadioState } => Boolean(entry.radio));
   function watchCinex(channel: Channel) {
     setCinexProfile(false);
     setMembersOpen(false);
@@ -2577,6 +2605,17 @@ export default function Workspace() {
       watchStream(key);
     } else {
       safe(() => joinVoice(channel, key));
+    }
+  }
+  function listenRadex(channel: Channel) {
+    setRadexProfile(false);
+    setMembersOpen(false);
+    setLocalRadio(null);
+    if (call?.channelId === channel.id) {
+      setListenRadio(true);
+    } else {
+      pendingRadioListenRef.current = channel.id;
+      safe(() => joinVoice(channel));
     }
   }
   const ownedServers = servers.filter(s => s.owner_id === user.id);
@@ -2613,7 +2652,7 @@ export default function Workspace() {
     channel: 'Criar canal', 'rename-server': 'Editar servidor', 'rename-channel': 'Renomear canal',
     'delete-channel': 'Excluir canal', 'delete-message': 'Apagar mensagem', join: 'Entrar com convite',
   }[modal.kind] : '';
-  const radioPlaying = !!(localRadio || roomRadio);
+  const radioPlaying = !!(localRadio || (listenRadio && roomRadio));
   const callServerName = servers.find(s => s.id === call?.serverId)?.name || detail?.server.name || '';
   const textChannels = detail?.channels.filter(c => c.type === 'text') || [];
   const pendingFriendsCount = friendsState.incoming.length;
@@ -2988,8 +3027,8 @@ export default function Workspace() {
         {call && <button className="rc-server-icon rc-rail-util" title="Cineminha" aria-label="Abrir Cineminha" data-tip="Cineminha" onClick={() => { setSidebarOpen(false); setCinemaOpen(true); }}>
           <img src="/cinex.webp" style={{width:24,height:24}} alt="" />
         </button>}
-        <button className={`rc-server-icon rc-rail-util ${radioPlaying ? 'radio-live' : ''}`} title="Radinho" aria-label="Abrir Radinho" data-tip="Radinho" onClick={() => { setSidebarOpen(false); setRadinhoOpen(true); }}>
-          <IcRadio size={18} />
+        <button className={`rc-server-icon rc-rail-util ${radioPlaying ? 'radio-live' : ''}`} title="Radinho · Radex" aria-label="Abrir Radinho" data-tip="Radinho" onClick={() => { setSidebarOpen(false); setRadinhoOpen(true); }}>
+          <img src="/radex.webp" style={{width:24,height:24,objectFit:'contain'}} alt="" />
         </button>
       </nav>
 
@@ -3161,6 +3200,30 @@ export default function Workspace() {
                         </LiveBadge>
                       </div>
                     )}
+                    {(() => {
+                      const activeRadioEntry = liveRadios.find(x => x.channel.id === channel.id);
+                      if (!activeRadioEntry) return null;
+                      const isListeningChannel = call?.channelId === channel.id && listenRadio && !!roomRadio && !localRadio;
+                      return (
+                        <div className="rc-voice-person">
+                          <RadioBadge
+                            radio={activeRadioEntry.radio}
+                            channelName={channel.name}
+                            listening={isListeningChannel}
+                            volume={radioVolume}
+                            onListen={() => listenRadex(channel)}
+                            onStopListen={() => setListenRadio(false)}
+                            onVolume={setRadioVolume}
+                            onOpenRadinho={() => setRadinhoOpen(true)}
+                          >
+                            <button type="button" onClick={e => e.preventDefault()} aria-label={`Radex tocando ${activeRadioEntry.radio.stationName}`}>
+                              <img src="/radex.webp" alt="" width="24" height="24" style={{objectFit:'contain'}} />
+                              <span>Radex</span>
+                            </button>
+                          </RadioBadge>
+                        </div>
+                      );
+                    })()}
                     {channel.type === 'voice' && channelVoices.map(v => <div className="rc-voice-person" key={v.userId} onContextMenu={event => { event.preventDefault(); setVoiceContextTarget({ voice: v, x: event.clientX, y: event.clientY }); }}>
                       {v.screen ? (
                         <LiveBadge
@@ -3838,8 +3901,13 @@ export default function Workspace() {
               avatarOf={avatar}
               deafened={deafened}
               radioPlaying={radioPlaying}
+              radioListening={!!localRadio || (listenRadio && !!roomRadio)}
               roomRadio={roomRadio}
               onOpenRadinho={() => setRadinhoOpen(true)}
+              onToggleRadioListen={() => {
+                if (roomRadio) { setLocalRadio(null); setListenRadio(v => !v); }
+                else setRadinhoOpen(true);
+              }}
               onOpenCinema={() => setCinemaOpen(true)}
               cinemaActive={!!cinemaState?.session}
               cinemaRef={setCinemaStage}
@@ -4034,11 +4102,11 @@ export default function Workspace() {
       ) : membersOpen && !activeDmThread && (
         <aside className="rc-members" aria-label="Membros">
           <header>
-            <span>MEMBROS — {detail ? detail.members.length + 1 : 0}</span>
+            <span>MEMBROS — {detail ? detail.members.length + 2 : 0}</span>
             <IconButton className="rc-drawer-close" title="Fechar membros" onClick={() => setMembersOpen(false)}><IcClose size={15} /></IconButton>
           </header>
           {detail && <section>
-            <h3>BOTS — 1</h3>
+            <h3>BOTS — 2</h3>
             <div className="rc-member">
               <button onClick={() => setCinexProfile(true)}>
                 <span className="rc-member-avatar"><img width="32" height="32" src="/cinex.webp" alt="" /><i className="rc-presence online" /></span>
@@ -4060,6 +4128,30 @@ export default function Workspace() {
                 />
               )}
               {liveCinemas.length > 1 && <button className="rc-live" onClick={() => setCinexProfile(true)}>AO VIVO</button>}
+            </div>
+            <div className="rc-member">
+              <button onClick={() => setRadexProfile(true)}>
+                <span className="rc-member-avatar"><img width="32" height="32" style={{objectFit:'contain'}} src="/radex.webp" alt="" /><i className="rc-presence online" /></span>
+                <span><strong>Radex</strong><small>{liveRadios.length ? 'Tocando · ' + liveRadios.map(x => x.radio.stationName).join(', ') : 'Online · Radinho'}</small></span>
+              </button>
+              {liveRadios.length === 1 && (
+                <RadioBadge
+                  radio={liveRadios[0].radio}
+                  channelName={liveRadios[0].channel.name}
+                  listening={call?.channelId === liveRadios[0].channel.id && listenRadio && !!roomRadio && !localRadio}
+                  volume={radioVolume}
+                  onListen={() => listenRadex(liveRadios[0].channel)}
+                  onStopListen={() => setListenRadio(false)}
+                  onVolume={setRadioVolume}
+                  onOpenRadinho={() => setRadinhoOpen(true)}
+                />
+              )}
+              {liveRadios.length > 1 && (
+                <button className="rc-radex-badge" onClick={() => setRadexProfile(true)}>
+                  <span className="rc-eq-mini" aria-hidden="true"><i /><i /><i /></span>
+                  <span>TOCANDO</span>
+                </button>
+              )}
             </div>
           </section>}
           {detail && <MemberSections members={detail.members} roles={detail.roles} voices={voices}
@@ -4164,6 +4256,7 @@ export default function Workspace() {
               event={cinemaState}
               magnetEvent={cinemaMagnet}
               revision={cinemaRevision}
+              onOpen={() => setCinemaOpen(true)}
               onClose={() => setCinemaOpen(false)}
               volume={cinemaVolume}
               muted={cinemaMuted}
@@ -4208,18 +4301,20 @@ export default function Workspace() {
       <Suspense fallback={null}>
         <RadinhoModal
           inCall={!!call}
-          activeStation={localRadio ? { ...localRadio, scope: 'local' } : roomRadio ? { name: roomRadio.stationName, url: roomRadio.streamUrl, scope: 'room' } : null}
+          activeStation={localRadio ? { ...localRadio, scope: 'local' } : (listenRadio && roomRadio) ? { name: roomRadio.stationName, url: roomRadio.streamUrl, scope: 'room' } : null}
           roomRadio={roomRadio}
           volume={radioVolume}
           onVolume={setRadioVolume}
-          onPlayLocal={(s) => { playSound('radio'); setLocalRadio(s); }}
+          onPlayLocal={(s) => { playSound('radio'); setListenRadio(false); setLocalRadio(s); }}
           onPlayRoom={(s) => {
             playSound('radio');
             setLocalRadio(null);
+            setListenRadio(true);
             socket.current?.send({ type: 'radio:set', stationName: s.name, streamUrl: s.url, favicon: s.favicon });
           }}
           onStopAll={() => {
             setLocalRadio(null);
+            setListenRadio(false);
             if (roomRadio && call) socket.current?.send({ type: 'radio:set', streamUrl: '' });
           }}
           onClose={() => setRadinhoOpen(false)}
@@ -4328,6 +4423,17 @@ export default function Workspace() {
       <p>Eu passo o filme e mantenho a sala em sincronia. Entre em um canal de voz e abra o Cineminha para começar uma sessão.</p>
       {liveCinemas.map(ch => <button key={ch.id} className="rc-secondary" onClick={() => watchCinex(ch)}><IcFilm size={18} /> Assistir em {ch.name} <span className="rc-live">AO VIVO</span></button>)}
       {call?.serverId === detail.server.id && <button className="rc-primary" onClick={() => { setCinexProfile(false); setMembersOpen(false); setCinemaOpen(true); }}>Abrir Cineminha</button>}
+    </Dialog>}
+    {radexProfile && detail && <Dialog title="Radex" className="rc-cinex-profile" onClose={() => setRadexProfile(false)}>
+      <div className="rc-cinex-portrait"><img src="/radex.webp" alt="" width="96" height="96" /><strong>● Online · Bot do Radinho</strong></div>
+      <p>Eu toco estações de rádio e trilhas na call. Entre em um canal de voz e escolha quando quiser me ouvir!</p>
+      {liveRadios.map(({ channel, radio }) => (
+        <button key={channel.id} className="rc-secondary" onClick={() => listenRadex(channel)}>
+          <IcRadio size={18} /> Ouvir {radio.stationName} em {channel.name}
+          <span className="rc-radex-badge"><span className="rc-eq-mini" aria-hidden="true"><i /><i /><i /></span><span>TOCANDO</span></span>
+        </button>
+      ))}
+      <button className="rc-primary" onClick={() => { setRadexProfile(false); setMembersOpen(false); setRadinhoOpen(true); }}>Abrir Radinho</button>
     </Dialog>}
     {selectedVoice && <Dialog title={selectedVoice.name} onClose={() => setVolumeUser(null)}><p>Estes volumes mudam apenas o que você ouve.</p><VolumeDuo prefs={personPrefs(selectedVoice.userId)} hasScreenAudio={!!local.getScreenAudioStream(selectedVoice.userId)} onChange={patch => setAudioPrefs(previous => ({ ...previous, [selectedVoice.userId]: { ...personPrefs(selectedVoice.userId), ...patch } }))} /></Dialog>}
     {channelContextTarget && (() => {

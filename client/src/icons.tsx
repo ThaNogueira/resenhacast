@@ -284,10 +284,11 @@ export const IcAlert = (p: IconProps) => (
 
 export const IcRadio = (p: IconProps) => (
   <I {...p}>
-    <rect x="3" y="8" width="18" height="12" rx="2.5" />
-    <path d="M7 8 16 3.5" />
-    <circle cx="9" cy="14" r="2.8" />
-    <path d="M14.5 12h3.5M14.5 15.5h3.5" />
+    <rect x="3" y="6.5" width="18" height="14.5" rx="3" />
+    <path d="M7.5 6.5V4.5a2 2 0 0 1 2-2h5a2 2 0 0 1 2 2v2" />
+    <circle cx="9.2" cy="11.2" r=".95" fill="currentColor" stroke="none" />
+    <circle cx="14.8" cy="11.2" r=".95" fill="currentColor" stroke="none" />
+    <path d="M7 16.5h4.5M7 18.5h4.5M14.5 16.5h2.5" />
   </I>
 );
 

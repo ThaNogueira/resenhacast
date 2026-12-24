@@ -40,7 +40,7 @@ export const Avatar = memo(function Avatar({
 }) {
   const style = { width: size, height: size, fontSize: size * 0.55 };
   const cls = speaking ? "speak-ring" : "";
-  const isImg = avatar.startsWith("data:") || avatar.startsWith("/api/") || avatar.startsWith("https://");
+  const isImg = avatar.startsWith("data:") || avatar.startsWith("https://") || /^\/[^/]/.test(avatar);
   return isImg ? (
     <img className={`avatar-img ${cls}`} style={style} src={avatar} alt="" loading="lazy" decoding="async" />
   ) : (

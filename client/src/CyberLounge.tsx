@@ -11,9 +11,11 @@ export const CyberLounge = memo(function CyberLounge({
   meId,
   avatarOf,
   radioActive,
+  radioListening,
   roomRadio,
   onSelectPeer,
   onOpenRadinho,
+  onToggleRadioListen,
   onOpenCinema,
   cinemaActive,
 }: {
@@ -21,9 +23,11 @@ export const CyberLounge = memo(function CyberLounge({
   meId: string;
   avatarOf: (value: string, name: string) => string;
   radioActive: boolean;
+  radioListening?: boolean;
   roomRadio: RadioState | null;
   onSelectPeer: (userId: string) => void;
   onOpenRadinho: () => void;
+  onToggleRadioListen?: () => void;
   onOpenCinema: () => void;
   cinemaActive: boolean;
 }) {
@@ -78,19 +82,22 @@ export const CyberLounge = memo(function CyberLounge({
         {/* Image-1/3-inspired Glass Media Player Card for Radinho */}
         <button
           type="button"
-          className={`rc-lounge-player-card ${radioActive ? 'playing' : ''}`}
-          onClick={onOpenRadinho}
-          title={roomRadio ? `Radinho: ${roomRadio.stationName}` : 'Abrir Radinho'}
-          aria-label="Abrir Radinho"
+          className={`rc-lounge-player-card ${radioListening || radioActive ? 'playing' : ''}`}
+          onClick={() => {
+            if (roomRadio && onToggleRadioListen && !radioListening) onToggleRadioListen();
+            else onOpenRadinho();
+          }}
+          title={roomRadio ? (radioListening ? `Ouvindo Radex: ${roomRadio.stationName}` : `Radex tocando ${roomRadio.stationName} — clique para ouvir`) : 'Abrir Radinho'}
+          aria-label={roomRadio && !radioListening ? `Ouvir Radex: ${roomRadio.stationName}` : 'Abrir Radinho'}
         >
-          <div className="rc-lounge-cd">
-            <div className="rc-cd-disc">
-              <div className="rc-cd-core" />
-            </div>
-          </div>
+          <span className="rc-lounge-cd">
+            <img src="/radex.webp" width="38" alt="Radex" />
+          </span>
           <div className="rc-lounge-player-meta">
-            <span className="rc-player-kicker">{radioActive ? 'TOCANDO AGORA' : 'RADINHO'}</span>
-            <strong>{radioActive ? (roomRadio?.stationName || 'Rádio local') : 'Ligar o Radinho'}</strong>
+            <span className="rc-player-kicker">
+              {roomRadio ? (radioListening ? 'RADEX · OUVINDO' : 'RADEX · TOCANDO') : radioActive ? 'OUVINDO AGORA' : 'RADEX · RADINHO'}
+            </span>
+            <strong>{roomRadio ? roomRadio.stationName : radioActive ? 'Rádio local' : 'Ligar o Radinho'}</strong>
             <div className="rc-deck-eq" aria-hidden="true">
               <span /><span /><span /><span /><span /><span /><span /><span /><span /><span />
             </div>

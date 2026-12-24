@@ -14,8 +14,9 @@ const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg';
 
 export type CinemaQueueItem = {
   qid: string;
-  sourceType: 'library' | 'magnet';
+  sourceType: 'library' | 'magnet' | 'youtube';
   videoId?: string;
+  youtubeId?: string;
   magnetUri?: string;
   magnetInfoHash?: string;
   magnetFileIndex?: number;
@@ -39,7 +40,8 @@ type Session = {
   version: number;
   starterId?: string;
   starterName?: string;
-  sourceType?: 'library' | 'magnet';
+  sourceType?: 'library' | 'magnet' | 'youtube';
+  youtubeId?: string;
   title?: string;
   remux?: boolean;
   playbackMode?: 'direct' | 'hls';
@@ -57,6 +59,43 @@ const BLOCK = 4 * 1024 ** 2;
 const heights = (h: number, original: boolean) => [
   ...new Set([360, 480, 720, 1080, 1440].filter((n) => n < h).concat(original ? [] : [h])),
 ];
+
+function parseYouTubeId(raw: string): string | null {
+  const input = raw.trim();
+  if (/^[A-Za-z0-9_-]{11}$/.test(input)) return input;
+  try {
+    const u = new URL(input);
+    const host = u.hostname.replace(/^www\./, '').toLowerCase();
+    if (host === 'youtu.be') {
+      const seg = u.pathname.split('/').filter(Boolean)[0] || '';
+      return /^[A-Za-z0-9_-]{11}$/.test(seg) ? seg : null;
+    }
+    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'music.youtube.com' || host === 'youtube-nocookie.com') {
+      const v = u.searchParams.get('v') || '';
+      if (/^[A-Za-z0-9_-]{11}$/.test(v)) return v;
+      const parts = u.pathname.split('/').filter(Boolean);
+      if (['shorts', 'embed', 'live', 'v'].includes(parts[0] || '') && /^[A-Za-z0-9_-]{11}$/.test(parts[1] || '')) {
+        return parts[1];
+      }
+    }
+  } catch {}
+  return null;
+}
+
+async function fetchYouTubeTitle(videoId: string): Promise<string> {
+  try {
+    const res = await fetch(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&format=json`, {
+      signal: AbortSignal.timeout(2500),
+    });
+    if (res.ok) {
+      const data = await res.json() as { title?: string };
+      if (typeof data.title === 'string' && data.title.trim()) {
+        return data.title.trim().slice(0, 180);
+      }
+    }
+  } catch {}
+  return `YouTube · ${videoId}`;
+}
 
 export function createCinema(
   access: (res: Response, channel: string) => Access,
@@ -367,10 +406,42 @@ export function createCinema(
     if (!prev) notify(c, { type: 'cinema:presence', channelId: c, active: true });
     return nextSession;
   }
+  function startYouTubeItem(c: string, youtubeId: string, videoTitle: string, starterId: string, starterName: string) {
+    const prev = sessions.get(c);
+    if (prev) save(prev);
+    magnets.stop(c, true);
+    pendingQueuedMagnet.delete(c);
+    subtitles.clear(c);
+    const now = Date.now();
+    const nextSession: Session = {
+      id: 'yt:' + youtubeId,
+      position: 0,
+      playing: true,
+      buffering: false,
+      at: now,
+      duration: 0,
+      version: ++serial,
+      starterId,
+      starterName,
+      sourceType: 'youtube',
+      youtubeId,
+      title: videoTitle,
+      subtitles: [],
+      activeSubtitleId: null,
+    };
+    sessions.set(c, nextSession);
+    if (!prev) notify(c, { type: 'cinema:presence', channelId: c, active: true });
+    return nextSession;
+  }
   async function playQueueItem(c: string, item: CinemaQueueItem) {
     if (item.sourceType === 'library') {
       if (!item.videoId) return fail(400, 'Vídeo inválido na fila.');
       startLibraryItem(c, item.videoId, item.addedById, item.addedByName, Boolean(item.resume));
+      return;
+    }
+    if (item.sourceType === 'youtube') {
+      if (!item.youtubeId) return fail(400, 'Vídeo do YouTube inválido na fila.');
+      startYouTubeItem(c, item.youtubeId, item.title || `YouTube · ${item.youtubeId}`, item.addedById, item.addedByName);
       return;
     }
     const curSnap = magnets.getSnapshot(c);
@@ -637,13 +708,24 @@ export function createCinema(
           return fail(403, 'Já há um vídeo em reprodução. Adicione o próximo à fila!');
         }
         startMagnetFromSnap(c, a.uid, a.displayName || 'Membro');
+      } else if (command === 'start-youtube') {
+        const rawUrl = text(req.body?.youtubeUrl, 5, 500, 'Link do YouTube');
+        const ytId = parseYouTubeId(rawUrl);
+        if (!ytId) return fail(400, 'Link do YouTube inválido.');
+        const ytSessionId = 'yt:' + ytId;
+        if (s && s.id !== ytSessionId && !canControlSession(s, a)) {
+          return fail(403, 'Já há um vídeo em reprodução. Adicione o próximo à fila!');
+        }
+        const customTitle = typeof req.body?.title === 'string' && req.body.title.trim() ? text(req.body.title, 1, 180, 'Título') : '';
+        const ytTitle = customTitle || await fetchYouTubeTitle(ytId);
+        startYouTubeItem(c, ytId, ytTitle, a.uid, a.displayName || 'Membro');
       } else if (command === 'duration') {
-        if (!s || s.id !== id || s.sourceType !== 'magnet') return res.json(snapshot(c));
+        if (!s || s.id !== id || (s.sourceType !== 'magnet' && s.sourceType !== 'youtube')) return res.json(snapshot(c));
         const dur = Number(req.body?.duration);
-        if (Number.isFinite(dur) && dur > 0 && s.duration <= 0) {
+        if (Number.isFinite(dur) && dur > 0 && (s.duration <= 0 || (s.sourceType === 'youtube' && Math.abs(s.duration - dur) > 2))) {
           s.duration = dur;
           s.version = ++serial;
-          magnets.setDuration(c, dur);
+          if (s.sourceType === 'magnet') magnets.setDuration(c, dur);
         }
       } else if (command === 'advance') {
         if (!s || s.id !== id) return res.json(snapshot(c));
@@ -702,11 +784,11 @@ export function createCinema(
   // ---------- Fila coletiva do Cineminha ----------
   router.post(
     '/:channel/queue',
-    action((req, res, c, a) => {
+    action(async (req, res, c, a) => {
       limit('cinema-queue:' + a.uid, 30, 60000);
       const q = queues.get(c) || [];
       if (q.length >= 50) return fail(400, 'A fila atingiu o limite de 50 vídeos.');
-      const sourceType = req.body?.sourceType === 'magnet' ? 'magnet' : 'library';
+      const sourceType = req.body?.sourceType === 'magnet' ? 'magnet' : req.body?.sourceType === 'youtube' ? 'youtube' : 'library';
       const now = Date.now();
       let item: CinemaQueueItem;
       if (sourceType === 'library') {
@@ -733,6 +815,22 @@ export function createCinema(
           addedByName: a.displayName || 'Membro',
           addedAt: now,
           resume: Boolean(req.body?.resume),
+        };
+      } else if (sourceType === 'youtube') {
+        const rawUrl = text(req.body?.youtubeUrl, 5, 500, 'Link do YouTube');
+        const ytId = parseYouTubeId(rawUrl);
+        if (!ytId) return fail(400, 'Link do YouTube inválido.');
+        const customTitle = typeof req.body?.title === 'string' && req.body.title.trim() ? text(req.body.title, 1, 180, 'Título') : '';
+        const ytTitle = customTitle || await fetchYouTubeTitle(ytId);
+        item = {
+          qid: randomUUID(),
+          sourceType: 'youtube',
+          youtubeId: ytId,
+          title: ytTitle,
+          duration: 0,
+          addedById: a.uid,
+          addedByName: a.displayName || 'Membro',
+          addedAt: now,
         };
       } else {
         const snap = magnets.getSnapshot(c);
