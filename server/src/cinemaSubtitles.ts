@@ -87,8 +87,10 @@ export function toWebVtt(rawText: string): string {
         .replace(/\\N/gi, '\n')
         .replace(/\\n/g, '\n')
         .replace(/\\h/g, ' ')
+        .replace(/[ \t]+/g, ' ')
         .trim();
-      if (!body) continue;
+      if (!body || /^[ml]\s+-?\d+(?:\s+-?\d+)+(?:\s+[mlbsc]\s+[-.\d\s]+)*$/i.test(body)) continue;
+      if (start === end) continue;
       cues.push(`${start} --> ${end}`, body, '');
     }
     return cues.join('\n');

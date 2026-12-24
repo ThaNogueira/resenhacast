@@ -241,7 +241,10 @@
   display: grid;
   place-items: center;
 }
-.cin-screen :is(button, span) {
+.cin-screen {
+  container-type: inline-size;
+}
+.cin-screen > :is(button, span) {
   position: absolute;
   z-index: 2;
   text-align: center;
@@ -1501,26 +1504,37 @@
 .cin-subtitles {
   position: absolute;
   left: 50%;
-  bottom: 64px;
+  bottom: clamp(56px, 8%, 78px);
   transform: translateX(-50%);
-  max-width: min(86%, 720px);
+  width: min(92%, 980px);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 5px;
   text-align: center;
   pointer-events: none;
   z-index: 8;
+  transition: bottom 0.18s ease;
 }
-.cin-subtitles span {
-  background: rgba(6, 7, 10, 0.78);
+.cin-player.awake .cin-subtitles {
+  bottom: clamp(76px, 11%, 98px);
+}
+.cin-subtitles .cin-sub-line {
+  position: static;
+  display: inline-block;
+  max-width: 100%;
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: break-word;
+  background: rgba(6, 7, 10, 0.74);
   color: #fff;
-  padding: 2px 9px;
-  border-radius: 4px;
-  font-size: clamp(13px, 2cqw, 18px);
+  padding: 4px 14px;
+  border-radius: 5px;
+  font-size: clamp(16px, 2.5cqw, 28px);
   font-weight: 600;
-  line-height: 1.35;
-  text-shadow: 0 1px 2px #000;
+  line-height: 1.38;
+  letter-spacing: 0.01em;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.96), 0 0 2px #000;
 }
 .cin-buffer-gate {
   position: absolute;

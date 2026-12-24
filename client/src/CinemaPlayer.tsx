@@ -12,6 +12,19 @@ function parseVttTime(raw: string): number {
   return NaN;
 }
 
+function cleanCueText(raw: string): string {
+  const cleaned = raw
+    .replace(/\{[^}]*\}/g, '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/\\N/gi, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\\h/g, ' ')
+    .split('\n')
+    .map((l) => l.replace(/[ \t]+/g, ' ').trim())
+    .filter((l) => l && !/^[ml]\s+-?\d+(?:\s+-?\d+)+(?:\s+[mlbsc]\s+[-.\d\s]+)*$/i.test(l));
+  return cleaned.join('\n').trim();
+}
+
 function parseWebVtt(raw: string): VttCue[] {
   const cues: VttCue[] = [];
   const blocks = raw.replace(/\r\n?/g, '\n').split(/\n{2,}/);
@@ -22,12 +35,8 @@ function parseWebVtt(raw: string): VttCue[] {
     const [a, b] = lines[tsIdx].split('-->').map((s) => s.trim().split(/\s+/)[0]);
     const start = parseVttTime(a);
     const end = parseVttTime(b);
-    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
-    const text = lines
-      .slice(tsIdx + 1)
-      .join('\n')
-      .replace(/<[^>]+>/g, '')
-      .trim();
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+    const text = cleanCueText(lines.slice(tsIdx + 1).join('\n'));
     if (text) cues.push({ start, end, text });
   }
   return cues;
@@ -508,6 +517,7 @@ export default function CinemaPlayer({
     }
     el.addEventListener('loadedmetadata', align);
     el.addEventListener('canplay', align);
+    el.addEventListener('timeupdate', align);
     document.addEventListener('visibilitychange', align);
     const timer = setInterval(align, 600);
     align();
@@ -516,6 +526,7 @@ export default function CinemaPlayer({
       clearInterval(timer);
       el.removeEventListener('loadedmetadata', align);
       el.removeEventListener('canplay', align);
+      el.removeEventListener('timeupdate', align);
       document.removeEventListener('visibilitychange', align);
     };
   }, [s, offset, quality, blocked, hlsBaseOffset, isHlsMagnet]);
@@ -660,7 +671,17 @@ export default function CinemaPlayer({
   const activeCueText = useMemo(() => {
     if (!cues.length) return '';
     const t = position;
-    return cues.filter((c) => t >= c.start && t <= c.end).map((c) => c.text).join('\n');
+    const seen = new Set<string>();
+    const active: string[] = [];
+    for (const c of cues) {
+      if (t >= c.start && t < c.end) {
+        if (!seen.has(c.text)) {
+          seen.add(c.text);
+          active.push(c.text);
+        }
+      }
+    }
+    return active.slice(-2).join('\n');
   }, [cues, position]);
 
   const audioTracks = magnetStatus?.audioTracks || [];
@@ -803,7 +824,7 @@ export default function CinemaPlayer({
         {activeCueText && (
           <div className="cin-subtitles" aria-live="off">
             {activeCueText.split('\n').map((line, i) => (
-              <span key={i}>{line}</span>
+              <div key={i} className="cin-sub-line">{line}</div>
             ))}
           </div>
         )}

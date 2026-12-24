@@ -1,5 +1,11 @@
 # Histórico
 
+## 24/12/2026 — Correção definitiva do layout e deduplicação das legendas no Cineminha • Desktop 1.0.33 e iOS 1.0.25 (26)
+
+- **Legendas em formato padrão de cinema sem empilhamento nem quebra por palavra ([`cineminha.css`](client/src/cineminha.css), [`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx), [`cinemaSubtitles.ts`](server/src/cinemaSubtitles.ts)):**
+  - Restringido o seletor `.cin-screen > :is(button, span)` para filhos diretos e renderizadas as linhas de legenda em `.cin-sub-line` (`position: static; display: inline-block; max-width: 100%; width: min(92%, 980px)`), eliminando o colapso de largura palavra por palavra e a sobreposição vertical das linhas sobre a barra de controles.
+  - Tipografia responsiva proporcional ao vídeo (`clamp(16px, 2.5cqw, 28px)`), altura adaptativa acima da barra quando os controles estão ativos (`.cin-player.awake .cin-subtitles`), intervalo WebVTT `[start, end)` com deduplicação de cues idênticos, remoção de tags ASS/desenhos vetoriais e sincronia via evento `timeupdate`.
+
 ## 24/12/2026 — Correção definitiva de buffer multi-arquivo, seek HLS, caminhos longos e lista individual de torrents em buffer • Desktop 1.0.32 e iOS 1.0.24 (25)
 
 - **Download focado exclusivamente no arquivo escolhido e inicialização imediata ([`cinemaMagnetWorker.ts`](server/src/cinemaMagnetWorker.ts)):**
