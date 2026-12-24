@@ -1,5 +1,17 @@
 # Estado verificado — 24/12/2026
 
+## Produção de 24/12/2026 — Magnet HLS sincronizado, Seek Cues, Barra YouTube, Legendas, PiP 4 Cantos e Sons MP3
+
+Web, Windows 1.0.30 e iOS 1.0.22 (23) publicados de forma sincronizada a partir de `8f67052596eacd777d5302b54638e34cd203d47e`.
+
+- Troca iniciada e concluída em produção (~05:04 UTC). Build `4b6dc4cdebbb`, imagem `sha256:4cda0f13d1df43985f1f214fc0eb5de20bdf08f79db4df4c7c3574d072eb11cb`, release `/opt/resenhacast-releases/8f67052596eacd777d5302b54638e34cd203d47e`. Contêiner `resenhacast` ativo e `healthy`.
+- Backup `/opt/resenhacast-backups/20261224T050330Z-8f67052` com imagem de rollback (`resenhacast:rollback-20261224T050330Z`), `.env` e backup online do SQLite (`VACUUM INTO`, 464K). Sem alteração de schema (schema v9).
+- Imagem isolada validada dentro do Alpine antes do swap com magnet real multi-áudio/multi-legendas (`[Judas] JoJo - S01E01.mkv`, `duration=1432s`, `INITIAL_READY readySec=12 dl=14%`, salto real via bloco `Cues` com `REQUEST_SEEK_600_RESTART=true` e `SEEK_600_SYNC_READY! rev=2 base=600 readySec=8`).
+- Saúde local (`http://127.0.0.1:3000/health` → `{"ok":true,"buildId":"4b6dc4cdebbb"}`) e HTTPS (`https://app.resenhacast.online/` `200`, `/health` `200`, `/api/auth/me` sem sessão `401`) conferidas. `livekit` preservado sem interrupção.
+- **Desktop Windows (`1.0.30`):** `/desktop-updates/latest.yml` (`version: 1.0.30`) e `ResenhaCast-Setup-1.0.30.exe` (`82340344` bytes) publicados e respondendo `HTTP/2 200`.
+- **iOS IPA (`1.0.22 (23)`):** [ResenhaCast-iOS-1.0.22.ipa](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.22) de 13.598.464 bytes (SHA-256 `350ac26aa1c9991f2f72f4d2f7ca9b79530b254bbfe00b5a83786b6aac3c660e`) confirmado após a [execução 51514188748](https://github.com/ThaNogueira/resenhacast/actions/runs/51514188748).
+- Validações locais executadas com aprovação após a última edição: `client run build`, `server run build`, `node scripts/smoke-test.mjs`, `node scripts/media-unit-test.cjs`, `node scripts/chat-timeline-test.cjs`, `node scripts/stream-state-test.mjs` e roteiro Playwright em navegadores reais desktop/mobile (`ALL_BROWSER_ASSERTIONS_PASSED`, incluindo verificação visual das capturas `01`–`09` e `07b`). Chamada real simultânea entre múltiplos usuários em hardware físico para comparação de FPS/áudio e validação em dispositivo iPhone físico (Safari + ReplayKit) seguem dependentes do ambiente do usuário.
+
 ## Produção de 24/12/2026 — Multistream voluntário, AO VIVO, PiP interno, Cineminha e Magnet Links
 
 Web, Windows 1.0.26 e iOS 1.0.18 (19) publicados a partir de `dd9164368bc9afc05b1d81382e1e2944c4e72585`. As mudanças atendem à Web e ao Desktop; o IPA nativo acompanha a revisão.
