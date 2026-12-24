@@ -1,6 +1,6 @@
 # Histórico
 
-## 24/12/2026 — YouTube Watch Together: legendas desligadas por padrão + seletor de qualidade e recuperação pós-anúncio/buffering (local, pronto para VPS)
+## 24/12/2026 — YouTube Watch Together: legendas desligadas por padrão + seletor de qualidade e recuperação pós-anúncio/buffering • Web e Desktop 1.0.40
 
 - **Legendas do YouTube desligadas por padrão e botão `CC` integrado ([`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx)):**
   - Configurado `cc_load_policy: 0` na inicialização do `YT.Player` e descarregamento automático do módulo `captions` (`setOption('captions', 'track', {})` + `unloadModule('captions')`) em `onReady`, `onApiChange` e `onStateChange` enquanto nenhuma faixa estiver selecionada, evitando que legendas ativem sozinhas.
