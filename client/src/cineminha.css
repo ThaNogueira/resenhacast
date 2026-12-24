@@ -2265,6 +2265,42 @@
   line-height: 1.35;
   pointer-events: none;
 }
+.cin-screen > .cin-center-play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) scale(0.92);
+  z-index: 2;
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(12, 14, 20, 0.72);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(6px);
+  transition: opacity 0.18s ease, transform 0.18s ease, background 0.15s ease, border-color 0.15s ease;
+}
+.cin-player.awake .cin-screen > .cin-center-play,
+.cin-player:not(.cin-hidden) .cin-screen > .cin-center-play[aria-label='Reproduzir vídeo'] {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, -50%) scale(1);
+}
+.cin-screen > .cin-center-play:hover {
+  background: rgba(24, 27, 38, 0.88);
+  border-color: var(--accent-neon);
+  color: var(--accent-neon);
+  transform: translate(-50%, -50%) scale(1.06);
+}
+.cin-screen > .cin-center-play:active {
+  transform: translate(-50%, -50%) scale(0.96);
+}
 .cin-controls .cin-drawer-brand {
   flex: 1;
   min-width: 0;

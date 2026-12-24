@@ -1,10 +1,14 @@
 # Histórico
 
-## 24/12/2026 — Correção do loop de seeks/travamento de áudio no player do YouTube • Web e Desktop 1.0.41
+## 24/12/2026 — Correção do loop de seeks/stutter, troca real de qualidade (setPlaybackQualityRange), legendas automáticas ASR no CC e botão central de play/pausa • Web e Desktop 1.0.41
 
-- **Correção crítica de sincronização contínua do YouTube ([`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx)):**
-  - Corrigida condição em `alignYT` que disparava `seekTo` incondicionalmente em cada evento `PLAYING` (`data === 1`) mesmo com drift próximo de `0s`, criando um ciclo contínuo de buffering/spinner, cortes no áudio e reinício do trecho em reprodução.
-  - Agora `alignYT` sempre exige drift acima de `1,8s` e respeita janela de estabilização de `2,4s` entre seeks (com reset de cooldown apenas ao sair de anúncio local), além de aplicar volume/mudo, duração da sessão e estado de qualidade/legendas apenas quando houver alteração real para evitar re-renderizações e `postMessage` redundantes.
+- **Correção crítica de sincronização contínua e resolução real no YouTube ([`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx), [`desktop/src/main.js`](desktop/src/main.js)):**
+  - Corrigida condição em `alignYT` que disparava `seekTo` incondicionalmente em cada evento `PLAYING` (`data === 1`), causando loop infinito de buffering, travamento de vídeo e stutter no áudio; agora sempre exige drift acima de `1,8s` com estabilização de `2,4s`.
+  - Removido o reload via `loadVideoById` ao trocar qualidade (que causava travamentos sem trocar resolução) e adicionada ponte `postMessage` (`rcYtCmd` ↔ `rcYtBridge`) com `#movie_player.setPlaybackQualityRange` no Desktop Windows, permitindo trocar de verdade entre `2160p`, `1440p`, `1080p`, `720p`, `480p`, `360p`, `240p` e `Auto` sem reiniciar nem lagar a transmissão.
+- **Legendas automáticas (ASR) no menu `CC` e remoção de `unloadModule` ([`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx), [`desktop/src/main.js`](desktop/src/main.js)):**
+  - Removido `unloadModule('captions')` que apagava o `tracklist` do player; agora todas as faixas (incluindo legendas automáticas `kind: "asr"` via `getPlayerResponse()` no Desktop) ficam listadas e selecionáveis no botão `CC`, permanecendo desligadas por padrão.
+- **Botão central interativo de Play/Pausa ([`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx), [`cineminha.css`](client/src/cineminha.css)):**
+  - Ocultados overlays nativos inertes do YouTube no Desktop e adicionado o botão central `.cin-center-play`: clicar no botão pausa/despausa a transmissão para a sala; clicar fora dele no vídeo segue alternando/ocultando a interface normalmente.
 
 ## 24/12/2026 — YouTube Watch Together: legendas desligadas por padrão + seletor de qualidade e recuperação pós-anúncio/buffering • Web e Desktop 1.0.40
 

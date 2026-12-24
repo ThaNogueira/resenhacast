@@ -43,6 +43,7 @@ type YTPlayerInstance = {
   unloadModule?: (mod: string) => void;
   getOption?: (mod: string, opt: string) => unknown;
   setOption?: (mod: string, opt: string, val: unknown) => void;
+  getIframe?: () => HTMLIFrameElement | null;
   getVideoData?: () => { video_id?: string; title?: string; author?: string };
   setVolume: (vol: number) => void;
   mute: () => void;
@@ -74,7 +75,7 @@ const YT_QUALITY_SHORT: Record<string, string> = {
   small: '240p',
   tiny: '144p',
 };
-type YTCaptionTrack = { languageCode: string; languageName: string };
+type YTCaptionTrack = { languageCode: string; languageName: string; vssId?: string; kind?: string };
 let ytApiPromise: Promise<NonNullable<Window['YT']>> | null = null;
 function loadYouTubeApi(): Promise<NonNullable<Window['YT']>> {
   if (window.YT?.Player) return Promise.resolve(window.YT);
@@ -312,6 +313,7 @@ export default function CinemaPlayer({
   const ytWasAdRef = useRef(false);
   const ytAudioAppliedRef = useRef<{ vol: number; mut: boolean } | null>(null);
   const ytDurationSentRef = useRef(0);
+  const ytBridgeActiveRef = useRef(false);
   const ytAlignRef = useRef<() => void>(() => {});
   const [ytDuration, setYtDuration] = useState(0);
   const [ytQualities, setYtQualities] = useState<string[]>(['auto', 'hd1080', 'hd720', 'large', 'medium', 'small']);
@@ -705,7 +707,18 @@ export default function CinemaPlayer({
     setYtCaptions([]);
     setYtQualMenuOpen(false);
     ytWasAdRef.current = false;
+    ytBridgeActiveRef.current = false;
   }, [s.youtubeId]);
+
+  const postYtBridgeCmd = (payload: Record<string, unknown>) => {
+    try {
+      const iframe = ytPlayerRef.current?.getIframe?.() || ytMountRef.current?.querySelector('iframe');
+      iframe?.contentWindow?.postMessage(payload, '*');
+    } catch {}
+  };
+
+  const trackKey = (tr: { languageCode: string; vssId?: string; kind?: string }) =>
+    `${tr.languageCode}|${tr.vssId || ''}|${tr.kind || ''}`;
 
   const readYtTrackList = (p: YTPlayerInstance): YTCaptionTrack[] => {
     try {
@@ -714,11 +727,15 @@ export default function CinemaPlayer({
       const seen = new Set<string>();
       const list: YTCaptionTrack[] = [];
       for (const item of raw) {
-        const code = typeof (item as any)?.languageCode === 'string' ? (item as any).languageCode.trim() : '';
-        if (!code || seen.has(code)) continue;
-        seen.add(code);
-        const name = String((item as any)?.languageName || (item as any)?.displayName || code).trim();
-        list.push({ languageCode: code, languageName: name });
+        const rec = item as Record<string, unknown>;
+        const code = typeof rec?.languageCode === 'string' ? rec.languageCode.trim() : '';
+        const vssId = typeof rec?.vss_id === 'string' ? rec.vss_id.trim() : (typeof rec?.vssId === 'string' ? rec.vssId.trim() : '');
+        const kind = typeof rec?.kind === 'string' ? rec.kind.trim() : '';
+        const key = `${code}|${vssId}|${kind}`;
+        if (!code || seen.has(key)) continue;
+        seen.add(key);
+        const name = String(rec?.languageName || rec?.displayName || code).trim();
+        list.push({ languageCode: code, languageName: name, ...(vssId ? { vssId } : {}), ...(kind ? { kind } : {}) });
       }
       return list;
     } catch {
@@ -726,23 +743,41 @@ export default function CinemaPlayer({
     }
   };
 
-  const applyYtCaptions = (p: YTPlayerInstance, lang: string | null) => {
+  const mergeYtTracks = (next: YTCaptionTrack[]) => {
+    if (!next.length) return;
+    setYtCaptions((prev) => {
+      const map = new Map<string, YTCaptionTrack>();
+      for (const t of prev) map.set(trackKey(t), t);
+      for (const t of next) map.set(trackKey(t), t);
+      const merged = Array.from(map.values());
+      if (merged.length === prev.length && merged.every((x, i) => trackKey(x) === trackKey(prev[i]))) return prev;
+      return merged;
+    });
+  };
+
+  const applyYtCaptions = (p: YTPlayerInstance, langKey: string | null, explicitTrack?: YTCaptionTrack | null) => {
     try {
       const found = readYtTrackList(p);
-      if (found.length) {
-        setYtCaptions((prev) =>
-          prev.length === found.length && prev.every((x, i) => x.languageCode === found[i].languageCode)
-            ? prev
-            : found,
-        );
-      }
-      if (!lang) {
+      mergeYtTracks(found);
+      if (!langKey) {
+        // Keep captions module loaded so tracklist stays discoverable, and just clear active track.
         p.setOption?.('captions', 'track', {});
-        p.unloadModule?.('captions');
-      } else {
-        p.loadModule?.('captions');
-        p.setOption?.('captions', 'track', { languageCode: lang });
+        postYtBridgeCmd({ rcYtCmd: 'setCaption', track: null });
+        return;
       }
+      const chosen =
+        explicitTrack ||
+        found.find((t) => trackKey(t) === langKey || t.languageCode === langKey) ||
+        ytCaptions.find((t) => trackKey(t) === langKey || t.languageCode === langKey) ||
+        { languageCode: langKey.split('|')[0], languageName: langKey };
+      p.loadModule?.('captions');
+      const payload = {
+        languageCode: chosen.languageCode,
+        ...(chosen.vssId ? { vss_id: chosen.vssId, vssId: chosen.vssId } : {}),
+        ...(chosen.kind ? { kind: chosen.kind } : {}),
+      };
+      p.setOption?.('captions', 'track', payload);
+      postYtBridgeCmd({ rcYtCmd: 'setCaption', track: chosen });
     } catch {}
   };
 
@@ -777,6 +812,27 @@ export default function CinemaPlayer({
     let disposed = false;
     let timer = 0;
     let ccCheckTimer = 0;
+    const onBridgeMessage = (ev: MessageEvent) => {
+      const b = ev?.data?.rcYtBridge;
+      if (!b || typeof b !== 'object' || disposed) return;
+      ytBridgeActiveRef.current = true;
+      if (Array.isArray(b.availableQualities) && b.availableQualities.length) {
+        const filtered = YT_QUALITY_ORDER.filter((q) => b.availableQualities.includes(q));
+        if (filtered.length) {
+          const nextList = filtered.includes('auto') ? filtered : ['auto', ...filtered];
+          setYtQualities((prev) =>
+            prev.length === nextList.length && prev.every((q, i) => q === nextList[i]) ? prev : nextList,
+          );
+        }
+      }
+      if (typeof b.playbackQuality === 'string' && b.playbackQuality) {
+        setYtActiveQuality((prev) => (prev === b.playbackQuality ? prev : b.playbackQuality));
+      }
+      if (Array.isArray(b.captions)) {
+        mergeYtTracks(b.captions as YTCaptionTrack[]);
+      }
+    };
+    window.addEventListener('message', onBridgeMessage);
     const mainYtId = s.youtubeId;
     const hostEl = ytMountRef.current;
     if (!hostEl) return;
@@ -920,14 +976,23 @@ export default function CinemaPlayer({
               ytPlayerRef.current = target;
               setBusy(false);
               applyYtCaptions(target, ytPrefsRef.current.captionLang);
+              if (ytPrefsRef.current.quality && ytPrefsRef.current.quality !== 'auto') {
+                postYtBridgeCmd({ rcYtCmd: 'setQuality', quality: ytPrefsRef.current.quality });
+              }
+              postYtBridgeCmd({ rcYtCmd: 'syncState' });
               ccCheckTimer = window.setTimeout(() => {
-                if (!disposed) applyYtCaptions(target, ytPrefsRef.current.captionLang);
-              }, 450);
+                if (!disposed) {
+                  applyYtCaptions(target, ytPrefsRef.current.captionLang);
+                  postYtBridgeCmd({ rcYtCmd: 'syncState' });
+                }
+              }, 600);
               alignYT();
               timer = window.setInterval(alignYT, 350);
             },
             onApiChange: ({ target }) => {
               if (disposed) return;
+              mergeYtTracks(readYtTrackList(target));
+              postYtBridgeCmd({ rcYtCmd: 'syncState' });
               if (ytPrefsRef.current.captionLang === null) {
                 applyYtCaptions(target, null);
               }
@@ -987,6 +1052,7 @@ export default function CinemaPlayer({
 
     return () => {
       disposed = true;
+      window.removeEventListener('message', onBridgeMessage);
       window.clearInterval(timer);
       window.clearTimeout(ccCheckTimer);
       ytAlignRef.current = () => {};
@@ -1261,10 +1327,11 @@ export default function CinemaPlayer({
     return active.slice(-2).join('\n');
   }, [cues, position]);
 
-  const selectYtCaption = (lang: string | null) => {
-    setYtCaptionLang(lang);
-    try { localStorage.setItem('resenhacast:yt-cc', lang || 'off'); } catch {}
-    if (ytPlayerRef.current) applyYtCaptions(ytPlayerRef.current, lang);
+  const selectYtCaption = (tr: YTCaptionTrack | null) => {
+    const key = tr ? trackKey(tr) : null;
+    setYtCaptionLang(key);
+    try { localStorage.setItem('resenhacast:yt-cc', key || 'off'); } catch {}
+    if (ytPlayerRef.current) applyYtCaptions(ytPlayerRef.current, key, tr);
     setSubMenuOpen(false);
   };
 
@@ -1276,16 +1343,11 @@ export default function CinemaPlayer({
     const p = ytPlayerRef.current;
     if (!p || !s.youtubeId || detectYtAd(p, s, s.youtubeId)) return;
     const qCode = normalized === 'auto' ? 'default' : normalized;
-    const target = Math.max(0, s.position + (s.playing ? (Date.now() + offset - s.at) / 1000 : 0));
     try {
+      // Never reload/seek via loadVideoById (causes stutters and is ignored by ABR on web);
+      // update playback quality cleanly via Electron bridge (#movie_player.setPlaybackQualityRange) + public hint.
+      postYtBridgeCmd({ rcYtCmd: 'setQuality', quality: normalized });
       p.setPlaybackQuality?.(qCode);
-      if (s.playing) {
-        p.loadVideoById?.({ videoId: s.youtubeId, startSeconds: target, suggestedQuality: qCode });
-      } else {
-        p.cueVideoById?.({ videoId: s.youtubeId, startSeconds: target, suggestedQuality: qCode });
-      }
-      ytLastSeekRef.current = 0;
-      setBusy(true);
       setYtActiveQuality(normalized);
     } catch {}
   };
@@ -1361,8 +1423,8 @@ export default function CinemaPlayer({
           e.stopPropagation();
           setYtQualMenuOpen(false);
           if (isYouTube && ytPlayerRef.current) {
-            const found = readYtTrackList(ytPlayerRef.current);
-            if (found.length) setYtCaptions(found);
+            mergeYtTracks(readYtTrackList(ytPlayerRef.current));
+            postYtBridgeCmd({ rcYtCmd: 'syncState' });
           }
           setSubMenuOpen((o) => !o);
         }}
@@ -1382,16 +1444,20 @@ export default function CinemaPlayer({
                 Desativada
               </button>
               {ytCaptions.length > 0 ? (
-                ytCaptions.map((tr) => (
-                  <button
-                    key={tr.languageCode}
-                    type="button"
-                    className={ytCaptionLang === tr.languageCode ? 'is-selected' : ''}
-                    onClick={() => selectYtCaption(tr.languageCode)}
-                  >
-                    {tr.languageName}
-                  </button>
-                ))
+                ytCaptions.map((tr) => {
+                  const key = trackKey(tr);
+                  const selected = ytCaptionLang === key || ytCaptionLang === tr.languageCode;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      className={selected ? 'is-selected' : ''}
+                      onClick={() => selectYtCaption(tr)}
+                    >
+                      {tr.languageName}
+                    </button>
+                  );
+                })
               ) : (
                 <small className="cin-sub-hint">Nenhuma faixa de legenda detectada neste vídeo.</small>
               )}
@@ -1642,6 +1708,23 @@ export default function CinemaPlayer({
         ) : busy && !error && !blocked ? (
           <span className="cin-spinner" role="status" aria-label="Carregando vídeo" />
         ) : null}
+        {!s.buffering && !busy && !error && !blocked && !ytAdPlaying && (
+          <button
+            type="button"
+            className="cin-center-play"
+            aria-label={playing ? 'Pausar vídeo' : 'Reproduzir vídeo'}
+            title={canControl ? `${playbackLabel} para todos` : controlDeniedTitle}
+            onClick={(e) => {
+              e.stopPropagation();
+              wake();
+              if (canControl) control(playing ? 'pause' : 'play');
+            }}
+          >
+            <svg width="26" height="26" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <path d={playing ? 'M4 3h4v14H4zM12 3h4v14h-4z' : 'M5 2v16l13-8z'} />
+            </svg>
+          </button>
+        )}
         {error ? (
           isYouTube && s.youtubeId ? (
             <div className="cin-yt-err-box" role="alert">

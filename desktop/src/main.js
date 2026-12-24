@@ -173,12 +173,109 @@ function createMainWindow() {
         if (window.__rcYtAdGuard) return;
         window.__rcYtAdGuard = true;
         const st = document.createElement('style');
-        st.textContent = '.ytp-ad-overlay-container,.ytp-ad-message-container,.ytp-pause-overlay,.ytp-watermark,.ytp-cards-teaser{display:none!important;opacity:0!important;pointer-events:none!important}';
+        st.textContent = '.ytp-ad-overlay-container,.ytp-ad-message-container,.ytp-pause-overlay,.ytp-watermark,.ytp-cards-teaser,.ytp-bezel,.ytp-large-play-button,.ytp-cued-thumbnail-overlay,.ytp-chrome-top,.ytp-chrome-bottom,.ytp-gradient-top,.ytp-gradient-bottom{display:none!important;opacity:0!important;pointer-events:none!important}';
         (document.head || document.documentElement).appendChild(st);
+        const getMp = () => document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+        const readTracks = (mp) => {
+          const out = [];
+          const seen = new Set();
+          try {
+            const resp = mp && mp.getPlayerResponse && mp.getPlayerResponse();
+            const rawResp = resp && resp.captions && resp.captions.playerCaptionsTracklistRenderer && resp.captions.playerCaptionsTracklistRenderer.captionTracks;
+            if (Array.isArray(rawResp)) {
+              for (const t of rawResp) {
+                const code = String(t && t.languageCode || '').trim();
+                const vss = String(t && t.vssId || '').trim();
+                const kind = String(t && t.kind || '').trim();
+                const key = code + '|' + vss + '|' + kind;
+                if (!code || seen.has(key)) continue;
+                seen.add(key);
+                const nameRuns = t && t.name && Array.isArray(t.name.runs) ? t.name.runs.map(r => r && r.text || '').join('').trim() : '';
+                const label = String(nameRuns || (t && t.name && t.name.simpleText) || code).trim();
+                out.push({ languageCode: code, languageName: label, vssId: vss, kind });
+              }
+            }
+          } catch {}
+          try {
+            const tl = mp && mp.getOption && mp.getOption('captions', 'tracklist');
+            if (Array.isArray(tl)) {
+              for (const t of tl) {
+                const code = String(t && t.languageCode || '').trim();
+                const vss = String(t && (t.vss_id || t.vssId) || '').trim();
+                const kind = String(t && t.kind || '').trim();
+                const key = code + '|' + vss + '|' + kind;
+                if (!code || seen.has(key)) continue;
+                seen.add(key);
+                out.push({ languageCode: code, languageName: String(t.languageName || t.displayName || code).trim(), vssId: vss, kind });
+              }
+            }
+          } catch {}
+          return out;
+        };
+        const postBridge = () => {
+          try {
+            const mp = getMp();
+            if (!mp) return;
+            const v = document.querySelector('video');
+            window.parent.postMessage({
+              rcYtBridge: {
+                playbackQuality: mp.getPlaybackQuality ? mp.getPlaybackQuality() : '',
+                availableQualities: mp.getAvailableQualityLevels ? mp.getAvailableQualityLevels() : [],
+                videoWidth: v ? v.videoWidth : 0,
+                videoHeight: v ? v.videoHeight : 0,
+                captions: readTracks(mp),
+              }
+            }, '*');
+          } catch {}
+        };
+        let capTimer = 0;
+        window.addEventListener('message', (ev) => {
+          const d = ev && ev.data;
+          if (!d || typeof d !== 'object' || !d.rcYtCmd) return;
+          const mp = getMp();
+          if (!mp) return;
+          if (d.rcYtCmd === 'setQuality') {
+            const q = String(d.quality || 'auto');
+            try {
+              if (q === 'auto' || q === 'default') {
+                if (mp.setPlaybackQualityRange) mp.setPlaybackQualityRange('tiny', 'hd2160');
+                if (mp.setPlaybackQuality) mp.setPlaybackQuality('auto');
+              } else {
+                if (mp.setPlaybackQualityRange) mp.setPlaybackQualityRange(q, q);
+                if (mp.setPlaybackQuality) mp.setPlaybackQuality(q);
+              }
+            } catch {}
+            setTimeout(postBridge, 350);
+            setTimeout(postBridge, 1400);
+          } else if (d.rcYtCmd === 'setCaption') {
+            clearTimeout(capTimer);
+            const tr = d.track;
+            if (!tr) {
+              try { if (mp.setOption) mp.setOption('captions', 'track', {}); } catch {}
+              setTimeout(postBridge, 150);
+              return;
+            }
+            const applyTrack = () => {
+              try {
+                if (mp.loadModule) mp.loadModule('captions');
+                const payload = {
+                  languageCode: tr.languageCode,
+                  ...(tr.vssId ? { vss_id: tr.vssId, vssId: tr.vssId } : {}),
+                  ...(tr.kind ? { kind: tr.kind } : {}),
+                };
+                if (mp.setOption) mp.setOption('captions', 'track', payload);
+              } catch {}
+            };
+            applyTrack();
+            capTimer = setTimeout(() => { applyTrack(); postBridge(); }, 250);
+          } else if (d.rcYtCmd === 'syncState') {
+            postBridge();
+          }
+        });
         const sweep = () => {
           try {
             document.querySelectorAll('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern,.ytp-ad-overlay-close-button').forEach(b => b && b.click && b.click());
-            const player = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+            const player = getMp();
             const vid = document.querySelector('video');
             if (player && player.classList.contains('ad-showing') && vid) {
               vid.muted = true;
@@ -189,6 +286,9 @@ function createMainWindow() {
           } catch {}
         };
         sweep();
+        setTimeout(postBridge, 400);
+        setTimeout(postBridge, 1600);
+        setInterval(postBridge, 1500);
         new MutationObserver(sweep).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
       })()`, true).catch(() => {});
     } catch {}
