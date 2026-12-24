@@ -1,5 +1,11 @@
 # Histórico
 
+## 24/12/2026 — Prévia pausada do YouTube com título real no pop-up AO VIVO do Cinex (local, pronto para VPS)
+
+- **Miniatura, título em tempo real e card estilo embed pausado do YouTube no pop-up do `Cinex` ([`cinema.ts`](server/src/cinema.ts), [`community.ts`](server/src/community.ts), [`client/src/community.ts`](client/src/community.ts), [`StreamBadge.tsx`](client/src/StreamBadge.tsx), [`Workspace.tsx`](client/src/Workspace.tsx), [`workspace.css`](client/src/workspace.css)):**
+  - `captureServerThumb` agora obtém a miniatura estática do YouTube (`hqdefault.jpg`/`mqdefault.jpg`) ao iniciar ou trocar vídeo na sala, e `cinema:presence` + `GET /api/servers/:serverId` propagam `cinemaMeta` (`title`, `sourceType`, `youtubeId`) para todos os membros do servidor.
+  - O pop-up `AO VIVO` do `Cinex` (na barra lateral de voz e na lista `BOTS`) agora exibe o título real do vídeo (`Cineminha · <título>`) e, em sessões do YouTube, renderiza o card `.rc-live-pop-thumb.is-yt-paused` com a prévia estática, selo + barra superior com o título do vídeo e botão de play clicável para abrir/assistir imediatamente.
+
 ## 24/12/2026 — Correção do loop de seeks/stutter, troca real de qualidade (setPlaybackQualityRange), legendas automáticas ASR no CC e botão central de play/pausa • Web e Desktop 1.0.41
 
 - **Correção crítica de sincronização contínua e resolução real no YouTube ([`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx), [`desktop/src/main.js`](desktop/src/main.js)):**

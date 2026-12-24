@@ -1103,6 +1103,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
         .map(u => ({ ...u, server_tag: serverTagOf(u.id), joined_at: Number(u.joined_at || 0), role_ids: roleMap.get(u.id) || [], online: online.has(u.id) })),
       voices: [...clients].flatMap(c => c.voice?.serverId === serverId ? [c.voice] : []),
       cinemaChannels: cinema.activeChannels().filter(id => one('SELECT 1 FROM channels WHERE id=? AND server_id=?', id, serverId)),
+      cinemaMeta: cinema.activeMeta().filter(m => one('SELECT 1 FROM channels WHERE id=? AND server_id=?', m.channelId, serverId)),
       radioChannels: [...channelRadios.values()].filter(r => r.serverId === serverId),
       streamViewers: streams.serverViewers(all<{ id: string }>('SELECT id FROM channels WHERE server_id=? AND type=?', serverId, 'voice').map(r => r.id)),
       streamThumbs: streams.serverThumbs(all<{ id: string }>('SELECT id FROM channels WHERE server_id=? AND type=?', serverId, 'voice').map(r => r.id)),

@@ -6584,6 +6584,7 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   text-overflow: ellipsis;
 }
 .rc-live-pop-thumb {
+  position: relative;
   width: 100%;
   aspect-ratio: 16 / 9;
   border-radius: 6px;
@@ -6593,11 +6594,67 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   display: grid;
   place-items: center;
 }
+.rc-live-pop-thumb.is-yt-paused {
+  cursor: pointer;
+}
 .rc-live-pop-thumb img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+}
+.rc-live-yt-top {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px 18px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0.45) 55%, transparent 100%);
+  pointer-events: none;
+}
+.rc-live-yt-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 15px;
+  border-radius: 4px;
+  background: #ff0033;
+  color: #fff;
+  font-size: 9px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.rc-live-yt-title {
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+.rc-live-yt-play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 40px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(15, 15, 18, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  transition: background 0.14s ease, transform 0.14s ease;
+  pointer-events: none;
+}
+.rc-live-pop-thumb.is-yt-paused:hover .rc-live-yt-play {
+  background: #ff0033;
+  transform: translate(-50%, -50%) scale(1.06);
 }
 .rc-live-pop-placeholder {
   display: flex;

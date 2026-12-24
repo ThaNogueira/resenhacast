@@ -1691,7 +1691,9 @@ export default function Workspace() {
           const ids = new Set(d.cinemaChannels);
           if (event.active) ids.add(event.channelId);
           else ids.delete(event.channelId);
-          return { ...d, cinemaChannels: [...ids] };
+          const nextMeta = (d.cinemaMeta || []).filter(m => m.channelId !== event.channelId);
+          if (event.active && event.meta) nextMeta.push(event.meta);
+          return { ...d, cinemaChannels: [...ids], cinemaMeta: nextMeta };
         });
       } else if (event.type === 'presence:update') {
         if (event.serverId) updateDetail(d => ({ ...d, members: d.members.map(m => m.id === event.userId ? { ...m, online: event.online } : m) }));
@@ -1823,6 +1825,19 @@ export default function Workspace() {
       }
       cinemaId.current = id;
       setCinemaState({ session: event.session, queue: event.queue, version: event.version, now: event.now });
+      setDetail(prev => {
+        if (!prev || prev.server.id !== current.current.call?.serverId) return prev;
+        const rest = (prev.cinemaMeta || []).filter(m => m.channelId !== event.channelId);
+        if (event.session) {
+          rest.push({
+            channelId: event.channelId,
+            title: event.session.title || (event.session.sourceType === 'youtube' ? 'YouTube' : 'Sessão ativa'),
+            sourceType: event.session.sourceType || 'library',
+            ...(event.session.youtubeId ? { youtubeId: event.session.youtubeId } : {}),
+          });
+        }
+        return { ...prev, cinemaMeta: rest };
+      });
     }
     else if (event.type === 'stream:snapshot') {
       const cid = String(event.channelId);
@@ -3178,15 +3193,26 @@ export default function Workspace() {
                       </button>
                       {owner && <button className="rc-channel-edit" title={`Editar ${channel.name}`} aria-label={`Editar ${channel.name}`} onClick={() => openModal({ kind: 'rename-channel', channel })}>···</button>}
                     </div>
-                    {liveCinemas.some(ch => ch.id === channel.id) && (
+                    {liveCinemas.some(ch => ch.id === channel.id) && (() => {
+                      const cMeta = (call?.channelId === channel.id && cinemaState?.session)
+                        ? {
+                            title: cinemaState.session.title || (cinemaState.session.sourceType === 'youtube' ? 'YouTube' : 'Sessão ativa'),
+                            sourceType: cinemaState.session.sourceType || 'library',
+                            youtubeId: cinemaState.session.youtubeId,
+                          }
+                        : detail?.cinemaMeta?.find(m => m.channelId === channel.id);
+                      const cThumb = thumbUrlFor(channel.server_id, channel.id, `cinema:${channel.id}`)
+                        || (cMeta?.sourceType === 'youtube' && cMeta.youtubeId ? `https://i.ytimg.com/vi/${cMeta.youtubeId}/hqdefault.jpg` : null);
+                      return (
                       <div className="rc-voice-person">
                         <LiveBadge
                           name="Cinex"
                           avatar="/cinex.webp"
                           avatarOf={avatar}
                           kind="cinema"
-                          label="Sessão ativa"
-                          thumbUrl={thumbUrlFor(channel.server_id, channel.id, `cinema:${channel.id}`)}
+                          label={cMeta?.title || 'Sessão ativa'}
+                          youtubeId={cMeta?.sourceType === 'youtube' ? cMeta.youtubeId : undefined}
+                          thumbUrl={cThumb}
                           viewers={streamViewers[channel.id]?.[`cinema:${channel.id}`] || []}
                           watching={call?.channelId === channel.id && watchedStreams.includes(`cinema:${channel.id}`)}
                           onWatch={() => watchCinex(channel)}
@@ -3199,7 +3225,8 @@ export default function Workspace() {
                           </button>
                         </LiveBadge>
                       </div>
-                    )}
+                      );
+                    })()}
                     {(() => {
                       const activeRadioEntry = liveRadios.find(x => x.channel.id === channel.id);
                       if (!activeRadioEntry) return null;
@@ -4112,21 +4139,34 @@ export default function Workspace() {
                 <span className="rc-member-avatar"><img width="32" height="32" src="/cinex.webp" alt="" /><i className="rc-presence online" /></span>
                 <span><strong>Cinex</strong><small>{liveCinemas.length ? 'Transmitindo · ' + liveCinemas.map(c => c.name).join(', ') : 'Online · Cineminha'}</small></span>
               </button>
-              {liveCinemas.length === 1 && (
+              {liveCinemas.length === 1 && (() => {
+                const ch = liveCinemas[0];
+                const cMeta = (call?.channelId === ch.id && cinemaState?.session)
+                  ? {
+                      title: cinemaState.session.title || (cinemaState.session.sourceType === 'youtube' ? 'YouTube' : ch.name),
+                      sourceType: cinemaState.session.sourceType || 'library',
+                      youtubeId: cinemaState.session.youtubeId,
+                    }
+                  : detail?.cinemaMeta?.find(m => m.channelId === ch.id);
+                const cThumb = thumbUrlFor(ch.server_id, ch.id, `cinema:${ch.id}`)
+                  || (cMeta?.sourceType === 'youtube' && cMeta.youtubeId ? `https://i.ytimg.com/vi/${cMeta.youtubeId}/hqdefault.jpg` : null);
+                return (
                 <LiveBadge
                   name="Cinex"
                   avatar="/cinex.webp"
                   avatarOf={avatar}
                   kind="cinema"
-                  label={liveCinemas[0].name}
-                  thumbUrl={thumbUrlFor(liveCinemas[0].server_id, liveCinemas[0].id, `cinema:${liveCinemas[0].id}`)}
-                  viewers={streamViewers[liveCinemas[0].id]?.[`cinema:${liveCinemas[0].id}`] || []}
-                  watching={call?.channelId === liveCinemas[0].id && watchedStreams.includes(`cinema:${liveCinemas[0].id}`)}
-                  onWatch={() => watchCinex(liveCinemas[0])}
-                  onFocus={() => { setPipStreamKey(prev => prev === `cinema:${liveCinemas[0].id}` ? null : prev); setCallView(true); }}
-                  onStopWatch={() => unwatchStream(`cinema:${liveCinemas[0].id}`)}
+                  label={cMeta?.title || ch.name}
+                  youtubeId={cMeta?.sourceType === 'youtube' ? cMeta.youtubeId : undefined}
+                  thumbUrl={cThumb}
+                  viewers={streamViewers[ch.id]?.[`cinema:${ch.id}`] || []}
+                  watching={call?.channelId === ch.id && watchedStreams.includes(`cinema:${ch.id}`)}
+                  onWatch={() => watchCinex(ch)}
+                  onFocus={() => { setPipStreamKey(prev => prev === `cinema:${ch.id}` ? null : prev); setCallView(true); }}
+                  onStopWatch={() => unwatchStream(`cinema:${ch.id}`)}
                 />
-              )}
+                );
+              })()}
               {liveCinemas.length > 1 && <button className="rc-live" onClick={() => setCinexProfile(true)}>AO VIVO</button>}
             </div>
             <div className="rc-member">

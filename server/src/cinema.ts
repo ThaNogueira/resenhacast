@@ -239,12 +239,50 @@ export function createCinema(
       return id;
     },
   );
+  const lastThumbKey = new Map<string, string>();
+  function sessionTitleOf(s: Session): string {
+    if (s.sourceType === 'library') {
+      const row = one<{ title?: string; metadata?: string }>('SELECT title, metadata FROM cinema_videos WHERE id=?', s.id);
+      if (row) {
+        try {
+          const meta = row.metadata ? JSON.parse(row.metadata) : null;
+          if (meta?.name) return String(meta.name);
+        } catch {}
+        if (row.title) return String(row.title);
+      }
+    }
+    return s.title || (s.sourceType === 'youtube' ? 'YouTube' : s.sourceType === 'magnet' ? 'Magnet Link' : 'Sessão ativa');
+  }
+  function sessionMeta(channel: string, s: Session) {
+    return {
+      channelId: channel,
+      title: sessionTitleOf(s),
+      sourceType: s.sourceType,
+      ...(s.youtubeId ? { youtubeId: s.youtubeId } : {}),
+    };
+  }
   async function captureServerThumb(channel: string, s: Session, force = false) {
     if (!onThumb || s.sourceType === 'magnet') return;
     const now = Date.now();
-    if (!force && now - (lastThumbAt.get(channel) || 0) < 115_000) return;
+    const keyChanged = lastThumbKey.get(channel) !== s.id;
+    if (!force && !keyChanged && (s.sourceType === 'youtube' || now - (lastThumbAt.get(channel) || 0) < 115_000)) return;
     lastThumbAt.set(channel, now);
+    lastThumbKey.set(channel, s.id);
     const ownerId = s.starterId || '';
+    if (s.sourceType === 'youtube' && s.youtubeId) {
+      for (const variant of ['hqdefault.jpg', 'mqdefault.jpg']) {
+        try {
+          const resp = await fetch(`https://i.ytimg.com/vi/${s.youtubeId}/${variant}`, { signal: AbortSignal.timeout(4500) });
+          if (!resp.ok) continue;
+          const buf = Buffer.from(await resp.arrayBuffer());
+          if (buf.length > 0 && buf.length <= 220 * 1024) {
+            onThumb(channel, ownerId, 'image/jpeg', buf);
+            return;
+          }
+        } catch {}
+      }
+      return;
+    }
     const pos = Math.max(0, s.position + (s.playing ? (now - s.at) / 1000 : 0));
     try {
       const sourceFile = path.join(videoPath(s.id), 'source');
@@ -299,6 +337,7 @@ export function createCinema(
   function resetMagnetRoomSession(c: string) {
     subtitles.clear(c);
     lastThumbAt.delete(c);
+    lastThumbKey.delete(c);
     const s = sessions.get(c);
     if (s && s.sourceType === 'magnet') {
       serial++;
@@ -312,6 +351,7 @@ export function createCinema(
     magnets.stop(c, true);
     subtitles.clear(c);
     lastThumbAt.delete(c);
+    lastThumbKey.delete(c);
     queues.delete(c);
     const s = sessions.get(c);
     if (s) {
@@ -364,7 +404,7 @@ export function createCinema(
     };
     sessions.set(c, nextSession);
     run('UPDATE cinema_videos SET last_played=?,resume=? WHERE id=?', now, p, v.id);
-    if (!prev) notify(c, { type: 'cinema:presence', channelId: c, active: true });
+    notify(c, { type: 'cinema:presence', channelId: c, active: true, meta: sessionMeta(c, nextSession) });
     void captureServerThumb(c, nextSession, true);
     return nextSession;
   }
@@ -404,7 +444,7 @@ export function createCinema(
       activeSubtitleId: pickDefaultSub(availSubs),
     };
     sessions.set(c, nextSession);
-    if (!prev) notify(c, { type: 'cinema:presence', channelId: c, active: true });
+    notify(c, { type: 'cinema:presence', channelId: c, active: true, meta: sessionMeta(c, nextSession) });
     return nextSession;
   }
   function startYouTubeItem(c: string, youtubeId: string, videoTitle: string, starterId: string, starterName: string) {
@@ -431,7 +471,8 @@ export function createCinema(
       activeSubtitleId: null,
     };
     sessions.set(c, nextSession);
-    if (!prev) notify(c, { type: 'cinema:presence', channelId: c, active: true });
+    notify(c, { type: 'cinema:presence', channelId: c, active: true, meta: sessionMeta(c, nextSession) });
+    void captureServerThumb(c, nextSession, true);
     return nextSession;
   }
   async function playQueueItem(c: string, item: CinemaQueueItem) {
@@ -1228,6 +1269,7 @@ export function createCinema(
     clear,
     snapshot,
     activeChannels: () => [...sessions.keys()],
+    activeMeta: () => [...sessions.entries()].map(([c, s]) => sessionMeta(c, s)),
     starterOf: (c: string) => sessions.get(c)?.starterId || null,
     removeChannel(c: string) {
       clear(c);

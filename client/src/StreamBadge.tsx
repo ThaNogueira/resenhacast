@@ -124,6 +124,7 @@ export function LiveBadge({
   kind,
   label,
   thumbUrl,
+  youtubeId,
   viewers,
   watching,
   isSelf = false,
@@ -138,6 +139,7 @@ export function LiveBadge({
   kind: 'screen' | 'cinema';
   label?: string;
   thumbUrl?: string | null;
+  youtubeId?: string;
   viewers: StreamViewer[];
   watching: boolean;
   isSelf?: boolean;
@@ -251,9 +253,33 @@ export function LiveBadge({
             </div>
           </div>
 
-          <div className="rc-live-pop-thumb">
+          <div
+            className={`rc-live-pop-thumb ${kind === 'cinema' && youtubeId && showThumb ? 'is-yt-paused' : ''}`}
+            onClick={() => {
+              if (kind === 'cinema' && youtubeId) {
+                setOpen(false);
+                if (watching && onFocus) onFocus();
+                else onWatch();
+              }
+            }}
+          >
             {showThumb ? (
-              <img src={thumbUrl} alt={`Prévia da transmissão de ${name}`} onError={() => setThumbFailed(thumbUrl)} />
+              <>
+                <img src={thumbUrl} alt={`Prévia da transmissão de ${name}`} onError={() => setThumbFailed(thumbUrl)} />
+                {kind === 'cinema' && youtubeId && (
+                  <>
+                    <div className="rc-live-yt-top">
+                      <span className="rc-live-yt-badge" aria-hidden="true">▶</span>
+                      <span className="rc-live-yt-title">{label || 'YouTube'}</span>
+                    </div>
+                    <span className="rc-live-yt-play" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor">
+                        <path d="M5 2v16l13-8z" />
+                      </svg>
+                    </span>
+                  </>
+                )}
+              </>
             ) : (
               <div className="rc-live-pop-placeholder">
                 {kind === 'cinema' ? <IcFilm size={28} /> : <IcScreen size={28} />}
