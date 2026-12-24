@@ -41,6 +41,7 @@ export type MagnetSnapshot = {
   playbackMode: 'direct' | 'hls';
   hlsRevision: number;
   hlsBaseOffset: number;
+  hlsFinished?: boolean;
   readySeconds: number;
   readyForRoom: boolean;
   selectedAudioIndex: number;
@@ -71,6 +72,9 @@ export type CinemaState = {
     playbackMode?: 'direct' | 'hls';
     hlsRevision?: number;
     hlsBaseOffset?: number;
+    hlsReadySeconds?: number;
+    hlsFinished?: boolean;
+    bufferedUntil?: number;
     subtitles?: CinemaSubtitleTrack[];
     activeSubtitleId?: string | null;
   };

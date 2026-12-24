@@ -11,6 +11,39 @@ export type SubtitleTrackMeta = {
   url: string;
 };
 
+function parseEpisodeTag(filePath: string): { season?: number; episode?: number } | null {
+  const base = path.basename(filePath);
+  const se = /\bS(\d{1,2})[\s._-]*E(\d{1,3})\b/i.exec(base) || /\b(\d{1,2})x(\d{1,3})\b/i.exec(base);
+  if (se) return { season: Number(se[1]), episode: Number(se[2]) };
+  const epOnly = /\b(?:EP?|Episode)[\s._-]*(\d{1,3})\b/i.exec(base) || /(?:^|[\s._-])(\d{2,3})(?:v\d)?(?=[\s._\-\[\(.]|$)/i.exec(base);
+  if (epOnly) {
+    const dirMatch = /\bS(?:eason)?[\s._-]*(\d{1,2})\b/i.exec(path.dirname(filePath));
+    return { season: dirMatch ? Number(dirMatch[1]) : undefined, episode: Number(epOnly[1]) };
+  }
+  return null;
+}
+
+/** Verifica se um arquivo de legenda dentro de um torrent corresponde ao episódio/vídeo selecionado. */
+export function matchSubtitleToVideo(videoRelPath: string, subRelPath: string, totalVideosInTorrent: number): boolean {
+  const vBase = path.basename(videoRelPath, path.extname(videoRelPath)).toLowerCase();
+  const sBase = path.basename(subRelPath, path.extname(subRelPath)).toLowerCase();
+  // Exact basename prefix match (e.g. "Movie.2024.1080p.pt-BR.srt" -> "Movie.2024.1080p.mkv")
+  if (sBase === vBase || sBase.startsWith(vBase + '.') || sBase.startsWith(vBase + ' ') || sBase.startsWith(vBase + '_') || sBase.startsWith(vBase + '-')) {
+    return true;
+  }
+  const vTag = parseEpisodeTag(videoRelPath);
+  const sTag = parseEpisodeTag(subRelPath);
+  if (vTag?.episode !== undefined && sTag?.episode !== undefined) {
+    if (vTag.episode !== sTag.episode) return false;
+    if (vTag.season !== undefined && sTag.season !== undefined && vTag.season !== sTag.season) return false;
+    return true;
+  }
+  if (totalVideosInTorrent === 1) return true;
+  const vDir = path.dirname(videoRelPath).toLowerCase();
+  const sDir = path.dirname(subRelPath).toLowerCase();
+  return vDir !== '.' && (sDir === vDir || sDir.startsWith(vDir + '/subs') || sDir.startsWith(vDir + '/subtitles'));
+}
+
 /** Decodifica Buffer priorizando UTF-8 válido e recorrendo a Latin-1 (comum em SRT antigos em PT-BR). */
 export function decodeSubtitleBuffer(buf: Buffer): string {
   // Strip UTF-8 BOM if present

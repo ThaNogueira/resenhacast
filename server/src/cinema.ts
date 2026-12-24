@@ -27,6 +27,9 @@ type Session = {
   playbackMode?: 'direct' | 'hls';
   hlsRevision?: number;
   hlsBaseOffset?: number;
+  hlsReadySeconds?: number;
+  hlsFinished?: boolean;
+  bufferedUntil?: number;
   subtitles?: SubtitleTrackMeta[];
   activeSubtitleId?: string | null;
 };
@@ -80,6 +83,21 @@ export function createCinema(
           s.playbackMode = snap.playbackMode;
           s.hlsRevision = snap.hlsRevision;
           s.hlsBaseOffset = snap.hlsBaseOffset;
+          s.hlsReadySeconds = snap.readySeconds;
+          s.hlsFinished = !!snap.hlsFinished;
+          s.bufferedUntil = snap.playbackMode === 'hls'
+            ? (snap.hlsFinished && s.duration > 0 ? s.duration : snap.hlsBaseOffset + snap.readySeconds)
+            : (snap.totalSize > 0 && s.duration > 0 ? (snap.downloaded / snap.totalSize) * s.duration : 0);
+          changed = true;
+        } else if (
+          Math.abs((s.hlsReadySeconds || 0) - snap.readySeconds) >= 6 ||
+          (!!snap.hlsFinished !== !!s.hlsFinished)
+        ) {
+          s.hlsReadySeconds = snap.readySeconds;
+          s.hlsFinished = !!snap.hlsFinished;
+          s.bufferedUntil = snap.playbackMode === 'hls'
+            ? (snap.hlsFinished && s.duration > 0 ? s.duration : snap.hlsBaseOffset + snap.readySeconds)
+            : (snap.totalSize > 0 && s.duration > 0 ? (snap.downloaded / snap.totalSize) * s.duration : 0);
           changed = true;
         }
         const nextSubs = [...magnets.listAvailableSubtitles(channel), ...subtitles.list(channel)];
@@ -441,7 +459,7 @@ export function createCinema(
           magnets.setDuration(c, dur);
         }
       } else {
-        if (!s || s.id !== id || version !== s.version) return fail(409, 'A sessão mudou. Tente de novo.');
+        if (!s || s.id !== id) return fail(409, 'A sessão mudou. Tente de novo.');
         if (command === 'stop') {
           clear(c);
         } else {
@@ -456,6 +474,9 @@ export function createCinema(
               s.playing = false;
               s.buffering = true;
               s.hlsBaseOffset = Math.floor(position);
+              s.hlsReadySeconds = 0;
+              s.hlsFinished = false;
+              s.bufferedUntil = Math.floor(position);
             }
           } else {
             s.position = command === 'play' && s.duration > 0 && p >= s.duration ? 0 : (s.duration > 0 ? Math.min(p, s.duration) : p);

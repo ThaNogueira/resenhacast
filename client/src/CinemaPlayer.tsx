@@ -71,15 +71,24 @@ function JumpIcon({ forward = false }: { forward?: boolean }) {
     </svg>
   );
 }
-const fill = (fraction: number) => {
-  const pct = Number.isFinite(fraction) ? Math.max(0, Math.min(1, fraction)) * 100 : 0;
+const fill = (fraction: number, bufStartFrac = 0, bufEndFrac = 0) => {
+  const clamp = (v: number) => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) * 100 : 0);
+  const pos = clamp(fraction);
+  const bStart = clamp(bufStartFrac);
+  const bEnd = Math.max(pos, clamp(bufEndFrac));
+  if (bEnd <= pos + 0.1) {
+    return {
+      backgroundImage: `linear-gradient(to right, var(--accent-neon) ${pos}%, #ffffff38 ${pos}%)`,
+    };
+  }
+  const grayStart = Math.max(pos, bStart);
   return {
     backgroundImage:
-      'linear-gradient(to right, var(--accent-neon) ' +
-      pct +
-      '%, #ffffff52 ' +
-      pct +
-      '%)',
+      `linear-gradient(to right, ` +
+      `var(--accent-neon) 0%, var(--accent-neon) ${pos}%, ` +
+      `#ffffff38 ${pos}%, #ffffff38 ${grayStart}%, ` +
+      `#ffffff78 ${grayStart}%, #ffffff78 ${bEnd}%, ` +
+      `#ffffff38 ${bEnd}%, #ffffff38 100%)`,
   };
 };
 type Props = {
@@ -211,7 +220,6 @@ export default function CinemaPlayer({
   const currentMuted = useRef(muted);
   const [boostFailed, setBoostFailed] = useState(false);
   const gain = useRef<GainNode>();
-  const hlsRef = useRef<Hls | null>(null);
   const subInputRef = useRef<HTMLInputElement>(null);
   const [subMenuOpen, setSubMenuOpen] = useState(false);
   const [localSubId, setLocalSubId] = useState<string | null | undefined>(undefined);
@@ -231,6 +239,9 @@ export default function CinemaPlayer({
   const [error, setError] = useState(false);
   const [position, setPosition] = useState(s.position);
   const [scrub, setScrub] = useState<number>();
+  const [mediaBufferedEnd, setMediaBufferedEnd] = useState(0);
+  const pendingSeekRef = useRef<{ target: number; at: number } | null>(null);
+  const hlsRef = useRef<Hls | null>(null);
   const wanted = v.qualities.find((q) => q.height === pending);
   const readyFormats = v.qualities.filter(q => q.status === 'ready').map(q => q.height).join(',');
   useEffect(() => {
@@ -357,9 +368,14 @@ export default function CinemaPlayer({
     setBusy(true);
     setError(false);
     if (Hls.isSupported()) {
+      const initPos = Math.max(
+        0,
+        s.position + (s.playing ? (Date.now() + offset - s.at) / 1000 : 0) - hlsBaseOffset,
+      );
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
+        startPosition: initPos,
         backBufferLength: 60,
         maxBufferLength: 30,
         manifestLoadingRetryDelay: 1200,
@@ -425,6 +441,18 @@ export default function CinemaPlayer({
       starting = false;
     function align() {
       const effectiveDuration = s.duration > 0 ? s.duration : (Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0);
+      if (el.buffered.length > 0) {
+        setMediaBufferedEnd(hlsBaseOffset + el.buffered.end(el.buffered.length - 1));
+      }
+      const pend = pendingSeekRef.current;
+      if (pend && Date.now() - pend.at < 2600 && Math.abs(s.position - pend.target) > 2) {
+        if (!el.paused) el.pause();
+        setPosition(pend.target);
+        return;
+      }
+      if (pend && (Date.now() - pend.at >= 2600 || Math.abs(s.position - pend.target) <= 2)) {
+        pendingSeekRef.current = null;
+      }
       if (s.buffering) {
         if (!el.paused) el.pause();
         setPosition(s.position);
@@ -441,11 +469,13 @@ export default function CinemaPlayer({
       const desiredMediaTime = Math.max(0, target - hlsBaseOffset);
       const delta = desiredMediaTime - el.currentTime;
       const ended = effectiveDuration > 0 && target >= effectiveDuration;
-      const canLocalSeek = !isHlsMagnet || (el.seekable.length > 0 && desiredMediaTime <= el.seekable.end(el.seekable.length - 1));
+      const seekableEnd = el.seekable.length > 0 ? el.seekable.end(el.seekable.length - 1) : 0;
+      const maxWindowSec = Math.max(seekableEnd, s.hlsReadySeconds ?? magnetStatus?.readySeconds ?? 0);
+      const canLocalSeek = !isHlsMagnet || desiredMediaTime <= maxWindowSec;
       if (canLocalSeek &&
           Math.abs(delta) > (s.playing ? 0.85 : 0.12) &&
-          (!s.playing || performance.now() - lastSeek > 3000) &&
-          (!s.playing || el.paused || el.readyState >= 3)) {
+          (!s.playing || performance.now() - lastSeek > 2200) &&
+          (!s.playing || el.paused || el.readyState >= 1)) {
         try {
           el.currentTime = desiredMediaTime;
           lastSeek = performance.now();
@@ -827,41 +857,64 @@ export default function CinemaPlayer({
               {clock(preview)}
             </output>
           )}
-          <input
-            style={fill(knownDuration > 0 ? displayPosition / knownDuration : 0)}
-            aria-valuetext={clock(displayPosition)}
-            onPointerMove={(e) => {
-              if (knownDuration <= 0) return;
-              const rect = e.currentTarget.getBoundingClientRect();
-              setHoverTime(Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)) * knownDuration);
-            }}
-            onPointerLeave={() => setHoverTime(undefined)}
-            onPointerDown={(e) => {
-              if (drawer) clearTimeout(hideDrawer.current);
-              e.currentTarget.setPointerCapture(e.pointerId);
-            }}
-            onLostPointerCapture={() => {
-              if (drawer) delayClose();
-            }}
-            aria-label="Posição da sala"
-            type="range"
-            min="0"
-            max={knownDuration || 1}
-            step="0.1"
-            disabled={knownDuration <= 0}
-            value={scrub ?? position}
-            onChange={(e) => setScrub(Number(e.currentTarget.value))}
-            onPointerUp={(e) => {
-              if (knownDuration > 0) control('seek', Number(e.currentTarget.value));
-              setScrub(undefined);
-            }}
-            onPointerCancel={() => setScrub(undefined)}
-            onBlur={() => setScrub(undefined)}
-            onKeyUp={() => {
-              if (scrub !== undefined && knownDuration > 0) control('seek', scrub);
-              setScrub(undefined);
-            }}
-          />
+          {(() => {
+            const bufStartSec = isHlsMagnet ? hlsBaseOffset : 0;
+            const bufEndSec = isHlsMagnet
+              ? ((s.hlsFinished || magnetStatus?.hlsFinished) && hlsBaseOffset === 0 && knownDuration > 0
+                  ? knownDuration
+                  : Math.max(s.bufferedUntil || 0, hlsBaseOffset + (s.hlsReadySeconds ?? magnetStatus?.readySeconds ?? 0), mediaBufferedEnd))
+              : Math.max(s.bufferedUntil || 0, mediaBufferedEnd);
+            return (
+              <input
+                style={fill(
+                  knownDuration > 0 ? displayPosition / knownDuration : 0,
+                  knownDuration > 0 ? bufStartSec / knownDuration : 0,
+                  knownDuration > 0 ? bufEndSec / knownDuration : 0,
+                )}
+                aria-valuetext={clock(displayPosition)}
+                onPointerMove={(e) => {
+                  if (knownDuration <= 0) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setHoverTime(Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)) * knownDuration);
+                }}
+                onPointerLeave={() => setHoverTime(undefined)}
+                onPointerDown={(e) => {
+                  if (drawer) clearTimeout(hideDrawer.current);
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                }}
+                onLostPointerCapture={() => {
+                  if (drawer) delayClose();
+                }}
+                aria-label="Posição da sala"
+                type="range"
+                min="0"
+                max={knownDuration || 1}
+                step="0.1"
+                disabled={knownDuration <= 0}
+                value={scrub ?? position}
+                onChange={(e) => setScrub(Number(e.currentTarget.value))}
+                onPointerUp={(e) => {
+                  const targetSec = Number(e.currentTarget.value);
+                  if (knownDuration > 0) {
+                    pendingSeekRef.current = { target: targetSec, at: Date.now() };
+                    setPosition(targetSec);
+                    control('seek', targetSec);
+                  }
+                  setScrub(undefined);
+                }}
+                onPointerCancel={() => setScrub(undefined)}
+                onBlur={() => setScrub(undefined)}
+                onKeyUp={() => {
+                  if (scrub !== undefined && knownDuration > 0) {
+                    pendingSeekRef.current = { target: scrub, at: Date.now() };
+                    setPosition(scrub);
+                    control('seek', scrub);
+                  }
+                  setScrub(undefined);
+                }}
+              />
+            );
+          })()}
         </div>
         <time>{knownDuration > 0 ? clock(knownDuration) : '--:--'}</time>
         {subtitleControl}

@@ -1,5 +1,16 @@
 # Histórico
 
+## 24/12/2026 — Seek real no Magnet, barra de buffer YouTube e match de legenda por episódio • Desktop 1.0.30 e iOS 1.0.22 (23)
+
+- **Seek funcional e sincronia travada no Magnet Link ([`cinemaMagnetWorker.ts`](server/src/cinemaMagnetWorker.ts), [`cinemaMagnet.ts`](server/src/cinemaMagnet.ts), [`cinema.ts`](server/src/cinema.ts), [`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx)):**
+  - Priorização simultânea do bloco final (índice `Cues` do Matroska) e dos blocos ao redor do destino no `seek`, com `seekSeq` monotônico impedindo ticks antigos de sobrescreverem `hlsBaseOffset`.
+  - Removida rejeição `409` por avanço de `version` em comandos de `seek`/`play`/`pause`, eliminando o retorno forçado para `0:00`.
+  - Passado `startPosition` dinâmico ao `Hls` e habilitado salto direto dentro da janela disponível da playlist, sincronizando quem entra depois dentro de `< 0,5 s`.
+- **Barra de progresso estilo YouTube ([`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx)):**
+  - Camada cinza-claro sobre a trilha cinza mostrando exatamente até onde já está em buffer (`bufferedUntil` / `readySeconds` / `el.buffered`).
+- **Filtro de legendas por episódio ([`cinemaSubtitles.ts`](server/src/cinemaSubtitles.ts), [`cinemaMagnet.ts`](server/src/cinemaMagnet.ts)):**
+  - `matchSubtitleToVideo` associa `.srt`/`.ass`/`.vtt` externos do torrent estritamente ao episódio selecionado (`S06E09`, stem e pasta), evitando carregar legendas de outros episódios da série.
+
 ## 24/12/2026 — Magnet sincronizado (HLS 720p/seek/multi-áudio/legendas/.srt), árvore de pastas e toggles nativos • Desktop 1.0.29 e iOS 1.0.21 (22)
 
 - **Pipeline HLS sincronizado + buffer coletivo no Magnet Link ([`cinemaMagnetWorker.ts`](server/src/cinemaMagnetWorker.ts), [`cinemaMagnet.ts`](server/src/cinemaMagnet.ts), [`cinema.ts`](server/src/cinema.ts), [`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx)):**

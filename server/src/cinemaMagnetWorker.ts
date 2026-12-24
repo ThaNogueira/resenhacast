@@ -113,8 +113,10 @@ let state = {
   totalSize: 0,
   duration: 0,
   playbackMode: 'hls' as 'direct' | 'hls',
+  seekSeq: 0,
   hlsRevision: 0,
   hlsBaseOffset: 0,
+  hlsFinished: false,
   readySeconds: 0,
   readyForRoom: false,
   selectedAudioIndex: 0,
@@ -141,6 +143,7 @@ let downloadComplete = false;
 let hlsProc: ChildProcess | null = null;
 let hlsDir = '';
 let hlsRunId = 0;
+let seekSeq = 0;
 let hlsBaseOffset = 0;
 let hlsFinished = false;
 let subExtractTimer = 0;
@@ -313,6 +316,7 @@ async function startHlsPipeline(startSec: number) {
       const readySeconds = await countHlsReadySeconds(runDir);
       sendState({
         readySeconds,
+        hlsFinished: true,
         readyForRoom: readySeconds > 0,
         hlsRevision: thisRun,
         hlsBaseOffset,
@@ -326,8 +330,10 @@ async function startHlsPipeline(startSec: number) {
 
   sendState({
     playbackMode: 'hls',
+    seekSeq,
     hlsRevision: thisRun,
     hlsBaseOffset,
+    hlsFinished: false,
     readySeconds: 0,
     readyForRoom: false,
     status: 'buffering',
@@ -459,6 +465,17 @@ function selectInternal(fileIndex: number) {
   const raw = rawFiles[fileIndex];
   if (!meta || !raw) return;
 
+  // Prioritize header piece AND tail piece (Matroska Cues index) for rapid mid-episode seeking
+  if (torrent?.pieceLength > 0 && typeof raw.offset === 'number' && raw.length > 0) {
+    try {
+      const pLen = torrent.pieceLength;
+      const startPiece = Math.floor(raw.offset / pLen);
+      const endPiece = Math.floor((raw.offset + raw.length - 1) / pLen);
+      torrent.select(startPiece, Math.min(endPiece, startPiece + 1), 1);
+      if (endPiece > startPiece) torrent.select(endPiece, endPiece, 1);
+    } catch { /* ignore */ }
+  }
+
   const diskPath = resolveDiskPath(raw);
   const alreadyFull = (raw.downloaded || 0) >= (raw.length || 1) && raw.length > 0;
   downloadComplete = alreadyFull;
@@ -472,6 +489,7 @@ function selectInternal(fileIndex: number) {
     readySeconds: 0,
     readyForRoom: false,
     hlsBaseOffset: 0,
+    hlsFinished: false,
     downloadComplete,
     status: meta.compatible || meta.remuxable ? 'buffering' : 'incompatible_format',
     message: alreadyFull
@@ -768,6 +786,18 @@ process.on('message', (msg: any) => {
   if (msg.type === 'select' && typeof msg.index === 'number') {
     selectInternal(msg.index);
   } else if (msg.type === 'seek' && typeof msg.seconds === 'number') {
+    if (typeof msg.seekSeq === 'number') seekSeq = msg.seekSeq;
+    // Prioritize pieces near target offset while ffmpeg seeks over Cues/HTTP
+    const raw = getSelectedRawFile();
+    if (raw && state.duration > 0 && torrent?.pieceLength > 0 && raw.length > 0) {
+      try {
+        const frac = Math.max(0, Math.min(0.98, msg.seconds / state.duration));
+        const approxByte = raw.offset + Math.floor(frac * raw.length);
+        const approxPiece = Math.floor(approxByte / torrent.pieceLength);
+        const endPiece = Math.floor((raw.offset + raw.length - 1) / torrent.pieceLength);
+        torrent.select(approxPiece, Math.min(endPiece, approxPiece + 2), 2);
+      } catch { /* ignore */ }
+    }
     if (probed && state.playbackMode === 'hls') {
       void startHlsPipeline(msg.seconds);
     }

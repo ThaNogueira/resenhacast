@@ -9,7 +9,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Request, Response } from 'express';
-import type { SubtitleTrackMeta } from './cinemaSubtitles.js';
+import { matchSubtitleToVideo, type SubtitleTrackMeta } from './cinemaSubtitles.js';
 
 export type MagnetStatus =
   | 'idle'
@@ -75,8 +75,10 @@ export type MagnetSessionSnapshot = {
   totalSize: number;
   duration: number;
   playbackMode: 'direct' | 'hls';
+  seekSeq?: number;
   hlsRevision: number;
   hlsBaseOffset: number;
+  hlsFinished?: boolean;
   readySeconds: number;
   readyForRoom: boolean;
   selectedAudioIndex: number;
@@ -142,6 +144,7 @@ type ActiveMagnet = {
   worker: ChildProcess;
   port: number;
   cacheDir: string;
+  seekSeq: number;
   stopping?: boolean;
   permanentTriggered?: boolean;
 };
@@ -180,7 +183,12 @@ export class MagnetManager {
         url: `/api/cinema/${channelId}/magnet/sub/emb_${s.index}.vtt`,
       });
     }
+    const selFile = snap.files.find((f) => f.index === snap.selectedFileIndex);
+    const selPath = selFile ? (selFile.relativePath || selFile.name) : '';
     for (const s of snap.torrentSubs) {
+      if (selPath && !matchSubtitleToVideo(selPath, s.relativePath || s.name, snap.files.length)) {
+        continue;
+      }
       out.push({
         id: `tor_${s.index}`,
         label: `${path.basename(s.name)} (Torrent)`,
@@ -332,7 +340,7 @@ export class MagnetManager {
       { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] },
     );
 
-    const entry: ActiveMagnet = { snapshot: initialSnap, worker, port: 0, cacheDir };
+    const entry: ActiveMagnet = { snapshot: initialSnap, worker, port: 0, cacheDir, seekSeq: 0 };
     this.sessions.set(channelId, entry);
     this.onUpdate(channelId, initialSnap);
 
@@ -345,6 +353,7 @@ export class MagnetManager {
       if (this.sessions.get(channelId) !== entry) return;
       if (msg?.type === 'state' && msg.snapshot) {
         if (typeof msg.port === 'number' && msg.port > 0) entry.port = msg.port;
+        if ((msg.snapshot.seekSeq || 0) < entry.seekSeq) return; // Drop pre-seek stale tick
         const prev = entry.snapshot;
         const duration = prev.duration > 0 && !(msg.snapshot.duration > 0) ? prev.duration : (msg.snapshot.duration || 0);
         entry.snapshot = {
@@ -472,20 +481,23 @@ export class MagnetManager {
   requestSeek(channelId: string, targetSec: number): boolean {
     const entry = this.sessions.get(channelId);
     if (!entry || entry.snapshot.playbackMode !== 'hls') return false;
-    const { hlsBaseOffset, readySeconds } = entry.snapshot;
+    const { hlsBaseOffset, readySeconds, hlsFinished } = entry.snapshot;
     const maxEncoded = hlsBaseOffset + readySeconds;
-    if (targetSec >= hlsBaseOffset && targetSec <= maxEncoded - 2) {
+    if (targetSec >= hlsBaseOffset && (hlsFinished || targetSec <= maxEncoded - 2)) {
       return false; // Already encoded on disk -> instant seek
     }
+    const nextSeq = ++entry.seekSeq;
     entry.snapshot = {
       ...entry.snapshot,
+      seekSeq: nextSeq,
       readyForRoom: false,
       readySeconds: 0,
       hlsBaseOffset: Math.max(0, Math.floor(targetSec)),
+      hlsFinished: false,
       status: 'buffering',
       updatedAt: Date.now(),
     };
-    try { entry.worker.send({ type: 'seek', seconds: targetSec }); } catch {}
+    try { entry.worker.send({ type: 'seek', seconds: targetSec, seekSeq: nextSeq }); } catch {}
     this.onUpdate(channelId, entry.snapshot);
     return true;
   }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { StreamRegistry, parseStreamKey, parseThumbDataUrl } from '../server/dist/streamState.js';
 import { validateMagnetUri, MagnetManager } from '../server/dist/cinemaMagnet.js';
-import { toWebVtt } from '../server/dist/cinemaSubtitles.js';
+import { toWebVtt, matchSubtitleToVideo } from '../server/dist/cinemaSubtitles.js';
 
 // parseStreamKey
 assert.deepEqual(parseStreamKey('screen:user-1'), { kind: 'screen', targetId: 'user-1', key: 'screen:user-1' });
@@ -59,6 +59,11 @@ assert.ok(vttFromSrt.includes('Olá, galera!'));
 const vttFromAss = toWebVtt('[Events]\nDialogue: 0,0:02:10.50,0:02:12.00,Default,,0,0,0,,{\\an8}Teste ASS\\NLinha 2\n');
 assert.ok(vttFromAss.includes('00:02:10.500 --> 00:02:12.000'));
 assert.ok(vttFromAss.includes('Teste ASS\nLinha 2'));
+
+// Subtitle episode matching
+assert.equal(matchSubtitleToVideo('Season 6/Show - S06E09.mkv', 'Subs/Show - S06E09.pt-BR.srt', 24), true);
+assert.equal(matchSubtitleToVideo('Season 6/Show - S06E09.mkv', 'Subs/Show - S06E08.pt-BR.srt', 24), false);
+assert.equal(matchSubtitleToVideo('Season 6/Show - S06E09.mkv', 'Subs/Show - S01E09.pt-BR.srt', 24), false);
 
 // MagnetManager loads webtorrent when installed and initializes metadata state cleanly
 const updates = [];
