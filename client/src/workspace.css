@@ -6524,6 +6524,11 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
     min-height: 180px;
     max-height: 56vh;
   }
+  .rc-multistream-grid .rc-multistream-tile.cin-stage,
+  .rc-multistream-grid .rc-cinema-portal-slot {
+    height: clamp(220px, 36vh, 360px);
+    min-height: 220px;
+  }
   .rc-multistream-grid .rc-multistream-tile .rc-tile-video {
     width: 100%;
     height: auto;

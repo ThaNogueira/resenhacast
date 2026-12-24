@@ -1818,7 +1818,7 @@ export default function Workspace() {
         setPipStreamKey(prev => prev === key ? null : prev);
       }
       cinemaId.current = id;
-      setCinemaState({ session: event.session, version: event.version, now: event.now });
+      setCinemaState({ session: event.session, queue: event.queue, version: event.version, now: event.now });
     }
     else if (event.type === 'stream:snapshot') {
       const cid = String(event.channelId);

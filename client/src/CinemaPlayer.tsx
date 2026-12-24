@@ -1,7 +1,7 @@
 ﻿import { useEffect, useMemo, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { IcExpand, IcMinimize, IcVolume, IcVolumeOff, IcClose, IcStop, IcChevronDown, IcGrid } from './icons';
-import type { CinemaState, MagnetSnapshot, Video } from './Cineminha';
+import { IcExpand, IcMinimize, IcVolume, IcVolumeOff, IcClose, IcStop, IcChevronDown, IcGrid, IcFolder, IcFilm, IcSearch, IcPlus, IcTrash, IcCrown, IcLink } from './icons';
+import { displayTitle, type CinemaQueueItem, type CinemaState, type MagnetSnapshot, type Video } from './Cineminha';
 
 type VttCue = { start: number; end: number; text: string };
 
@@ -107,9 +107,22 @@ type Props = {
   hlsUrl?: string;
   isMagnet?: boolean;
   magnetStatus?: MagnetSnapshot | null;
+  queue: CinemaQueueItem[];
+  videos: Video[];
+  folders: { id: string; name: string; editable: boolean }[];
+  videoUrl: (id: string) => string;
+  isAdmin: boolean;
+  canControl: boolean;
   offset: number;
   control: (command: string, position?: number) => void;
   onLeave: () => void;
+  onQueueVideo: (video: Video) => Promise<void> | void;
+  onSwitchVideo: (video: Video) => void;
+  onQueueMagnet: (uri: string) => Promise<boolean> | void;
+  onPlayQueueItem: (qid: string) => Promise<void> | void;
+  onReorderQueue: (qid: string, toIndex: number) => Promise<void> | void;
+  onRemoveQueueItem: (qid: string) => Promise<void> | void;
+  onNextQueue: () => Promise<void> | void;
   request: (height: number) => Promise<void>;
   onUploadSubtitle?: (name: string, content: string) => Promise<void>;
   onSelectSubtitle?: (subId: string | null) => void;
@@ -119,6 +132,11 @@ type Props = {
   onVolumeChange?: (v: number) => void;
   onMutedChange?: (m: boolean) => void;
 };
+const normalizeFilter = (value: string) =>
+  value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
 export default function CinemaPlayer({
   session: s,
   video: v,
@@ -126,10 +144,23 @@ export default function CinemaPlayer({
   hlsUrl,
   isMagnet = false,
   magnetStatus,
+  queue,
+  videos,
+  folders,
+  videoUrl,
+  isAdmin,
+  canControl,
   offset,
   control,
   request,
   onLeave,
+  onQueueVideo,
+  onSwitchVideo,
+  onQueueMagnet,
+  onPlayQueueItem,
+  onReorderQueue,
+  onRemoveQueueItem,
+  onNextQueue,
   onUploadSubtitle,
   onSelectSubtitle,
   onSelectAudio,
@@ -139,6 +170,17 @@ export default function CinemaPlayer({
   onMutedChange,
 }: Props) {
   const [drawer, setDrawer] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<'controls' | 'content' | 'queue'>('controls');
+  const drawerTabRef = useRef(drawerTab);
+  drawerTabRef.current = drawerTab;
+  const [libFilter, setLibFilter] = useState('all');
+  const [libSearch, setLibSearch] = useState('');
+  const [magnetDraft, setMagnetDraft] = useState('');
+  const [magnetDraftBusy, setMagnetDraftBusy] = useState(false);
+  const [dragQid, setDragQid] = useState<string | null>(null);
+  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
+  const advanceSentRef = useRef('');
+  const drawerHovered = useRef(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [visible, setVisible] = useState(true);
   const [hidden, setHidden] = useState(false);
@@ -182,16 +224,20 @@ export default function CinemaPlayer({
   }
   function delayClose() {
     clearTimeout(hideDrawer.current);
+    if (drawerTabRef.current !== 'controls') return;
     hideDrawer.current = window.setTimeout(() => {
-      if (!held.current && !selecting.current) setDrawer(false);
-    }, 2000);
+      if (!held.current && !selecting.current && !drawerHovered.current && drawerTabRef.current === 'controls') {
+        setDrawer(false);
+      }
+    }, 5000);
   }
   function toggle() {
     held.current = false;
     selecting.current = false;
+    drawerHovered.current = false;
     clearTimeout(hideDrawer.current);
     setConfirmEnd(false);
-    if (!drawer) delayClose();
+    if (!drawer && drawerTabRef.current === 'controls') delayClose();
     setDrawer(!drawer);
   }
   useEffect(() => {
@@ -588,18 +634,44 @@ export default function CinemaPlayer({
   const preview = scrub ?? hoverTime;
   const playing = s.playing && (knownDuration <= 0 || position < knownDuration);
   const playbackLabel = playing ? 'Pausar' : 'Reproduzir';
+  const controlDeniedTitle = 'Apenas administradores ou quem colocou este vídeo podem controlar a reprodução';
   const playbackButton = (
     <button
       className="cin-play"
-      title={playbackLabel + ' para todos'}
+      disabled={!canControl}
+      title={canControl ? playbackLabel + ' para todos' : controlDeniedTitle}
       aria-label={playbackLabel}
-      onClick={() => control(playing ? 'pause' : 'play')}
+      onClick={() => {
+        if (canControl) control(playing ? 'pause' : 'play');
+      }}
     >
       <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
         <path d={playing ? 'M4 3h4v14H4zM12 3h4v14h-4z' : 'M5 2v16l13-8z'} />
       </svg>
     </button>
   );
+  const folderMap = useMemo(() => new Map(folders.map((f) => [f.id, f.name])), [folders]);
+  const miniVideos = useMemo(() => {
+    const q = normalizeFilter(libSearch.trim());
+    const list = videos.filter((item) => {
+      if (item.status !== 'ready' || (!item.original && !item.qualities.some((qual) => qual.status === 'ready'))) {
+        return false;
+      }
+      if (
+        q &&
+        !normalizeFilter([item.title, item.metadata?.name, ...(item.metadata?.cast || [])].join(' ')).includes(q)
+      ) {
+        return false;
+      }
+      if (libFilter === 'recent') return !!item.last_played;
+      if (libFilter !== 'all') return item.folder === libFilter;
+      return true;
+    });
+    if (libFilter === 'recent') {
+      list.sort((a, b) => Number(b.last_played || 0) - Number(a.last_played || 0));
+    }
+    return list;
+  }, [videos, libFilter, libSearch]);
   const maximized = fullscreen || expanded;
   const fullscreenLabel = maximized ? 'Sair da tela cheia' : 'Tela cheia';
   async function toggleFullscreen() {
@@ -888,7 +960,7 @@ export default function CinemaPlayer({
       className={
         'cin-player' +
         (hidden ? ' cin-hidden' : visible || scrub !== undefined ? ' awake' : '') +
-        (drawer ? ' expanded' : '') +
+        (drawer ? ` expanded cin-drawer-${drawerTab}` : '') +
         (expanded ? ' cin-maximized' : '')
       }
       ref={frame}
@@ -921,6 +993,13 @@ export default function CinemaPlayer({
           onWaiting={() => setBusy(true)}
           onCanPlay={() => setBusy(false)}
           onPlaying={() => setBusy(false)}
+          onEnded={() => {
+            if (knownDuration > 0 && position < knownDuration - 3) return;
+            if (advanceSentRef.current !== s.id) {
+              advanceSentRef.current = s.id;
+              control('advance');
+            }
+          }}
           onError={() => { if (!isHlsMagnet && !s.buffering) setError(true); }}
         />
         {activeCueText && (
@@ -1041,6 +1120,7 @@ export default function CinemaPlayer({
                 }}
                 onPointerLeave={() => setHoverTime(undefined)}
                 onPointerDown={(e) => {
+                  if (!canControl) return;
                   if (drawer) clearTimeout(hideDrawer.current);
                   e.currentTarget.setPointerCapture(e.pointerId);
                 }}
@@ -1048,14 +1128,21 @@ export default function CinemaPlayer({
                   if (drawer) delayClose();
                 }}
                 aria-label="Posição da sala"
+                title={canControl ? 'Posição da sala' : controlDeniedTitle}
                 type="range"
                 min="0"
                 max={knownDuration || 1}
                 step="0.1"
-                disabled={knownDuration <= 0}
+                disabled={knownDuration <= 0 || !canControl}
                 value={scrub ?? position}
-                onChange={(e) => setScrub(Number(e.currentTarget.value))}
+                onChange={(e) => {
+                  if (canControl) setScrub(Number(e.currentTarget.value));
+                }}
                 onPointerUp={(e) => {
+                  if (!canControl) {
+                    setScrub(undefined);
+                    return;
+                  }
                   const targetSec = Number(e.currentTarget.value);
                   if (knownDuration > 0) {
                     pendingSeekRef.current = { target: targetSec, at: Date.now() };
@@ -1067,6 +1154,10 @@ export default function CinemaPlayer({
                 onPointerCancel={() => setScrub(undefined)}
                 onBlur={() => setScrub(undefined)}
                 onKeyUp={() => {
+                  if (!canControl) {
+                    setScrub(undefined);
+                    return;
+                  }
                   if (scrub !== undefined && knownDuration > 0) {
                     pendingSeekRef.current = { target: scrub, at: Date.now() };
                     setPosition(scrub);
@@ -1084,14 +1175,30 @@ export default function CinemaPlayer({
       </div>
       {drawer && (
         <aside
-          className="cin-controls"
-          aria-label="Controles da sessão"
+          className={`cin-controls cin-tab-${drawerTab}`}
+          aria-label="Menu do Cinex"
+          onPointerEnter={() => {
+            drawerHovered.current = true;
+            clearTimeout(hideDrawer.current);
+          }}
+          onPointerLeave={() => {
+            drawerHovered.current = false;
+            delayClose();
+          }}
           onPointerMove={delayClose}
-          onFocus={delayClose}
-          onKeyDown={delayClose}
+          onFocus={() => {
+            clearTimeout(hideDrawer.current);
+          }}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) delayClose();
+          }}
+          onKeyDown={(e) => {
+            clearTimeout(hideDrawer.current);
+            if (e.target instanceof HTMLInputElement) e.stopPropagation();
+          }}
           onWheel={delayClose}
           onPointerDown={(e) => {
-            if (e.target instanceof HTMLInputElement) {
+            if (e.target instanceof HTMLInputElement && e.target.type === 'range') {
               held.current = true;
               e.target.setPointerCapture(e.pointerId);
             }
@@ -1109,32 +1216,71 @@ export default function CinemaPlayer({
             delayClose();
           }}
         >
-          {!confirmEnd && (
-            <>
-              {' '}
-              <div className="cin-row">
-                <strong className="cin-grow">Para todos</strong>
-                <button className="rc-icon" aria-label="Fechar controles" onClick={toggle}>
-                  <IcClose size={16} />
-                </button>
-              </div>
+          <div className="cin-drawer-head">
+            <strong className="cin-grow">Cinex</strong>
+            <button className="rc-icon" aria-label="Fechar painel" onClick={toggle}>
+              <IcClose size={16} />
+            </button>
+          </div>
+          <nav className="cin-drawer-tabs" role="tablist" aria-label="Seções do Cineminha">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={drawerTab === 'controls'}
+              className={drawerTab === 'controls' ? 'is-active' : ''}
+              onClick={() => { setConfirmEnd(false); setDrawerTab('controls'); }}
+            >
+              Controles
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={drawerTab === 'content'}
+              className={drawerTab === 'content' ? 'is-active' : ''}
+              onClick={() => { setConfirmEnd(false); clearTimeout(hideDrawer.current); setDrawerTab('content'); }}
+            >
+              Conteúdo
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={drawerTab === 'queue'}
+              className={drawerTab === 'queue' ? 'is-active' : ''}
+              onClick={() => { setConfirmEnd(false); clearTimeout(hideDrawer.current); setDrawerTab('queue'); }}
+            >
+              Fila {queue.length > 0 && <b className="cin-tab-badge">{queue.length}</b>}
+            </button>
+          </nav>
+
+          {drawerTab === 'controls' && !confirmEnd && (
+            <div className="cin-tab-pane">
               <div className="cin-row cin-transport">
                 <button
-                  title="Voltar 10 segundos"
+                  disabled={!canControl}
+                  title={canControl ? 'Voltar 10 segundos' : controlDeniedTitle}
                   aria-label="Voltar 10 segundos"
-                  onClick={() => control('seek', Math.max(0, position - 10))}
+                  onClick={() => {
+                    if (canControl) control('seek', Math.max(0, position - 10));
+                  }}
                 >
                   <JumpIcon />
                 </button>
                 {playbackButton}
                 <button
-                  title="Avançar 10 segundos"
+                  disabled={!canControl}
+                  title={canControl ? 'Avançar 10 segundos' : controlDeniedTitle}
                   aria-label="Avançar 10 segundos"
-                  onClick={() => control('seek', Math.min(s.duration, position + 10))}
+                  onClick={() => {
+                    if (canControl) control('seek', Math.min(knownDuration || s.duration, position + 10));
+                  }}
                 >
                   <JumpIcon forward />
                 </button>
               </div>
+              <small className="cin-starter-line">
+                {s.starterName ? `Colocado por ${s.starterName}` : 'Sessão da sala'}
+                {!canControl && ' · Somente criador ou admin controla'}
+              </small>
               <small className="cin-personal">Só para mim</small>
               <div className="cin-volume">
                 <button
@@ -1168,79 +1314,99 @@ export default function CinemaPlayer({
               {boostFailed && <small role="status">Amplificação indisponível neste dispositivo.</small>}
               {!isMagnet && (
                 <label className="cin-quality">
-                <svg
-                  width="17"
-                  height="17"
-                  viewBox="0 0 24 24"
-                  strokeWidth="1.7"
-                  stroke="currentColor"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <rect x="2" y="5" width="20" height="14" rx="2" />
-                  <path d="M6 9v6m4-6v6m-4-3h4m4-3v6h1.4a3 3 0 0 0 0-6Z" />
-                </svg>
-                <select
-                  aria-label="Minha qualidade"
-                  value={automatic ? 'auto' : quality}
-                  onPointerDown={() => {
-                    selecting.current = true;
-                  }}
-                  onBlur={() => {
-                    held.current = false;
-                    selecting.current = false;
-                    delayClose();
-                  }}
-                  onClick={() => {
-                    held.current = false;
-                    selecting.current = false;
-                    delayClose();
-                  }}
-                  onChange={(e) => {
-                    held.current = false;
-                    selecting.current = false;
-                    delayClose();
-                    change(e.target.value);
-                  }}
-                >
-                  <option value="auto">Auto · {quality === 'original' ? v.height : quality}p</option>
-                  {v.original && <option value="original">Original · {v.height}p</option>}
-                  {v.qualities.map((q) => (
-                    <option key={q.height} value={q.height}>
-                      {q.height}p
-                      {q.status === 'ready'
-                        ? ''
-                        : q.status === 'failed'
-                          ? ' · tentar novamente'
-                          : q.status === 'available'
-                            ? ' · preparar'
-                            : ' · na fila'}
-                    </option>
-                  ))}
-                </select>
-                <IcChevronDown size={15} />
-              </label>
+                  <svg
+                    width="17"
+                    height="17"
+                    viewBox="0 0 24 24"
+                    strokeWidth="1.7"
+                    stroke="currentColor"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <rect x="2" y="5" width="20" height="14" rx="2" />
+                    <path d="M6 9v6m4-6v6m-4-3h4m4-3v6h1.4a3 3 0 0 0 0-6Z" />
+                  </svg>
+                  <select
+                    aria-label="Minha qualidade"
+                    value={automatic ? 'auto' : quality}
+                    onPointerDown={() => {
+                      selecting.current = true;
+                    }}
+                    onBlur={() => {
+                      held.current = false;
+                      selecting.current = false;
+                      delayClose();
+                    }}
+                    onClick={() => {
+                      held.current = false;
+                      selecting.current = false;
+                      delayClose();
+                    }}
+                    onChange={(e) => {
+                      held.current = false;
+                      selecting.current = false;
+                      delayClose();
+                      change(e.target.value);
+                    }}
+                  >
+                    <option value="auto">Auto · {quality === 'original' ? v.height : quality}p</option>
+                    {v.original && <option value="original">Original · {v.height}p</option>}
+                    {v.qualities.map((q) => (
+                      <option key={q.height} value={q.height}>
+                        {q.height}p
+                        {q.status === 'ready'
+                          ? ''
+                          : q.status === 'failed'
+                            ? ' · tentar novamente'
+                            : q.status === 'available'
+                              ? ' · preparar'
+                              : ' · na fila'}
+                      </option>
+                    ))}
+                  </select>
+                  <IcChevronDown size={15} />
+                </label>
               )}
               <div className="cin-shortcuts">
                 {fullscreenButton}
+                {isAdmin && queue.length > 0 && (
+                  <button
+                    type="button"
+                    title="Pular para o próximo da fila"
+                    aria-label="Pular para o próximo da fila"
+                    onClick={() => void onNextQueue()}
+                  >
+                    <IcChevronDown size={16} /> <span>Próximo da fila ({queue.length})</span>
+                  </button>
+                )}
                 <button onClick={onLeave} title="Voltar à chamada" aria-label="Voltar à chamada">
                   <IcGrid size={16} /> <span>Voltar à chamada</span>
                 </button>
-                <button
-                  className="cin-end"
-                  title="Encerrar sessão para todos"
-                  aria-label="Encerrar sessão para todos"
-                  onClick={() => {
-                    setConfirmEnd(true);
-                    delayClose();
-                  }}
-                >
-                  <IcStop size={16} /> <span>Encerrar para todos</span>
-                </button>
+                {canControl && (
+                  <button
+                    className="cin-end"
+                    title="Encerrar sessão para todos"
+                    aria-label="Encerrar sessão para todos"
+                    onClick={() => {
+                      setConfirmEnd(true);
+                      delayClose();
+                    }}
+                  >
+                    <IcStop size={16} /> <span>Encerrar para todos</span>
+                  </button>
+                )}
               </div>
-            </>
+              {pending && (
+                <small>
+                  {wanted?.status === 'failed'
+                    ? 'Falha na conversão. Confira o espaço livre.'
+                    : 'Preparando ' + pending + 'p para você. A troca será automática.'}
+                </small>
+              )}
+            </div>
           )}
-          {confirmEnd && (
+
+          {drawerTab === 'controls' && confirmEnd && (
             <div className="cin-confirm" role="alertdialog" aria-label="Encerrar para todos?">
               <strong>Encerrar para todos?</strong>
               <p>O Cinex vai parar o filme na sala.</p>
@@ -1254,12 +1420,261 @@ export default function CinemaPlayer({
               </div>
             </div>
           )}
-          {!confirmEnd && pending && (
-            <small>
-              {wanted?.status === 'failed'
-                ? 'Falha na conversão. Confira o espaço livre.'
-                : 'Preparando ' + pending + 'p para você. A troca será automática.'}
-            </small>
+
+          {drawerTab === 'content' && (
+            <div className="cin-tab-pane cin-mini-lib">
+              <form
+                className="cin-mini-magnet"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const uri = magnetDraft.trim();
+                  if (!uri || magnetDraftBusy) return;
+                  setMagnetDraftBusy(true);
+                  void Promise.resolve(onQueueMagnet(uri))
+                    .then((ok) => {
+                      if (ok !== false) setMagnetDraft('');
+                    })
+                    .finally(() => setMagnetDraftBusy(false));
+                }}
+              >
+                <IcLink size={13} />
+                <input
+                  type="text"
+                  placeholder="Colar magnet:? para pôr na fila…"
+                  aria-label="Magnet link para fila"
+                  value={magnetDraft}
+                  onChange={(e) => setMagnetDraft(e.target.value)}
+                />
+                <button type="submit" disabled={!magnetDraft.trim() || magnetDraftBusy}>
+                  {magnetDraftBusy ? '…' : '+ Fila'}
+                </button>
+              </form>
+              <label className="cin-mini-search">
+                <IcSearch size={14} />
+                <input
+                  type="search"
+                  placeholder="Buscar na biblioteca…"
+                  aria-label="Buscar na mini biblioteca"
+                  value={libSearch}
+                  onChange={(e) => setLibSearch(e.target.value)}
+                />
+              </label>
+              <div className="cin-mini-chips" role="tablist" aria-label="Pastas e filtros">
+                <button
+                  type="button"
+                  className={libFilter === 'all' ? 'is-selected' : ''}
+                  onClick={() => setLibFilter('all')}
+                >
+                  Tudo
+                </button>
+                <button
+                  type="button"
+                  className={libFilter === 'recent' ? 'is-selected' : ''}
+                  onClick={() => setLibFilter('recent')}
+                >
+                  Últimos assistidos
+                </button>
+                {folders.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    className={libFilter === f.id ? 'is-selected' : ''}
+                    onClick={() => setLibFilter(f.id)}
+                  >
+                    <IcFolder size={12} /> {f.name}
+                  </button>
+                ))}
+              </div>
+              <div className="cin-mini-list">
+                {miniVideos.length === 0 ? (
+                  <div className="cin-mini-empty">
+                    <IcFilm size={22} />
+                    <span>Nenhum vídeo encontrado nesta pasta.</span>
+                  </div>
+                ) : (
+                  miniVideos.map((item) => {
+                    const thumbSrc = item.metadata?.poster || (item.thumb ? `${videoUrl(item.id)}/cover` : null);
+                    const folderName = item.folder ? folderMap.get(item.folder) : undefined;
+                    const isPlayingNow = item.id === s.id;
+                    return (
+                      <div key={item.id} className={`cin-mini-item ${isPlayingNow ? 'is-live' : ''}`}>
+                        <div className="cin-mini-thumb">
+                          {thumbSrc ? <img src={thumbSrc} alt="" loading="lazy" /> : <IcFilm size={15} />}
+                        </div>
+                        <div className="cin-mini-meta">
+                          <strong title={displayTitle(item)}>{displayTitle(item)}</strong>
+                          <span>
+                            {[
+                              item.duration > 0 ? clock(item.duration) : null,
+                              item.height > 0 ? `${item.height}p` : null,
+                              folderName,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </span>
+                        </div>
+                        <div className="cin-mini-actions">
+                          {isPlayingNow ? (
+                            <span className="cin-mini-live-tag">NO AR</span>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="cin-mini-btn"
+                                title="Adicionar à fila"
+                                aria-label={`Adicionar ${displayTitle(item)} à fila`}
+                                onClick={() => void onQueueVideo(item)}
+                              >
+                                <IcPlus size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                className="cin-mini-btn is-play"
+                                title={canControl ? 'Tocar ou adicionar à fila' : 'Adicionar à fila'}
+                                aria-label={`Selecionar ${displayTitle(item)}`}
+                                onClick={() => onSwitchVideo(item)}
+                              >
+                                ▶
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+
+          {drawerTab === 'queue' && (
+            <div className="cin-tab-pane cin-queue-pane">
+              <div className="cin-queue-now">
+                <div className="cin-queue-now-info">
+                  <span className="rc-live">TOCANDO AGORA</span>
+                  <strong title={v.metadata?.name || v.title}>{v.metadata?.name || v.title}</strong>
+                  <small>Por {s.starterName || 'Sala'}</small>
+                </div>
+                {isAdmin && queue.length > 0 && (
+                  <button
+                    type="button"
+                    className="cin-queue-skip"
+                    title="Avançar para o próximo da fila"
+                    onClick={() => void onNextQueue()}
+                  >
+                    Próximo ▶
+                  </button>
+                )}
+              </div>
+              <div className="cin-queue-head">
+                <small>Na fila ({queue.length})</small>
+                {isAdmin && (
+                  <span className="cin-admin-pill" title="Administrador pode reordenar, passar na frente e remover itens">
+                    <IcCrown size={11} /> Admin
+                  </span>
+                )}
+              </div>
+              {queue.length === 0 ? (
+                <div className="cin-mini-empty">
+                  <span>A fila está vazia.</span>
+                  <button
+                    type="button"
+                    className="cin-mini-cta"
+                    onClick={() => setDrawerTab('content')}
+                  >
+                    Explorar Conteúdo
+                  </button>
+                </div>
+              ) : (
+                <div className="cin-queue-list">
+                  {queue.map((item, idx) => (
+                    <div
+                      key={item.qid}
+                      className={`cin-queue-item ${dragOverIdx === idx ? 'is-drag-over' : ''}`}
+                      draggable={isAdmin}
+                      onDragStart={() => setDragQid(item.qid)}
+                      onDragOver={(e) => {
+                        if (!isAdmin || !dragQid) return;
+                        e.preventDefault();
+                        if (dragOverIdx !== idx) setDragOverIdx(idx);
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverIdx === idx) setDragOverIdx(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setDragOverIdx(null);
+                        if (isAdmin && dragQid && dragQid !== item.qid) {
+                          void onReorderQueue(dragQid, idx);
+                        }
+                        setDragQid(null);
+                      }}
+                      onDragEnd={() => {
+                        setDragQid(null);
+                        setDragOverIdx(null);
+                      }}
+                    >
+                      <span className="cin-queue-idx">{idx + 1}</span>
+                      <div className="cin-queue-meta">
+                        <strong title={item.title}>{item.title}</strong>
+                        <span>
+                          {item.sourceType === 'magnet' ? 'Magnet · ' : ''}
+                          {item.duration > 0 ? `${clock(item.duration)} · ` : ''}
+                          Por {item.addedByName}
+                        </span>
+                      </div>
+                      {isAdmin && (
+                        <div className="cin-queue-actions">
+                          <button
+                            type="button"
+                            className="cin-queue-btn"
+                            disabled={idx === 0}
+                            title="Subir na fila"
+                            aria-label={`Subir ${item.title}`}
+                            onClick={() => void onReorderQueue(item.qid, idx - 1)}
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            className="cin-queue-btn"
+                            disabled={idx === queue.length - 1}
+                            title="Descer na fila"
+                            aria-label={`Descer ${item.title}`}
+                            onClick={() => void onReorderQueue(item.qid, idx + 1)}
+                          >
+                            ↓
+                          </button>
+                          <button
+                            type="button"
+                            className="cin-queue-btn is-play"
+                            title="Passar na frente e tocar agora"
+                            aria-label={`Tocar ${item.title} agora`}
+                            onClick={() => void onPlayQueueItem(item.qid)}
+                          >
+                            ▶
+                          </button>
+                          <button
+                            type="button"
+                            className="cin-queue-btn is-del"
+                            title="Remover da fila"
+                            aria-label={`Remover ${item.title}`}
+                            onClick={() => void onRemoveQueueItem(item.qid)}
+                          >
+                            <IcTrash size={12} />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {!isAdmin && queue.length > 0 && (
+                <small className="cin-queue-note">
+                  Qualquer participante pode adicionar à fila. Administradores controlam ordem, avanço e remoção.
+                </small>
+              )}
+            </div>
           )}
         </aside>
       )}

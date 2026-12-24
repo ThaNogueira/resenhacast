@@ -189,6 +189,10 @@ export class MagnetManager {
     return this.sessions.get(channelId)?.snapshot || null;
   }
 
+  getUri(channelId: string): string | null {
+    return this.sessions.get(channelId)?.uri || null;
+  }
+
   listAvailableSubtitles(channelId: string): SubtitleTrackMeta[] {
     const snap = this.sessions.get(channelId)?.snapshot;
     if (!snap) return [];

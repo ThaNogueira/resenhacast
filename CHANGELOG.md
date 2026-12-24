@@ -1,5 +1,20 @@
 # Histórico
 
+## 24/12/2026 — Controle lateral do Cineminha em 3 abas, fila coletiva, modais nativos e permissões • Desktop 1.0.36 e iOS 1.0.28 (29)
+
+- **Menu lateral em 3 abas no player do Cineminha ([`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx), [`cineminha.css`](client/src/cineminha.css)):**
+  - **`Controles`:** controles de transporte compactos em uma linha (`-10s`, `Play/Pause`, `+10s`), indicação de quem colocou o vídeo, volume individual, seleção de qualidade, tela cheia, atalho de `Próximo da fila` para administradores e encerramento da sessão.
+  - **`Conteúdo`:** miniatura navegável da biblioteca dentro do próprio player com busca, filtros (`Tudo`, `Últimos assistidos` e pastas criadas), campo rápido para enfileirar Magnet Link e ações diretas de **`+ Fila`** e **`▶ Tocar`** sem precisar parar a transmissão atual.
+  - **`Fila`:** visualização do item em reprodução e dos próximos da fila com contador na aba, arrastar/soltar ou setas `↑`/`↓` para reorganizar, passar item na frente (`▶`), pular para o próximo e remover itens da fila.
+- **Fila coletiva, sincronização em tempo real e modais no estilo ResenhaCast ([`cinema.ts`](server/src/cinema.ts), [`cinemaMagnet.ts`](server/src/cinemaMagnet.ts), [`community.ts`](server/src/community.ts), [`Cineminha.tsx`](client/src/Cineminha.tsx), [`Workspace.tsx`](client/src/Workspace.tsx)):**
+  - Endpoints `/cinema/:channel/queue`, `/queue/reorder`, `/queue/next`, `/queue/:qid/play` e `DELETE /queue/:qid` sincronizados via `cinema:state` com versionamento monotônico e avanço automático ao final de cada vídeo (`advanceQueue` + proteção contra `onEnded` prematuro).
+  - Substituídos os `confirm()` nativos do navegador/Electron por modais nativos no padrão visual do ResenhaCast (`.cin-confirm-modal`) ao trocar vídeo em reprodução — oferecendo **Adicionar à fila**, **Substituir agora** (quando permitido) e **Cancelar** — e ao remover pastas.
+  - Corrigida a altura da área `.rc-cinema-portal-slot` no grid multistream mobile (`@media (max-width: 768px)` em [`workspace.css`](client/src/workspace.css)) para manter o player e as 3 abas visíveis sem colapsar em telas estreitas.
+- **Lógica de permissões do Cineminha ([`cinema.ts`](server/src/cinema.ts), [`community.ts`](server/src/community.ts), [`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx)):**
+  - Qualquer membro da chamada pode adicionar vídeos ou Magnet Links à fila coletiva (`POST /queue`).
+  - Quem colocou o vídeo atual controla reprodução, pausa, avanço/seek e substituição do próprio vídeo; outros membros comuns ficam com transporte e barra de progresso desabilitados para esse vídeo.
+  - Administradores do servidor (`PERM.ADMINISTRATOR`) mantêm controle total: reproduzir/pausar/buscar/encerrar qualquer vídeo, passar itens na frente na fila, reorganizar, pular e remover qualquer item.
+
 ## 24/12/2026 — Quality of Life estilo Discord, mensagens fixadas, barra de formatação, spoilers e som de call • Desktop 1.0.35 e iOS 1.0.27 (28)
 
 - **Quality of Life global e navegação ([`ConversationTabs.tsx`](client/src/ConversationTabs.tsx), [`Workspace.tsx`](client/src/Workspace.tsx), [`ChatPanel.tsx`](client/src/ChatPanel.tsx), [`workspace.css`](client/src/workspace.css)):**

@@ -892,8 +892,10 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     const permissions = userPermissions(user.id, row.server_id);
     return {
       uid: user.id,
+      displayName: user.display_name,
       manageChannels: Boolean(permissions & PERM.MANAGE_CHANNELS),
       canDeleteVideos: Boolean(permissions & PERM.ADMINISTRATOR),
+      isAdmin: Boolean(permissions & PERM.ADMINISTRATOR),
     };
   }, (id,event) => {
     if ('type' in event && event.type === 'cinema:presence') {

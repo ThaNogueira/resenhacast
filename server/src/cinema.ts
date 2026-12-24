@@ -12,6 +12,23 @@ import { UploadedSubtitleStore, type SubtitleTrackMeta } from './cinemaSubtitles
 const exec = promisify(execFile);
 const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg';
 
+export type CinemaQueueItem = {
+  qid: string;
+  sourceType: 'library' | 'magnet';
+  videoId?: string;
+  magnetUri?: string;
+  magnetInfoHash?: string;
+  magnetFileIndex?: number;
+  storageMode?: 'temp' | 'permanent';
+  quality?: '480' | '720' | '1080';
+  title: string;
+  duration: number;
+  thumb?: number;
+  addedById: string;
+  addedByName: string;
+  addedAt: number;
+  resume?: boolean;
+};
 type Session = {
   id: string;
   position: number;
@@ -21,6 +38,7 @@ type Session = {
   duration: number;
   version: number;
   starterId?: string;
+  starterName?: string;
   sourceType?: 'library' | 'magnet';
   title?: string;
   remux?: boolean;
@@ -34,7 +52,7 @@ type Session = {
   subtitles?: SubtitleTrackMeta[];
   activeSubtitleId?: string | null;
 };
-type Access = { uid: string; manageChannels: boolean; canDeleteVideos: boolean };
+type Access = { uid: string; displayName?: string; manageChannels: boolean; canDeleteVideos: boolean; isAdmin?: boolean };
 const BLOCK = 4 * 1024 ** 2;
 const heights = (h: number, original: boolean) => [
   ...new Set([360, 480, 720, 1080, 1440].filter((n) => n < h).concat(original ? [] : [h])),
@@ -50,8 +68,13 @@ export function createCinema(
 ) {
   const router = express.Router();
   const sessions = new Map<string, Session>();
+  const queues = new Map<string, CinemaQueueItem[]>();
+  const pendingQueuedMagnet = new Map<string, CinemaQueueItem>();
+  const advancing = new Set<string>();
   const busy = new Set<string>();
   const readers = new Map<string, Set<Response>>();
+  const isAdminOf = (a: Access) => Boolean(a.isAdmin || a.canDeleteVideos);
+  const canControlSession = (s: Session, a: Access) => isAdminOf(a) || s.starterId === a.uid;
   function stopReaders(id: string) {
     for (const response of readers.get(id) ?? []) response.destroy();
     readers.delete(id);
@@ -74,6 +97,20 @@ export function createCinema(
   const magnets = new MagnetManager(
     (channel, snap) => {
       const s = sessions.get(channel);
+      if (snap && pendingQueuedMagnet.has(channel) && snap.files.length > 0) {
+        const pending = pendingQueuedMagnet.get(channel)!;
+        pendingQueuedMagnet.delete(channel);
+        const preferredIdx = pending.magnetFileIndex !== undefined
+          ? pending.magnetFileIndex
+          : snap.selectedFileIndex;
+        if (preferredIdx !== null && preferredIdx !== undefined && snap.selectedFileIndex !== preferredIdx) {
+          magnets.selectFile(channel, preferredIdx);
+        }
+        try {
+          startMagnetFromSnap(channel, pending.addedById, pending.addedByName);
+          publish(channel);
+        } catch { /* wait for error state */ }
+      }
       if (snap && s && s.sourceType === 'magnet') {
         let changed = false;
         if (snap.duration > 0 && s.duration <= 0) {
@@ -231,9 +268,11 @@ export function createCinema(
     }
   }
   function clear(c: string) {
+    pendingQueuedMagnet.delete(c);
     magnets.stop(c, true);
     subtitles.clear(c);
     lastThumbAt.delete(c);
+    queues.delete(c);
     const s = sessions.get(c);
     if (s) {
       save(s);
@@ -242,15 +281,140 @@ export function createCinema(
       notify(c, { type: 'cinema:presence', channelId: c, active: false });
     }
   }
+  function bumpQueueSerial(c: string) {
+    const s = sessions.get(c);
+    serial = Math.max(serial + 1, (s?.version ?? 0) + 1);
+  }
   function snapshot(c: string) {
     const s = sessions.get(c);
     if (s?.playing && s.duration > 0 && s.position + (Date.now() - s.at) / 1000 >= s.duration) {
-      s.playing = false;
-      s.position = s.duration;
-      s.version = ++serial;
-      save(s);
+      if ((queues.get(c)?.length || 0) > 0) {
+        void advanceQueue(c);
+      } else {
+        s.playing = false;
+        s.position = s.duration;
+        s.version = ++serial;
+        save(s);
+      }
     }
-    return { session: s || null, version: s?.version ?? serial, now: Date.now() };
+    return { session: s || null, queue: queues.get(c) || [], version: Math.max(serial, s?.version ?? 0), now: Date.now() };
+  }
+  function startLibraryItem(c: string, videoId: string, starterId: string, starterName: string, resume: boolean) {
+    const v = video(c, videoId);
+    if (
+      v.status !== 'ready' ||
+      (!v.original && !one("SELECT 1 FROM cinema_variants WHERE video=? AND status='ready'", v.id))
+    ) {
+      return fail(409, 'Aguarde o processamento.');
+    }
+    const prev = sessions.get(c);
+    if (prev) save(prev);
+    const now = Date.now();
+    const p = resume ? v.resume : 0;
+    const nextSession: Session = {
+      id: v.id,
+      position: p,
+      playing: true,
+      duration: v.duration,
+      at: now,
+      version: ++serial,
+      starterId,
+      starterName,
+      sourceType: 'library',
+    };
+    sessions.set(c, nextSession);
+    run('UPDATE cinema_videos SET last_played=?,resume=? WHERE id=?', now, p, v.id);
+    if (!prev) notify(c, { type: 'cinema:presence', channelId: c, active: true });
+    void captureServerThumb(c, nextSession, true);
+    return nextSession;
+  }
+  function startMagnetFromSnap(c: string, starterId: string, starterName: string) {
+    const snap = magnets.getSnapshot(c);
+    if (!snap || snap.selectedFileIndex === null) return fail(409, 'Carregue um Magnet Link e selecione um arquivo.');
+    const file = snap.files.find((f) => f.index === snap.selectedFileIndex);
+    if (!file || (!file.compatible && !file.remuxable)) return fail(400, 'Formato incompatível para reprodução.');
+    if (!snap.engineAvailable || snap.status === 'unavailable' || snap.status === 'error') {
+      return fail(409, snap.message || 'Fonte indisponível.');
+    }
+    const prev = sessions.get(c);
+    if (prev) save(prev);
+    const now = Date.now();
+    const availSubs = buildSubList(c);
+    const nextSession: Session = {
+      id: 'magnet:' + snap.infoHash + ':' + snap.selectedFileIndex,
+      position: 0,
+      playing: snap.readyForRoom,
+      buffering: !snap.readyForRoom,
+      duration: snap.duration || 0,
+      at: now,
+      version: ++serial,
+      starterId,
+      starterName,
+      sourceType: 'magnet',
+      title: file.name.replace(/\.[^.]+$/, '') || snap.name,
+      remux: snap.playbackMode === 'hls',
+      playbackMode: snap.playbackMode,
+      hlsRevision: snap.hlsRevision,
+      hlsTag: snap.hlsTag,
+      hlsBaseOffset: snap.hlsBaseOffset,
+      hlsReadySeconds: snap.readySeconds,
+      hlsFinished: !!snap.hlsFinished,
+      bufferedUntil: snap.hlsBaseOffset + snap.readySeconds,
+      subtitles: availSubs,
+      activeSubtitleId: pickDefaultSub(availSubs),
+    };
+    sessions.set(c, nextSession);
+    if (!prev) notify(c, { type: 'cinema:presence', channelId: c, active: true });
+    return nextSession;
+  }
+  async function playQueueItem(c: string, item: CinemaQueueItem) {
+    if (item.sourceType === 'library') {
+      if (!item.videoId) return fail(400, 'Vídeo inválido na fila.');
+      startLibraryItem(c, item.videoId, item.addedById, item.addedByName, Boolean(item.resume));
+      return;
+    }
+    const curSnap = magnets.getSnapshot(c);
+    if (curSnap && item.magnetInfoHash && curSnap.infoHash === item.magnetInfoHash) {
+      if (item.magnetFileIndex !== undefined && curSnap.selectedFileIndex !== item.magnetFileIndex) {
+        magnets.selectFile(c, item.magnetFileIndex);
+      }
+      startMagnetFromSnap(c, item.addedById, item.addedByName);
+      return;
+    }
+    if (!item.magnetUri) return fail(400, 'Magnet Link ausente no item da fila.');
+    pendingQueuedMagnet.set(c, item);
+    await magnets.start(c, item.addedById, item.magnetUri, {
+      storageMode: item.storageMode || 'temp',
+      quality: item.quality || '720',
+    });
+    const afterStart = magnets.getSnapshot(c);
+    if (afterStart && afterStart.files.length > 0 && afterStart.selectedFileIndex !== null) {
+      pendingQueuedMagnet.delete(c);
+      if (item.magnetFileIndex !== undefined && afterStart.selectedFileIndex !== item.magnetFileIndex) {
+        magnets.selectFile(c, item.magnetFileIndex);
+      }
+      startMagnetFromSnap(c, item.addedById, item.addedByName);
+    }
+  }
+  async function advanceQueue(c: string) {
+    if (advancing.has(c)) return;
+    advancing.add(c);
+    try {
+      const q = queues.get(c);
+      while (q && q.length > 0) {
+        const nextItem = q.shift()!;
+        try {
+          await playQueueItem(c, nextItem);
+          publish(c);
+          return true;
+        } catch (err) {
+          console.warn('[cinema] Pulando item indisponível da fila:', err);
+        }
+      }
+      return false;
+    } finally {
+      advancing.delete(c);
+    }
   }
   function publish(c: string) {
     notify(c, { type: 'cinema:state', channelId: c, ...snapshot(c) });
@@ -304,6 +468,10 @@ export function createCinema(
     '/:channel/magnet/start',
     action(async (req, res, c, a) => {
       limit('cinema-magnet:' + a.uid, 10, 60000);
+      const active = sessions.get(c);
+      if (active && active.sourceType === 'magnet' && !canControlSession(active, a)) {
+        return fail(403, 'Já há um Magnet em reprodução. Use a aba Fila para enfileirar o próximo vídeo.');
+      }
       const uri = text(req.body?.uri, 10, 4096, 'Magnet Link');
       const storageMode = req.body?.storageMode === 'permanent' ? 'permanent' : 'temp';
       const quality = req.body?.quality === '480' || req.body?.quality === '1080' ? req.body.quality : '720';
@@ -318,8 +486,11 @@ export function createCinema(
   );
   router.post(
     '/:channel/magnet/mode',
-    action((req, res, c) => {
+    action((req, res, c, a) => {
       const s = sessions.get(c);
+      if (s && s.sourceType === 'magnet' && (typeof req.body?.audioIndex === 'number' || req.body?.quality) && !canControlSession(s, a)) {
+        return fail(403, 'Apenas quem iniciou este vídeo ou um administrador pode alterar qualidade/áudio da sala.');
+      }
       const currentPos = s && s.sourceType === 'magnet'
         ? Math.max(0, s.position + (s.playing ? (Date.now() - s.at) / 1000 : 0))
         : 0;
@@ -343,7 +514,11 @@ export function createCinema(
   );
   router.post(
     '/:channel/magnet/select',
-    action((req, res, c) => {
+    action((req, res, c, a) => {
+      const active = sessions.get(c);
+      if (active && active.sourceType === 'magnet' && !canControlSession(active, a)) {
+        return fail(403, 'Já há um Magnet em reprodução. Use a aba Fila para adicionar.');
+      }
       const idx = Number(req.body?.index);
       if (!Number.isInteger(idx) || idx < 0) return fail(400, 'Arquivo inválido.');
       resetMagnetRoomSession(c);
@@ -354,7 +529,11 @@ export function createCinema(
   );
   router.post(
     '/:channel/magnet/stop',
-    action((_req, res, c) => {
+    action((_req, res, c, a) => {
+      const active = sessions.get(c);
+      if (active && active.sourceType === 'magnet' && !canControlSession(active, a)) {
+        return fail(403, 'Apenas quem iniciou ou um administrador pode parar o Magnet ativo.');
+      }
       magnets.stop(c, true);
       res.json({ ok: true });
     }),
@@ -441,69 +620,23 @@ export function createCinema(
   );
   router.post(
     '/:channel/control',
-    action((req, res, c, a) => {
+    action(async (req, res, c, a) => {
       limit('cinema-control:' + a.uid, 40, 10000);
-      const { command, id, position, version } = req.body || {};
+      const { command, id, position } = req.body || {};
       const s = sessions.get(c);
       if (command === 'start') {
-        const v = video(c, id);
-        if (
-          v.status !== 'ready' ||
-          (!v.original && !one("SELECT 1 FROM cinema_variants WHERE video=? AND status='ready'", v.id))
-        )
-          return fail(409, 'Aguarde o processamento.');
-        if (s) save(s);
-        const now = Date.now();
-        const p = req.body.resume === true ? v.resume : 0;
-        const nextSession: Session = {
-          id: v.id,
-          position: p,
-          playing: true,
-          duration: v.duration,
-          at: now,
-          version: ++serial,
-          starterId: a.uid,
-          sourceType: 'library',
-        };
-        sessions.set(c, nextSession);
-        run('UPDATE cinema_videos SET last_played=?,resume=? WHERE id=?', now, p, v.id);
-        if (!s) notify(c, { type: 'cinema:presence', channelId: c, active: true });
-        void captureServerThumb(c, nextSession, true);
+        if (s && s.id !== id && !canControlSession(s, a)) {
+          return fail(403, 'Já há um vídeo em reprodução. Adicione o próximo à fila!');
+        }
+        startLibraryItem(c, String(id), a.uid, a.displayName || 'Membro', req.body.resume === true);
       } else if (command === 'start-magnet') {
         const snap = magnets.getSnapshot(c);
         if (!snap || snap.selectedFileIndex === null) return fail(409, 'Carregue um Magnet Link e selecione um arquivo.');
-        const file = snap.files.find((f) => f.index === snap.selectedFileIndex);
-        if (!file || (!file.compatible && !file.remuxable)) return fail(400, 'Formato incompatível para reprodução.');
-        if (!snap.engineAvailable || snap.status === 'unavailable' || snap.status === 'error') {
-          return fail(409, snap.message || 'Fonte indisponível.');
+        const magnetId = 'magnet:' + snap.infoHash + ':' + snap.selectedFileIndex;
+        if (s && s.id !== magnetId && !canControlSession(s, a)) {
+          return fail(403, 'Já há um vídeo em reprodução. Adicione o próximo à fila!');
         }
-        if (s) save(s);
-        const now = Date.now();
-        const availSubs = buildSubList(c);
-        const nextSession: Session = {
-          id: 'magnet:' + snap.infoHash + ':' + snap.selectedFileIndex,
-          position: 0,
-          playing: snap.readyForRoom,
-          buffering: !snap.readyForRoom,
-          duration: snap.duration || 0,
-          at: now,
-          version: ++serial,
-          starterId: a.uid,
-          sourceType: 'magnet',
-          title: file.name.replace(/\.[^.]+$/, '') || snap.name,
-          remux: snap.playbackMode === 'hls',
-          playbackMode: snap.playbackMode,
-          hlsRevision: snap.hlsRevision,
-          hlsTag: snap.hlsTag,
-          hlsBaseOffset: snap.hlsBaseOffset,
-          hlsReadySeconds: snap.readySeconds,
-          hlsFinished: !!snap.hlsFinished,
-          bufferedUntil: snap.hlsBaseOffset + snap.readySeconds,
-          subtitles: availSubs,
-          activeSubtitleId: pickDefaultSub(availSubs),
-        };
-        sessions.set(c, nextSession);
-        if (!s) notify(c, { type: 'cinema:presence', channelId: c, active: true });
+        startMagnetFromSnap(c, a.uid, a.displayName || 'Membro');
       } else if (command === 'duration') {
         if (!s || s.id !== id || s.sourceType !== 'magnet') return res.json(snapshot(c));
         const dur = Number(req.body?.duration);
@@ -512,8 +645,27 @@ export function createCinema(
           s.version = ++serial;
           magnets.setDuration(c, dur);
         }
+      } else if (command === 'advance') {
+        if (!s || s.id !== id) return res.json(snapshot(c));
+        const pos = s.position + (s.playing ? (Date.now() - s.at) / 1000 : 0);
+        const nearEnd = s.duration <= 0 || pos >= s.duration - 2.5;
+        if (!nearEnd) {
+          return res.json(snapshot(c));
+        }
+        const advanced = await advanceQueue(c);
+        if (!advanced && nearEnd) {
+          s.playing = false;
+          s.position = s.duration;
+          s.version = ++serial;
+          save(s);
+          publish(c);
+        }
+        return res.json(snapshot(c));
       } else {
         if (!s || s.id !== id) return fail(409, 'A sessão mudou. Tente de novo.');
+        if (!canControlSession(s, a)) {
+          return fail(403, 'Apenas quem colocou este vídeo ou um administrador pode controlar a reprodução.');
+        }
         if (command === 'stop') {
           clear(c);
         } else {
@@ -546,6 +698,134 @@ export function createCinema(
       res.json(snapshot(c));
     }),
   );
+
+  // ---------- Fila coletiva do Cineminha ----------
+  router.post(
+    '/:channel/queue',
+    action((req, res, c, a) => {
+      limit('cinema-queue:' + a.uid, 30, 60000);
+      const q = queues.get(c) || [];
+      if (q.length >= 50) return fail(400, 'A fila atingiu o limite de 50 vídeos.');
+      const sourceType = req.body?.sourceType === 'magnet' ? 'magnet' : 'library';
+      const now = Date.now();
+      let item: CinemaQueueItem;
+      if (sourceType === 'library') {
+        const v = video(c, req.body?.videoId);
+        if (
+          v.status !== 'ready' ||
+          (!v.original && !one("SELECT 1 FROM cinema_variants WHERE video=? AND status='ready'", v.id))
+        ) {
+          return fail(409, 'Este vídeo ainda está em processamento.');
+        }
+        let parsedTitle = String(v.title || 'Vídeo');
+        try {
+          const meta = v.metadata ? JSON.parse(v.metadata) : null;
+          if (meta?.name) parsedTitle = meta.name;
+        } catch {}
+        item = {
+          qid: randomUUID(),
+          sourceType: 'library',
+          videoId: v.id,
+          title: parsedTitle,
+          duration: Number(v.duration || 0),
+          thumb: Number(v.thumb || 0),
+          addedById: a.uid,
+          addedByName: a.displayName || 'Membro',
+          addedAt: now,
+          resume: Boolean(req.body?.resume),
+        };
+      } else {
+        const snap = magnets.getSnapshot(c);
+        const magnetUri = typeof req.body?.magnetUri === 'string' && req.body.magnetUri.trim()
+          ? text(req.body.magnetUri, 10, 4096, 'Magnet Link')
+          : (magnets.getUri(c) || (snap?.infoHash ? `magnet:?xt=urn:btih:${snap.infoHash}` : ''));
+        if (!magnetUri && !snap) return fail(400, 'Informe um Magnet Link válido.');
+        if (magnetUri && !/magnet:\?.*xt=urn:btih:/i.test(magnetUri)) {
+          return fail(400, 'Magnet Link inválido. Use um link contendo xt=urn:btih:...');
+        }
+        const fileIndex = Number.isInteger(req.body?.magnetFileIndex) ? Number(req.body.magnetFileIndex) : (snap?.selectedFileIndex ?? undefined);
+        const selFile = snap && fileIndex !== undefined ? snap.files.find((f) => f.index === fileIndex) : undefined;
+        const rawTitle = typeof req.body?.title === 'string' && req.body.title.trim()
+          ? text(req.body.title, 1, 180, 'Título')
+          : (selFile?.name?.replace(/\.[^.]+$/, '') || snap?.name || 'Magnet Link');
+        item = {
+          qid: randomUUID(),
+          sourceType: 'magnet',
+          magnetUri: magnetUri || undefined,
+          magnetInfoHash: snap?.infoHash || undefined,
+          magnetFileIndex: fileIndex,
+          storageMode: req.body?.storageMode === 'permanent' ? 'permanent' : 'temp',
+          quality: req.body?.quality === '480' || req.body?.quality === '1080' ? req.body.quality : '720',
+          title: rawTitle,
+          duration: Number(snap?.duration || 0),
+          addedById: a.uid,
+          addedByName: a.displayName || 'Membro',
+          addedAt: now,
+        };
+      }
+      q.push(item);
+      queues.set(c, q);
+      bumpQueueSerial(c);
+      publish(c);
+      res.status(201).json(snapshot(c));
+    }),
+  );
+
+  router.patch(
+    '/:channel/queue/reorder',
+    action((req, res, c, a) => {
+      if (!isAdminOf(a)) return fail(403, 'Apenas administradores do servidor podem reorganizar a fila.');
+      const q = queues.get(c) || [];
+      const qid = text(req.body?.qid, 1, 80, 'Item da fila');
+      const toIndex = Number(req.body?.toIndex);
+      const fromIndex = q.findIndex((i) => i.qid === qid);
+      if (fromIndex === -1) return fail(404, 'Item não encontrado na fila.');
+      if (!Number.isInteger(toIndex) || toIndex < 0 || toIndex >= q.length) return fail(400, 'Posição inválida.');
+      const [moved] = q.splice(fromIndex, 1);
+      q.splice(toIndex, 0, moved);
+      bumpQueueSerial(c);
+      publish(c);
+      res.json(snapshot(c));
+    }),
+  );
+
+  router.post(
+    '/:channel/queue/next',
+    action(async (_req, res, c, a) => {
+      if (!isAdminOf(a)) return fail(403, 'Apenas administradores do servidor podem pular para o próximo da fila.');
+      const ok = await advanceQueue(c);
+      if (!ok) return fail(404, 'Não há mais vídeos na fila.');
+      res.json(snapshot(c));
+    }),
+  );
+
+  router.post(
+    '/:channel/queue/:qid/play',
+    action(async (req, res, c, a) => {
+      if (!isAdminOf(a)) return fail(403, 'Apenas administradores do servidor podem passar um item na frente na fila.');
+      const q = queues.get(c) || [];
+      const idx = q.findIndex((i) => i.qid === String(req.params.qid));
+      if (idx === -1) return fail(404, 'Item não encontrado na fila.');
+      const [item] = q.splice(idx, 1);
+      await playQueueItem(c, item);
+      publish(c);
+      res.json(snapshot(c));
+    }),
+  );
+
+  router.delete(
+    '/:channel/queue/:qid',
+    action((req, res, c, a) => {
+      if (!isAdminOf(a)) return fail(403, 'Apenas administradores do servidor podem remover itens da fila.');
+      const q = queues.get(c) || [];
+      const idx = q.findIndex((i) => i.qid === String(req.params.qid));
+      if (idx === -1) return fail(404, 'Item não encontrado na fila.');
+      q.splice(idx, 1);
+      bumpQueueSerial(c);
+      publish(c);
+      res.json(snapshot(c));
+    }),
+  );
   router.get(
     '/:channel',
     action((_req, res, c, a) => {
@@ -571,7 +851,16 @@ export function createCinema(
       const folders = all('SELECT id,name,owner FROM cinema_folders WHERE channel_id=? ORDER BY name', c).map(
         (f) => ({ id: f.id, name: f.name, editable: a.manageChannels || f.owner === a.uid }),
       );
-      res.json({ videos, folders, canDeleteVideos: a.canDeleteVideos, tmdb, free: space(), ...snapshot(c) });
+      res.json({
+        videos,
+        folders,
+        canDeleteVideos: a.canDeleteVideos,
+        isAdmin: isAdminOf(a),
+        myUserId: a.uid,
+        tmdb,
+        free: space(),
+        ...snapshot(c),
+      });
     }),
   );
   router.post(

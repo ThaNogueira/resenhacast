@@ -72,9 +72,28 @@ export type MagnetSnapshot = {
   permanentSaving?: boolean;
 };
 
+export type CinemaQueueItem = {
+  qid: string;
+  sourceType: 'library' | 'magnet';
+  videoId?: string;
+  magnetUri?: string;
+  magnetInfoHash?: string;
+  magnetFileIndex?: number;
+  storageMode?: 'temp' | 'permanent';
+  quality?: '480' | '720' | '1080';
+  title: string;
+  duration: number;
+  thumb?: number;
+  addedById: string;
+  addedByName: string;
+  addedAt: number;
+  resume?: boolean;
+};
+
 export type CinemaState = {
   version: number;
   now: number;
+  queue?: CinemaQueueItem[];
   session: null | {
     id: string;
     position: number;
@@ -83,6 +102,8 @@ export type CinemaState = {
     playing: boolean;
     buffering?: boolean;
     version: number;
+    starterId?: string;
+    starterName?: string;
     sourceType?: 'library' | 'magnet';
     title?: string;
     remux?: boolean;
@@ -125,11 +146,31 @@ export type Video = {
 };
 type Library = CinemaState & {
   canDeleteVideos: boolean;
+  isAdmin?: boolean;
+  myUserId?: string;
   videos: Video[];
   folders: { id: string; name: string; editable: boolean }[];
   tmdb: boolean;
   free: number;
 };
+type PendingConfirm =
+  | {
+      kind: 'replace-library';
+      video: Video;
+      resume: boolean;
+      title: string;
+    }
+  | {
+      kind: 'replace-magnet';
+      title: string;
+      magnetUri?: string;
+      fileIndex?: number | null;
+    }
+  | {
+      kind: 'delete-folder';
+      folderId: string;
+      folderName: string;
+    };
 type Props = {
   channelId: string;
   channelName: string;
@@ -170,7 +211,7 @@ const normalize = (value: string) =>
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
 
-function displayTitle(v: Video) {
+export function displayTitle(v: Video) {
   // Preserve the episode number even when TMDB returns a series title.
   const episode = v.title.match(/\bS(\d{1,2})E(\d{1,3})\b/i);
   if (!v.metadata) return v.title;
@@ -347,7 +388,15 @@ export default function Cineminha({
   const [magnetStatus, setMagnetStatus] = useState<MagnetSnapshot | null>(null);
   const [cachedTorrents, setCachedTorrents] = useState<CachedTorrent[]>([]);
   const [magnetBusy, setMagnetBusy] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
+  const [notice, setNotice] = useState('');
   const magnetInputRef = useRef<HTMLInputElement>(null);
+  const noticeTimer = useRef<number>();
+  const flashNotice = useCallback((msg: string) => {
+    clearTimeout(noticeTimer.current);
+    setNotice(msg);
+    noticeTimer.current = window.setTimeout(() => setNotice(''), 2800);
+  }, []);
 
   const refreshCachedTorrents = useCallback(async () => {
     try {
@@ -478,7 +527,13 @@ export default function Cineminha({
     [],
   );
   const sync = useCallback((next: CinemaState) => {
-    setState((prev) => (!prev || prev.version < next.version ? next : prev));
+    setState((prev) => {
+      if (!prev || prev.version < next.version) return next;
+      if (prev.version === next.version && next.queue !== undefined) {
+        return { ...prev, queue: next.queue, now: next.now };
+      }
+      return prev;
+    });
   }, []);
   const reload = useCallback(async () => {
     const sequence = ++serial.current;
@@ -528,10 +583,15 @@ export default function Cineminha({
     () => () => {
       uploading.current = false;
       serial.current++;
+      clearTimeout(noticeTimer.current);
     },
     [],
   );
   const session = state?.session;
+  const queue = state?.queue || [];
+  const isAdmin = !!library?.isAdmin;
+  const isStarter = !!session?.starterId && !!library?.myUserId && session.starterId === library.myUserId;
+  const canControl = !session || isAdmin || isStarter;
   useEffect(() => {
     if (!open) setActive('');
   }, [open]);
@@ -629,8 +689,87 @@ export default function Cineminha({
       onWatch();
       return;
     }
-    if (session && !confirm('Trocar o vídeo que a sala está assistindo?')) return;
+    if (session) {
+      setPendingConfirm({
+        kind: 'replace-library',
+        video,
+        resume,
+        title: displayTitle(video),
+      });
+      return;
+    }
     void control('start', 0, video.id, resume);
+  }
+  async function queueLibrary(video: Video, resume = false) {
+    setError('');
+    try {
+      const next = await api<CinemaState>(root + '/queue', 'POST', {
+        sourceType: 'library',
+        videoId: video.id,
+        resume,
+      });
+      sync(next);
+      flashNotice(`"${displayTitle(video)}" adicionado à fila.`);
+    } catch (e) {
+      report(e);
+    }
+  }
+  async function queueMagnet(opts?: { magnetUri?: string; title?: string; fileIndex?: number | null }) {
+    setError('');
+    try {
+      const next = await api<CinemaState>(root + '/queue', 'POST', {
+        sourceType: 'magnet',
+        magnetUri: opts?.magnetUri,
+        magnetFileIndex: opts?.fileIndex ?? undefined,
+        title: opts?.title,
+        storageMode: magnetStorageMode,
+        quality: magnetQuality,
+      });
+      sync(next);
+      flashNotice(opts?.title ? `"${opts.title}" adicionado à fila.` : 'Magnet adicionado à fila.');
+      return true;
+    } catch (e) {
+      report(e);
+      return false;
+    }
+  }
+  async function playQueueItem(qid: string) {
+    setError('');
+    try {
+      const next = await api<CinemaState>(root + '/queue/' + encodeURIComponent(qid) + '/play', 'POST');
+      sync(next);
+      await reload();
+    } catch (e) {
+      report(e);
+    }
+  }
+  async function reorderQueue(qid: string, toIndex: number) {
+    setError('');
+    try {
+      const next = await api<CinemaState>(root + '/queue/reorder', 'PATCH', { qid, toIndex });
+      sync(next);
+    } catch (e) {
+      report(e);
+    }
+  }
+  async function removeQueueItem(qid: string) {
+    setError('');
+    try {
+      const next = await api<CinemaState>(root + '/queue/' + encodeURIComponent(qid), 'DELETE');
+      sync(next);
+    } catch (e) {
+      report(e);
+    }
+  }
+  async function nextQueue() {
+    setError('');
+    try {
+      const next = await api<CinemaState>(root + '/queue/next', 'POST');
+      sync(next);
+      await reload();
+    } catch (e) {
+      report(e);
+    }
   }
   async function upload(file: File) {
     if (uploading.current) return;
@@ -722,8 +861,21 @@ export default function Cineminha({
                 magnetStatus={magnetStatus}
                 video={current}
                 session={session}
+                queue={queue}
+                videos={videos}
+                folders={folders}
+                videoUrl={videoUrl}
+                isAdmin={isAdmin}
+                canControl={canControl}
                 offset={offset}
                 control={control}
+                onQueueVideo={(v) => queueLibrary(v, false)}
+                onSwitchVideo={(v) => watch(v, false)}
+                onQueueMagnet={(uri) => queueMagnet({ magnetUri: uri })}
+                onPlayQueueItem={playQueueItem}
+                onReorderQueue={reorderQueue}
+                onRemoveQueueItem={removeQueueItem}
+                onNextQueue={nextQueue}
                 request={async (height) => {
                   if (!(await change('/videos/' + current.id + '/quality', 'POST', { height })))
                     throw Error();
@@ -892,12 +1044,13 @@ export default function Cineminha({
                 <button
                   aria-label="Excluir pasta"
                   className="rc-icon"
-                  onClick={() => {
-                    if (confirm('Remover a pasta e manter os vídeos na biblioteca?'))
-                      void change('/folders/' + folder.id, 'DELETE').then((ok) => {
-                        if (ok) setFilter('all');
-                      });
-                  }}
+                  onClick={() =>
+                    setPendingConfirm({
+                      kind: 'delete-folder',
+                      folderId: folder.id,
+                      folderName: folder.name,
+                    })
+                  }
                 >
                   <IcTrash size={15} />
                 </button>
@@ -942,6 +1095,11 @@ export default function Cineminha({
                           ? 'Continuar'
                           : 'Assistir juntos'}
                     </button>
+                    {session && session.id !== featured.id && (
+                      <button className="rc-secondary" onClick={() => void queueLibrary(featured, !!featured.resume)}>
+                        <IcPlus size={15} /> Fila
+                      </button>
+                    )}
                     <button className="rc-secondary" onClick={() => setActive(featured.id)}>
                       <InfoIcon /> Detalhes
                     </button>
@@ -1011,6 +1169,12 @@ export default function Cineminha({
                             >
                               <PlayIcon />
                               {selected.resume ? 'Do início' : 'Assistir juntos'}
+                            </button>
+                            <button
+                              className="rc-secondary"
+                              onClick={() => void queueLibrary(selected, !!selected.resume)}
+                            >
+                              <IcPlus size={15} /> Adicionar à fila
                             </button>
                           </>
                         )}
@@ -1452,12 +1616,29 @@ export default function Cineminha({
                               className="rc-primary"
                               onClick={() => {
                                 if (session && session.id !== 'magnet:' + magnetStatus.infoHash + ':' + magnetStatus.selectedFileIndex) {
-                                  if (!confirm('Trocar o vídeo que a sala está assistindo?')) return;
+                                  setPendingConfirm({
+                                    kind: 'replace-magnet',
+                                    title: selFile?.name || magnetStatus.name,
+                                    fileIndex: magnetStatus.selectedFileIndex,
+                                  });
+                                  return;
                                 }
                                 void control('start-magnet');
                               }}
                             >
                               <PlayIcon /> {session?.sourceType === 'magnet' ? 'Abrir player da sala' : 'Iniciar na sala'}
+                            </button>
+                            <button
+                              type="button"
+                              className="rc-secondary"
+                              onClick={() =>
+                                void queueMagnet({
+                                  title: selFile?.name || magnetStatus.name,
+                                  fileIndex: magnetStatus.selectedFileIndex,
+                                })
+                              }
+                            >
+                              <IcPlus size={15} /> Adicionar à fila
                             </button>
                             {!magnetStatus.readyForRoom && (
                               <small>Ao iniciar, a sala aguarda automaticamente os primeiros segundos do buffer para começar sincronizada.</small>
@@ -1490,6 +1671,151 @@ export default function Cineminha({
           </section>
           </div>,
           document.body,
+        )}
+      {notice &&
+        createPortal(
+          <div className="cin-toast" role="status" aria-live="polite">
+            {notice}
+          </div>,
+          (typeof document !== 'undefined' && (document.fullscreenElement as HTMLElement | null)) || document.body,
+        )}
+      {pendingConfirm &&
+        createPortal(
+          <div
+            className="rc-overlay cin-modal-overlay"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setPendingConfirm(null);
+            }}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === 'Escape') setPendingConfirm(null);
+            }}
+          >
+            <section
+              className="rc-dialog cin-confirm-modal"
+              role="alertdialog"
+              aria-modal="true"
+              aria-label={pendingConfirm.kind === 'delete-folder' ? 'Remover pasta' : 'Vídeo em reprodução'}
+            >
+              {pendingConfirm.kind === 'delete-folder' ? (
+                <>
+                  <header className="cin-confirm-head">
+                    <h3>Remover pasta “{pendingConfirm.folderName}”?</h3>
+                    <button
+                      type="button"
+                      className="rc-icon"
+                      aria-label="Fechar"
+                      onClick={() => setPendingConfirm(null)}
+                    >
+                      <IcClose size={16} />
+                    </button>
+                  </header>
+                  <p className="cin-confirm-copy">
+                    A pasta será excluída, mas todos os vídeos continuarão salvos na biblioteca.
+                  </p>
+                  <div className="cin-confirm-actions">
+                    <button
+                      type="button"
+                      className="rc-secondary"
+                      autoFocus
+                      onClick={() => setPendingConfirm(null)}
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      className="rc-danger-btn"
+                      onClick={() => {
+                        const fid = pendingConfirm.folderId;
+                        setPendingConfirm(null);
+                        void change('/folders/' + fid, 'DELETE').then((ok) => {
+                          if (ok) setFilter('all');
+                        });
+                      }}
+                    >
+                      Remover pasta
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <header className="cin-confirm-head">
+                    <div className="cin-confirm-title">
+                      <img src="/cinex.webp" width="26" height="26" alt="" />
+                      <div>
+                        <h3>Já há um vídeo em reprodução</h3>
+                        <small>Em exibição: {current?.title || session?.title || 'Sessão atual'}</small>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="rc-icon"
+                      aria-label="Fechar"
+                      onClick={() => setPendingConfirm(null)}
+                    >
+                      <IcClose size={16} />
+                    </button>
+                  </header>
+                  <p className="cin-confirm-copy">
+                    Você selecionou <strong>{pendingConfirm.title}</strong>. Deseja adicioná-lo à fila coletiva
+                    {canControl ? ' ou substituir a reprodução atual agora?' : '?'}
+                  </p>
+                  {!canControl && (
+                    <p className="cin-confirm-note">
+                      Apenas administradores ou quem iniciou o vídeo atual ({session?.starterName || 'autor'}) podem substituir a reprodução em andamento.
+                    </p>
+                  )}
+                  <div className="cin-confirm-actions">
+                    <button
+                      type="button"
+                      className="rc-secondary"
+                      onClick={() => setPendingConfirm(null)}
+                    >
+                      Cancelar
+                    </button>
+                    {canControl && (
+                      <button
+                        type="button"
+                        className="rc-secondary"
+                        onClick={() => {
+                          const target = pendingConfirm;
+                          setPendingConfirm(null);
+                          if (target.kind === 'replace-library') {
+                            void control('start', 0, target.video.id, target.resume);
+                          } else {
+                            void control('start-magnet');
+                          }
+                        }}
+                      >
+                        Substituir agora
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="rc-primary"
+                      autoFocus
+                      onClick={() => {
+                        const target = pendingConfirm;
+                        setPendingConfirm(null);
+                        if (target.kind === 'replace-library') {
+                          void queueLibrary(target.video, target.resume);
+                        } else {
+                          void queueMagnet({
+                            magnetUri: target.magnetUri,
+                            title: target.title,
+                            fileIndex: target.fileIndex,
+                          });
+                        }
+                      }}
+                    >
+                      <IcPlus size={15} /> Adicionar à fila
+                    </button>
+                  </div>
+                </>
+              )}
+            </section>
+          </div>,
+          (typeof document !== 'undefined' && (document.fullscreenElement as HTMLElement | null)) || document.body,
         )}
     </>
   );

@@ -22,10 +22,10 @@ const base = `http://127.0.0.1:${port}`;
 const sockets = [];
 const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
 let child;
-async function start() {
+async function start(extraEnv={}) {
   child = spawn(process.execPath,['dist/index.js'],{
     cwd:fileURLToPath(new URL('../server/',import.meta.url)),windowsHide:true,
-    env:{...process.env,PORT:String(port),DATABASE_PATH:dbPath,CINEMA_DIR:path.join(directory,'cinema'),NODE_ENV:'test',LIVEKIT_URL:'',LIVEKIT_API_KEY:'',LIVEKIT_API_SECRET:'',SSL_CERT_FILE:'',SSL_KEY_FILE:'',APP_ORIGIN:base},
+    env:{...process.env,PORT:String(port),DATABASE_PATH:dbPath,CINEMA_DIR:path.join(directory,'cinema'),NODE_ENV:'test',LIVEKIT_URL:'',LIVEKIT_API_KEY:'',LIVEKIT_API_SECRET:'',SSL_CERT_FILE:'',SSL_KEY_FILE:'',APP_ORIGIN:base,...extraEnv},
     stdio:['ignore','ignore','pipe']
   });
   let error=''; child.stderr.on('data',data=>{error+=data;});
@@ -360,7 +360,7 @@ try {
     fs.writeFileSync(path.join(cinemaPath(id), 'source'), 'test');
   }
   pendingDb.close();
-  await start();
+  await start({ LIVEKIT_URL: 'ws://127.0.0.1:7880', LIVEKIT_API_KEY: 'devkey', LIVEKIT_API_SECRET: 'local-test-secret-key-minimum-32-chars' });
   const checkDb = new DatabaseSync(dbPath, {readOnly:true});
   const remaining = () => checkDb.prepare('SELECT id FROM cinema_videos ORDER BY id').all().map(row=>row.id);
   for (let i = 0; i < 100 && remaining().length > 1; i++) await delay(50);
@@ -369,6 +369,83 @@ try {
   assert(!fs.existsSync(cinemaPath('pending')) && !fs.existsSync(cinemaPath('expired')));
   assert(fs.existsSync(path.join(cinemaPath('recent'), 'source')));
   console.log('PASS: pending and expired cinema cleanup on restart, recent upload preserved');
+
+  // Cineminha collective queue & administrator vs video starter permissions
+  {
+    const qDb = new DatabaseSync(dbPath);
+    const ins = qDb.prepare(
+      "INSERT INTO cinema_videos(id,channel_id,owner,title,fingerprint,size,received,updated,status,duration,width,height,original) VALUES(?,?,?,?,?,?,?,?, 'ready', ?, 1280, 720, 'video/mp4')"
+    );
+    for (const [id, title] of [['qvid1', 'Primeiro Filme'], ['qvid2', 'Segundo Filme'], ['qvid3', 'Terceiro Filme']]) {
+      ins.run(id, voiceChannel.id, ownerUser.id, title, id, 128, 128, Date.now(), 120);
+      fs.mkdirSync(cinemaPath(id), { recursive: true });
+      fs.writeFileSync(path.join(cinemaPath(id), 'original'), Buffer.alloc(128));
+    }
+    qDb.close();
+
+    const a2 = await wsClient(owner);
+    await a2.next('ready');
+    const b2 = await wsClient(member);
+    await b2.next('ready');
+    a2.send({ type: 'voice:join', channelId: voiceChannel.id });
+    b2.send({ type: 'voice:join', channelId: voiceChannel.id });
+    await a2.next('voice:joined');
+    await b2.next('voice:joined');
+
+    const libOwner = await owner.request(`/cinema/${voiceChannel.id}`);
+    const libMember = await member.request(`/cinema/${voiceChannel.id}`);
+    assert.equal(libOwner.isAdmin, true);
+    assert.equal(libMember.isAdmin, false);
+    assert.deepEqual(libOwner.queue, []);
+
+    // Member starts qvid1 -> member controls own video, admin (owner) also controls all
+    const stMember = await member.request(`/cinema/${voiceChannel.id}/control`, 'POST', { command: 'start', id: 'qvid1', position: 0 });
+    assert.equal(stMember.session.starterId, memberUser.id);
+    await member.request(`/cinema/${voiceChannel.id}/control`, 'POST', { command: 'pause', id: 'qvid1', version: stMember.session.version });
+    await owner.request(`/cinema/${voiceChannel.id}/control`, 'POST', { command: 'play', id: 'qvid1', version: (await owner.request(`/cinema/${voiceChannel.id}/state`)).session.version });
+
+    // Admin (owner) starts qvid2 -> regular member is denied pause/seek/stop (403)
+    const stOwner = await owner.request(`/cinema/${voiceChannel.id}/control`, 'POST', { command: 'start', id: 'qvid2', position: 0 });
+    assert.equal(stOwner.session.starterId, ownerUser.id);
+    await member.request(`/cinema/${voiceChannel.id}/control`, 'POST', { command: 'pause', id: 'qvid2', version: stOwner.session.version }, 403);
+    await member.request(`/cinema/${voiceChannel.id}/control`, 'POST', { command: 'seek', id: 'qvid2', position: 20, version: stOwner.session.version }, 403);
+    await member.request(`/cinema/${voiceChannel.id}/control`, 'POST', { command: 'stop', id: 'qvid2', version: stOwner.session.version }, 403);
+
+    // Anyone in call can add videos (or valid magnet links) to queue
+    const q1 = await member.request(`/cinema/${voiceChannel.id}/queue`, 'POST', { sourceType: 'library', videoId: 'qvid1' }, 201);
+    const q2 = await member.request(`/cinema/${voiceChannel.id}/queue`, 'POST', { sourceType: 'library', videoId: 'qvid3' }, 201);
+    assert.equal(q2.queue.length, 2);
+    assert.equal(q2.queue[0].addedById, memberUser.id);
+    const qid1 = q1.queue[0].qid;
+    const qid3 = q2.queue[1].qid;
+
+    // Non-admin cannot reorder, jump ahead, remove from queue or skip next
+    await member.request(`/cinema/${voiceChannel.id}/queue/reorder`, 'PATCH', { qid: qid3, toIndex: 0 }, 403);
+    await member.request(`/cinema/${voiceChannel.id}/queue/${qid3}/play`, 'POST', {}, 403);
+    await member.request(`/cinema/${voiceChannel.id}/queue/${qid1}`, 'DELETE', undefined, 403);
+    await member.request(`/cinema/${voiceChannel.id}/queue/next`, 'POST', {}, 403);
+
+    // Admin can reorder, remove, jump ahead ("passar na frente") and skip
+    const reordered = await owner.request(`/cinema/${voiceChannel.id}/queue/reorder`, 'PATCH', { qid: qid3, toIndex: 0 });
+    assert.deepEqual(reordered.queue.map(x => x.qid), [qid3, qid1]);
+    const deleted = await owner.request(`/cinema/${voiceChannel.id}/queue/${qid1}`, 'DELETE');
+    assert.equal(deleted.queue.length, 1);
+    await member.request(`/cinema/${voiceChannel.id}/queue`, 'POST', { sourceType: 'library', videoId: 'qvid1' }, 201);
+    const jumped = await owner.request(`/cinema/${voiceChannel.id}/queue/${qid3}/play`, 'POST', {});
+    assert.equal(jumped.session.id, 'qvid3');
+    assert.equal(jumped.session.starterId, memberUser.id);
+    assert.equal(jumped.queue.length, 1);
+    // Original queuer (member) controls playback of qvid3 once it starts!
+    await member.request(`/cinema/${voiceChannel.id}/control`, 'POST', { command: 'pause', id: 'qvid3', version: jumped.session.version });
+    // Admin advances to next queued video (qvid1) and stops cleanly
+    const nextRes = await owner.request(`/cinema/${voiceChannel.id}/queue/next`, 'POST', {});
+    assert.equal(nextRes.session.id, 'qvid1');
+    assert.equal(nextRes.queue.length, 0);
+    await owner.request(`/cinema/${voiceChannel.id}/control`, 'POST', { command: 'stop', id: 'qvid1', version: nextRes.session.version });
+    a2.ws.terminate();
+    b2.ws.terminate();
+    console.log('PASS: cineminha collective queue, admin reorder/play-now/delete and starter vs member permissions');
+  }
   assert.equal((await owner.request('/auth/me')).user.display_name,'Owner Test');
   assert.equal((await owner.request(`/servers/${server.id}`)).members.length,2);
   assert.equal((await member.request(`/channels/${textChannel.id}/messages`)).messages.length,50);
