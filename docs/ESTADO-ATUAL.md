@@ -1,5 +1,17 @@
 # Estado verificado — 24/12/2026
 
+## Produção de 24/12/2026 — Correção definitiva de buffer multi-arquivo, seek HLS, caminhos longos e lista individual de buffers
+
+Web, Windows 1.0.32 e iOS 1.0.24 (25) publicados de forma sincronizada a partir de `8acbfed919f885eac10159514fac1de490aee730`.
+
+- Troca concluída em produção (~06:13 UTC). Build `b888dacbf5db`, imagem `sha256:9bfb051c4a554509c93b8342d805e500407757d054965a5af8faa5891d8e4215`, release `/opt/resenhacast-releases/8acbfed919f885eac10159514fac1de490aee730-20261224T061258Z`. Contêiner `resenhacast` ativo e `healthy`.
+- Backup `/opt/resenhacast-backups/20261224T061258Z` com imagem de rollback (`resenhacast:rollback-20261224T061258Z`), configuração + Caddyfile (`config-and-original-source.tar.gz`) e backup online do SQLite (`dist/backup.js`). Sem alteração de schema (schema v9).
+- Conforme solicitação explícita do usuário para zerar a biblioteca e caches antigos antes dos testes em produção, foram removidos todos os registros em `cinema_variants`, `cinema_videos` e `cinema_folders` no SQLite e todos os arquivos/caches antigos em `/opt/resenhacast/data/cinema/*`.
+- Contêiner isolado validado com `/health`, `ffmpeg 8.1.4`, `ffprobe 8.1.4` e `libx264`. Saúde local (`http://127.0.0.1:3000/health` → `{"ok":true,"buildId":"b888dacbf5db"}`) e HTTPS (`https://app.resenhacast.online/` `200`, `/health` `200`, `/api/auth/me` sem sessão `401`) conferidas. `livekit` e `caddy` preservados sem interrupção.
+- **Desktop Windows (`1.0.32`):** `/desktop-updates/latest.yml` (`version: 1.0.32`) e `ResenhaCast-Setup-1.0.32.exe` (`82340295` bytes, SHA-512 `R9pHCoxznw1aJzj72R9ue0fXf0uChvQ4vZRxbDW6LDuOxL0nAJFwfIiwW2+tktjHqKOjAjL2Tu0f2Fnj88V5+A==`) publicados e respondendo `HTTP 200`.
+- **iOS IPA (`1.0.24 (25)`):** [ResenhaCast-iOS-1.0.24.ipa](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.24) de 13.598.461 bytes (SHA-256 `cb004cc63fbf7a06097b6fe97c4145c71f96781cfeb9931d1ccf6c13e8991164`) confirmado após a [execução 51523503100](https://github.com/ThaNogueira/resenhacast/actions/runs/51523503100).
+- Validações locais após a última alteração de código: builds (`server` e `client`), `node scripts/smoke-test.mjs`, `node scripts/media-unit-test.cjs`, `node scripts/chat-timeline-test.cjs`, `node scripts/stream-state-test.mjs`, suíte visual `verify-ui.cjs` (`ALL_BROWSER_ASSERTIONS_PASSED`) e teste ponta a ponta real no Edge (`verify-magnet-e2e.cjs`: reprodução de JoJo multi-áudio/legenda, salto real pela barra de progresso para `609.1s` com verificação MD5 de segmentos distintos `740b05d8...` vs `e1db6c86...`, troca direta para *Big Buck Bunny* sem retorno ao vídeo anterior e lista/exclusão individual em `Torrents em buffer local`, `MAGNET_E2E_VERIFICATION_PASSED`). Chamada real simultânea entre múltiplos usuários em hardware físico para comparação de FPS/áudio e validação em dispositivo iPhone físico seguem dependentes do ambiente do usuário.
+
 ## Produção de 24/12/2026 — Magnet HLS sincronizado, Seek Cues, Barra YouTube, Legendas, PiP 4 Cantos e Sons MP3
 
 Web, Windows 1.0.30 e iOS 1.0.22 (23) publicados de forma sincronizada a partir de `8f67052596eacd777d5302b54638e34cd203d47e`.
