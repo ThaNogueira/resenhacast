@@ -1,5 +1,16 @@
 # Estado verificado — 24/12/2026
 
+## Produção de 24/12/2026 — Legendas de cinema (estilo, tamanho, altura arrastável e deduplicação)
+
+Web, Windows 1.0.34 e iOS 1.0.26 (27) publicados de forma sincronizada a partir de `9344e89f79b6a41b79c805117030398a12f8dc9b`.
+
+- Troca concluída em produção (~06:30 UTC). Build `3ee26669545f`, imagem `sha256:79f3909762c7a2013da619b3eed2648d4fe43a475be9cf2dc936b1bb83405918`, release `/opt/resenhacast-releases/9344e89f79b6a41b79c805117030398a12f8dc9b-20261224T062921Z`. Contêiner `resenhacast` ativo e `healthy`.
+- Backup `/opt/resenhacast-backups/20261224T062921Z` com imagem de rollback (`resenhacast:rollback-20261224T062921Z`), configuração + Caddyfile (`config-and-original-source.tar.gz`) e backup online do SQLite (`dist/backup.js`). Sem alteração de schema (schema v9).
+- Contêiner isolado validado com `/health`; saúde local (`{"ok":true,"buildId":"3ee26669545f"}`) e HTTPS (`https://app.resenhacast.online/` `200`, `/health` `200`, `/api/auth/me` sem sessão `401`) conferidas. `livekit` e `caddy` preservados sem interrupção.
+- **Desktop Windows (`1.0.34`):** `/desktop-updates/latest.yml` (`version: 1.0.34`) e `ResenhaCast-Setup-1.0.34.exe` (`82340282` bytes, SHA-512 `zDsjBbAMVAJrtLB+R6C3uA4eiSjY/K5lwsA2B/tCItEROatMH7lYvYFYjFoslkffJzLHB0ElWEew09CmkozVug==`) publicados e respondendo `HTTP 200`.
+- **iOS IPA (`1.0.26 (27)`):** [ResenhaCast-iOS-1.0.26.ipa](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.26) de 13.598.463 bytes (SHA-256 `eaf75f93e63823f4ec63b391a585b9e8c8f1ea0a4118e79c48b64a6171cf2b8a`) confirmado após a [execução 51526899681](https://github.com/ThaNogueira/resenhacast/actions/runs/51526899681).
+- Validações locais após a última alteração de código: `client run build`, `server run build`, `smoke-test.mjs`, `media-unit-test.cjs`, `chat-timeline-test.cjs`, `stream-state-test.mjs` e verificação visual/geométrica no Edge (`SUBTITLES_CUSTOMIZATION_PASSED`: remoção da quebra por palavra, deduplicação de cues sobrepostos, slider de tamanho `70%` reduzindo `15.552px` → `12.096px`, estilos `Fundo`/`Branca`/`Amarela` e arrasto direto da legenda verticalmente em `-80.2 px`). Chamada real multi-dispositivo e teste físico em iPhone seguem pendentes.
+
 ## Produção de 24/12/2026 — Correção definitiva de buffer multi-arquivo, seek HLS, caminhos longos e lista individual de buffers
 
 Web, Windows 1.0.32 e iOS 1.0.24 (25) publicados de forma sincronizada a partir de `8acbfed919f885eac10159514fac1de490aee730`.
