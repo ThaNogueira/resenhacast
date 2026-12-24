@@ -1,5 +1,19 @@
 # Histórico
 
+## 24/12/2026 — Magnet isolado sem crash, Auto-PiP 4 cantos, pré-call mutado/surdo e polimento visual • Desktop 1.0.28 e iOS 1.0.20 (21)
+
+- **Worker BitTorrent isolado sem crash no Alpine (`musl`) ([`cinemaMagnetWorker.ts`](server/src/cinemaMagnetWorker.ts), [`cinemaMagnet.ts`](server/src/cinemaMagnet.ts), [`Dockerfile`](Dockerfile)):**
+  - Execução do `webtorrent` isolada em processo filho dedicado (`fork`) com `utp: false` (impedindo `SIGSEGV` do módulo nativo `utp-native` em Node Alpine `musl`) e `Dockerfile` atualizado com `--omit=optional`, garantindo estabilidade absoluta do processo principal mesmo sob carga/erro de torrent.
+- **Picture-in-Picture automático e proporcional nos 4 cantos ([`StreamPip.tsx`](client/src/StreamPip.tsx), [`Workspace.tsx`](client/src/Workspace.tsx)):**
+  - Ao sair da tela da call para qualquer canal, DM, servidor ou tela inicial enquanto assiste a uma live/Cineminha, o PiP abre automaticamente e acompanha a navegação.
+  - Snap magnético nos 4 cantos (`superior esquerdo/direito`, `inferior esquerdo/direito`) sem invadir o cabeçalho superior e 3 tamanhos proporcionais (`P`/`M`/`G`) calculados pelo aspecto real do vídeo (`videoWidth / videoHeight`), sem barras pretas.
+  - Clique no botão `AO VIVO` da lista de membros e menu de contexto agora assistem exatamente `screen:<userId>`.
+- **Ensurdecer vs DMs e estado pré-call ([`Workspace.tsx`](client/src/Workspace.tsx), [`sounds.ts`](client/src/sounds.ts)):**
+  - `Ensurdecer` e `Mutar` agora podem ser alternados antes de entrar na call e são preservados ao conectar e sair da chamada.
+  - Sons de mensagem privada (`DM`), menção e mensagens de texto continuam tocando mesmo quando ensurdecido na chamada de voz.
+- **Correções visuais e responsivas ([`CallStage.tsx`](client/src/CallStage.tsx), [`StreamBadge.tsx`](client/src/StreamBadge.tsx), [`livekit.ts`](client/src/livekit.ts), [`workspace.css`](client/src/workspace.css)):**
+  - Corrigidos sobreposições no topo dos tiles, transparência nos pop-ups e menu de layout (os 6 layouts nítidos em fundo sólido), tooltip de espectadores adaptativo, filtro de IDs opacos de track no rótulo compartilhado e card de transmissão 16:9 sem vazios verticais no mobile.
+
 ## 24/12/2026 — Correção completa: WebTorrent no servidor, 6 layouts no palco e sons MP3 oficiais • Desktop 1.0.27 e iOS 1.0.19 (20)
 
 - **Magnet Links reais no Cineminha ([`cinemaMagnet.ts`](server/src/cinemaMagnet.ts), [`cinema.ts`](server/src/cinema.ts), [`Cineminha.tsx`](client/src/Cineminha.tsx), [`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx)):**

@@ -859,7 +859,13 @@ export class MediaRoom {
     this.screenAudioOnly = audioOnly;
     this.screenHasAudio = !!audio;
     this.screenAudioOn = this.screenHasAudio;
-    this.screenLabel = (rawVideo.label || '').replace(/^window:\d+:\d+|^screen:\d+:\d+/i, '').trim().slice(0, 80);
+    const rawLabel = (rawVideo.label || '').replace(/^window:\d+:\d+|^screen:\d+:\d+/i, '').trim();
+    // Ignore opaque WebRTC track GUIDs/IDs/base64 tokens (no spaces, >= 12 chars with digits/UUID hex/base64)
+    const isOpaqueTrackId = !/\s/.test(rawLabel) && rawLabel.length >= 12 && (
+      /^[0-9a-f{}-]{12,}$/i.test(rawLabel) ||
+      (/[0-9]/.test(rawLabel) && /[A-Z]/.test(rawLabel) && /[a-z]/.test(rawLabel))
+    );
+    this.screenLabel = isOpaqueTrackId ? '' : rawLabel.slice(0, 80);
     this.screenStream = video ? new MediaStream([video.mediaStreamTrack]) : null;
     const endedSource = audioOnly ? (rawAudio ?? finalAudioTrack!) : rawVideo;
     endedSource.addEventListener("ended", () => {

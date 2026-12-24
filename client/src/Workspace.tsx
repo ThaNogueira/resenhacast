@@ -571,6 +571,7 @@ export default function Workspace() {
   const [realtime, setRealtime] = useState(false);
   const [joining, setJoining] = useState(false);
   const [deafened, setDeafened] = useState(false);
+  const [micMuted, setMicMuted] = useState(false);
   const [membersOpen, setMembersOpen] = useState(() => !isCompactViewport());
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -677,8 +678,8 @@ export default function Workspace() {
   const socket = useRef<Signaling<Event> | null>(null);
   const userDockRef = useRef<HTMLDivElement>(null);
   const pendingChannelRef = useRef<{ serverId: string; channelId: string } | null>(null);
-  const current = useRef({ user, serverId, selected, activeDmId, call, callView, prefs, deafened, activeTabId });
-  current.current = { user, serverId, selected, activeDmId, call, callView, prefs, deafened, activeTabId };
+  const current = useRef({ user, serverId, selected, activeDmId, call, callView, prefs, deafened, micMuted, activeTabId });
+  current.current = { user, serverId, selected, activeDmId, call, callView, prefs, deafened, micMuted, activeTabId };
   const eventHandler = useRef<(event: Event) => void>(() => {});
   const speakingSent = useRef(false);
   const micTest = useRef<MicTestSession | null>(null);
@@ -895,14 +896,26 @@ export default function Workspace() {
     setWatchedStreams([]); setPrimaryStream(null); setPipStreamKey(null); setPipHidden(false);
     pendingWatchRef.current = null;
     closeDockPopovers(); setJoining(false); setConnection('disconnected');
-    setDeafened(false); setRoomRadio(null); setAudioBlocked(false);
+    setRoomRadio(null); setAudioBlocked(false);
   }
   function disconnect() { if (current.current.call) playSound('leave'); socket.current?.send({ type: 'voice:leave' }); endLocalCall(); }
   async function toggleMicWithSound() {
     if (current.current.deafened || changingAudio.current) return;
     changingAudio.current = true;
-    try { await local.toggleMic(); playSound(local.micOn ? 'unmute' : 'mute'); publishState(); }
-    finally { changingAudio.current = false; }
+    try {
+      if (!current.current.call) {
+        const nextMuted = !current.current.micMuted;
+        setMicMuted(nextMuted);
+        current.current.micMuted = nextMuted;
+        playSound(nextMuted ? 'mute' : 'unmute');
+        return;
+      }
+      await local.toggleMic();
+      setMicMuted(!local.micOn);
+      current.current.micMuted = !local.micOn;
+      playSound(local.micOn ? 'unmute' : 'mute');
+      publishState();
+    } finally { changingAudio.current = false; }
   }
   async function toggleCamWithSound() { await local.toggleCam(); playSound(local.camOn ? 'camOn' : 'camOff'); publishState(); }
 
@@ -1139,7 +1152,7 @@ export default function Workspace() {
     setFocusedCamera(null); setTransmitOpen(false);
     setCallLayout('mixed');
     pendingWatchRef.current = watchStreamKey || null;
-    setDeafened(false); deafenRestore.current = false; setAudioBlocked(false);
+    setAudioBlocked(false);
     socket.current.send({ type: 'voice:join', channelId: channel.id });
   }
 
@@ -1217,7 +1230,7 @@ export default function Workspace() {
       const docVisible = typeof document === 'undefined' || !document.hidden;
       const viewingChannel = !current.current.activeDmId && message.channel_id === current.current.selected?.id && (!current.current.callView || callChatOpen) && docVisible;
       if (event.type === 'message:new' && message.user_id !== myId) {
-        if (!current.current.deafened) playSound(mentionedMe ? 'mention' : 'message');
+        playSound(mentionedMe ? 'mention' : 'message');
         if (!viewingChannel && message.channel_id) {
           const chId = message.channel_id;
           const srvId = String(event.serverId || current.current.serverId || '');
@@ -1283,7 +1296,7 @@ export default function Workspace() {
       const isActiveDm = current.current.activeDmId === threadId && !current.current.callView;
       const viewingDm = isActiveDm && (typeof document === 'undefined' || !document.hidden);
       if (event.type === 'dm:new' && message.user_id !== current.current.user?.id) {
-        if (!current.current.deafened) playSound('dm');
+        playSound('dm');
         if (!viewingDm) {
           setUnreadDms(prev => ({ ...prev, [threadId]: (prev[threadId] || 0) + 1 }));
         }
@@ -1524,8 +1537,11 @@ export default function Workspace() {
         await local.connect(event.lkUrl, event.lkToken, event.userId);
         if (generation !== callGeneration.current) return;
         try {
-          if (!local.micOn && !current.current.deafened && !changingAudio.current) await local.toggleMic();
-          if (current.current.deafened) local.muteMic();
+          if (current.current.deafened || current.current.micMuted) {
+            local.muteMic();
+          } else if (!local.micOn && !changingAudio.current) {
+            await local.toggleMic();
+          }
         } catch (err) {
           console.warn('[resenhacast] mic auto-start:', err);
           const name = (err as { name?: string })?.name;
@@ -2024,10 +2040,28 @@ export default function Workspace() {
     changingAudio.current = true;
     try {
       const next = !current.current.deafened;
+      if (!current.current.call) {
+        if (next) {
+          deafenRestore.current = !current.current.micMuted;
+        }
+        setDeafened(next);
+        current.current.deafened = next;
+        playSound(next ? 'deafen' : 'undeafen');
+        if (!next && deafenRestore.current) {
+          setMicMuted(false);
+          current.current.micMuted = false;
+        }
+        return;
+      }
       if (next) { deafenRestore.current = local.micOn; if (local.micOn) await local.toggleMic(); }
       setDeafened(next); current.current.deafened = next;
       playSound(next ? 'deafen' : 'undeafen'); publishState();
-      if (!next && deafenRestore.current && !local.micOn) { await local.toggleMic(); publishState(); }
+      if (!next && deafenRestore.current && !local.micOn) {
+        await local.toggleMic();
+        setMicMuted(!local.micOn);
+        current.current.micMuted = !local.micOn;
+        publishState();
+      }
     } finally { changingAudio.current = false; }
   }
   const stopMicTest = useCallback(() => {
@@ -2206,7 +2240,7 @@ export default function Workspace() {
     inspect: openInspect,
     watch: voice => {
       const channel = detail?.channels.find(c => c.id === voice.channelId);
-      if (channel) safe(() => joinVoice(channel, voice.userId));
+      if (channel) safe(() => joinVoice(channel, `screen:${voice.userId}`));
     },
   };
 
@@ -2998,31 +3032,35 @@ export default function Workspace() {
               <span><strong>{user.display_name}</strong><small>{call ? 'Em voz' : (user.custom_status || 'Online')}</small></span>
             </button>
             <div className="rc-self-controls">
-              <div className={`rc-split-btn ${!!call && !local.micOn ? 'is-alert' : ''}`}>
-                <IconButton
-                  title={local.micOn ? 'Mutar microfone' : 'Ativar microfone'}
-                  active={!!call && !local.micOn}
-                  disabled={!call || deafened}
-                  onClick={() => safe(toggleMicWithSound)}
-                >
-                  {local.micOn ? <IcMic size={19} /> : <IcMicOff size={19} />}
-                </IconButton>
-                <button
-                  type="button"
-                  className="rc-split-chevron"
-                  title="Opções do microfone"
-                  aria-label="Opções do microfone"
-                  aria-expanded={micMenuOpen}
-                  onClick={() => { closeDockPopovers('mic'); setMicMenuOpen(o => !o); }}
-                >
-                  <IcChevronDown size={11} />
-                </button>
-              </div>
+              {(() => {
+                const isMicMuted = deafened || (call ? !local.micOn : micMuted);
+                return (
+                  <div className={`rc-split-btn ${isMicMuted ? 'is-alert' : ''}`}>
+                    <IconButton
+                      title={isMicMuted ? 'Ativar microfone' : 'Mutar microfone'}
+                      active={isMicMuted}
+                      disabled={deafened}
+                      onClick={() => safe(toggleMicWithSound)}
+                    >
+                      {isMicMuted ? <IcMicOff size={19} /> : <IcMic size={19} />}
+                    </IconButton>
+                    <button
+                      type="button"
+                      className="rc-split-chevron"
+                      title="Opções do microfone"
+                      aria-label="Opções do microfone"
+                      aria-expanded={micMenuOpen}
+                      onClick={() => { closeDockPopovers('mic'); setMicMenuOpen(o => !o); }}
+                    >
+                      <IcChevronDown size={11} />
+                    </button>
+                  </div>
+                );
+              })()}
               <div className={`rc-split-btn ${deafened ? 'is-alert' : ''}`}>
                 <IconButton
                   title={deafened ? 'Ativar áudio dos fones' : 'Ensurdecer'}
                   active={deafened}
-                  disabled={!call}
                   onClick={() => safe(toggleDeafen)}
                 >
                   {deafened ? <IcHeadphonesOff size={19} /> : <IcHeadphones size={19} />}
@@ -3474,51 +3512,63 @@ export default function Workspace() {
       </Dialog>
     )}
 
-    {call && <Suspense fallback={null}>
-      <Cineminha key={call.channelId} channelId={call.channelId} channelName={call.name}
-        stage={pipStreamKey === `cinema:${call.channelId}` ? cinemaPipSlot : (watchedStreams.includes(`cinema:${call.channelId}`) ? cinemaStage : null)}
-        onWatch={joinCinema}
-        onLeave={() => unwatchStream(`cinema:${call.channelId}`)}
-        open={cinemaOpen}
-        event={cinemaState}
-        magnetEvent={cinemaMagnet}
-        revision={cinemaRevision}
-        onClose={() => setCinemaOpen(false)}
-        volume={cinemaVolume}
-        muted={cinemaMuted}
-        onVolumeChange={setCinemaVolume}
-        onMutedChange={setCinemaMuted} />
-    </Suspense>}
-
-    {call && pipStreamKey && (() => {
-      const isCinema = pipStreamKey === `cinema:${call.channelId}`;
-      const targetId = pipStreamKey.startsWith('screen:') ? pipStreamKey.slice('screen:'.length) : '';
-      const peer = targetId ? callPeers.find(v => v.userId === targetId) : undefined;
-      if (!isCinema && !peer?.screen) return null;
-      const pPrefs = targetId ? personPrefs(targetId) : null;
+    {(() => {
+      const effectivePipKey = call && watchedStreams.length > 0
+        ? (pipStreamKey && watchedStreams.includes(pipStreamKey)
+            ? pipStreamKey
+            : (!showCall
+                ? (primaryStream && watchedStreams.includes(primaryStream) ? primaryStream : watchedStreams[watchedStreams.length - 1])
+                : null))
+        : null;
       return (
-        <StreamPip
-          title={isCinema ? 'Cinex · Cineminha' : (peer?.name || 'Transmissão')}
-          kind={isCinema ? 'cinema' : 'screen'}
-          stream={!isCinema && targetId ? local.getScreenStream(targetId) : null}
-          remoteTrack={!isCinema && targetId ? local.getVideoTrack(targetId, 'screen') : undefined}
-          volume={isCinema ? Math.min(100, Math.round(cinemaVolume * 100)) : (pPrefs?.screenVol ?? 100)}
-          muted={isCinema ? cinemaMuted : Boolean(pPrefs?.screenMuted)}
-          hidden={pipHidden}
-          cinemaRef={isCinema ? setCinemaPipSlot : undefined}
-          onVolumeChange={(v) => {
-            if (isCinema) { setCinemaMuted(false); setCinemaVolume(v / 100); }
-            else if (targetId) setAudioPrefs(prev => ({ ...prev, [targetId]: { ...personPrefs(targetId), screenVol: v, screenMuted: false } }));
-          }}
-          onToggleMute={() => {
-            if (isCinema) setCinemaMuted(m => !m);
-            else if (targetId) setAudioPrefs(prev => ({ ...prev, [targetId]: { ...personPrefs(targetId), screenMuted: !personPrefs(targetId).screenMuted } }));
-          }}
-          onToggleHidden={setPipHidden}
-          onExpand={() => { setPipStreamKey(null); setPipHidden(false); setCallView(true); }}
-          onCloseWindow={() => { setPipStreamKey(null); setPipHidden(false); }}
-          onStopWatch={() => unwatchStream(pipStreamKey)}
-        />
+        <>
+          {call && <Suspense fallback={null}>
+            <Cineminha key={call.channelId} channelId={call.channelId} channelName={call.name}
+              stage={effectivePipKey === `cinema:${call.channelId}` ? cinemaPipSlot : (watchedStreams.includes(`cinema:${call.channelId}`) && showCall ? cinemaStage : null)}
+              onWatch={joinCinema}
+              onLeave={() => unwatchStream(`cinema:${call.channelId}`)}
+              open={cinemaOpen}
+              event={cinemaState}
+              magnetEvent={cinemaMagnet}
+              revision={cinemaRevision}
+              onClose={() => setCinemaOpen(false)}
+              volume={cinemaVolume}
+              muted={cinemaMuted}
+              onVolumeChange={setCinemaVolume}
+              onMutedChange={setCinemaMuted} />
+          </Suspense>}
+
+          {call && effectivePipKey && (() => {
+            const isCinema = effectivePipKey === `cinema:${call.channelId}`;
+            const targetId = effectivePipKey.startsWith('screen:') ? effectivePipKey.slice('screen:'.length) : '';
+            const peer = targetId ? callPeers.find(v => v.userId === targetId) : undefined;
+            if (!isCinema && !peer?.screen) return null;
+            const pPrefs = targetId ? personPrefs(targetId) : null;
+            return (
+              <StreamPip
+                title={isCinema ? 'Cinex · Cineminha' : (peer?.name || 'Transmissão')}
+                kind={isCinema ? 'cinema' : 'screen'}
+                stream={!isCinema && targetId ? local.getScreenStream(targetId) : null}
+                remoteTrack={!isCinema && targetId ? local.getVideoTrack(targetId, 'screen') : undefined}
+                volume={isCinema ? Math.min(100, Math.round(cinemaVolume * 100)) : (pPrefs?.screenVol ?? 100)}
+                muted={isCinema ? cinemaMuted : Boolean(pPrefs?.screenMuted)}
+                hidden={pipHidden}
+                cinemaRef={isCinema ? setCinemaPipSlot : undefined}
+                onVolumeChange={(v) => {
+                  if (isCinema) { setCinemaMuted(false); setCinemaVolume(v / 100); }
+                  else if (targetId) setAudioPrefs(prev => ({ ...prev, [targetId]: { ...personPrefs(targetId), screenVol: v, screenMuted: false } }));
+                }}
+                onToggleMute={() => {
+                  if (isCinema) setCinemaMuted(m => !m);
+                  else if (targetId) setAudioPrefs(prev => ({ ...prev, [targetId]: { ...personPrefs(targetId), screenMuted: !personPrefs(targetId).screenMuted } }));
+                }}
+                onToggleHidden={setPipHidden}
+                onExpand={() => { setPipStreamKey(null); setPipHidden(false); setCallView(true); }}
+                onStopWatch={() => unwatchStream(effectivePipKey)}
+              />
+            );
+          })()}
+        </>
       );
     })()}
     {radinhoOpen && (
@@ -3665,7 +3715,7 @@ export default function Workspace() {
         requestAnimationFrame(() => composerInput.current?.focus());
       }}
       onMessage={() => safe(() => openDmWithUser(voiceContextTarget.voice.userId))}
-      onWatch={() => { const channel = detail?.channels.find(item => item.id === voiceContextTarget.voice.channelId); if (channel) safe(() => joinVoice(channel, voiceContextTarget.voice.userId)); }}
+      onWatch={() => { const channel = detail?.channels.find(item => item.id === voiceContextTarget.voice.channelId); if (channel) safe(() => joinVoice(channel, `screen:${voiceContextTarget.voice.userId}`)); }}
       onToggleMic={() => safe(toggleMicWithSound)}
       onToggleDeafen={() => safe(toggleDeafen)}
       onDisconnect={disconnect}

@@ -11,6 +11,9 @@ function clampPosition(rect: DOMRect, width: number, height: number, align: 'rig
   let left = align === 'right' ? rect.right + 10 : rect.left + rect.width / 2 - width / 2;
   let top = align === 'right' ? rect.top - 8 : rect.top - height - 10;
 
+  if (align === 'top' && top < 56 && rect.bottom + 8 + height <= vh - pad) {
+    top = rect.bottom + 8;
+  }
   if (align === 'right' && left + width > vw - pad) {
     left = Math.max(pad, rect.left - width - 10);
   }

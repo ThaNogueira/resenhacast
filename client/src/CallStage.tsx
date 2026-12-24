@@ -330,38 +330,40 @@ export function CallStage({
           <div className="rc-stream-wait">Aguardando transmissão de {v.name}…</div>
         )}
 
-        <div className="rc-stream-label">
-          <span className="rc-live">AO VIVO</span>
-          <span>{isSelfScreen ? 'Sua tela' : v.name}</span>
-          <ViewerBadge viewers={viewers} avatarOf={avatarOf} compact />
-        </div>
+        <div className="rc-stream-topbar">
+          <div className="rc-stream-label">
+            <span className="rc-live">AO VIVO</span>
+            <span className="rc-stream-owner">{isSelfScreen ? 'Sua tela' : v.name}</span>
+            <ViewerBadge viewers={viewers} avatarOf={avatarOf} compact />
+          </div>
 
-        <div className="rc-stream-top-actions">
-          {watchedEntries.length > 1 && (
-            <button
-              type="button"
-              className="rc-stage-chip"
-              title={isPrimary ? 'Voltar para grade' : 'Destacar transmissão'}
-              onClick={() => {
-                const nextPrimary = isPrimary ? null : entry.streamKey;
-                onSetPrimaryStream(nextPrimary);
-                onSetLayout(nextPrimary ? 'focus-screen' : 'mixed');
-              }}
-            >
-              <IcGrid size={13} /> {!compact && (isPrimary ? 'Grade' : 'Destacar')}
+          <div className="rc-stream-top-actions">
+            {watchedEntries.length > 1 && (
+              <button
+                type="button"
+                className="rc-stage-chip"
+                title={isPrimary ? 'Voltar para grade' : 'Destacar transmissão'}
+                onClick={() => {
+                  const nextPrimary = isPrimary ? null : entry.streamKey;
+                  onSetPrimaryStream(nextPrimary);
+                  onSetLayout(nextPrimary ? 'focus-screen' : 'mixed');
+                }}
+              >
+                <IcGrid size={13} /> {!compact && <span className="rc-chip-label">{isPrimary ? 'Grade' : 'Destacar'}</span>}
+              </button>
+            )}
+            {!compact && effectiveLayout !== 'screens' && (
+              <button type="button" className="rc-stage-chip" onClick={() => setTheaterMode(t => !t)} title={theaterMode ? 'Mostrar participantes' : 'Modo teatro'}>
+                <IcTheater size={13} /> <span className="rc-chip-label">{theaterMode ? 'Faixa' : 'Teatro'}</span>
+              </button>
+            )}
+            <button type="button" className="rc-stage-chip" title="Minimizar (PiP)" onClick={() => onMinimizeToPip(entry.streamKey)}>
+              <IcPip size={13} />
             </button>
-          )}
-          {!compact && effectiveLayout !== 'screens' && (
-            <button type="button" className="rc-stage-chip" onClick={() => setTheaterMode(t => !t)} title={theaterMode ? 'Mostrar participantes' : 'Modo teatro'}>
-              <IcTheater size={13} /> {theaterMode ? 'Faixa' : 'Teatro'}
+            <button type="button" className="rc-stage-chip is-stop" title="Parar de assistir" onClick={() => onUnwatchStream(entry.streamKey)}>
+              <IcClose size={13} />
             </button>
-          )}
-          <button type="button" className="rc-stage-chip" title="Minimizar (PiP)" onClick={() => onMinimizeToPip(entry.streamKey)}>
-            <IcPip size={13} />
-          </button>
-          <button type="button" className="rc-stage-chip is-stop" title="Parar de assistir" onClick={() => onUnwatchStream(entry.streamKey)}>
-            <IcClose size={13} />
-          </button>
+          </div>
         </div>
 
         {isSelfScreen && showSelfPreview && !mirrorHintDismissed && !compact && (
@@ -391,11 +393,6 @@ export function CallStage({
                 />
                 <span>{prefs.screenVol}%</span>
               </label>
-            )}
-            {'pictureInPictureEnabled' in document && stream && (
-              <StageIcon title="PiP do navegador" onClick={() => void toggleNativePip()}>
-                <IcPip size={16} />
-              </StageIcon>
             )}
             <StageIcon title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'} active={isFullscreen} onClick={() => void toggleFullscreen()}>
               {isFullscreen ? <IcMinimize size={17} /> : <IcExpand size={17} />}

@@ -5872,7 +5872,8 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   z-index: 1200;
   width: 268px;
   max-width: calc(100vw - 20px);
-  background: var(--bg-raise);
+  background: #16171d;
+  backdrop-filter: blur(18px);
   border: 1px solid var(--border);
   border-radius: var(--ui-radius, 8px);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
@@ -5998,7 +5999,8 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   max-width: calc(100vw - 20px);
   max-height: 240px;
   overflow-y: auto;
-  background: var(--bg-raise);
+  background: #16171d;
+  backdrop-filter: blur(16px);
   border: 1px solid var(--border);
   border-radius: var(--ui-radius, 8px);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
@@ -6065,12 +6067,50 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 .rc-multistream-tile {
   position: relative;
   flex: 1;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  max-height: none;
   min-width: 0;
   min-height: 160px;
   border-radius: 8px;
   overflow: hidden;
   background: #08090c;
   border: 1px solid var(--border);
+}
+.rc-stream-topbar {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+.rc-stream-topbar > * {
+  pointer-events: auto;
+}
+.rc-stream-topbar .rc-stream-label {
+  position: static;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+.rc-stream-topbar .rc-stream-owner {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rc-stream-topbar .rc-stream-top-actions {
+  position: static;
+  flex-shrink: 0;
+}
+.rc-call-menu {
+  z-index: 35 !important;
+  background: var(--bg-raise, #16171d) !important;
 }
 .rc-multistream-tile.is-compact {
   min-height: 120px;
@@ -6101,14 +6141,28 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 .rc-tile-live-row {
   position: absolute;
   top: 8px;
-  right: 8px;
+  left: 8px;
   z-index: 3;
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
+  max-width: calc(100% - 48px);
 }
 .rc-tile-live-row .rc-tile-live {
   position: static;
+  white-space: nowrap;
+}
+.rc-tile-label {
+  max-width: calc(100% - 14px);
+}
+.rc-tile-label > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.rc-tile-label svg {
+  flex-shrink: 0;
 }
 .rc-cinex-tile-img {
   border-radius: 50%;
@@ -6120,7 +6174,7 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   cursor: pointer;
 }
 
-/* In-app floating PiP window */
+/* In-app floating PiP window (4-corner snap + 3 proportional sizes, zero black bars) */
 .rc-pip-window {
   position: fixed;
   z-index: 1150;
@@ -6132,20 +6186,49 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
   overflow: hidden;
   touch-action: none;
+  transition: left 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), top 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), width 0.18s ease, height 0.18s ease;
+}
+.rc-pip-window.is-dragging {
+  transition: none;
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.7);
 }
 .rc-pip-head {
-  height: 32px;
-  padding: 0 8px;
+  height: 30px;
+  padding: 0 6px 0 8px;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   background: var(--bg-raise2);
   border-bottom: 1px solid var(--border);
   cursor: grab;
   user-select: none;
+  flex-shrink: 0;
 }
 .rc-pip-head:active {
   cursor: grabbing;
+}
+.rc-pip-sizes {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 4px;
+  padding: 1px;
+}
+.rc-pip-sizes button {
+  background: transparent;
+  border: 0;
+  color: var(--text-dim);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 5px;
+  border-radius: 3px;
+  cursor: pointer;
+  line-height: 1.1;
+}
+.rc-pip-sizes button.active {
+  background: var(--accent-neon);
+  color: #090b10;
 }
 .rc-pip-title {
   flex: 1;
@@ -6202,8 +6285,14 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   gap: 6px;
   padding: 4px 7px;
   border-radius: 6px;
-  background: rgba(12, 13, 18, 0.82);
+  background: rgba(12, 13, 18, 0.84);
   border: 1px solid rgba(255, 255, 255, 0.1);
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+.rc-pip-window:hover .rc-pip-controls,
+.rc-pip-window:focus-within .rc-pip-controls {
+  opacity: 1;
 }
 .rc-pip-controls button {
   background: transparent;
@@ -6255,6 +6344,21 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 }
 
 @media (max-width: 768px) {
+  .rc-multistream-grid {
+    align-content: center;
+    grid-auto-rows: auto;
+  }
+  .rc-multistream-grid .rc-multistream-tile {
+    height: auto;
+    min-height: 180px;
+    max-height: 56vh;
+  }
+  .rc-multistream-grid .rc-multistream-tile .rc-tile-video {
+    width: 100%;
+    height: auto;
+    max-height: 56vh;
+    object-fit: contain;
+  }
   .rc-multistream-grid.count-2,
   .rc-multistream-grid.count-3,
   .rc-multistream-grid.count-4 {
@@ -6270,6 +6374,12 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   }
   .rc-multistream-side .rc-multistream-tile {
     min-width: 180px;
+  }
+  .rc-pip-controls {
+    opacity: 1;
+  }
+  .rc-chip-label {
+    display: none;
   }
   .rc-pip-restore-pill {
     bottom: 78px;

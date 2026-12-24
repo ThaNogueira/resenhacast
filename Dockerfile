@@ -22,7 +22,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 RUN apk add --no-cache ffmpeg
 COPY server/package*.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN npm ci --omit=dev --omit=optional && npm cache clean --force
 COPY --from=server /build/server/dist ./dist
 COPY --from=client /build/server/public ./public
 

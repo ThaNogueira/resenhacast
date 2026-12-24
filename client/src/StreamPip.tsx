@@ -3,37 +3,70 @@ import { MediaVideo } from './components';
 import type { RemoteVideoTrack } from 'livekit-client';
 import { IcClose, IcExpand, IcMinimize, IcPip, IcVolume, IcVolumeOff } from './icons';
 
-export type PipGeometry = { x: number; y: number; w: number; h: number };
+export type PipCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+export type PipSize = 'sm' | 'md' | 'lg';
 
-const MIN_W = 220;
-const MIN_H = 138;
+const HEAD_H = 30;
+const SIZE_LABELS: Record<PipSize, string> = { sm: 'P', md: 'M', lg: 'G' };
+const SIZE_WIDTHS: Record<PipSize, number> = { sm: 264, md: 360, lg: 468 };
+const MOBILE_WIDTHS: Record<PipSize, number> = { sm: 184, md: 244, lg: 308 };
 
-function clampGeo(g: PipGeometry): PipGeometry {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const w = Math.max(Math.min(MIN_W, vw - 16), Math.min(g.w, vw - 16));
-  const h = Math.max(Math.min(MIN_H, vh - 16), Math.min(g.h, vh - 16));
-  const x = Math.max(8, Math.min(g.x, vw - w - 8));
-  const y = Math.max(8, Math.min(g.y, vh - h - 8));
-  return { x, y, w, h };
+function loadCorner(): PipCorner {
+  try {
+    const v = localStorage.getItem('resenhacast:pip-corner');
+    if (v === 'top-left' || v === 'top-right' || v === 'bottom-left' || v === 'bottom-right') return v;
+  } catch {}
+  return 'bottom-right';
 }
 
-function defaultGeo(): PipGeometry {
-  const isSmall = window.innerWidth <= 768;
-  const w = isSmall ? Math.min(260, window.innerWidth - 24) : 340;
-  const h = Math.round((w * 9) / 16) + 34;
-  return clampGeo({
-    x: window.innerWidth - w - 16,
-    y: window.innerHeight - h - (isSmall ? 84 : 24),
-    w,
-    h,
-  });
+function loadSize(): PipSize {
+  try {
+    const v = localStorage.getItem('resenhacast:pip-size');
+    if (v === 'sm' || v === 'md' || v === 'lg') return v;
+  } catch {}
+  return 'md';
+}
+
+function computeSize(size: PipSize, aspectRatio: number): { w: number; h: number } {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const isSmall = vw <= 768;
+  const padX = isSmall ? 20 : 28;
+  const padY = isSmall ? 140 : 48;
+  const safeRatio = Number.isFinite(aspectRatio) && aspectRatio > 0.25 && aspectRatio < 4 ? aspectRatio : 16 / 9;
+
+  let w = Math.min((isSmall ? MOBILE_WIDTHS : SIZE_WIDTHS)[size], vw - padX);
+  let videoH = Math.round(w / safeRatio);
+  const maxVideoH = Math.max(96, vh - padY - HEAD_H);
+  if (videoH > maxVideoH) {
+    videoH = maxVideoH;
+    w = Math.round(videoH * safeRatio);
+  }
+  return { w: Math.max(160, w), h: videoH + HEAD_H };
+}
+
+function cornerPosition(corner: PipCorner, w: number, h: number): { x: number; y: number } {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const isSmall = vw <= 768;
+  const margin = isSmall ? 10 : 16;
+  const topOffset = isSmall ? 92 : 52;
+  const bottomOffset = isSmall ? 76 : 18;
+  const left = corner.endsWith('left') ? margin : Math.max(margin, vw - w - margin);
+  const top = corner.startsWith('top') ? topOffset : Math.max(topOffset, vh - h - bottomOffset);
+  return { x: left, y: top };
+}
+
+function nearestCorner(cx: number, cy: number): PipCorner {
+  const horizontal = cx < window.innerWidth / 2 ? 'left' : 'right';
+  const vertical = cy < window.innerHeight / 2 ? 'top' : 'bottom';
+  return `${vertical}-${horizontal}` as PipCorner;
 }
 
 /**
  * Picture-in-Picture integrado ao Resenha Cast.
- * Persiste ao navegar entre canais/servidores/DMs, suporta arrastar, redimensionar,
- * ocultar temporariamente, restaurar, volume/mute individual, expandir e parar de assistir.
+ * Fixado nos 4 cantos da tela (com snap ao arrastar), 3 tamanhos proporcionais (P/M/G)
+ * sem barras pretas, persistente ao navegar entre canais/servidores/DMs.
  */
 export function StreamPip({
   title,
@@ -48,7 +81,6 @@ export function StreamPip({
   onToggleMute,
   onToggleHidden,
   onExpand,
-  onCloseWindow,
   onStopWatch,
 }: {
   title: string;
@@ -63,32 +95,62 @@ export function StreamPip({
   onToggleMute: () => void;
   onToggleHidden: (hidden: boolean) => void;
   onExpand: () => void;
-  onCloseWindow: () => void;
   onStopWatch: () => void;
 }) {
-  const [geo, setGeo] = useState<PipGeometry>(() => defaultGeo());
-  const dragRef = useRef<{ mode: 'move' | 'resize'; startX: number; startY: number; origin: PipGeometry } | null>(null);
+  const [corner, setCorner] = useState<PipCorner>(loadCorner);
+  const [size, setSize] = useState<PipSize>(loadSize);
+  const [aspect, setAspect] = useState(16 / 9);
+  const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
+  const [, setTick] = useState(0);
+  const dragRef = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
 
+  const dims = computeSize(size, aspect);
+  const snapped = cornerPosition(corner, dims.w, dims.h);
+  const pos = dragPos || snapped;
+
   useEffect(() => {
-    const onResize = () => setGeo((g) => clampGeo(g));
+    const onResize = () => setTick((n) => n + 1);
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+
+  // Measure real video dimensions so the PiP scales proportionally with zero black bars.
+  useEffect(() => {
+    const measure = () => {
+      const video = bodyRef.current?.querySelector('video') as HTMLVideoElement | null;
+      if (video && video.videoWidth > 0 && video.videoHeight > 0) {
+        const next = video.videoWidth / video.videoHeight;
+        setAspect((prev) => (Math.abs(prev - next) > 0.01 ? next : prev));
+      }
+    };
+    measure();
+    const timer = window.setInterval(measure, 750);
+    return () => window.clearInterval(timer);
+  }, [stream, kind, hidden]);
 
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
       const d = dragRef.current;
       if (!d) return;
-      const dx = e.clientX - d.startX;
-      const dy = e.clientY - d.startY;
-      if (d.mode === 'move') {
-        setGeo(clampGeo({ ...d.origin, x: d.origin.x + dx, y: d.origin.y + dy }));
-      } else {
-        setGeo(clampGeo({ ...d.origin, w: d.origin.w + dx, h: d.origin.h + dy }));
-      }
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const x = Math.max(6, Math.min(vw - dims.w - 6, d.originX + (e.clientX - d.startX)));
+      const y = Math.max(6, Math.min(vh - dims.h - 6, d.originY + (e.clientY - d.startY)));
+      setDragPos({ x, y });
     };
-    const onUp = () => { dragRef.current = null; };
+    const onUp = () => {
+      if (!dragRef.current) return;
+      dragRef.current = null;
+      setDragPos((cur) => {
+        if (cur) {
+          const next = nearestCorner(cur.x + dims.w / 2, cur.y + dims.h / 2);
+          setCorner(next);
+          try { localStorage.setItem('resenhacast:pip-corner', next); } catch {}
+        }
+        return null;
+      });
+    };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
@@ -97,7 +159,12 @@ export function StreamPip({
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, []);
+  }, [dims.w, dims.h]);
+
+  function changeSize(next: PipSize) {
+    setSize(next);
+    try { localStorage.setItem('resenhacast:pip-size', next); } catch {}
+  }
 
   async function toggleNativePip() {
     const video = bodyRef.current?.querySelector('video') as HTMLVideoElement | null;
@@ -123,27 +190,41 @@ export function StreamPip({
 
   return (
     <aside
-      className="rc-pip-window"
+      className={`rc-pip-window ${dragPos ? 'is-dragging' : ''}`}
       aria-label={`Mini janela: ${title}`}
-      style={{ left: geo.x, top: geo.y, width: geo.w, height: geo.h }}
+      style={{ left: pos.x, top: pos.y, width: dims.w, height: dims.h }}
     >
       <header
         className="rc-pip-head"
         onPointerDown={(e) => {
           if ((e.target as HTMLElement).closest('button')) return;
-          dragRef.current = { mode: 'move', startX: e.clientX, startY: e.clientY, origin: geo };
+          dragRef.current = { startX: e.clientX, startY: e.clientY, originX: pos.x, originY: pos.y };
+          setDragPos({ x: pos.x, y: pos.y });
         }}
       >
         <span className="rc-live">AO VIVO</span>
         <strong className="rc-pip-title">{title}</strong>
+        <div className="rc-pip-sizes" role="group" aria-label="Tamanho da mini janela">
+          {(['sm', 'md', 'lg'] as PipSize[]).map((s) => (
+            <button
+              key={s}
+              type="button"
+              className={size === s ? 'active' : ''}
+              title={`Tamanho ${SIZE_LABELS[s]}`}
+              onClick={() => changeSize(s)}
+            >
+              {SIZE_LABELS[s]}
+            </button>
+          ))}
+        </div>
         <div className="rc-pip-actions">
           <button type="button" title="Ocultar temporariamente" aria-label="Ocultar janela" onClick={() => onToggleHidden(true)}>
             <IcMinimize size={13} />
           </button>
-          <button type="button" title="Expandir na chamada" aria-label="Expandir" onClick={onExpand}>
+          <button type="button" title="Voltar para a chamada" aria-label="Expandir" onClick={onExpand}>
             <IcExpand size={13} />
           </button>
-          <button type="button" title="Fechar mini janela" aria-label="Fechar mini janela" onClick={onCloseWindow}>
+          <button type="button" title="Parar de assistir" aria-label="Parar de assistir" onClick={onStopWatch}>
             <IcClose size={13} />
           </button>
         </div>
@@ -153,7 +234,7 @@ export function StreamPip({
         {kind === 'cinema' && cinemaRef ? (
           <div className="rc-pip-cinema-slot" ref={cinemaRef} />
         ) : stream ? (
-          <MediaVideo stream={stream} fit="contain" remoteTrack={remoteTrack} />
+          <MediaVideo stream={stream} fit="cover" remoteTrack={remoteTrack} />
         ) : (
           <div className="rc-pip-wait">Aguardando vídeo…</div>
         )}
@@ -175,20 +256,8 @@ export function StreamPip({
               <IcPip size={13} />
             </button>
           )}
-          <button type="button" className="rc-pip-stop" onClick={onStopWatch} title="Parar de assistir">
-            Sair
-          </button>
         </div>
       </div>
-
-      <div
-        className="rc-pip-resize"
-        aria-hidden="true"
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          dragRef.current = { mode: 'resize', startX: e.clientX, startY: e.clientY, origin: geo };
-        }}
-      />
     </aside>
   );
 }
