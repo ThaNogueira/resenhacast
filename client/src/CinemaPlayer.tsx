@@ -310,7 +310,9 @@ export default function CinemaPlayer({
   const ytLastSeekRef = useRef(0);
   const ytPlayAttemptAtRef = useRef(0);
   const ytWasAdRef = useRef(false);
-  const ytAlignRef = useRef<(force?: boolean) => void>(() => {});
+  const ytAudioAppliedRef = useRef<{ vol: number; mut: boolean } | null>(null);
+  const ytDurationSentRef = useRef(0);
+  const ytAlignRef = useRef<() => void>(() => {});
   const [ytDuration, setYtDuration] = useState(0);
   const [ytQualities, setYtQualities] = useState<string[]>(['auto', 'hd1080', 'hd720', 'large', 'medium', 'small']);
   const [ytQuality, setYtQuality] = useState<string>(() => {
@@ -727,7 +729,13 @@ export default function CinemaPlayer({
   const applyYtCaptions = (p: YTPlayerInstance, lang: string | null) => {
     try {
       const found = readYtTrackList(p);
-      if (found.length) setYtCaptions(found);
+      if (found.length) {
+        setYtCaptions((prev) =>
+          prev.length === found.length && prev.every((x, i) => x.languageCode === found[i].languageCode)
+            ? prev
+            : found,
+        );
+      }
       if (!lang) {
         p.setOption?.('captions', 'track', {});
         p.unloadModule?.('captions');
@@ -759,6 +767,8 @@ export default function CinemaPlayer({
     if (!isYouTube || !s.youtubeId) {
       ytPlayerRef.current = null;
       ytAlignRef.current = () => {};
+      ytAudioAppliedRef.current = null;
+      ytDurationSentRef.current = 0;
       setYtDuration(0);
       setYtAdPlaying(false);
       if (ytMountRef.current) ytMountRef.current.replaceChildren();
@@ -777,18 +787,24 @@ export default function CinemaPlayer({
     ytLastSeekRef.current = 0;
     ytPlayAttemptAtRef.current = 0;
     ytWasAdRef.current = false;
+    ytAudioAppliedRef.current = null;
+    ytDurationSentRef.current = 0;
     setBusy(true);
     setError(false);
     setBlocked(false);
 
-    const alignYT = (forceResync = false) => {
+    const alignYT = () => {
       const p = ytPlayerRef.current;
       if (!p || disposed) return;
       const { s: sess, offset: off, volume: vol, muted: mut, canControl: ctrlAllowed, control: ctrl } = ytLatestRef.current;
       try {
-        p.setVolume(Math.min(100, Math.max(0, Math.round(vol * 100))));
-        if (mut) p.mute();
-        else p.unMute();
+        const volPct = Math.min(100, Math.max(0, Math.round(vol * 100)));
+        if (!ytAudioAppliedRef.current || ytAudioAppliedRef.current.vol !== volPct || ytAudioAppliedRef.current.mut !== mut) {
+          ytAudioAppliedRef.current = { vol: volPct, mut };
+          p.setVolume(volPct);
+          if (mut) p.mute();
+          else p.unMute();
+        }
 
         const rawTarget = Math.max(0, sess.position + (sess.playing ? (Date.now() + off - sess.at) / 1000 : 0));
         const adNow = detectYtAd(p, sess, mainYtId);
@@ -802,28 +818,37 @@ export default function CinemaPlayer({
           return;
         }
         if (ytWasAdRef.current) {
-          // Returning from a local YouTube ad: immediately jump back to where the host / adblock majority is.
+          // Returning from a local YouTube ad: clear seek cooldown once so we jump back to the host / adblock majority immediately.
           ytWasAdRef.current = false;
           setYtAdPlaying(false);
           ytLastSeekRef.current = 0;
           ytPlayAttemptAtRef.current = 0;
-          forceResync = true;
         }
 
         const dur = p.getDuration?.() || 0;
         if (dur > 0) {
-          setYtDuration(dur);
-          if (ctrlAllowed && (sess.duration <= 0 || Math.abs(sess.duration - dur) > 2)) {
+          setYtDuration((prev) => (Math.abs(prev - dur) > 0.5 ? dur : prev));
+          if (
+            ctrlAllowed &&
+            Math.abs(ytDurationSentRef.current - dur) > 2 &&
+            (sess.duration <= 0 || Math.abs(sess.duration - dur) > 2)
+          ) {
+            ytDurationSentRef.current = dur;
             ctrl('duration', dur);
           }
         }
         const avail = p.getAvailableQualityLevels?.();
         if (Array.isArray(avail) && avail.length) {
           const filtered = YT_QUALITY_ORDER.filter((q) => avail.includes(q));
-          if (filtered.length) setYtQualities(filtered.includes('auto') ? filtered : ['auto', ...filtered]);
+          if (filtered.length) {
+            const nextList = filtered.includes('auto') ? filtered : ['auto', ...filtered];
+            setYtQualities((prev) =>
+              prev.length === nextList.length && prev.every((q, i) => q === nextList[i]) ? prev : nextList,
+            );
+          }
         }
         const curQual = p.getPlaybackQuality?.();
-        if (curQual) setYtActiveQuality(curQual);
+        if (curQual) setYtActiveQuality((prev) => (prev === curQual ? prev : curQual));
 
         if (ytPrefsRef.current.captionLang === null) {
           const activeTrack = p.getOption?.('captions', 'track') as { languageCode?: string } | undefined;
@@ -838,8 +863,8 @@ export default function CinemaPlayer({
         const st = p.getPlayerState?.();
         const cur = p.getCurrentTime?.() || 0;
         const now = performance.now();
-        const cooldown = forceResync ? 250 : 1200;
-        if (st !== 3 && (forceResync || Math.abs(cur - target) > 1.4) && now - ytLastSeekRef.current > cooldown) {
+        // Never bypass the drift threshold: seeking unnecessarily when already within ~1.8s causes buffering/audio stutters!
+        if (st !== 3 && st !== -1 && Math.abs(cur - target) > 1.8 && now - ytLastSeekRef.current > 2400) {
           ytLastSeekRef.current = now;
           p.seekTo(target, true);
         }
@@ -898,12 +923,14 @@ export default function CinemaPlayer({
               ccCheckTimer = window.setTimeout(() => {
                 if (!disposed) applyYtCaptions(target, ytPrefsRef.current.captionLang);
               }, 450);
-              alignYT(true);
-              timer = window.setInterval(() => alignYT(false), 300);
+              alignYT();
+              timer = window.setInterval(alignYT, 350);
             },
             onApiChange: ({ target }) => {
               if (disposed) return;
-              applyYtCaptions(target, ytPrefsRef.current.captionLang);
+              if (ytPrefsRef.current.captionLang === null) {
+                applyYtCaptions(target, null);
+              }
             },
             onStateChange: ({ data, target }) => {
               if (disposed) return;
@@ -923,13 +950,16 @@ export default function CinemaPlayer({
               if (data === 1) {
                 ytPlayAttemptAtRef.current = 0;
                 setBlocked(false);
-                if (!adNow) applyYtCaptions(target, ytPrefsRef.current.captionLang);
-                alignYT(true);
+                if (!adNow && ytPrefsRef.current.captionLang === null) {
+                  const activeTrack = target.getOption?.('captions', 'track') as { languageCode?: string } | undefined;
+                  if (activeTrack && activeTrack.languageCode) applyYtCaptions(target, null);
+                }
+                alignYT();
               }
               if (!adNow) {
                 try {
                   const dur = target.getDuration?.() || 0;
-                  if (dur > 0) setYtDuration(dur);
+                  if (dur > 0) setYtDuration((prev) => (Math.abs(prev - dur) > 0.5 ? dur : prev));
                 } catch {}
               }
             },

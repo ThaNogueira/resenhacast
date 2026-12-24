@@ -1,5 +1,11 @@
 # Histórico
 
+## 24/12/2026 — Correção do loop de seeks/travamento de áudio no player do YouTube • Web e Desktop 1.0.41
+
+- **Correção crítica de sincronização contínua do YouTube ([`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx)):**
+  - Corrigida condição em `alignYT` que disparava `seekTo` incondicionalmente em cada evento `PLAYING` (`data === 1`) mesmo com drift próximo de `0s`, criando um ciclo contínuo de buffering/spinner, cortes no áudio e reinício do trecho em reprodução.
+  - Agora `alignYT` sempre exige drift acima de `1,8s` e respeita janela de estabilização de `2,4s` entre seeks (com reset de cooldown apenas ao sair de anúncio local), além de aplicar volume/mudo, duração da sessão e estado de qualidade/legendas apenas quando houver alteração real para evitar re-renderizações e `postMessage` redundantes.
+
 ## 24/12/2026 — YouTube Watch Together: legendas desligadas por padrão + seletor de qualidade e recuperação pós-anúncio/buffering • Web e Desktop 1.0.40
 
 - **Legendas do YouTube desligadas por padrão e botão `CC` integrado ([`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx)):**
