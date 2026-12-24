@@ -1,5 +1,16 @@
 # Estado verificado — 24/12/2026
 
+## Produção de 24/12/2026 — YouTube no Cineminha: legendas OFF por padrão, qualidade individual e recuperação pós-anúncio/buffering
+
+Web e Desktop Windows (`1.0.40`) publicados a partir de `ea6b4ba0300b065db7c4496f3a4d3c8d50012d5b` (iOS mantido adiado conforme orientação do usuário).
+
+- Troca concluída em produção (~22:38 UTC). Build `02ef8ab4e13e`, imagem `sha256:1c929e8de35f6338d29a844241338ea367b9281e5bbb217e24cd8536a2abb99a`, release `/opt/resenhacast-releases/ea6b4ba0300b065db7c4496f3a4d3c8d50012d5b-20261224T223747Z`. Contêiner `resenhacast` ativo e `healthy`.
+- Backup `/opt/resenhacast-backups/20261224T223747Z` com imagem de rollback (`resenhacast:rollback-20261224T223747Z`), configuração + Caddyfile (`config-and-original-source.tar.gz`, excluindo `data/`) e backup online consistente do SQLite (`dist/backup.js`). Sem alteração de schema (schema v11).
+- Contêiner isolado `resenhacast-check-20261224T223747Z` validado com `/health`, `ffmpeg 8.1.4` e `ffprobe 8.1.4`; saúde local (`http://127.0.0.1:3000/health` → `{"ok":true,"buildId":"02ef8ab4e13e"}`) e HTTPS (`https://app.resenhacast.online/health` → `{"ok":true,"buildId":"02ef8ab4e13e"}`) conferidas. `livekit` (`running`) e `caddy` (`active`) preservados sem interrupção.
+- **Desktop Windows (`1.0.40`):** `/desktop-updates/latest.yml` (`version: 1.0.40`) e `ResenhaCast-Setup-1.0.40.exe` (`82911569` bytes, SHA-512 `lMam6F5FQrmiYDNKBddoSWtrGnv5KlEd+0wyk/H14dhjwgoth0ZqBSk/PZSP7EDxGxGtdpSg7R/cNpfve8uRGQ==`) publicados e respondendo `HTTP 200` em `https://app.resenhacast.online/desktop-updates/latest.yml`.
+- **iOS IPA:** intencionalmente não publicado neste ciclo por instrução do usuário.
+- Validações locais executadas após a última alteração de código (`ec213d1`): `client run build`, `server run build`, `node --check desktop/src/main.js`, `node scripts/smoke-test.mjs` e Playwright E2E (`repro-yt.cjs` confirmando legendas desligadas por padrão, menu `CC` com `Desativada` e faixas do vídeo, seletor de qualidade `240p` e `720p` com opções até `2160p (4K)` e resync automático após drift simulado); além das suítes `verify-cinema-ui.cjs`, `media-unit-test.cjs`, `chat-timeline-test.cjs`, `stream-state-test.mjs` e `chat-scroll-test.cjs` executadas antes do ajuste final de 1 linha de CSS no botão `CC`.
+
 ## Produção de 24/12/2026 — Correção da tela preta do YouTube no Cineminha (Desktop + Web)
 
 Web e Desktop Windows (`1.0.39`) publicados a partir de `a9343c25a6d8340500c44bf3107e11606f25e299` (build iOS propositalmente adiado conforme solicitação explícita do usuário para priorizar Web VPS e Desktop Windows).
