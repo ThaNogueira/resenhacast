@@ -274,8 +274,30 @@ export function createCinema(
     action(async (_req, res, c) => {
       res.json({
         magnet: magnets.getSnapshot(c),
+        cached: await magnets.listCachedTorrents(c),
         engineAvailable: await magnets.isEngineAvailable(),
       });
+    }),
+  );
+  router.get(
+    '/:channel/magnet/cached',
+    action(async (_req, res, c) => {
+      res.json({ cached: await magnets.listCachedTorrents(c) });
+    }),
+  );
+  router.delete(
+    '/:channel/magnet/cached/:infoHash',
+    action(async (req, res, c) => {
+      await magnets.deleteCachedTorrent(c, String(req.params.infoHash || ''));
+      res.json({ cached: await magnets.listCachedTorrents(c) });
+    }),
+  );
+  router.delete(
+    '/:channel/magnet/cached',
+    action(async (_req, res, c) => {
+      resetMagnetRoomSession(c);
+      await magnets.wipeAllCache();
+      res.json({ cached: [] });
     }),
   );
   router.post(

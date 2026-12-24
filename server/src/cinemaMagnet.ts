@@ -35,6 +35,22 @@ export type MagnetFileInfo = {
   compatible: boolean;
   remuxable: boolean;
   mime: string;
+  buffered?: boolean;
+};
+
+export type CachedTorrentSummary = {
+  infoHash: string;
+  uri: string;
+  name: string;
+  selectedFileName: string;
+  selectedFileIndex: number | null;
+  progress: number;
+  downloaded: number;
+  totalSize: number;
+  storageMode: MagnetStorageMode;
+  active: boolean;
+  updatedAt: number;
+  expiresAt: number;
 };
 
 export type MagnetSubFileInfo = {
@@ -142,6 +158,7 @@ export function validateMagnetUri(raw: unknown): {
 
 type ActiveMagnet = {
   snapshot: MagnetSessionSnapshot;
+  uri: string;
   worker: ChildProcess;
   port: number;
   cacheDir: string;
@@ -154,6 +171,7 @@ const workerFile = path.join(path.dirname(fileURLToPath(import.meta.url)), 'cine
 
 export class MagnetManager {
   private readonly sessions = new Map<string, ActiveMagnet>();
+  private readonly metaQueues = new Map<string, Promise<void>>();
   private readonly sweepTimer: NodeJS.Timeout;
 
   constructor(
@@ -210,18 +228,98 @@ export class MagnetManager {
     }
   }
 
-  private async touchMeta(cacheDir: string, storageMode: MagnetStorageMode) {
-    try {
-      await mkdir(cacheDir, { recursive: true, mode: 0o700 });
-      await writeFile(
-        path.join(cacheDir, '.rc-cache.json'),
-        JSON.stringify({
-          storageMode,
+  private touchMeta(
+    cacheDir: string,
+    info: {
+      infoHash?: string;
+      uri?: string;
+      name?: string;
+      selectedFileName?: string;
+      selectedFileIndex?: number | null;
+      progress?: number;
+      downloaded?: number;
+      totalSize?: number;
+      storageMode: MagnetStorageMode;
+    },
+  ): Promise<void> {
+    const prevChain = this.metaQueues.get(cacheDir) || Promise.resolve();
+    const next = prevChain.then(async () => {
+      try {
+        await mkdir(cacheDir, { recursive: true, mode: 0o700 });
+        let prev: Record<string, any> = {};
+        try {
+          prev = JSON.parse(await readFile(path.join(cacheDir, '.rc-cache.json'), 'utf8'));
+        } catch {}
+        const merged = {
+          ...prev,
+          ...info,
+          uri: info.uri || prev.uri || '',
           updatedAt: Date.now(),
           expiresAt: Date.now() + TEMP_TTL_MS,
-        }),
-        'utf8',
-      );
+        };
+        const tmpFile = path.join(cacheDir, `.rc-cache.${process.pid}.${Date.now()}.tmp`);
+        await writeFile(tmpFile, JSON.stringify(merged), 'utf8');
+        const { rename } = await import('node:fs/promises');
+        await rename(tmpFile, path.join(cacheDir, '.rc-cache.json')).catch(async () => {
+          await writeFile(path.join(cacheDir, '.rc-cache.json'), JSON.stringify(merged), 'utf8');
+          await rm(tmpFile, { force: true }).catch(() => {});
+        });
+      } catch { /* ignore */ }
+    });
+    this.metaQueues.set(cacheDir, next);
+    return next;
+  }
+
+  async listCachedTorrents(channelId?: string): Promise<CachedTorrentSummary[]> {
+    const out: CachedTorrentSummary[] = [];
+    const activeHash = channelId ? this.sessions.get(channelId)?.snapshot.infoHash : undefined;
+    try {
+      const entries = await readdir(this.cacheRoot, { withFileTypes: true });
+      const now = Date.now();
+      for (const ent of entries) {
+        if (!ent.isDirectory()) continue;
+        const dir = path.join(this.cacheRoot, ent.name);
+        try {
+          const parsed = JSON.parse(await readFile(path.join(dir, '.rc-cache.json'), 'utf8'));
+          if (typeof parsed.expiresAt === 'number' && parsed.expiresAt <= now && ent.name !== activeHash) continue;
+          if (!parsed.uri) continue;
+          out.push({
+            infoHash: parsed.infoHash || ent.name,
+            uri: parsed.uri,
+            name: parsed.name || ent.name.slice(0, 12),
+            selectedFileName: parsed.selectedFileName || '',
+            selectedFileIndex: typeof parsed.selectedFileIndex === 'number' ? parsed.selectedFileIndex : null,
+            progress: Number(parsed.progress) || 0,
+            downloaded: Number(parsed.downloaded) || 0,
+            totalSize: Number(parsed.totalSize) || 0,
+            storageMode: parsed.storageMode === 'permanent' ? 'permanent' : 'temp',
+            active: ent.name === activeHash,
+            updatedAt: Number(parsed.updatedAt) || 0,
+            expiresAt: Number(parsed.expiresAt) || 0,
+          });
+        } catch { /* ignore invalid cache dirs */ }
+      }
+    } catch { /* ignore */ }
+    return out.sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  async deleteCachedTorrent(channelId: string, infoHash: string) {
+    const clean = infoHash.toLowerCase().replace(/[^a-f0-9a-z]/g, '');
+    if (!clean) return;
+    const active = this.sessions.get(channelId);
+    if (active && active.snapshot.infoHash === clean) {
+      this.stop(channelId, false);
+    }
+    await rm(path.join(this.cacheRoot, clean), { recursive: true, force: true }).catch(() => {});
+  }
+
+  async wipeAllCache() {
+    for (const ch of [...this.sessions.keys()]) this.stop(ch, false);
+    try {
+      const entries = await readdir(this.cacheRoot, { withFileTypes: true });
+      for (const ent of entries) {
+        await rm(path.join(this.cacheRoot, ent.name), { recursive: true, force: true }).catch(() => {});
+      }
     } catch { /* ignore */ }
   }
 
@@ -294,7 +392,12 @@ export class MagnetManager {
     }
 
     const cacheDir = path.join(this.cacheRoot, parsed.infoHash);
-    await this.touchMeta(cacheDir, storageMode);
+    await this.touchMeta(cacheDir, {
+      infoHash: parsed.infoHash,
+      uri: parsed.uri,
+      name: parsed.displayName || parsed.infoHash.slice(0, 12),
+      storageMode,
+    });
 
     const initialSnap: MagnetSessionSnapshot = {
       status: 'metadata',
@@ -342,13 +445,13 @@ export class MagnetManager {
       { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] },
     );
 
-    const entry: ActiveMagnet = { snapshot: initialSnap, worker, port: 0, cacheDir, seekSeq: 0 };
+    const entry: ActiveMagnet = { snapshot: initialSnap, uri: parsed.uri, worker, port: 0, cacheDir, seekSeq: 0 };
     this.sessions.set(channelId, entry);
     this.onUpdate(channelId, initialSnap);
 
     worker.stderr?.on('data', (chunk) => {
       const msg = String(chunk || '').trim();
-      if (msg) console.warn('[cinema-magnet-worker]', msg.slice(0, 240));
+      if (msg) console.warn('[cinema-magnet-worker]', msg.slice(-800));
     });
 
     worker.on('message', (msg: any) => {
@@ -398,6 +501,20 @@ export class MagnetManager {
         }
 
         this.onUpdate(channelId, entry.snapshot);
+        if (entry.snapshot.name && (Math.random() < 0.25 || entry.snapshot.downloadComplete)) {
+          const sf = entry.snapshot.files.find((f) => f.index === entry.snapshot.selectedFileIndex);
+          void this.touchMeta(entry.cacheDir, {
+            infoHash: entry.snapshot.infoHash,
+            uri: entry.uri,
+            name: entry.snapshot.name,
+            selectedFileName: sf?.name || '',
+            selectedFileIndex: entry.snapshot.selectedFileIndex,
+            progress: entry.snapshot.progress,
+            downloaded: entry.snapshot.downloaded,
+            totalSize: entry.snapshot.totalSize,
+            storageMode: entry.snapshot.storageMode,
+          });
+        }
       }
     });
 
@@ -436,8 +553,15 @@ export class MagnetManager {
       status: file.compatible || file.remuxable ? 'buffering' : 'incompatible_format',
       updatedAt: Date.now(),
     };
-    void this.touchMeta(entry.cacheDir, entry.snapshot.storageMode);
-    try { entry.worker.send({ type: 'select', index: fileIndex }); } catch {}
+    void this.touchMeta(entry.cacheDir, {
+      infoHash: entry.snapshot.infoHash,
+      uri: entry.uri,
+      name: entry.snapshot.name,
+      selectedFileName: file.name,
+      selectedFileIndex: fileIndex,
+      storageMode: entry.snapshot.storageMode,
+    });
+    try { entry.worker.send({ type: 'select', index: fileIndex, seekSeq: entry.seekSeq }); } catch {}
     this.onUpdate(channelId, entry.snapshot);
     return entry.snapshot;
   }
@@ -452,7 +576,7 @@ export class MagnetManager {
     if (patch.storageMode) entry.snapshot = { ...entry.snapshot, storageMode: patch.storageMode };
     if (patch.quality) entry.snapshot = { ...entry.snapshot, quality: patch.quality };
     if (typeof patch.audioIndex === 'number') entry.snapshot = { ...entry.snapshot, selectedAudioIndex: patch.audioIndex };
-    void this.touchMeta(entry.cacheDir, entry.snapshot.storageMode);
+    void this.touchMeta(entry.cacheDir, { storageMode: entry.snapshot.storageMode });
     try { entry.worker.send({ type: 'mode', ...patch }); } catch {}
 
     // If user switched to permanent AFTER file already finished downloading, promote right away!
@@ -566,7 +690,20 @@ export class MagnetManager {
     entry.stopping = true;
     this.sessions.delete(channelId);
     const preserve = preserveTemp && entry.snapshot.storageMode === 'temp';
-    if (preserve) void this.touchMeta(entry.cacheDir, 'temp');
+    if (preserve) {
+      const sf = entry.snapshot.files.find((f) => f.index === entry.snapshot.selectedFileIndex);
+      void this.touchMeta(entry.cacheDir, {
+        infoHash: entry.snapshot.infoHash,
+        uri: entry.uri,
+        name: entry.snapshot.name,
+        selectedFileName: sf?.name || '',
+        selectedFileIndex: entry.snapshot.selectedFileIndex,
+        progress: entry.snapshot.progress,
+        downloaded: entry.snapshot.downloaded,
+        totalSize: entry.snapshot.totalSize,
+        storageMode: 'temp',
+      });
+    }
     try { entry.worker.send({ type: 'stop', preserveCache: preserve }); } catch {}
     setTimeout(() => {
       try { if (!entry.worker.killed) entry.worker.kill('SIGKILL'); } catch {}

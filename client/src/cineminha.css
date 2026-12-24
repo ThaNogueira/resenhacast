@@ -1,3 +1,6 @@
+.rc-overlay.cin-overlay {
+  z-index: 1250;
+}
 .rc-dialog.rc-cinema {
   width: min(1120px, 96vw);
   max-width: 100%;
@@ -1089,7 +1092,10 @@
   .rc-overlay.cin-overlay {
     padding: 0;
   }
-  .rc-dialog.rc-cinema {
+  .rc-overlay.cin-overlay {
+  z-index: 1250;
+}
+.rc-dialog.rc-cinema {
     max-height: 100dvh;
     height: 100dvh;
     padding: calc(15px + env(safe-area-inset-top)) 12px calc(18px + env(safe-area-inset-bottom));
@@ -1112,7 +1118,10 @@
   .cin-detail .cin-cover {
     display: none;
   }
-  .rc-dialog.rc-cinema {
+  .rc-overlay.cin-overlay {
+  z-index: 1250;
+}
+.rc-dialog.rc-cinema {
     width: 100%;
   }
 }
@@ -1372,6 +1381,94 @@
   background: rgba(255, 255, 255, 0.09);
   color: var(--text-dim);
   flex-shrink: 0;
+}
+.cin-tree-badge.is-buffered {
+  background: rgba(34, 197, 94, 0.16);
+  color: #4ade80;
+  border: 1px solid rgba(74, 222, 128, 0.28);
+}
+.cin-magnet-cached {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(16, 18, 24, 0.55);
+}
+.cin-magnet-cached-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cin-magnet-cached-head small {
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 600;
+}
+.cin-magnet-clear-all {
+  background: transparent;
+  border: 0;
+  color: var(--text-dim);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.cin-magnet-clear-all:hover {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.12);
+}
+.cin-magnet-cached-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+.cin-magnet-cached-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.03);
+  padding: 4px 6px 4px 8px;
+}
+.cin-magnet-cached-item.is-current {
+  border-color: rgba(56, 189, 248, 0.4);
+  background: rgba(56, 189, 248, 0.08);
+}
+.cin-magnet-cached-load {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  background: transparent;
+  border: 0;
+  padding: 2px 0;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.cin-magnet-cached-load:hover .cin-magnet-cached-name {
+  color: var(--accent-neon);
+}
+.cin-magnet-cached-name {
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cin-magnet-cached-meta {
+  font-size: 11px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .cin-tree-folder small,
 .cin-tree-file small {

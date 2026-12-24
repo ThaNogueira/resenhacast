@@ -21,7 +21,23 @@ export type MagnetFileItem = {
   ext: string;
   compatible: boolean;
   remuxable?: boolean;
+  buffered?: boolean;
   mime: string;
+};
+
+export type CachedTorrent = {
+  infoHash: string;
+  uri: string;
+  name: string;
+  selectedFileName: string;
+  selectedFileIndex: number | null;
+  progress: number;
+  downloaded: number;
+  totalSize: number;
+  storageMode: 'temp' | 'permanent';
+  active: boolean;
+  updatedAt: number;
+  expiresAt: number;
 };
 
 export type MagnetSnapshot = {
@@ -329,27 +345,37 @@ export default function Cineminha({
   const [collapsedDirs, setCollapsedDirs] = useState<Record<string, boolean>>({});
   const [hoveredFile, setHoveredFile] = useState<MagnetFileItem | null>(null);
   const [magnetStatus, setMagnetStatus] = useState<MagnetSnapshot | null>(null);
+  const [cachedTorrents, setCachedTorrents] = useState<CachedTorrent[]>([]);
   const [magnetBusy, setMagnetBusy] = useState(false);
   const magnetInputRef = useRef<HTMLInputElement>(null);
+
+  const refreshCachedTorrents = useCallback(async () => {
+    try {
+      const res = await api<{ cached: CachedTorrent[] }>(root + '/magnet/cached');
+      setCachedTorrents(res.cached || []);
+    } catch { /* ignore */ }
+  }, [root]);
 
   useEffect(() => {
     if (magnetEvent !== undefined) setMagnetStatus((magnetEvent as MagnetSnapshot | null) || null);
   }, [magnetEvent]);
 
   useEffect(() => {
-    if (!magnetOpen) return;
+    if (!open || !magnetOpen) return;
     let mounted = true;
-    void api<{ magnet: MagnetSnapshot | null }>(root + '/magnet')
+    void api<{ magnet: MagnetSnapshot | null; cached?: CachedTorrent[] }>(root + '/magnet')
       .then((res) => {
-        if (mounted && res.magnet) {
+        if (!mounted) return;
+        if (res.magnet) {
           setMagnetStatus(res.magnet);
           setMagnetStorageMode(res.magnet.storageMode || 'temp');
           setMagnetQuality(res.magnet.quality || '720');
         }
+        if (Array.isArray(res.cached)) setCachedTorrents(res.cached);
       })
       .catch(() => {});
     return () => { mounted = false; };
-  }, [magnetOpen, root]);
+  }, [open, magnetOpen, root]);
 
   useEffect(() => {
     if (!stage || !open && !event?.session) return;
@@ -380,7 +406,7 @@ export default function Cineminha({
     };
   }, [stage, channelId, event?.session?.id]);
 
-  async function submitMagnet(explicitUri?: string) {
+  async function submitMagnet(explicitUri?: string, targetFileIndex?: number | null) {
     const uri = (explicitUri ?? magnetUri).trim();
     if (!uri) return;
     setMagnetBusy(true);
@@ -394,7 +420,17 @@ export default function Cineminha({
         quality: magnetQuality,
       });
       setCollapsedDirs({});
-      setMagnetStatus(res.magnet);
+      if (
+        typeof targetFileIndex === 'number' &&
+        res.magnet.selectedFileIndex !== targetFileIndex &&
+        res.magnet.files.some((f) => f.index === targetFileIndex)
+      ) {
+        const sel = await api<{ magnet: MagnetSnapshot }>(root + '/magnet/select', 'POST', { index: targetFileIndex });
+        setMagnetStatus(sel.magnet);
+      } else {
+        setMagnetStatus(res.magnet);
+      }
+      void refreshCachedTorrents();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Magnet Link inválido.');
     } finally {
@@ -723,14 +759,15 @@ export default function Cineminha({
           </>,
           stage,
         )}
-      {open && (
-        <div
-          className="rc-overlay cin-overlay"
-          onKeyDown={(e) => {
-            e.stopPropagation();
-            if (e.key === 'Escape' && !document.fullscreenElement) onClose();
-          }}
-        >
+      {open &&
+        createPortal(
+          <div
+            className="rc-overlay cin-overlay"
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === 'Escape' && !document.fullscreenElement) onClose();
+            }}
+          >
           <section className="rc-dialog rc-cinema" role="dialog" aria-modal="true" aria-label="Cineminha">
             <section className="cin-welcome">
               <header>
@@ -1180,6 +1217,7 @@ export default function Cineminha({
                             >
                               <PlayIcon />
                               <span className="cin-tree-name">{f.name}</span>
+                              {f.buffered && <span className="cin-tree-badge is-buffered">Em buffer</span>}
                               <span className="cin-tree-badge">{f.ext.replace('.', '').toUpperCase()}</span>
                               <small>{bytes(f.size)}</small>
                             </button>
@@ -1250,7 +1288,9 @@ export default function Cineminha({
                         type="button"
                         className="rc-secondary"
                         onClick={() => {
-                          void api(root + '/magnet/stop', 'POST').catch(() => {});
+                          void api(root + '/magnet/stop', 'POST')
+                            .then(() => refreshCachedTorrents())
+                            .catch(() => {});
                           setMagnetStatus(null);
                           setHoveredFile(null);
                         }}
@@ -1284,6 +1324,74 @@ export default function Cineminha({
                       />
                     </label>
                   </div>
+
+                  {cachedTorrents.length > 0 && (
+                    <div className="cin-magnet-cached">
+                      <div className="cin-magnet-cached-head">
+                        <small>Torrents em buffer local ({cachedTorrents.length})</small>
+                        <button
+                          type="button"
+                          className="cin-magnet-clear-all"
+                          onClick={() => {
+                            void api<{ cached: CachedTorrent[] }>(root + '/magnet/cached', 'DELETE')
+                              .then((res) => {
+                                setCachedTorrents(res.cached || []);
+                                setMagnetStatus(null);
+                                setHoveredFile(null);
+                              })
+                              .catch(report);
+                          }}
+                        >
+                          Limpar tudo
+                        </button>
+                      </div>
+                      <div className="cin-magnet-cached-list">
+                        {cachedTorrents.map((t) => {
+                          const isCurrent = magnetStatus?.infoHash === t.infoHash;
+                          const pct = Math.round((t.progress || 0) * 100);
+                          return (
+                            <div key={t.infoHash} className={`cin-magnet-cached-item ${isCurrent ? 'is-current' : ''}`}>
+                              <button
+                                type="button"
+                                className="cin-magnet-cached-load"
+                                title={t.selectedFileName || t.name}
+                                onClick={() => {
+                                  setMagnetUri(t.uri);
+                                  void submitMagnet(t.uri, t.selectedFileIndex);
+                                }}
+                              >
+                                <span className="cin-magnet-cached-name">{t.name}</span>
+                                <span className="cin-magnet-cached-meta">
+                                  {t.selectedFileName && `${t.selectedFileName} · `}
+                                  {t.totalSize > 0 ? `${bytes(t.totalSize)} · ` : ''}
+                                  {t.active ? 'Ativo' : pct >= 99 ? 'Buffer completo (100%)' : pct > 0 ? `Em buffer (${pct}%)` : 'Metadados salvos'}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                className="rc-icon"
+                                title="Remover buffer deste torrent"
+                                aria-label={`Remover buffer de ${t.name}`}
+                                onClick={() => {
+                                  void api<{ cached: CachedTorrent[] }>(root + '/magnet/cached/' + encodeURIComponent(t.infoHash), 'DELETE')
+                                    .then((res) => {
+                                      setCachedTorrents(res.cached || []);
+                                      if (magnetStatus?.infoHash === t.infoHash) {
+                                        setMagnetStatus(null);
+                                        setHoveredFile(null);
+                                      }
+                                    })
+                                    .catch(report);
+                                }}
+                              >
+                                <IcTrash size={14} />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {magnetStatus && (
                     <div className="cin-magnet-status" role="status">
@@ -1380,8 +1488,9 @@ export default function Cineminha({
               </details>
             )}
           </section>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </>
   );
 }

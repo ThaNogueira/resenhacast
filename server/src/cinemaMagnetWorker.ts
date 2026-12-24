@@ -50,6 +50,7 @@ export type WorkerVideoFile = {
   compatible: boolean;
   remuxable: boolean;
   mime: string;
+  buffered?: boolean;
 };
 
 export type WorkerSubFile = {
@@ -189,41 +190,48 @@ async function countHlsReadySeconds(dir: string): Promise<number> {
   }
 }
 
+function resolveSafeInput(file: any): { input: string; useLocal: boolean } {
+  const diskPath = resolveDiskPath(file);
+  const rawUrl = `http://127.0.0.1:${httpPort}/raw`;
+  const tooLongWin = process.platform === 'win32' && diskPath.length >= 240;
+  const useLocal = !tooLongWin && downloadComplete && existsSync(diskPath);
+  return { input: useLocal ? diskPath : rawUrl, useLocal };
+}
+
 async function extractEmbeddedSubtitles(subTracks: EmbeddedSubInfo[]) {
   const file = getSelectedRawFile();
   if (!file || !subTracks.length || !httpPort) return;
+  if (!downloadComplete) return;
+  const { input } = resolveSafeInput(file);
   await mkdir(subsDir, { recursive: true, mode: 0o700 });
-  const diskPath = resolveDiskPath(file);
-  const srcUrl = downloadComplete && existsSync(diskPath) ? diskPath : `http://127.0.0.1:${httpPort}/raw`;
 
+  const outputs: Array<{ tr: EmbeddedSubInfo; outVtt: string; tmpVtt: string }> = [];
+  const mapArgs: string[] = [];
   for (const tr of subTracks) {
     const outVtt = path.join(subsDir, `emb_${tr.index}.vtt`);
-    const tmpVtt = outVtt + '.tmp';
-    try {
-      await exec(
-        ffmpeg,
-        [
-          '-nostdin', '-v', 'error', '-y',
-          ...(srcUrl.startsWith('http') ? ['-analyzeduration', '4000000', '-probesize', '6000000'] : []),
-          '-i', srcUrl,
-          '-map', `0:s:${tr.index}`,
-          '-f', 'webvtt',
-          tmpVtt,
-        ],
-        { timeout: 25000, windowsHide: true },
-      );
-      const body = await readFile(tmpVtt, 'utf8');
-      if (body.includes('-->')) {
-        await writeFile(outVtt, body, 'utf8');
-      }
-      await rm(tmpVtt, { force: true }).catch(() => {});
-    } catch {
-      await rm(tmpVtt, { force: true }).catch(() => {});
+    const tmpVtt = outVtt + '.tmp.vtt';
+    outputs.push({ tr, outVtt, tmpVtt });
+    mapArgs.push('-map', `0:s:${tr.index}`, '-f', 'webvtt', tmpVtt);
+  }
+  try {
+    await exec(
+      ffmpeg,
+      ['-nostdin', '-v', 'error', '-y', '-i', input, ...mapArgs],
+      { timeout: 30000, windowsHide: true },
+    );
+    for (const o of outputs) {
+      try {
+        const body = await readFile(o.tmpVtt, 'utf8');
+        if (body.includes('-->')) await writeFile(o.outVtt, body, 'utf8');
+      } catch { /* ignore individual empty sub */ }
+      await rm(o.tmpVtt, { force: true }).catch(() => {});
     }
+  } catch {
+    for (const o of outputs) await rm(o.tmpVtt, { force: true }).catch(() => {});
   }
 }
 
-async function startHlsPipeline(startSec: number) {
+async function startHlsPipeline(startSec: number, forceRaw = false) {
   const file = getSelectedRawFile();
   if (!file || !httpPort) return;
   stopHlsProcess();
@@ -246,9 +254,10 @@ async function startHlsPipeline(startSec: number) {
     }
   } catch { /* ignore */ }
 
-  const diskPath = resolveDiskPath(file);
-  const useLocal = downloadComplete && existsSync(diskPath);
-  const inputSource = useLocal ? diskPath : `http://127.0.0.1:${httpPort}/raw`;
+  const resolved = forceRaw
+    ? { input: `http://127.0.0.1:${httpPort}/raw`, useLocal: false }
+    : resolveSafeInput(file);
+  const { input: inputSource, useLocal } = resolved;
 
   const maxW = qualityPref === '480' ? 854 : qualityPref === '1080' ? 1920 : 1280;
   const canCopyH264 =
@@ -293,7 +302,7 @@ async function startHlsPipeline(startSec: number) {
     '-hls_time', '4',
     '-hls_list_size', '0',
     '-hls_playlist_type', 'event',
-    '-hls_flags', 'independent_segments+temp_file',
+    '-hls_flags', 'independent_segments',
     '-hls_segment_filename', path.join(runDir, `seg_${tag}_%04d.ts`),
     path.join(runDir, 'playlist.m3u8'),
   ];
@@ -301,45 +310,53 @@ async function startHlsPipeline(startSec: number) {
   const thisRun = hlsRunId;
   const proc = spawn(ffmpeg, args, { windowsHide: true });
   hlsProc = proc;
-  let stderrTail = '';
-  proc.stderr?.on('data', (d) => {
-    stderrTail = (stderrTail + String(d)).slice(-400);
-  });
-  proc.on('exit', async (code) => {
-    if (hlsRunId !== thisRun) return;
-    hlsProc = null;
-    if (code === 0) {
-      const readyNow = await countHlsReadySeconds(runDir);
-      const reachedEof = state.duration <= 0 || hlsBaseOffset + readyNow >= state.duration - 16;
-      if (!reachedEof) {
-        // Early HTTP EOF before full download completed: continue encoding cleanly from current point
-        void startHlsPipeline(hlsBaseOffset + readyNow);
-        return;
-      }
-      hlsFinished = true;
-      // Ensure playlist ends cleanly with ENDLIST so browsers stop polling
-      const m3u8Path = path.join(runDir, 'playlist.m3u8');
-      try {
-        const cur = await readFile(m3u8Path, 'utf8');
-        if (!cur.includes('#EXT-X-ENDLIST')) {
-          await writeFile(m3u8Path, cur.trimEnd() + '\n#EXT-X-ENDLIST\n', 'utf8');
+    let stderrTail = '';
+    proc.stderr?.on('data', (d) => {
+      stderrTail = (stderrTail + String(d)).slice(-800);
+    });
+    proc.on('exit', async (code) => {
+      if (hlsRunId !== thisRun) return;
+      hlsProc = null;
+      if (code === 0) {
+        const readyNow = await countHlsReadySeconds(runDir);
+        const reachedEof = state.duration <= 0 || hlsBaseOffset + readyNow >= state.duration - 16;
+        if (!reachedEof) {
+          // Early HTTP EOF before full download completed: continue encoding cleanly from current point
+          void startHlsPipeline(hlsBaseOffset + readyNow);
+          return;
         }
-      } catch { /* ignore */ }
-      const readySeconds = await countHlsReadySeconds(runDir);
-      sendState({
-        readySeconds,
-        hlsFinished: true,
-        readyForRoom: readySeconds > 0,
-        hlsRevision: thisRun,
-        hlsTag: tag,
-        hlsBaseOffset,
-        status: 'ready',
-        message: 'Episódio pronto na cópia local.',
-      });
-    } else if (stderrTail) {
-      console.warn('[cinema-magnet-worker] hls exit', code, stderrTail);
-    }
-  });
+        hlsFinished = true;
+        // Ensure playlist ends cleanly with ENDLIST so browsers stop polling
+        const m3u8Path = path.join(runDir, 'playlist.m3u8');
+        try {
+          const cur = await readFile(m3u8Path, 'utf8');
+          if (!cur.includes('#EXT-X-ENDLIST')) {
+            await writeFile(m3u8Path, cur.trimEnd() + '\n#EXT-X-ENDLIST\n', 'utf8');
+          }
+        } catch { /* ignore */ }
+        const readySeconds = await countHlsReadySeconds(runDir);
+        sendState({
+          readySeconds,
+          hlsFinished: true,
+          readyForRoom: readySeconds > 0,
+          hlsRevision: thisRun,
+          hlsTag: tag,
+          hlsBaseOffset,
+          status: 'ready',
+          message: 'Episódio pronto na cópia local.',
+        });
+      } else {
+        console.warn('[cinema-magnet-worker] hls exit', code, 'useLocal=', useLocal, 'src=', inputSource, stderrTail);
+        if (useLocal && !forceRaw) {
+          void startHlsPipeline(hlsBaseOffset, true);
+          return;
+        }
+        sendState({
+          status: 'error',
+          message: 'Falha ao preparar vídeo (' + (stderrTail.split('\n').pop() || 'ffmpeg ' + code) + ')',
+        });
+      }
+    });
 
   sendState({
     playbackMode: 'hls',
@@ -362,14 +379,20 @@ async function tryProbeAndBootPipeline() {
   const file = getSelectedRawFile();
   if (!file || !httpPort) return;
   const downloaded = file.downloaded || 0;
-  // Require at least first 2 MiB before probing headers
+  // Require header piece + tail Cues piece (or full download) so ffprobe never stalls reading missing pieces
   if (downloaded < Math.min(file.length, 2 * 1024 * 1024)) return;
+  if (!downloadComplete && torrent?.pieceLength > 0 && torrent?.bitfield && typeof file.offset === 'number' && file.length > 0) {
+    const pLen = torrent.pieceLength;
+    const startPiece = Math.floor(file.offset / pLen);
+    const endPiece = Math.floor((file.offset + file.length - 1) / pLen);
+    if (!torrent.bitfield.get(startPiece) || (endPiece > startPiece && !torrent.bitfield.get(endPiece))) {
+      return;
+    }
+  }
 
   probing = true;
   try {
-    const diskPath = resolveDiskPath(file);
-    const useLocal = downloadComplete && existsSync(diskPath);
-    const probeTarget = useLocal ? diskPath : `http://127.0.0.1:${httpPort}/raw`;
+    const { input: probeTarget, useLocal } = resolveSafeInput(file);
     const { stdout } = await exec(
       ffprobe,
       [
@@ -455,6 +478,21 @@ async function tryProbeAndBootPipeline() {
   }
 }
 
+let activeRanges: Array<[number, number]> = [];
+
+function clearVideoSelections() {
+  if (!torrent) return;
+  for (const [from, to] of activeRanges) {
+    try { torrent.deselect(from, to); } catch {}
+  }
+  activeRanges = [];
+  rawFiles.forEach((f) => {
+    try {
+      if (!isSubtitleFile(f.name || '')) f.deselect();
+    } catch { /* ignore */ }
+  });
+}
+
 function selectInternal(fileIndex: number) {
   stopHlsProcess();
   hlsDir = '';
@@ -466,12 +504,13 @@ function selectInternal(fileIndex: number) {
   lastSubExtractProgress = -1;
   selectedAudioIndex = 0;
 
+  clearVideoSelections();
+
   rawFiles.forEach((f, idx) => {
     try {
       const isSub = isSubtitleFile(f.name || '');
       if (idx === fileIndex) f.select(1);
       else if (isSub && (f.length || 0) <= 2 * 1024 * 1024) f.select(0);
-      else f.deselect();
     } catch { /* ignore */ }
   });
 
@@ -479,14 +518,21 @@ function selectInternal(fileIndex: number) {
   const raw = rawFiles[fileIndex];
   if (!meta || !raw) return;
 
-  // Prioritize header piece AND tail piece (Matroska Cues index) for rapid mid-episode seeking
+  // Prioritize header + first ~12 pieces + tail Cues piece critically for instant playback and mid-episode seeking
   if (torrent?.pieceLength > 0 && typeof raw.offset === 'number' && raw.length > 0) {
     try {
       const pLen = torrent.pieceLength;
       const startPiece = Math.floor(raw.offset / pLen);
       const endPiece = Math.floor((raw.offset + raw.length - 1) / pLen);
-      torrent.select(startPiece, Math.min(endPiece, startPiece + 1), 1);
-      if (endPiece > startPiece) torrent.select(endPiece, endPiece, 1);
+      const headEnd = Math.min(endPiece, startPiece + 12);
+      torrent.select(startPiece, headEnd, 5);
+      activeRanges.push([startPiece, headEnd]);
+      torrent.critical(startPiece, Math.min(endPiece, startPiece + 2));
+      if (endPiece > startPiece) {
+        torrent.select(endPiece, endPiece, 4);
+        activeRanges.push([endPiece, endPiece]);
+        torrent.critical(endPiece, endPiece);
+      }
     } catch { /* ignore */ }
   }
 
@@ -495,6 +541,7 @@ function selectInternal(fileIndex: number) {
   downloadComplete = alreadyFull;
 
   sendState({
+    seekSeq,
     selectedFileIndex: fileIndex,
     selectedFilePath: diskPath,
     selectedAudioIndex: 0,
@@ -502,6 +549,7 @@ function selectInternal(fileIndex: number) {
     embeddedSubs: [],
     readySeconds: 0,
     readyForRoom: false,
+    hlsTag: '',
     hlsBaseOffset: 0,
     hlsFinished: false,
     downloadComplete,
@@ -646,10 +694,14 @@ server.listen(0, '127.0.0.1', () => {
   mkdirSync(cacheRoot, { recursive: true, mode: 0o700 });
   torrent = client.add(magnetUri, {
     path: cacheRoot,
+    deselect: true,
     announce: trackers.length ? trackers : undefined,
-  });
+  } as any);
 
   const onReady = () => {
+    try {
+      if (torrent.pieces?.length > 0) torrent.deselect(0, torrent.pieces.length - 1);
+    } catch { /* ignore */ }
     torrent.files.forEach((f: any) => { try { f.deselect(); } catch {} });
     const files: WorkerVideoFile[] = [];
     const torrentSubs: WorkerSubFile[] = [];
@@ -747,7 +799,7 @@ server.listen(0, '127.0.0.1', () => {
           message = downloadComplete
             ? 'Cópia local 100% pronta.'
             : `Reprodução sincronizada pronta (${readySeconds}s em buffer local).`;
-        } else {
+        } else if (hlsProc || hlsFinished) {
           status = 'buffering';
           const pct = Math.min(99, Math.round((readySeconds / targetBuf) * 100));
           message = hlsBaseOffset > 0
@@ -768,7 +820,16 @@ server.listen(0, '127.0.0.1', () => {
       }
     }
 
+    const updatedFiles = state.files.map((f) => {
+      const rf = rawFiles[f.index];
+      const fDl = rf?.downloaded || 0;
+      const buffered = fDl >= Math.min(f.size || 1, 2 * 1024 * 1024) || (f.index === selIdx && readyForRoom);
+      return f.buffered === buffered ? f : { ...f, buffered };
+    });
+
     sendState({
+      seekSeq,
+      files: updatedFiles,
       peers,
       downloadSpeed,
       progress,
@@ -799,10 +860,11 @@ async function shutdown(preserveCache: boolean) {
 process.on('message', (msg: any) => {
   if (!msg || typeof msg !== 'object') return;
   if (msg.type === 'select' && typeof msg.index === 'number') {
+    if (typeof msg.seekSeq === 'number') seekSeq = msg.seekSeq;
     selectInternal(msg.index);
   } else if (msg.type === 'seek' && typeof msg.seconds === 'number') {
     if (typeof msg.seekSeq === 'number') seekSeq = msg.seekSeq;
-    // Prioritize pieces near target offset while ffmpeg seeks over Cues/HTTP
+    // Prioritize pieces near target offset critically while ffmpeg seeks over Cues/HTTP
     const raw = getSelectedRawFile();
     if (raw && state.duration > 0 && torrent?.pieceLength > 0 && raw.length > 0) {
       try {
@@ -810,7 +872,10 @@ process.on('message', (msg: any) => {
         const approxByte = raw.offset + Math.floor(frac * raw.length);
         const approxPiece = Math.floor(approxByte / torrent.pieceLength);
         const endPiece = Math.floor((raw.offset + raw.length - 1) / torrent.pieceLength);
-        torrent.select(approxPiece, Math.min(endPiece, approxPiece + 2), 2);
+        const hiEnd = Math.min(endPiece, approxPiece + 16);
+        torrent.select(approxPiece, hiEnd, 6);
+        activeRanges.push([approxPiece, hiEnd]);
+        torrent.critical(approxPiece, Math.min(endPiece, approxPiece + 3));
       } catch { /* ignore */ }
     }
     if (probed && state.playbackMode === 'hls') {

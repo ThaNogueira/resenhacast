@@ -1,5 +1,15 @@
 # Histórico
 
+## 24/12/2026 — Correção definitiva de buffer multi-arquivo, seek HLS, caminhos longos e lista individual de torrents em buffer • Desktop 1.0.32 e iOS 1.0.24 (25)
+
+- **Download focado exclusivamente no arquivo escolhido e inicialização imediata ([`cinemaMagnetWorker.ts`](server/src/cinemaMagnetWorker.ts)):**
+  - Adicionado `deselect: true` no `client.add(...)` e controle de intervalos selecionados (`activeRanges` + `torrent.critical` para cabeçalho inicial e índice `Cues` final), eliminando o comportamento padrão do WebTorrent que baixava todos os arquivos de torrents de séries simultaneamente em paralelo e impedia o arquivo selecionado de avançar no buffer.
+  - Probe (`ffprobe`) agora aguarda a peça inicial e a peça final `Cues` estarem em disco antes de rodar, e extração de legendas embutidas é consolidada em um único passe após o download completo, evitando contenção sobre `/raw`.
+  - Fallback automático para `/raw` e recuperação de erro quando caminhos no Windows excedem `MAX_PATH` (`>= 240` caracteres) ou quando o pipeline local falha, além de preservação do estado `error` no ticker.
+- **Lista individual de torrents e arquivos em buffer local ([`cinemaMagnet.ts`](server/src/cinemaMagnet.ts), [`cinema.ts`](server/src/cinema.ts), [`Cineminha.tsx`](client/src/Cineminha.tsx), [`cineminha.css`](client/src/cineminha.css)):**
+  - Endpoints `/magnet/cached` (`GET`, `DELETE /:infoHash`, `DELETE` total), badge `Em buffer` por arquivo na árvore, painel **Torrents em buffer local** para alternar, recarregar ou excluir buffers individualmente e gravação serializada/atômica de `.rc-cache.json`.
+  - Modal do Cineminha renderizado via `createPortal(..., document.body)` com `z-index: 1250` e correção do `seekSeq` no `selectFile`.
+
 ## 24/12/2026 — Isolamento anti-cache HTTP por torrent/seek (`hlsTag`) e trava de `seekableEnd` • Desktop 1.0.31 e iOS 1.0.23 (24)
 
 - **Fim da reutilização de buffer entre torrents/episódios e seeks ([`cinemaMagnetWorker.ts`](server/src/cinemaMagnetWorker.ts), [`cinemaMagnet.ts`](server/src/cinemaMagnet.ts), [`cinema.ts`](server/src/cinema.ts), [`Cineminha.tsx`](client/src/Cineminha.tsx), [`CinemaPlayer.tsx`](client/src/CinemaPlayer.tsx)):**
