@@ -1,5 +1,10 @@
 # Histórico
 
+## 28/12/2026 — Terceiro lote de efeitos • Desktop 1.0.47 • iOS 1.0.35 (36)
+
+- A Web e o Windows passam de 65 para 125 efeitos na seção Efeitos Discord. As 60 novas opções vão de Ondas Ambientais (Lavanda) até Rosas Sombrias (Branco). Os IDs anteriores foram mantidos.
+- Os arquivos de animação e miniaturas continuam no Git privado de mídia e exigem sessão. O iOS nativo acompanha a versão sem mudança do seletor.
+
 ## 28/12/2026 — Proporção e reprodução dos efeitos • Desktop 1.0.46 • iOS 1.0.34 (35)
 
 - Web e Windows exibem o cartão de referência de 300 × 587 px no Ateliê, no editor, no perfil rápido e na coluna de identidade do perfil completo. A lateral de mensagens usa a mesma proporção na largura disponível. O botão de salvar fica acima da prévia.
