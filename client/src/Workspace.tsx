@@ -946,7 +946,9 @@ export default function Workspace() {
   const [selfPopOpen, setSelfPopOpen] = useState(false);
   const [statusDraft, setStatusDraft] = useState('');
   const [statusSaving, setStatusSaving] = useState(false);
+  const profileOpenSequence = useRef(0);
   const [miniProfile, setMiniProfile] = useState<{
+    opening: number;
     userId: string;
     x: number;
     y: number;
@@ -2749,6 +2751,7 @@ export default function Workspace() {
       return;
     }
     setMiniProfile({
+      opening: ++profileOpenSequence.current,
       userId: uid,
       x: rect.x,
       y: rect.y,
@@ -3659,7 +3662,8 @@ export default function Workspace() {
           )}
 
           {selfPopOpen && (
-            <section className="rc-self-pop" role="dialog" aria-label="Status rápido da conta">
+            <section className="rc-self-scroll" role="dialog" aria-label="Status rápido da conta">
+              <div className="rc-self-pop">
               <ProfileEffectLayer effect={user.cosmetics?.profile_effect} variant="self" allowOverflow />
               <div className="rc-card-clip">
               <div className="rc-self-pop-banner" style={{ background: bannerBackground(user.banner, user.profile_color, user.cosmetics?.profile_color_b) }} />
@@ -3784,6 +3788,7 @@ export default function Workspace() {
                 <button type="button" onClick={() => { setSelfPopOpen(false); setSidebarOpen(false); setSettings(true); }}>
                   <IcSettings size={14} /> Configurações
                 </button>
+              </div>
               </div>
               </div>
             </section>
@@ -4269,6 +4274,7 @@ export default function Workspace() {
       ) : activeDmThread && dmProfileOpen && !showCall ? (
         <Suspense fallback={null}>
           <DmProfileSidebar
+            key={activeDmThread.peer.id}
             userId={activeDmThread.peer.id}
             peerSeed={activeDmThread.peer}
             avatarOf={avatar}
@@ -4520,6 +4526,7 @@ export default function Workspace() {
     {miniProfile && (
       <Suspense fallback={null}>
         <MiniProfilePopover
+          key={miniProfile.opening}
           targetUserId={miniProfile.userId}
           seedUser={miniProfile.seed}
           anchor={{ x: miniProfile.x, y: miniProfile.y }}
@@ -4555,6 +4562,7 @@ export default function Workspace() {
     {fullProfile && (
       <Suspense fallback={null}>
         <FullProfileModal
+          key={fullProfile.userId}
           userId={fullProfile.userId}
           initialTab={fullProfile.tab}
           meId={user.id}

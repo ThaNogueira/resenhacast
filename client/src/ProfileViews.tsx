@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import { ServerTagBadge, UserPopup, VolumeDuo, type PeerAudioPrefs } from './components';
 import { api, type Community, type RelationshipStatus, type User, type UserProfileData, type Voice } from './community';
+import { animatedById } from './animatedProfiles';
 import { AvatarWithCosmetics, ProfileEffectLayer, StyledDisplayName } from './cosmetics';
 import {
   IcBan, IcChat, IcClose, IcCopy, IcEdit, IcKick, IcLink, IcMore, IcUser, IcUserCheck, IcUserPlus,
@@ -358,8 +359,9 @@ export function DmProfileSidebar({
 
   return (
     <aside className="rc-dm-profile-panel" style={styleVars} aria-label={`Perfil de ${u.display_name}`}>
-      <ProfileEffectLayer effect={u.cosmetics?.profile_effect} variant="dm" />
       <div className="rc-dm-p-scroll">
+        <div className="rc-dm-p-content">
+        <ProfileEffectLayer effect={u.cosmetics?.profile_effect} variant="dm" />
         <div className="rc-mini-banner tall" style={{ background: bannerBackground(u.banner, u.profile_color, u.cosmetics?.profile_color_b) }}>
           {onClose && (
             <button type="button" className="rc-mini-pill-btn rc-drawer-close-pill" title="Fechar perfil" aria-label="Fechar painel de perfil" onClick={onClose}>
@@ -455,6 +457,7 @@ export function DmProfileSidebar({
               onBlur={() => void saveNote()}
             />
           </div>
+        </div>
         </div>
       </div>
 
@@ -560,7 +563,7 @@ export function FullProfileModal({
   return (
     <div className="rc-overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="rc-full-profile-shell" style={styleVars}>
-        {u && <ProfileEffectLayer effect={u.cosmetics?.profile_effect} variant="full" allowOverflow />}
+        {u && !animatedById.has(u.cosmetics?.profile_effect ?? "") && <ProfileEffectLayer effect={u.cosmetics?.profile_effect} variant="full" allowOverflow />}
         <div className="rc-full-profile" role="dialog" aria-modal="true" aria-label={u ? `Perfil de ${u.display_name}` : 'Perfil'}>
           <button type="button" className="rc-full-close rc-icon" aria-label="Fechar" onClick={onClose}>
             <IcClose size={16} />
@@ -572,6 +575,7 @@ export function FullProfileModal({
           <div className="rc-full-grid">
             {/* Coluna esquerda */}
             <div className="rc-full-left">
+              {animatedById.has(u.cosmetics?.profile_effect ?? "") && <ProfileEffectLayer effect={u.cosmetics?.profile_effect} variant="full" />}
               <div className="rc-full-banner" style={{ background: bannerBackground(u.banner, u.profile_color, u.cosmetics?.profile_color_b) }} />
               <div className="rc-mini-avatar-row full">
                 <div className="rc-mini-avatar-ring lg">
@@ -1025,7 +1029,7 @@ export function ProfileEditor({
           </div>
         </div>
 
-        <div className="rc-profile-editor-preview" style={{ padding: '32px 26px 18px' }}>
+        <div className="rc-profile-editor-preview">
           <span className="rc-p-label">Pré-visualização do mini perfil</span>
           <div className="rc-mini-card preview" style={previewStyle}>
             <ProfileEffectLayer effect={user.cosmetics?.profile_effect} variant="studio" allowOverflow />

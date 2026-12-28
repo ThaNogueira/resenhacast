@@ -2590,7 +2590,7 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 }
 
 /* ======================== MINI PROFILE, DM SIDEBAR & FULL PROFILE ======================== */
-.user-popup:has(.rc-mini-card) { padding: 0; border: 0; background: transparent; box-shadow: none; width: min(326px, calc(100vw - 20px)); max-width: 326px; animation: none; opacity: 1; }
+.user-popup:has(.rc-mini-card) { padding: 0; border: 0; background: transparent; box-shadow: none; width: min(var(--rc-profile-width), calc(100vw - 68px)); min-width: 0; max-height: calc(100dvh - 68px); overflow-y: auto; scrollbar-width: thin; animation: none; opacity: 1; }
 .sheet:has(.rc-mini-card) { padding: 0; overflow-y: auto; }
 .sheet .rc-mini-card > .rc-card-clip { border-radius: 0; border: 0; box-shadow: none; animation: none; }
 .sheet .rc-mini-card .rc-profile-fx { inset: 0; overflow: hidden; }
@@ -2617,7 +2617,7 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   backdrop-filter: none !important;
   box-shadow: inset 0 1px 0 var(--gloss), 0 18px 46px var(--shadow);
 }
-.rc-mini-card.preview { width: 100%; }
+.rc-mini-card.preview { width: min(100%, var(--rc-profile-width)); }
 .rc-mini-banner {
   position: relative; z-index: 2; height: 92px; background-size: cover; background-position: center;
   border-radius: calc(var(--ui-radius-card, 10px) - 1px) calc(var(--ui-radius-card, 10px) - 1px) 0 0;
@@ -2702,7 +2702,8 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   min-height: 0;
   overflow: hidden;
 }
-.rc-dm-p-scroll { flex: 1; overflow-y: auto; scrollbar-width: thin; position: relative; z-index: auto; }
+.rc-dm-p-scroll { container-type: inline-size; flex: 1; overflow-y: auto; scrollbar-width: thin; position: relative; z-index: auto; }
+.rc-dm-p-content { position: relative; min-height: calc(100cqw / (var(--rc-profile-ratio))); }
 .rc-dm-p-body { position: relative; z-index: 10; padding: 10px 14px 16px; display: flex; flex-direction: column; gap: 11px; }
 .rc-dm-p-body h3 { font-family: var(--font-display); font-size: 17px; }
 .rc-dm-p-section { display: flex; flex-direction: column; gap: 6px; }
@@ -2745,8 +2746,8 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 }
 .rc-full-close { position: absolute; top: 12px; right: 12px; z-index: 12; }
 .rc-full-loading { padding: 60px; text-align: center; color: var(--text-dim); }
-.rc-full-grid { display: grid; grid-template-columns: 330px minmax(0, 1fr); min-height: 460px; position: relative; z-index: 6; }
-.rc-full-left { border-right: 1px solid var(--border); background: rgba(0,0,0,.18); display: flex; flex-direction: column; position: relative; }
+.rc-full-grid { container-type: inline-size; display: grid; grid-template-columns: var(--rc-profile-width) minmax(0, 1fr); position: relative; z-index: 6; }
+.rc-full-left { min-height: calc(min(100cqw, var(--rc-profile-width)) / (var(--rc-profile-ratio))); border-right: 1px solid var(--border); background: rgba(0,0,0,.18); display: flex; flex-direction: column; position: relative; }
 .rc-full-banner { height: 124px; background-size: cover; background-position: center; position: relative; z-index: 2; }
 .rc-full-identity { padding: 10px 20px 22px; display: flex; flex-direction: column; gap: 11px; position: relative; z-index: 10; }
 .rc-full-identity h2 { font-family: var(--font-display); font-size: 21px; }
@@ -2820,7 +2821,7 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 /* Profile Editor inside Settings */
 .rc-dialog-wide { width: min(760px, 100%) !important; overflow: hidden !important; }
 .rc-profile-editor-grid {
-  display: grid; grid-template-columns: minmax(0, 1fr) 278px; gap: 18px; align-items: start;
+  display: grid; grid-template-columns: minmax(0, 1fr) calc(var(--rc-profile-width) + 24px); gap: 18px; align-items: start;
   max-height: calc(90vh - 140px); overflow-y: auto; scrollbar-width: thin; padding-right: 4px;
 }
 .rc-profile-editor-fields label { margin-bottom: 9px; font-size: 11px; gap: 5px; }
@@ -2842,7 +2843,7 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 }
 .rc-color-swatch.selected { border-color: #fff; box-shadow: 0 0 0 2px var(--accent-neon); }
 .rc-color-swatches input[type='color'] { width: 32px !important; height: 26px !important; padding: 0 !important; border-radius: 3px !important; cursor: pointer; }
-.rc-profile-editor-preview { display: flex; flex-direction: column; gap: 9px; position: sticky; top: 0; }
+.rc-profile-editor-preview { padding: 16px 12px; min-width: 0; display: flex; flex-direction: column; gap: 9px; position: sticky; top: 0; }
 
 @media(max-width:900px) {
   .rc-workspace, .rc-workspace.without-members {
@@ -3044,7 +3045,8 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   .rc-home-hub { padding: 18px 14px 30px; }
   .rc-home-banner { gap: 16px; margin-bottom: 22px; }
   .rc-home-cta-row button { min-height: 40px; }
-  .rc-full-grid { grid-template-columns: 1fr; }
+  .rc-full-grid { grid-template-columns: minmax(0, 1fr); }
+  .rc-full-left { width: min(100%, var(--rc-profile-width)); margin-inline: auto; }
   .rc-full-left { border-right: 0; border-bottom: 1px solid var(--border); }
   .rc-profile-editor-grid { grid-template-columns: 1fr; }
   .rc-profile-editor-preview { position: static; }
@@ -3866,9 +3868,15 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 .rc-pin-card-actions button.danger:hover { border-color: #f87171; color: #f87171; }
 .rc-channel-row.muted { opacity: .54; }
 .rc-channel-row.muted:hover { opacity: .82; }
-.rc-self-pop {
+.rc-self-scroll {
   position: absolute; left: 8px; bottom: calc(100% + 8px); z-index: 86;
-  width: min(292px, calc(100vw - 16px)); overflow: visible; isolation: isolate;
+  width: min(var(--rc-profile-width), calc(100vw - 16px));
+  max-height: calc(100dvh - 96px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.rc-self-pop {
+  position: relative; isolation: isolate;
   border: 0; border-radius: var(--ui-radius-card, 10px);
   background: transparent;
 }

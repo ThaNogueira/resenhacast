@@ -63,6 +63,8 @@ export const animatedProfiles = [
   { id: "fx-97df5d771e319ae3", label: "Tocotoco", duration: 3000 },
   { id: "fx-f8b4da1a6e57014c", label: "Luzes Cíclicas (RGB)", duration: 2000 },
   { id: "fx-7adbf28df0679b8e", label: "Ondas Ambientais (Ártico)", duration: 2000 },
+  { id: "fx-c28d54b623054a85", label: "Luzes Cíclicas (Vaporwave)", duration: 5000 },
+  { id: "fx-461cc93c7b391bbd", label: "Luzes Cíclicas (Iridescente)", duration: 2000 },
 ];
 
 export const animatedById = new Map(animatedProfiles.map(item => [item.id, item]));

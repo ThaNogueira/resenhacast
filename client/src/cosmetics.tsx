@@ -1739,7 +1739,7 @@ function HaloSvgCorners({ motif, c1, c2 }: { motif: string; c1: string; c2: stri
 
 function AnimatedProfile({ id, duration, still }: { id: string; duration: number; still: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [playing, setPlaying] = useState(false);
+  const [source, setSource] = useState("");
   useEffect(() => {
     const layer = ref.current;
     const card = layer?.parentElement;
@@ -1747,12 +1747,46 @@ function AnimatedProfile({ id, duration, still }: { id: string; duration: number
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const root = document.documentElement;
     let visible = false;
+    let enabled = false;
     let timer = 0;
+    let pending: AbortController | undefined;
+    let url = "";
+    let data: Blob | undefined;
+    const stop = () => {
+      clearTimeout(timer);
+      pending?.abort();
+      pending = undefined;
+      if (url) URL.revokeObjectURL(url);
+      url = "";
+      setSource("");
+    };
+    const play = async () => {
+      if (!enabled || pending || url) return;
+      const request = new AbortController();
+      pending = request;
+      try {
+        if (!data) {
+          const res = await fetch("/api/profile-effects/" + id + ".png", { signal: request.signal });
+          if (!res.ok) return;
+          data = await res.blob();
+        }
+        if (request.signal.aborted) return;
+        // A fresh decoder per opening, even if another card shows the same cached APNG.
+        url = URL.createObjectURL(data);
+        setSource(url);
+      } catch {
+        // A failed download must leave the profile usable. Retry on pointer entry.
+      } finally {
+        if (pending === request) pending = undefined;
+      }
+    };
     const update = () => {
-      const enabled = visible && !document.hidden && !motion.matches && root.dataset.uiMotion !== "reduced"
+      const next = visible && !document.hidden && !motion.matches && root.dataset.uiMotion !== "reduced"
         && root.dataset.perfAnimations !== "off" && !root.matches(".rc-perf-reduced,.rc-perf-off");
-      if (!enabled) clearTimeout(timer);
-      setPlaying(enabled);
+      if (enabled === next) return;
+      enabled = next;
+      if (enabled) void play();
+      else stop();
     };
     const observer = new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
@@ -1763,24 +1797,27 @@ function AnimatedProfile({ id, duration, still }: { id: string; duration: number
     preferences.observe(root, { attributes: true, attributeFilter: ["data-perf-animations", "data-ui-motion", "class"] });
     const onLoad = () => {
       clearTimeout(timer);
-      timer = window.setTimeout(() => setPlaying(false), duration + 100);
+      timer = window.setTimeout(stop, duration + 100);
     };
     layer.addEventListener("load", onLoad, true);
-    card.addEventListener("pointerenter", update);
+    layer.addEventListener("error", stop, true);
+    card.addEventListener("pointerenter", play);
     document.addEventListener("visibilitychange", update);
     motion.addEventListener("change", update);
     return () => {
-      clearTimeout(timer);
+      enabled = false;
+      stop();
       layer.removeEventListener("load", onLoad, true);
+      layer.removeEventListener("error", stop, true);
       observer.disconnect();
       preferences.disconnect();
-      card.removeEventListener("pointerenter", update);
+      card.removeEventListener("pointerenter", play);
       document.removeEventListener("visibilitychange", update);
       motion.removeEventListener("change", update);
     };
   }, [id, duration, still]);
   return <div className="rc-profile-animation" ref={ref} aria-hidden="true">
-    {(playing || still) && <img alt="" draggable={false} decoding="async" src={"/api/profile-effects/" + id + (still ? ".webp" : ".png")} />}
+    {(source || still) && <img alt="" draggable={false} decoding="async" src={still ? "/api/profile-effects/" + id + ".webp" : source} />}
   </div>;
 }
 

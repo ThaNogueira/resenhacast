@@ -160,3 +160,13 @@ Abra dois perfis de navegador/dispositivos; verifique conta/convite privado, mic
 Permissões e suporte de captura dependem de navegador/SO. `localhost` é tratado como contexto seguro, mas um IP LAN por HTTP geralmente não é. O build e o teste de signaling não comprovam qualidade de transmissão nem comportamento de autoplay.
 
 Para validar layouts de call, `TEST_RTC=1 node scripts/browser-test.cjs` sobe dois peers sintéticos: câmera, duas capturas de tela com áudio sintético, grids de telas/misto, destaques e participantes. O teste também confirma que `getDisplayMedia` recebe NS/EC/AGC desligados para áudio de tela e pede exclusão de áudio do sistema/janelas. Não altera volume do sistema operacional e não substitui validação em hardware real. Em navegador real, verifique que uma aba com a opção de áudio marcada transmite somente seu som e que tela inteira/janela não publica faixa de áudio.
+
+## Cartões e efeitos de perfil na Web e no Windows
+
+O tamanho de referência é **300 × 587 px CSS** (altura calculada de 586,67 px). As variáveis **--rc-profile-width** e **--rc-profile-ratio** em client/src/cosmetics.css definem a largura de 300 px e a proporção 45 / 88 da arte de 450 × 880 px. A altura mínima é a largura efetiva multiplicada por 88/45, inclusive sem efeito. A imagem usa object-fit contain, centralizada no topo, opacidade 1, sem máscara ou atenuação ao passar o mouse. Não alterar o canal alfa do arquivo.
+
+O Ateliê, editor de perfil, cartão rápido e menu pessoal usam a mesma reserva de espaço. No modal completo o efeito acompanha apenas a coluna de identidade. Na lateral de conversa direta acompanha a largura real do painel e rola com o conteúdo. Conteúdo longo pode aumentar o cartão. Em janelas baixas, rolar o conteúdo sem comprimir a arte. As miniaturas da grade são WebP estáticos, fora desta regra.
+
+Ao abrir, AnimatedProfile em client/src/cosmetics.tsx lê o APNG com a sessão e o cache privado. Cada reprodução recebe uma URL de objeto própria para começar no primeiro quadro mesmo com outra instância aberta. O componente revoga a URL ao terminar, ocultar ou fechar. A preferência de movimento reduzido e a desativação de animações têm prioridade. Atualizações comuns do perfil não devem reiniciar a animação.
+
+Para conferir, usar uma conta de teste, salvar um efeito, fechar e reabrir rapidamente o mesmo perfil e passar ao modal completo. Verificar também uma janela baixa, texto longo e movimento reduzido. Em ambiente local, colocar a pasta profile-effects com os pares PNG/WebP do Git privado ao lado do SQLite de teste antes de iniciar o servidor. Manter os IDs de client/src/animatedProfiles.ts e o catálogo privado em sincronia.

@@ -925,8 +925,18 @@ export function CosmeticsStudio({
 
       {/* Live sticky Preview with room around edges for overflowing effects */}
       <div className="rc-cosm-preview-col">
-        <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)" }}>
-          Prévia ao vivo
+        <div className="rc-cosm-preview-heading">
+          <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-3)" }}>
+            Prévia ao vivo
+          </div>
+          {onSave && (
+            <div className="rc-cosm-save" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <button type="button" className="rc-primary" style={{ flex: 1 }} onClick={onSave} disabled={saving}>
+                {saving ? "Salvando cosméticos…" : "Salvar cosméticos"}
+              </button>
+              {savedNotice && <span style={{ fontSize: 12, color: "var(--ok, #22d38a)", fontWeight: 600 }}>{savedNotice}</span>}
+            </div>
+          )}
         </div>
 
         <div className="rc-cosm-preview-card" style={themeStyle}>
@@ -1019,15 +1029,6 @@ export function CosmeticsStudio({
             </div>
           </div>
         </div>
-
-        {onSave && (
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <button type="button" className="rc-primary" style={{ flex: 1 }} onClick={onSave} disabled={saving}>
-              {saving ? "Salvando cosméticos…" : "Salvar cosméticos"}
-            </button>
-            {savedNotice && <span style={{ fontSize: 12, color: "var(--ok, #22d38a)", fontWeight: 600 }}>{savedNotice}</span>}
-          </div>
-        )}
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 import type { StudioTab as CosmeticsTab } from "./CosmeticsStudio";
 import type { UserCosmetics } from "./community";
 
-export const APP_DISPLAY_VERSION = "1.0.45";
+export const APP_DISPLAY_VERSION = "1.0.46";
 export const WHATS_NEW_STORAGE_KEY = "resenhacast:whats-new-seen";
 
 export type WhatsNewAction =
@@ -95,9 +95,9 @@ export const WHATS_NEW_SHOWCASE_PRESETS: WhatsNewShowcasePreset[] = [
 export const WHATS_NEW_RELEASE = {
   releaseId: "2026.12.28-profile-effects",
   dateLabel: "28 de Dezembro de 2026",
-  headline: "63 efeitos animados de perfil",
+  headline: "65 efeitos animados de perfil",
   summary:
-    "Escolha um efeito para o cartão de perfil e combine com sua moldura favorita. O Ateliê mostra uma prévia antes de salvar.",
+    "Os efeitos preservam as proporções e o brilho originais e recomeçam quando você abre o perfil. Experimente Luzes Cíclicas em Vaporwave ou Iridescente.",
   items: [
     {
       id: "wn-effects",

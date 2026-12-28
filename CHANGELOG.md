@@ -1,5 +1,11 @@
 # Histórico
 
+## 28/12/2026 — Proporção e reprodução dos efeitos • Desktop 1.0.46 • iOS 1.0.34 (35)
+
+- Web e Windows exibem o cartão de referência de 300 × 587 px no Ateliê, no editor, no perfil rápido e na coluna de identidade do perfil completo. A lateral de mensagens usa a mesma proporção na largura disponível. O botão de salvar fica acima da prévia.
+- Os APNGs mantêm a transparência original mesmo sob o ponteiro e voltam ao primeiro quadro em cada abertura. O modo de movimento reduzido continua respeitado.
+- Luzes Cíclicas (Vaporwave e Iridescente) completam 65 opções no catálogo de efeitos do Discord. O iOS nativo acompanha a versão sem alteração visual nesta entrega.
+
 ## 28/12/2026 — Efeitos de perfil • Web e Desktop 1.0.45 • iOS 1.0.33 (34)
 
 - A Web e o Windows ganham 63 efeitos em uma seção própria do Ateliê. A grade carrega miniaturas e a prévia toca o efeito selecionado.
