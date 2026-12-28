@@ -1,5 +1,14 @@
 # Estado verificado — 28/12/2026
 
+## Produção de 28/12/2026 — cartões verticais e 65 efeitos
+
+Web, Windows 1.0.46 e iOS 1.0.34 (35) partem do commit `bab90d405a1037127ac2a72538332475d882e3d2`. A alteração de interface é da Web e do Windows. O cartão usa 300 × 587 px de referência e cada abertura ganha uma reprodução independente do APNG. Medidas e comportamento documentados em [Desenvolvimento](DESENVOLVIMENTO.md).
+
+- Imagem `sha256:2d06cfcc2180d31e102e9efd24082827295a2dadd1b374d97c1363a4be61823c`, build `5de5b5e0ff6e`, release `/opt/resenhacast-releases/bab90d405a1037127ac2a72538332475d882e3d2-20261228T191958Z`. Backup `/opt/resenhacast-backups/20261228T191958Z` com imagem, configuração, manifesto anterior e SQLite online verificado por quick_check. Sem participantes na troca. Saúde local e HTTPS, Caddy e LiveKit verificados.
+- O Git privado de mídia está em `5ccca589463c8f39ed551a324693e5b07d56d311`. Lote 2 com **Luzes Cíclicas (Vaporwave)** e **Luzes Cíclicas (Iridescente)**. Retomar por **Ondas Ambientais (Lavanda)** e **Ondas Ambientais (Chiclete)**, conferindo hashes e nomes. Os 65 pares PNG/WebP continuam no volume privado. O teste isolado salvou Iridescente, leu as duas imagens com sessão e verificou as 535 molduras. Produção devolveu 401 sem sessão.
+- Cliente, servidor e smoke passaram. Testes no Edge com contas descartáveis cobriram busca, paginação, salvar/remover, repetição de abertura, perfil completo, menu pessoal, conversas diretas com o mesmo efeito simultâneo, movimento reduzido e viewport móvel de 390 × 844. O EXE Windows sem assinatura de 82.912.567 bytes, o blockmap e latest.yml foram conferidos integralmente via HTTPS.
+- [Workflow 52367267520](https://github.com/ThaNogueira/resenhacast/actions/runs/52367267520) concluído. [Release ios-v1.0.34](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.34) com ResenhaCast-iOS-1.0.34.ipa sem assinatura de 13.598.463 bytes. Sem teste em iPhone físico. A tag anterior ios-v1.0.33 terminou sem máquina disponível.
+
 ## Produção de 28/12/2026 — primeiro lote de efeitos de perfil
 
 Web e Desktop Windows 1.0.45 em `2d5747d983e1f0d12edb323578b54eee2a8229ab`. Ateliê → Efeitos → Efeitos Discord. As 63 opções completam as 22 variantes prévias. O seletor novo atende à Web e ao Windows. A reprodução usa uma animação de entrada por opção e pode diferir do tempo e das camadas da prévia original.
