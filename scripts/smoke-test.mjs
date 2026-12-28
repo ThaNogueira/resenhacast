@@ -59,6 +59,10 @@ async function wsClient(account) {
   }};
 }
 try {
+  const effectDir = path.join(directory, 'profile-effects');
+  fs.mkdirSync(effectDir);
+  const effectId = 'fx-abcdef0123456789';
+  for (const ext of ['png', 'webp']) fs.writeFileSync(path.join(effectDir, effectId + '.' + ext), 'fixture');
   await start();
   assert.match(await(await fetch(base)).text(),/id="root"/);
   const owner=client(),member=client(),outsider=client(),anon=client();
@@ -151,6 +155,17 @@ try {
   await owner.request('/auth/me','PATCH',{display_name:'Owner',cosmetics:{profile_effect:'discord-air'}},400);
   await owner.request('/auth/me','PATCH',{display_name:'Owner',cosmetics:{avatar_deco:'discord-air'}});
   assert.equal((await owner.request('/auth/me')).user.cosmetics.avatar_deco,'discord-air');
+  await anon.request('/profile-effects/' + effectId + '.png', 'GET', undefined, 401);
+  await owner.request('/profile-effects/fx-0000000000000000.png', 'GET', undefined, 404);
+  await owner.request('/auth/me','PATCH',{display_name:'Owner',cosmetics:{avatar_deco:effectId}},400);
+  await owner.request('/auth/me','PATCH',{display_name:'Owner',cosmetics:{profile_effect:effectId}});
+  assert.equal((await owner.request('/auth/me')).user.cosmetics.profile_effect, effectId);
+  for (const ext of ['png','webp']) {
+    const media = await fetch(base + '/api/profile-effects/' + effectId + '.' + ext, { headers: { Cookie: owner.cookie } });
+    assert.equal(media.status, 200);
+    assert.match(media.headers.get('cache-control'), /private/);
+    assert.equal(await media.text(), 'fixture');
+  }
   const frame = await fetch(base + '/cosmetics/molduras-discord/air.png');
   assert.equal(frame.headers.get('content-type'),'image/png');
   assert.ok(Buffer.from(await frame.arrayBuffer()).includes('acTL'));

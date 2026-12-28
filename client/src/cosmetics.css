@@ -473,6 +473,35 @@
   box-shadow: inset 0 1px 0 var(--gloss, rgba(255, 255, 255, 0.08)), 0 18px 42px rgba(0, 0, 0, 0.56);
 }
 
+.rc-profile-animation {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: .88;
+  mask-image: linear-gradient(to bottom, #000 18%, #0008 46%, #0005 66%, #000 95%);
+}
+.rc-profile-animation img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: fill;
+}
+.rc-profile-animation:hover,
+:is(.rc-mini-card, .rc-cosm-preview-card, .rc-self-pop, .rc-full-profile-shell, .rc-dm-profile-panel):hover > .rc-profile-animation {
+  opacity: .68;
+}
+.rc-effect-option img {
+  width: 66px;
+  height: 128px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: linear-gradient(140deg, var(--bg-panel), var(--bg-deep));
+}
+.rc-effect-option .rc-cosm-tile-label { white-space: normal; overflow-wrap: anywhere; }
+
 .rc-profile-fx {
   position: absolute;
   inset: 0;

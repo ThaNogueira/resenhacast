@@ -8,6 +8,7 @@ import type {
   UserCosmetics,
 } from "./community";
 import "./cosmetics.css";
+import { animatedById } from "./animatedProfiles";
 import { discordFrameById } from "./discordFrames";
 
 export type FxCornerKey = "tr" | "tl" | "bl" | "br";
@@ -909,6 +910,7 @@ export function forgeRandomCosmetics(seed?: number): {
 
 export function describeCosmeticToken(value: string | undefined, catalog: CosmeticItem[]): string {
   if (!value) return "Nenhum";
+  if (catalog === PROFILE_EFFECTS && animatedById.has(value)) return animatedById.get(value)!.label;
   if (catalog === AVATAR_DECOS && discordFrameById.has(value)) return discordFrameById.get(value)!.label;
   if (value.startsWith("forge:")) {
     const [, motif] = value.split(":");
@@ -1735,6 +1737,53 @@ function HaloSvgCorners({ motif, c1, c2 }: { motif: string; c1: string; c2: stri
   );
 }
 
+function AnimatedProfile({ id, duration, still }: { id: string; duration: number; still: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [playing, setPlaying] = useState(false);
+  useEffect(() => {
+    const layer = ref.current;
+    const card = layer?.parentElement;
+    if (!layer || !card || still) return;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const root = document.documentElement;
+    let visible = false;
+    let timer = 0;
+    const update = () => {
+      const enabled = visible && !document.hidden && !motion.matches && root.dataset.uiMotion !== "reduced"
+        && root.dataset.perfAnimations !== "off" && !root.matches(".rc-perf-reduced,.rc-perf-off");
+      if (!enabled) clearTimeout(timer);
+      setPlaying(enabled);
+    };
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      update();
+    });
+    observer.observe(layer);
+    const preferences = new MutationObserver(update);
+    preferences.observe(root, { attributes: true, attributeFilter: ["data-perf-animations", "data-ui-motion", "class"] });
+    const onLoad = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => setPlaying(false), duration + 100);
+    };
+    layer.addEventListener("load", onLoad, true);
+    card.addEventListener("pointerenter", update);
+    document.addEventListener("visibilitychange", update);
+    motion.addEventListener("change", update);
+    return () => {
+      clearTimeout(timer);
+      layer.removeEventListener("load", onLoad, true);
+      observer.disconnect();
+      preferences.disconnect();
+      card.removeEventListener("pointerenter", update);
+      document.removeEventListener("visibilitychange", update);
+      motion.removeEventListener("change", update);
+    };
+  }, [id, duration, still]);
+  return <div className="rc-profile-animation" ref={ref} aria-hidden="true">
+    {(playing || still) && <img alt="" draggable={false} decoding="async" src={"/api/profile-effects/" + id + (still ? ".webp" : ".png")} />}
+  </div>;
+}
+
 export function ProfileEffectLayer({
   effect,
   variant = "mini",
@@ -1746,6 +1795,8 @@ export function ProfileEffectLayer({
   allowOverflow?: boolean;
   lightweight?: boolean;
 }) {
+  const animation = effect && animatedById.get(effect);
+  if (animation) return <AnimatedProfile key={animation.id} {...animation} still={lightweight || variant === "tile"} />;
   const resolved = resolveForgeOrCatalog(effect, PROFILE_EFFECTS, "stars");
   if (!resolved) return null;
   const { motif, c1, c2, fxPrefix, fxArchetype = "halo", fxCorners } = resolved;

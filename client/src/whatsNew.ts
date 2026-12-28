@@ -1,7 +1,7 @@
 import type { StudioTab as CosmeticsTab } from "./CosmeticsStudio";
 import type { UserCosmetics } from "./community";
 
-export const APP_DISPLAY_VERSION = "1.0.44";
+export const APP_DISPLAY_VERSION = "1.0.45";
 export const WHATS_NEW_STORAGE_KEY = "resenhacast:whats-new-seen";
 
 export type WhatsNewAction =
@@ -93,18 +93,18 @@ export const WHATS_NEW_SHOWCASE_PRESETS: WhatsNewShowcasePreset[] = [
 ];
 
 export const WHATS_NEW_RELEASE = {
-  releaseId: "2026.12.28-nitro-v2.1",
+  releaseId: "2026.12.28-profile-effects",
   dateLabel: "28 de Dezembro de 2026",
-  headline: "Cosméticos saindo da borda, placas animadas & Oficina Visual",
+  headline: "63 efeitos animados de perfil",
   summary:
-    "Refizemos os efeitos para abraçar as bordas fora do cartão sem apagar nem cobrir seu banner, afinamos molduras grossas, trouxemos temas de novos jogos e criamos uma oficina visual intuitiva.",
+    "Escolha um efeito para o cartão de perfil e combine com sua moldura favorita. O Ateliê mostra uma prévia antes de salvar.",
   items: [
     {
       id: "wn-effects",
       badge: "Destaque",
-      title: "Efeitos saindo fora do cartão + Banner livre",
+      title: "Efeitos Discord",
       description:
-        "O Dragão da Tempestade, flores, chamas e buraco negro agora saltam para fora das bordas e cantos em brilho máximo — sem manchar nem tampar sua foto de banner ou textos.",
+        "Em Efeitos, abra Efeitos Discord e busque pelo nome. A animação toca quando alguém abre o seu perfil.",
       previewKind: "effects",
       action: { kind: "cosmetics", tab: "effect", label: "Testar efeitos agora" },
     },

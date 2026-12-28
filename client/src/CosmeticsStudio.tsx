@@ -28,6 +28,7 @@ import {
   type CosmeticFamily,
 } from "./cosmetics";
 import { ServerTagBadge } from "./components";
+import { animatedProfiles } from "./animatedProfiles";
 import { DISCORD_FRAMES } from "./discordFrames";
 
 export type StudioTab = "bundles" | "deco" | "effect" | "nameplate" | "name";
@@ -391,6 +392,43 @@ function DiscordFramePicker({ selected, avatar, name, onSelect }: {
   );
 }
 
+function AnimatedEffectPicker({ selected, onSelect }: { selected?: string; onSelect: (id: string) => void }) {
+  const index = animatedProfiles.findIndex(item => item.id === selected);
+  const [open, setOpen] = useState(index >= 0);
+  const [page, setPage] = useState(Math.max(0, Math.floor(index / FRAMES_PER_PAGE)));
+  const [search, setSearch] = useState("");
+  const simplify = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+  const query = simplify(search);
+  const matches = animatedProfiles.filter(item => simplify(item.label).includes(query));
+  const pages = Math.ceil(matches.length / FRAMES_PER_PAGE);
+  return <section className="rc-forge-box">
+    <button type="button" className="rc-secondary" aria-expanded={open} onClick={() => setOpen(!open)}>
+      Efeitos Discord ({animatedProfiles.length}) {open ? "▴" : "▾"}
+    </button>
+    {open && <>
+      <div className="rc-frame-tools">
+        <input type="search" placeholder="Buscar efeito" aria-label="Buscar efeito Discord" value={search}
+          onChange={e => { setSearch(e.target.value); setPage(0); }} />
+        {pages > 0 && <nav aria-label="Páginas de efeitos Discord">
+          <button type="button" aria-label="Página anterior" className="rc-secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>‹</button>
+          <span aria-live="polite">{page + 1} / {pages}</span>
+          <button type="button" aria-label="Próxima página" className="rc-secondary" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>›</button>
+        </nav>}
+      </div>
+      {!pages && <span role="status">Nenhum efeito encontrado.</span>}
+      <div className="rc-cosm-grid">
+        {matches.slice(page * FRAMES_PER_PAGE, (page + 1) * FRAMES_PER_PAGE).map(item => (
+          <button key={item.id} type="button" className={"rc-cosm-tile rc-effect-option" + (selected === item.id ? " active" : "")}
+            aria-pressed={selected === item.id} onClick={() => onSelect(item.id)}>
+            <img alt="" loading="lazy" decoding="async" src={"/api/profile-effects/" + item.id + ".webp"} />
+            <span className="rc-cosm-tile-label">{item.label}</span>
+          </button>
+        ))}
+      </div>
+    </>}
+  </section>;
+}
+
 export function CosmeticsStudio({
   user,
   avatarOf,
@@ -494,7 +532,7 @@ export function CosmeticsStudio({
           {([
             ["bundles", `✦ Combos (${COSMETIC_BUNDLES.length})`],
             ["deco", `Molduras (${AVATAR_DECOS.length + DISCORD_FRAMES.length})`],
-            ["effect", `Efeitos (${PROFILE_EFFECT_FAMILIES.length})`],
+            ["effect", `Efeitos (${PROFILE_EFFECTS.length + animatedProfiles.length})`],
             ["nameplate", `Placas (${NAMEPLATE_FAMILIES.length})`],
             ["name", "Texto & Cartão"],
           ] as [StudioTab, string][]).map(([id, label]) => (
@@ -623,6 +661,7 @@ export function CosmeticsStudio({
 
         {tab === "effect" && (
           <>
+            <AnimatedEffectPicker selected={cosmetics.profile_effect} onSelect={id => patch({ profile_effect: id })} />
             <VariantSelectorBar
               family={activeEffectFamily}
               selectedId={cosmetics.profile_effect}

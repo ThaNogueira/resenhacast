@@ -1,12 +1,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import { Readable } from 'node:stream';
 import { MAX_UPLOAD, mediaType, uploadPath, removeUploads } from './uploads.js';
 import type { IncomingMessage, Server } from 'node:http';
 import express, { type Express, type Request, type Response, type NextFunction } from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
-import { all, db, one, run, transaction } from './database.js';
+import { all, db, one, run, transaction, databasePath } from './database.js';
 import { createCinema } from './cinema.js';
 import { queryRadioStations } from './radio.js';
 import { StreamRegistry, parseStreamKey, parseThumbDataUrl, MAX_THUMB_BYTES } from './streamState.js';
@@ -106,8 +107,16 @@ const discordFrames = new Set(frameDir ? fs.readdirSync(frameDir, { withFileType
   .filter(entry => entry.isFile() && /^[a-z0-9_-]+\.png$/.test(entry.name))
   .map(entry => 'discord-' + entry.name.slice(0, -4)) : []);
 
-function validCosmetic(value: unknown, avatar = false) {
-  return typeof value === 'string' && (COSMETIC_SLUGS.has(value) || FORGE_RE.test(value) || (avatar && discordFrames.has(value)));
+// Media lives beside SQLite, never in the public static directory.
+const effectDir = path.join(path.dirname(databasePath), 'profile-effects');
+const effectIds = new Set(fs.existsSync(effectDir) ? fs.readdirSync(effectDir, { withFileTypes: true })
+  .filter(f => f.isFile() && /^fx-[a-f0-9]{16}\.png$/.test(f.name))
+  .map(f => f.name.slice(0, -4))
+  .filter(id => fs.existsSync(path.join(effectDir, id + '.webp'))) : []);
+
+function validCosmetic(value: unknown, slot: 'avatar_deco' | 'profile_effect' | 'nameplate') {
+  return typeof value === 'string' && (COSMETIC_SLUGS.has(value) || FORGE_RE.test(value) ||
+    (slot === 'avatar_deco' && discordFrames.has(value)) || (slot === 'profile_effect' && effectIds.has(value)));
 }
 
 function parseCosmetics(raw: unknown): UserCosmetics {
@@ -122,9 +131,9 @@ function parseCosmetics(raw: unknown): UserCosmetics {
   }
   if (!obj) return {};
   const out: UserCosmetics = {};
-  if (validCosmetic(obj.avatar_deco, true)) out.avatar_deco = String(obj.avatar_deco).toLowerCase();
-  if (validCosmetic(obj.profile_effect)) out.profile_effect = String(obj.profile_effect).toLowerCase();
-  if (validCosmetic(obj.nameplate)) out.nameplate = String(obj.nameplate).toLowerCase();
+  if (validCosmetic(obj.avatar_deco, 'avatar_deco')) out.avatar_deco = String(obj.avatar_deco).toLowerCase();
+  if (validCosmetic(obj.profile_effect, 'profile_effect')) out.profile_effect = String(obj.profile_effect).toLowerCase();
+  if (validCosmetic(obj.nameplate, 'nameplate')) out.nameplate = String(obj.nameplate).toLowerCase();
   if (typeof obj.name_font === 'string' && NAME_FONTS.includes(obj.name_font as NameStyleFont) && obj.name_font !== 'default') {
     out.name_font = obj.name_font as NameStyleFont;
   }
@@ -150,7 +159,7 @@ function sanitizeCosmetics(raw: unknown): UserCosmetics {
     if (val === undefined || val === null || val === '') return;
     if (typeof val !== 'string') fail(400, `${label} inválido.`);
     const clean = val.trim().toLowerCase();
-    if (!validCosmetic(clean, key === 'avatar_deco')) fail(400, `${label} inválido.`);
+    if (!validCosmetic(clean, key)) fail(400, `${label} inválido.`);
     out[key] = clean;
   };
   checkSlugOrForge('avatar_deco', 'Decoração de avatar');
@@ -1081,6 +1090,14 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     });
     broadcast(row.server_id, { type: 'stream:thumb', serverId: row.server_id, channelId, streamKey, updatedAt });
   });
+  api.get('/profile-effects/:file', route((req, res) => {
+    const file = String(req.params.file);
+    const match = /^(fx-[a-f0-9]{16})\.(png|webp)$/.exec(file);
+    if (!match || !effectIds.has(match[1])) return fail(404, 'Efeito indisponível.');
+    res.set('Cache-Control', 'private, max-age=86400').vary('Cookie');
+    res.sendFile(path.join(effectDir, file), { cacheControl: false },
+      error => { if (error && !res.headersSent) res.status(404).end(); });
+  }));
   api.use('/cinema', cinema.router);
   api.get('/auth/me', route((_req, res) => { const u = me(res).user; res.json({ user: selfUser(u) }); }));
   api.put('/auth/me/presence', route((req, res) => {

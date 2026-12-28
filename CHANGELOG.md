@@ -1,5 +1,10 @@
 # Histórico
 
+## 28/12/2026 — Efeitos de perfil • Web e Desktop 1.0.45 • iOS 1.0.33 (34)
+
+- A Web e o Windows ganham 63 efeitos em uma seção própria do Ateliê. A grade carrega miniaturas e a prévia toca o efeito selecionado.
+- A API exige sessão para servir os arquivos e restringe os identificadores instalados ao campo de efeito do perfil.
+
 ## 28/12/2026 — Molduras Discord na Web e no Desktop 1.0.44 • iOS 1.0.32 (33)
 
 - Na Web e no Windows, o Ateliê ganhou uma coleção separada com busca e 45 páginas. São 521 APNGs e 14 PNGs estáticos em `client/public/cosmetics/molduras-discord/`, servidos pelo próprio ResenhaCast.
