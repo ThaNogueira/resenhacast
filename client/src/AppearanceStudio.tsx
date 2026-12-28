@@ -1,18 +1,24 @@
 import { useState, type ReactNode } from 'react';
 import {
   ACCENT_PRESETS,
+  AMBIENT_BG_OPTIONS,
   THEME_MOCKUPS,
+  type AmbientBg,
   type AppearancePrefs,
   type AvatarShape,
   type BlurLevel,
   type BorderContrast,
   type ButtonStyle,
+  type ChannelStyle,
+  type ComposerStyle,
   type DensityMode,
   type FontPreset,
   type LayoutMode,
   type MessageGap,
   type MessageStyle,
   type MotionMode,
+  type PanelDivider,
+  type RailStyle,
   type ShadowLevel,
 } from './appearance';
 import type { User } from './community';
@@ -191,6 +197,50 @@ export function AppearanceStudio({
                     </button>
                   );
                 })}
+              </div>
+
+              <div className="rc-custom-block">
+                <span>Plano de fundo da interface</span>
+                <div className="rc-opt-grid four">
+                  {AMBIENT_BG_OPTIONS.map((bg) => (
+                    <OptionTile
+                      key={bg.id}
+                      active={appearance.ambientBg === bg.id}
+                      label={bg.label}
+                      hint={bg.desc}
+                      onClick={() => onChangeAppearance({
+                        ambientBg: bg.id as AmbientBg,
+                        surfaceOpacity: bg.id === 'none' ? appearance.surfaceOpacity : Math.min(appearance.surfaceOpacity, 86),
+                      })}
+                      preview={
+                        bg.thumb ? (
+                          <img
+                            src={bg.thumb}
+                            alt=""
+                            style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 4, display: 'block' }}
+                          />
+                        ) : (
+                          <span className="rc-pv-blur">
+                            <i className="rc-pv-orb" />
+                          </span>
+                        )
+                      }
+                    />
+                  ))}
+                </div>
+                {appearance.ambientBg !== 'none' && (
+                  <label className="rc-slider-field" style={{ marginTop: 8 }}>
+                    <span>Intensidade do plano de fundo — {appearance.ambientOpacity}%</span>
+                    <input
+                      type="range"
+                      min={12}
+                      max={60}
+                      step={2}
+                      value={appearance.ambientOpacity}
+                      onChange={(e) => onChangeAppearance({ ambientOpacity: Number(e.target.value) })}
+                    />
+                  </label>
+                )}
               </div>
 
               <div className="rc-custom-block">
@@ -496,6 +546,88 @@ export function AppearanceStudio({
                           <i /><i />
                         </span>
                       }
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="rc-custom-block">
+                <span>Ícones da barra de servidores</span>
+                <div className="rc-opt-grid four">
+                  {([
+                    ['squircle', 'Squircle', 'Clássico'],
+                    ['pill', 'Cápsula', 'Soft Pill'],
+                    ['orb', 'Orbital', 'Redondo'],
+                    ['hex', 'Chanfro', 'Cristal'],
+                  ] as [RailStyle, string, string][]).map(([key, label, hint]) => (
+                    <OptionTile
+                      key={key}
+                      active={appearance.railStyle === key}
+                      label={label}
+                      hint={hint}
+                      onClick={() => onChangeAppearance({ railStyle: key })}
+                      preview={<span className={`rc-pv-rail is-${key}`}><i /><b /></span>}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="rc-custom-block">
+                <span>Destaque dos canais ativos</span>
+                <div className="rc-opt-grid four">
+                  {([
+                    ['pill', 'Pílula', 'Fundo suave'],
+                    ['bar', 'Indicador', 'Linha lateral'],
+                    ['glass', 'Vidro', 'Luz neon'],
+                    ['minimal', 'Limpo', 'Sem borda'],
+                  ] as [ChannelStyle, string, string][]).map(([key, label, hint]) => (
+                    <OptionTile
+                      key={key}
+                      active={appearance.channelStyle === key}
+                      label={label}
+                      hint={hint}
+                      onClick={() => onChangeAppearance({ channelStyle: key })}
+                      preview={<span className={`rc-pv-chan is-${key}`}><i /><b># geral</b></span>}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="rc-custom-block">
+                <span>Barra de digitação e divisórias</span>
+                <div className="rc-opt-grid three">
+                  {([
+                    ['floating', 'Flutuante', 'Espaçada'],
+                    ['docked', 'Acoplada', 'Largura total'],
+                    ['neon', 'Neon', 'Borda acesa'],
+                  ] as [ComposerStyle, string, string][]).map(([key, label, hint]) => (
+                    <OptionTile
+                      key={key}
+                      active={appearance.composerStyle === key}
+                      label={label}
+                      hint={hint}
+                      onClick={() => onChangeAppearance({ composerStyle: key })}
+                      preview={<span className={`rc-pv-comp is-${key}`}><i /></span>}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="rc-custom-block">
+                <span>Divisórias entre painéis</span>
+                <div className="rc-opt-grid three">
+                  {([
+                    ['subtle', 'Suaves', 'Linhas discretas'],
+                    ['crisp', 'Marcadas', 'Separador forte'],
+                    ['none', 'Contínuo', 'Sem divisórias'],
+                  ] as [PanelDivider, string, string][]).map(([key, label, hint]) => (
+                    <OptionTile
+                      key={key}
+                      active={appearance.panelDivider === key}
+                      label={label}
+                      hint={hint}
+                      onClick={() => onChangeAppearance({ panelDivider: key })}
+                      preview={<span className={`rc-pv-div is-${key}`}><i /><b /></span>}
                     />
                   ))}
                 </div>

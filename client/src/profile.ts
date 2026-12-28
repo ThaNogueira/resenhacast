@@ -161,14 +161,17 @@ export async function uploadUserMedia(file: File, kind: "avatar" | "banner"): Pr
   return String(result.url || "");
 }
 
-export function bannerBackground(banner?: string, profileColor?: string): string {
+import type { ProfileSurface } from "./community";
+
+export function bannerBackground(banner?: string, profileColor?: string, profileColorB?: string): string {
   if (banner && (banner.startsWith("data:") || banner.startsWith("/api/") || banner.startsWith("https://"))) {
     return `url("${banner}") center / cover no-repeat`;
   }
   const preset = banner ? BANNER_PRESETS.find((p) => p.id === banner) : undefined;
   if (preset) return preset.css;
   if (profileColor && /^#[0-9a-f]{6}$/i.test(profileColor)) {
-    return `linear-gradient(135deg, ${profileColor}55 0%, ${profileColor}dd 65%, #090c14 100%)`;
+    const c2 = profileColorB && /^#[0-9a-f]{6}$/i.test(profileColorB) ? profileColorB : "#090c14";
+    return `linear-gradient(135deg, ${profileColor}88 0%, ${profileColor}ee 52%, ${c2} 100%)`;
   }
   return "linear-gradient(135deg, rgba(var(--accent-rgb), 0.38) 0%, rgba(var(--accent-rgb), 0.14) 60%, rgba(0, 0, 0, 0.38) 100%)";
 }
@@ -179,15 +182,67 @@ function hexToRgbTuple(hex: string): string | null {
   return `${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}`;
 }
 
-export function profileThemeStyle(profileColor?: string): Record<string, string> | undefined {
-  if (!profileColor) return undefined;
-  const rgb = hexToRgbTuple(profileColor);
-  if (!rgb) return undefined;
+function hexLuminance(hex: string): number {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  if (!m) return 0.5;
+  const [r, g, b] = [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)].map((v) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+export function profileThemeStyle(
+  profileColor?: string,
+  profileColorB?: string,
+  surface: ProfileSurface = "dark",
+): Record<string, string> | undefined {
+  const primary = profileColor && /^#[0-9a-f]{6}$/i.test(profileColor) ? profileColor : "";
+  const secondary = profileColorB && /^#[0-9a-f]{6}$/i.test(profileColorB) ? profileColorB : "";
+  if (!primary && !secondary && surface === "dark") return undefined;
+
+  const c1 = primary || secondary || "#38bdf8";
+  const c2 = secondary || primary || "#1e293b";
+  const rgb1 = hexToRgbTuple(c1) || "var(--accent-rgb)";
+  const rgb2 = hexToRgbTuple(c2) || rgb1;
+
+  if (surface === "light") {
+    return {
+      "--rc-p-accent": "#1e293b",
+      "--rc-p-accent-b": c2,
+      "--rc-p-rgb": rgb1,
+      "--rc-p-bg": `linear-gradient(168deg, color-mix(in srgb, ${c1} 22%, #f4f7fc) 0%, color-mix(in srgb, ${c2} 14%, #eaedf6) 60%, #e1e6f0 100%)`,
+      "--rc-p-surface": "#ffffff",
+      "--rc-p-surface-border": "rgba(15, 23, 42, 0.18)",
+      "--rc-p-ink": "#0f172a",
+      "--rc-p-ink-2": "#334155",
+      "--rc-p-ink-3": "#475569",
+      "--rc-p-badge-bg": "#e2e8f0",
+      "--rc-p-badge-ink": "#0f172a",
+      "--rc-p-border": `rgba(${rgb1}, 0.72)`,
+    };
+  }
+
+  if (surface === "tinted") {
+    return {
+      "--rc-p-accent": c1,
+      "--rc-p-accent-b": c2,
+      "--rc-p-rgb": rgb1,
+      "--rc-p-bg": `linear-gradient(165deg, color-mix(in srgb, ${c1} 44%, #13151e) 0%, color-mix(in srgb, ${c2} 30%, #11131b) 52%, color-mix(in srgb, ${c2} 22%, #0d1017) 100%)`,
+      "--rc-p-surface": `color-mix(in srgb, ${c1} 12%, #0d1018)`,
+      "--rc-p-surface-border": "rgba(255, 255, 255, 0.16)",
+      "--rc-p-border": `rgba(${rgb1}, 0.68)`,
+    };
+  }
+
   return {
-    "--rc-p-accent": profileColor,
-    "--rc-p-rgb": rgb,
-    "--rc-p-bg": `linear-gradient(168deg, rgba(${rgb}, 0.24) 0%, rgba(${rgb}, 0.08) 42%, var(--bg-raise) 100%)`,
-    "--rc-p-border": `rgba(${rgb}, 0.52)`,
+    "--rc-p-accent": c1,
+    "--rc-p-accent-b": c2,
+    "--rc-p-rgb": rgb1,
+    "--rc-p-bg": `linear-gradient(168deg, color-mix(in srgb, ${c1} 24%, #13151d) 0%, color-mix(in srgb, ${c2} 14%, #11131a) 48%, #0e1017 100%)`,
+    "--rc-p-surface": "#161923",
+    "--rc-p-surface-border": "rgba(255, 255, 255, 0.14)",
+    "--rc-p-border": `rgba(${rgb1}, 0.60)`,
   };
 }
 

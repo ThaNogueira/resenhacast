@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Avatar, MediaVideo, DEFAULT_PREFS, type PeerAudioPrefs } from './components';
-import type { RadioState, StreamViewer, Voice } from './community';
+import { MediaVideo, DEFAULT_PREFS, type PeerAudioPrefs } from './components';
+import { AvatarWithCosmetics, StyledDisplayName } from './cosmetics';
+import type { RadioState, StreamViewer, UserCosmetics, Voice } from './community';
 import {
   IcCam, IcChevronDown, IcClose, IcExpand, IcGrid, IcHeadphones, IcHeadphonesOff, IcMic, IcMicOff,
   IcMinimize, IcMore, IcPhoneOff, IcPip, IcScreen, IcSoundpad, IcTheater,
@@ -58,6 +59,7 @@ function StageIcon({
 export function CallStage({
   channelId,
   callPeers,
+  cosmeticsByUser,
   userId,
   local,
   avatarOf,
@@ -103,6 +105,7 @@ export function CallStage({
 }: {
   channelId: string;
   callPeers: Voice[];
+  cosmeticsByUser?: Record<string, UserCosmetics>;
   userId: string;
   local: MediaRoom;
   avatarOf: (value: string, name: string) => string;
@@ -545,12 +548,18 @@ export function CallStage({
                         <MediaVideo stream={cam} mirror={v.userId === userId} remoteTrack={local.getVideoTrack(v.userId, 'camera')} />
                       ) : (
                         <div className="rc-video-avatar">
-                          <Avatar avatar={avatarOf(v.avatar, v.name)} size={isFocus ? 48 : 78} speaking={v.speaking} />
+                          <AvatarWithCosmetics
+                            avatar={avatarOf(v.avatar, v.name)}
+                            name={v.name}
+                            size={isFocus ? 48 : 78}
+                            speaking={v.speaking}
+                            cosmetics={cosmeticsByUser?.[v.userId]}
+                          />
                         </div>
                       )}
                       {v.userId === userId && v.cam && <div className="rc-self-cam-pill">Sua câmera tá ligada</div>}
                       <div className="rc-tile-label">
-                        <span>{v.name}{v.userId === userId ? ' (você)' : ''}</span>
+                        <span><StyledDisplayName name={v.name} cosmetics={cosmeticsByUser?.[v.userId]} />{v.userId === userId ? ' (você)' : ''}</span>
                         {(!v.mic || v.deafened) && <IcMicOff size={17} />}
                         {v.deafened && <IcHeadphonesOff size={17} />}
                       </div>

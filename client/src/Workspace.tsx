@@ -2,6 +2,7 @@ import { createTimeline } from './chatTimeline';
 import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { applyAppearance, DEFAULT_APPEARANCE, loadAppearance, type AppearancePrefs } from './appearance';
 import { Avatar, LedMeter, ServerTagBadge, RemoteAudio, THEME_OPTIONS, VolumeDuo, DEFAULT_PREFS, loadTheme, applyTheme, type PeerAudioPrefs, type Theme } from './components';
+import { AvatarWithCosmetics, NameplateBackdrop, PresenceDot, ProfileEffectLayer, StyledDisplayName } from './cosmetics';
 import {
   IcBan, IcCam, IcCamOff, IcChat, IcCheck, IcChevronDown, IcClose, IcCopy, IcDesktop, IcDownloadArrow, IcEdit, IcEye,
   IcHeadphones, IcHeadphonesOff, IcFilm, IcLink, IcMic, IcMicOff, IcNoiseWave, IcPhoneOff, IcPin, IcPlus, IcRadio,
@@ -24,7 +25,7 @@ import { Signaling } from './signaling';
 import {
   api, ApiError, hasPermMask, PERM, type User, type Community, type Detail, type Category, type Channel, type Member,
   type ServerRole, type Voice, type Message, type Event, type RadioState, type StreamViewer, type FriendsState, type DmThread,
-  type ExpressionsState,
+  type ExpressionsState, type PresencePreference, type PresenceStatus, type UserCosmetics,
 } from './community';
 import './workspace.css';
 import { FilePreview } from './ChatExtras';
@@ -633,9 +634,11 @@ const MemberSections = memo(function MemberSections({ members, roles, voices, me
       {sec.members.map(member => {
         const v = byUser.get(member.id);
         const roleColor = memberColorMap.get(member.id);
+        const np = member.cosmetics?.nameplate;
+        const pStatus = member.presence_status ?? (sec.online ? 'online' : 'offline');
         return (
           <div
-            className={`rc-member ${sec.online ? '' : 'offline'}`}
+            className={`rc-member ${sec.online ? '' : 'offline'} ${np ? 'rc-has-nameplate' : ''}`}
             key={member.id}
             onContextMenu={event => {
               if (!actions.current.contextMenu) return;
@@ -643,16 +646,26 @@ const MemberSections = memo(function MemberSections({ members, roles, voices, me
               actions.current.contextMenu(member, v, { x: event.clientX, y: event.clientY });
             }}
           >
+            <NameplateBackdrop nameplate={np} />
             <button onClick={e => actions.current.inspect(member.id, { x: e.clientX, y: e.clientY })}>
-              <span className="rc-member-avatar"><Avatar avatar={avatar(member.avatar, member.display_name)} size={32} speaking={!!v?.speaking} /><i className={`rc-presence ${sec.online ? 'online' : ''}`} /></span>
+              <AvatarWithCosmetics
+                avatar={avatar(member.avatar, member.display_name)}
+                name={member.display_name}
+                size={32}
+                speaking={!!v?.speaking}
+                cosmetics={member.cosmetics}
+                presenceStatus={pStatus}
+                showPresence
+                dotCutout="var(--bg-deep)"
+              />
               <span>
                 <strong style={roleColor ? { color: roleColor } : undefined}>
-                  {member.display_name}
+                  <StyledDisplayName name={member.display_name} cosmetics={member.cosmetics} fallbackColor={roleColor} />
                   {member.profile_tag && <span className="rc-msg-user-tag">{member.profile_tag}</span>}
                   <ServerTagBadge tag={member.server_tag} />
                   {member.role === 'owner' && <b title="Owner"> ♛</b>}
                 </strong>
-                <small>{v ? 'Em voz' : (member.custom_status || (sec.online ? 'Disponível' : 'Offline'))}</small>
+                <small>{v ? 'Em voz' : (member.custom_status || (pStatus === 'dnd' ? 'Não perturbar' : pStatus === 'idle' ? 'Ausente' : sec.online ? 'Disponível' : 'Offline'))}</small>
               </span>
             </button>
             {v?.screen && (actions.current.renderLive ? actions.current.renderLive(v) : (
@@ -1668,6 +1681,9 @@ export default function Workspace() {
       safe(loadFriends);
       safe(loadDms);
     }
+    else if (event.type === 'self:presence') {
+      setUser(prev => prev ? { ...prev, presence_status: event.presence_status as PresencePreference } : prev);
+    }
     else if (event.type === 'user:update' && event.user) {
       const u = event.user as User;
       setDmThreads(prev => prev.map(t => t.peer.id === u.id ? { ...t, peer: { ...t.peer, ...u } } : t));
@@ -1696,13 +1712,14 @@ export default function Workspace() {
           return { ...d, cinemaChannels: [...ids], cinemaMeta: nextMeta };
         });
       } else if (event.type === 'presence:update') {
-        if (event.serverId) updateDetail(d => ({ ...d, members: d.members.map(m => m.id === event.userId ? { ...m, online: event.online } : m) }));
-        setDmThreads(prev => prev.map(t => t.peer.id === event.userId ? { ...t, peer: { ...t.peer, online: event.online } } : t));
+        const nextStatus = (event.presence_status as PresenceStatus | undefined) ?? (event.online ? 'online' : 'offline');
+        if (event.serverId) updateDetail(d => ({ ...d, members: d.members.map(m => m.id === event.userId ? { ...m, online: event.online, presence_status: nextStatus } : m) }));
+        setDmThreads(prev => prev.map(t => t.peer.id === event.userId ? { ...t, peer: { ...t.peer, online: event.online, presence_status: nextStatus } } : t));
         setFriendsState(prev => ({
           ...prev,
-          friends: prev.friends.map(f => f.id === event.userId ? { ...f, online: event.online } : f),
-          incoming: prev.incoming.map(f => f.id === event.userId ? { ...f, online: event.online } : f),
-          outgoing: prev.outgoing.map(f => f.id === event.userId ? { ...f, online: event.online } : f),
+          friends: prev.friends.map(f => f.id === event.userId ? { ...f, online: event.online, presence_status: nextStatus } : f),
+          incoming: prev.incoming.map(f => f.id === event.userId ? { ...f, online: event.online, presence_status: nextStatus } : f),
+          outgoing: prev.outgoing.map(f => f.id === event.userId ? { ...f, online: event.online, presence_status: nextStatus } : f),
         }));
       } else if (event.type === 'server:update') {
         if (event.serverId && event.serverId === current.current.call?.serverId) setCinemaRevision(n => n + 1);
@@ -2598,6 +2615,13 @@ export default function Workspace() {
   }, [serverDetails, user?.id]);
 
   const pinnedIdSet = useMemo(() => new Set(pinnedMessages.map(m => m.id)), [pinnedMessages]);
+  const cosmeticsByUser = useMemo(() => {
+    const map: Record<string, UserCosmetics> = {};
+    if (user?.id && user.cosmetics) map[user.id] = user.cosmetics;
+    for (const m of detail?.members || []) if (m.cosmetics) map[m.id] = m.cosmetics;
+    if (dmPeer?.id && dmPeer.cosmetics) map[dmPeer.id] = dmPeer.cosmetics;
+    return map;
+  }, [user?.id, user?.cosmetics, detail?.members, dmPeer?.id, dmPeer?.cosmetics]);
 
   if (loading) return <div className="rc-loading"><RezenhexLogo size={76} variant="mascot" alt="Resenha Cast" /><p>Abrindo sua resenha…</p></div>;
   if (!user) return <Auth onLogin={setUser} />;
@@ -2741,8 +2765,16 @@ export default function Workspace() {
 
   const dmWelcomeHeader = activeDmThread ? (
     <div className="rc-dm-welcome">
-      <Avatar avatar={avatar(activeDmThread.peer.avatar, activeDmThread.peer.display_name)} size={72} />
-      <h1>{activeDmThread.peer.display_name}</h1>
+      <AvatarWithCosmetics
+        avatar={avatar(activeDmThread.peer.avatar, activeDmThread.peer.display_name)}
+        name={activeDmThread.peer.display_name}
+        size={72}
+        cosmetics={activeDmThread.peer.cosmetics}
+        presenceStatus={activeDmThread.peer.presence_status ?? (activeDmThread.peer.online ? 'online' : 'offline')}
+        showPresence
+        dotCutout="var(--bg)"
+      />
+      <h1><StyledDisplayName name={activeDmThread.peer.display_name} cosmetics={activeDmThread.peer.cosmetics} /></h1>
       <span className="rc-dm-welcome-handle">@{activeDmThread.peer.username}</span>
       <p>Este é o começo do seu histórico de mensagens diretas com <strong>{activeDmThread.peer.display_name}</strong>.</p>
       <div className="rc-dm-welcome-actions">
@@ -2817,6 +2849,7 @@ export default function Workspace() {
       canManageExpressions={canManageExpr}
       canModerateMessages={canModerateMessages}
       memberColorMap={activeDmThread ? undefined : memberColorMap}
+      cosmeticsByUser={cosmeticsByUser}
       members={chatMembers}
       roles={activeDmThread ? undefined : detail?.roles}
       myUsername={user.username}
@@ -3009,7 +3042,8 @@ export default function Workspace() {
             (sum, entry) => (entry.serverId === server.id ? sum + entry.count : sum),
             0,
           );
-          return <button key={server.id} className={`rc-server-icon ${server.id === serverId ? 'chosen' : ''} ${hasVoice ? 'in-voice' : ''}`} title={serverMentions > 0 ? `${server.name} (${serverMentions} ${serverMentions === 1 ? 'menção' : 'menções'})` : server.name} aria-label={server.name} data-tip={server.name} onClick={() => selectServer(server.id, { keepDrawer: isCompactViewport() && sidebarOpen })}>
+          const serverUnread = (serverDetails[server.id]?.channels || []).some(ch => (unreadChannels[ch.id] || 0) > 0);
+          return <button key={server.id} className={`rc-server-icon ${server.id === serverId ? 'chosen' : ''} ${hasVoice ? 'in-voice' : ''} ${serverUnread || serverMentions > 0 ? 'has-unread' : ''}`} title={serverMentions > 0 ? `${server.name} (${serverMentions} ${serverMentions === 1 ? 'menção' : 'menções'})` : server.name} aria-label={server.name} data-tip={server.name} onClick={() => selectServer(server.id, { keepDrawer: isCompactViewport() && sidebarOpen })}>
             {server.icon ? <img src={server.icon} alt="" /> : initials(server.name)}
             {serverMentions > 0 && <span className="rc-rail-badge">{serverMentions > 99 ? '99+' : serverMentions}</span>}
             {hasVoice && !serverMentions && <span className="rc-rail-voice-dot" aria-hidden="true"><IcVolume size={10} /></span>}
@@ -3251,7 +3285,9 @@ export default function Workspace() {
                         </div>
                       );
                     })()}
-                    {channel.type === 'voice' && channelVoices.map(v => <div className="rc-voice-person" key={v.userId} onContextMenu={event => { event.preventDefault(); setVoiceContextTarget({ voice: v, x: event.clientX, y: event.clientY }); }}>
+                    {channel.type === 'voice' && channelVoices.map(v => {
+                      const vMember = detail?.members.find(m => m.id === v.userId);
+                      return <div className="rc-voice-person" key={v.userId} onContextMenu={event => { event.preventDefault(); setVoiceContextTarget({ voice: v, x: event.clientX, y: event.clientY }); }}>
                       {v.screen ? (
                         <LiveBadge
                           name={v.name}
@@ -3269,18 +3305,18 @@ export default function Workspace() {
                         >
                           <button onClick={e => { e.stopPropagation(); openInspect(v.userId, { x: e.clientX, y: e.clientY }); }} title={v.name}>
                             <Avatar avatar={avatar(v.avatar, v.name)} size={24} speaking={v.speaking} />
-                            <span>{v.name}{v.userId === user.id ? ' (você)' : ''}</span>
+                            <span><StyledDisplayName name={v.name} cosmetics={vMember?.cosmetics} />{v.userId === user.id ? ' (você)' : ''}</span>
                             {(!v.mic || v.deafened) && <IcMicOff size={17} />}{v.deafened && <IcHeadphonesOff size={17} />}{v.cam && <IcCam size={16} />}
                           </button>
                         </LiveBadge>
                       ) : (
                         <button onClick={e => { e.stopPropagation(); openInspect(v.userId, { x: e.clientX, y: e.clientY }); }} title={v.name}>
                           <Avatar avatar={avatar(v.avatar, v.name)} size={24} speaking={v.speaking} />
-                          <span>{v.name}{v.userId === user.id ? ' (você)' : ''}</span>
+                          <span><StyledDisplayName name={v.name} cosmetics={vMember?.cosmetics} />{v.userId === user.id ? ' (você)' : ''}</span>
                           {(!v.mic || v.deafened) && <IcMicOff size={17} />}{v.deafened && <IcHeadphonesOff size={17} />}{v.cam && <IcCam size={16} />}
                         </button>
                       )}
-                    </div>)}
+                    </div>; })}
                   </div>;
                 })}
               </section>;
@@ -3309,8 +3345,11 @@ export default function Workspace() {
             {dmThreads.length ? dmThreads.map(thread => {
               const unread = unreadDms[thread.id] || 0;
               const isSelected = homeView === 'dm' && activeDmId === thread.id && !showCall;
+              const peerNp = thread.peer.cosmetics?.nameplate;
+              const peerStatus = thread.peer.presence_status ?? (thread.peer.online ? 'online' : 'offline');
               return (
-                <div className={`rc-dm-row ${isSelected ? 'active' : ''} ${unread > 0 ? 'unread' : ''}`} key={thread.id}>
+                <div className={`rc-dm-row ${isSelected ? 'active' : ''} ${unread > 0 ? 'unread' : ''} ${peerNp ? 'rc-has-nameplate' : ''}`} key={thread.id}>
+                  <NameplateBackdrop nameplate={peerNp} />
                   <button
                     type="button"
                     className="rc-dm-link"
@@ -3329,13 +3368,18 @@ export default function Workspace() {
                       }
                     }}
                   >
-                    <span className="rc-member-avatar">
-                      <Avatar avatar={avatar(thread.peer.avatar, thread.peer.display_name)} size={28} />
-                      <i className={`rc-presence ${thread.peer.online ? 'online' : ''}`} />
-                    </span>
+                    <AvatarWithCosmetics
+                      avatar={avatar(thread.peer.avatar, thread.peer.display_name)}
+                      name={thread.peer.display_name}
+                      size={28}
+                      cosmetics={thread.peer.cosmetics}
+                      presenceStatus={peerStatus}
+                      showPresence
+                      dotCutout="var(--bg-deep)"
+                    />
                     <span className="rc-dm-link-copy">
-                      <strong>{thread.peer.display_name}</strong>
-                      <small>{thread.peer.custom_status || (thread.peer.online ? 'Disponível' : `@${thread.peer.username}`)}</small>
+                      <strong><StyledDisplayName name={thread.peer.display_name} cosmetics={thread.peer.cosmetics} /></strong>
+                      <small>{thread.peer.custom_status || (peerStatus === 'dnd' ? 'Não perturbar' : peerStatus === 'idle' ? 'Ausente' : thread.peer.online ? 'Disponível' : `@${thread.peer.username}`)}</small>
                     </span>
                     {unread > 0 && <span className="rc-unread-badge">{unread > 99 ? '99+' : unread}</span>}
                   </button>
@@ -3569,11 +3613,20 @@ export default function Workspace() {
 
           {selfPopOpen && (
             <section className="rc-self-pop" role="dialog" aria-label="Status rápido da conta">
-              <div className="rc-self-pop-banner" style={{ background: bannerBackground(user.banner, user.profile_color) }} />
+              <ProfileEffectLayer effect={user.cosmetics?.profile_effect} />
+              <div className="rc-self-pop-banner" style={{ background: bannerBackground(user.banner, user.profile_color, user.cosmetics?.profile_color_b) }} />
               <div className="rc-self-pop-head">
-                <Avatar avatar={avatar(user.avatar, user.display_name)} size={48} />
+                <AvatarWithCosmetics
+                  avatar={avatar(user.avatar, user.display_name)}
+                  name={user.display_name}
+                  size={48}
+                  cosmetics={user.cosmetics}
+                  presenceStatus={(user.presence_status as PresencePreference | undefined) || 'online'}
+                  showPresence
+                  dotCutout="var(--bg-elev)"
+                />
                 <div>
-                  <strong>{user.display_name}</strong>
+                  <strong><StyledDisplayName name={user.display_name} cosmetics={user.cosmetics} /></strong>
                   <button
                     type="button"
                     className="rc-self-handle-copy"
@@ -3586,6 +3639,30 @@ export default function Workspace() {
                     @{user.username} <IcCopy size={11} />
                   </button>
                 </div>
+              </div>
+              <div className="rc-self-presence-grid" role="group" aria-label="Status de presença">
+                {([
+                  ['online', 'Disponível'],
+                  ['idle', 'Ausente'],
+                  ['dnd', 'Ocupado'],
+                  ['invisible', 'Invisível'],
+                ] as [PresencePreference, string][]).map(([st, label]) => {
+                  const active = ((user.presence_status as PresencePreference | undefined) || 'online') === st;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      className={`rc-self-presence-btn ${active ? 'active' : ''}`}
+                      onClick={() => safe(async () => {
+                        const res = await api<{ user: User }>('/auth/me/presence', 'PUT', { status: st });
+                        setUser(res.user);
+                      })}
+                    >
+                      <PresenceDot status={st} size={10} />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
               </div>
               <form
                 className="rc-self-status-form"
@@ -3650,6 +3727,9 @@ export default function Workspace() {
                 <button type="button" onClick={() => { setSelfPopOpen(false); openInspect(user.id); }}>
                   <IcUser size={14} /> Meu perfil
                 </button>
+                <button type="button" onClick={() => { setSelfPopOpen(false); setSidebarOpen(false); setSettingsTab('cosmetics'); setSettings(true); }}>
+                  <IcSparkles size={14} /> Cosméticos Nitro
+                </button>
                 <button type="button" onClick={() => { setSelfPopOpen(false); setSidebarOpen(false); setSettingsTab('profile'); setSettings(true); }}>
                   <IcEdit size={14} /> Editar perfil
                 </button>
@@ -3660,7 +3740,8 @@ export default function Workspace() {
             </section>
           )}
 
-          <div className="rc-self">
+          <div className={`rc-self ${user.cosmetics?.nameplate ? 'rc-has-nameplate' : ''}`}>
+            <NameplateBackdrop nameplate={user.cosmetics?.nameplate} />
             <button
               type="button"
               className="rc-self-profile"
@@ -3671,8 +3752,19 @@ export default function Workspace() {
                 setSelfPopOpen(next);
               }}
             >
-              <Avatar avatar={avatar(user.avatar, user.display_name)} size={34} />
-              <span><strong>{user.display_name}</strong><small>{call ? 'Em voz' : (user.custom_status || 'Online')}</small></span>
+              <AvatarWithCosmetics
+                avatar={avatar(user.avatar, user.display_name)}
+                name={user.display_name}
+                size={34}
+                cosmetics={user.cosmetics}
+                presenceStatus={(user.presence_status as PresencePreference | undefined) || 'online'}
+                showPresence
+                dotCutout="var(--bg-deep)"
+              />
+              <span>
+                <strong><StyledDisplayName name={user.display_name} cosmetics={user.cosmetics} /></strong>
+                <small>{call ? 'Em voz' : (user.custom_status || (user.presence_status === 'invisible' ? 'Invisível' : user.presence_status === 'dnd' ? 'Não perturbar' : user.presence_status === 'idle' ? 'Ausente' : 'Disponível'))}</small>
+              </span>
             </button>
             <div className="rc-self-controls">
               {(() => {
@@ -3760,11 +3852,16 @@ export default function Workspace() {
             </div>
           ) : activeDmThread ? (
             <>
-              <span className="rc-member-avatar">
-                <Avatar avatar={avatar(activeDmThread.peer.avatar, activeDmThread.peer.display_name)} size={26} />
-                <i className={`rc-presence ${activeDmThread.peer.online ? 'online' : ''}`} />
-              </span>
-              <strong>{activeDmThread.peer.display_name}</strong>
+              <AvatarWithCosmetics
+                avatar={avatar(activeDmThread.peer.avatar, activeDmThread.peer.display_name)}
+                name={activeDmThread.peer.display_name}
+                size={26}
+                cosmetics={activeDmThread.peer.cosmetics}
+                presenceStatus={activeDmThread.peer.presence_status ?? (activeDmThread.peer.online ? 'online' : 'offline')}
+                showPresence
+                dotCutout="var(--bg)"
+              />
+              <strong><StyledDisplayName name={activeDmThread.peer.display_name} cosmetics={activeDmThread.peer.cosmetics} /></strong>
               <span className="rc-header-description">
                 {activeDmThread.peer.custom_status || `@${activeDmThread.peer.username}`}
               </span>
@@ -3923,6 +4020,7 @@ export default function Workspace() {
             <CallStage
               channelId={call.channelId}
               callPeers={callPeers}
+              cosmeticsByUser={cosmeticsByUser}
               userId={user.id}
               local={local}
               avatarOf={avatar}
@@ -4723,6 +4821,7 @@ export default function Workspace() {
           onSaveProfile={async patch => {
             const result = await api<{ user: User }>('/auth/me', 'PATCH', patch);
             setUser(result.user);
+            setDetail(prev => prev ? { ...prev, members: prev.members.map(m => m.id === result.user.id ? { ...m, ...result.user } : m) } : prev);
             setNotice('Perfil atualizado.');
           }}
           onServerTagChange={setUser}

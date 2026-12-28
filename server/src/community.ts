@@ -16,9 +16,26 @@ import {
 } from './serverExtras.js';
 import { isAllowedGifUrl } from './gifSources.js';
 
+type PresencePreference = 'online' | 'idle' | 'dnd' | 'invisible';
+type PresenceStatus = 'online' | 'idle' | 'dnd' | 'offline';
+type NameStyleFont = 'default' | 'pixel' | 'cyber' | 'serif' | 'bubble' | 'marker' | 'gothic' | 'cursive' | 'glitch' | 'stencil' | 'comic' | 'mono';
+type NameStyleEffect = 'solid' | 'gradient' | 'neon' | 'toon' | 'pop' | 'gummy' | 'prism' | 'gold' | 'fire' | 'ice' | 'glitch' | 'chrome' | 'holo' | 'emboss';
+type ProfileSurface = 'dark' | 'tinted' | 'light';
+type UserCosmetics = {
+  avatar_deco?: string;
+  profile_effect?: string;
+  nameplate?: string;
+  name_font?: NameStyleFont;
+  name_effect?: NameStyleEffect;
+  name_color_a?: string;
+  name_color_b?: string;
+  profile_color_b?: string;
+  profile_surface?: ProfileSurface;
+};
 type User = {
   id: string; username: string; display_name: string; email: string; avatar: string; bio: string; custom_status: string;
-  banner: string; pronouns: string; profile_color: string; profile_tag: string; created_at: number; server_tag_id?: string | null;
+  banner: string; pronouns: string; profile_color: string; profile_tag: string;
+  cosmetics?: string | UserCosmetics; presence_status?: string; created_at: number; server_tag_id?: string | null;
 };
 type Session = { user: User; hash: string; expires: number };
 type Voice = { userId: string; channelId: string; serverId: string; name: string; avatar: string;
@@ -50,11 +67,121 @@ function serverTagOf(userId: string, tagServerId?: string | null) {
   const row = one('SELECT s.id,s.name,s.tag_text,s.tag_icon,s.tag_color FROM servers s JOIN server_members m ON m.server_id=s.id AND m.user_id=? WHERE s.id=? AND s.tag_text<>\'\'', userId, sid);
   return row ? { server_id: row.id, server_name: row.name, text: row.tag_text, icon: row.tag_icon || '', color: row.tag_color || '' } : null;
 }
-const publicUser = (u: User) => ({
-  id: u.id, username: u.username, display_name: u.display_name, avatar: u.avatar || '',
+const COSMETIC_SLUGS = new Set([
+  // Curated & Shape-Adaptive Avatar decorations
+  'sakura', 'sakura-void', 'cyber', 'crimson-cyber', 'inferno', 'blue-fire',
+  'celestial', 'arcane', 'emerald-arcane', 'kitsune', 'gold-kitsune',
+  'frost', 'rose-crystal', 'arcade',
+  'souls-ember', 'hextech', 'star-guardian', 'shadow-isles', 'black-hole', 'noxus',
+  'plasma', 'aurora', 'crimson-thorn', 'void-halo', 'golden-laurel',
+  'frost-crystal', 'starlight', 'toxic-hazard', 'synthwave', 'pixel-heart', 'solar-flare', 'void',
+  // Animated Sprite & VFX Profile effects
+  'sakura-petals', 'abyssal-blossom', 'crimson-petals',
+  'cyber-scan', 'dragon-storm', 'toxic-cyber', 'crimson-cyber-fx',
+  'black-hole-vortex', 'souls-ash', 'hextech-surge',
+  'stardust', 'flame-embers', 'aurora-mist', 'matrix-rain',
+  'electric-arc', 'frost-drift', 'void-ripples', 'petal-storm', 'kitsune-wisps', 'arcane-sigil', 'pixel-rush',
+  // Panoramic Nameplates
+  'sakura-mist', 'sakura-void-plate', 'kitsune-shrine', 'cyber-rain', 'emerald-cyber', 'crimson-cyber-plate',
+  'magma-core', 'blue-fire-plate', 'violet-nebula', 'frost-glass', 'golden-supernova', 'synth-horizon',
+  'souls-bonfire', 'hextech-vault', 'black-hole-horizon', 'star-guardian-sky', 'shadow-isles-mist',
+  'emerald-grid', 'midnight-stars', 'toxic-pulse', 'royal-velvet', 'gold-circuit',
+  'arcane-tome', 'crimson-roses', 'arcade-neon', 'supernova',
+]);
+const NAME_FONTS: readonly NameStyleFont[] = ['default', 'pixel', 'cyber', 'serif', 'bubble', 'marker', 'gothic', 'cursive', 'glitch', 'stencil', 'comic', 'mono'];
+const NAME_EFFECTS: readonly NameStyleEffect[] = ['solid', 'gradient', 'neon', 'toon', 'pop', 'gummy', 'prism', 'gold', 'fire', 'ice', 'glitch', 'chrome', 'holo', 'emboss'];
+const PROFILE_SURFACES: readonly ProfileSurface[] = ['dark', 'tinted', 'light'];
+const PRESENCE_PREFS: readonly PresencePreference[] = ['online', 'idle', 'dnd', 'invisible'];
+const FORGE_RE = /^forge:[a-z0-9-]{2,16}:#[0-9a-fA-F]{6}:#[0-9a-fA-F]{6}$/;
+
+function parseCosmetics(raw: unknown): UserCosmetics {
+  let obj: Record<string, unknown> | null = null;
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) obj = parsed as Record<string, unknown>;
+    } catch { obj = null; }
+  } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    obj = raw as Record<string, unknown>;
+  }
+  if (!obj) return {};
+  const out: UserCosmetics = {};
+  const validToken = (v: unknown) => typeof v === 'string' && (COSMETIC_SLUGS.has(v) || FORGE_RE.test(v));
+  if (validToken(obj.avatar_deco)) out.avatar_deco = String(obj.avatar_deco).toLowerCase();
+  if (validToken(obj.profile_effect)) out.profile_effect = String(obj.profile_effect).toLowerCase();
+  if (validToken(obj.nameplate)) out.nameplate = String(obj.nameplate).toLowerCase();
+  if (typeof obj.name_font === 'string' && NAME_FONTS.includes(obj.name_font as NameStyleFont) && obj.name_font !== 'default') {
+    out.name_font = obj.name_font as NameStyleFont;
+  }
+  if (typeof obj.name_effect === 'string' && NAME_EFFECTS.includes(obj.name_effect as NameStyleEffect) && obj.name_effect !== 'solid') {
+    out.name_effect = obj.name_effect as NameStyleEffect;
+  }
+  if (typeof obj.name_color_a === 'string' && /^#[0-9a-fA-F]{6}$/.test(obj.name_color_a)) out.name_color_a = obj.name_color_a.toLowerCase();
+  if (typeof obj.name_color_b === 'string' && /^#[0-9a-fA-F]{6}$/.test(obj.name_color_b)) out.name_color_b = obj.name_color_b.toLowerCase();
+  if (typeof obj.profile_color_b === 'string' && /^#[0-9a-fA-F]{6}$/.test(obj.profile_color_b)) out.profile_color_b = obj.profile_color_b.toLowerCase();
+  if (typeof obj.profile_surface === 'string' && PROFILE_SURFACES.includes(obj.profile_surface as ProfileSurface) && obj.profile_surface !== 'dark') {
+    out.profile_surface = obj.profile_surface as ProfileSurface;
+  }
+  return out;
+}
+
+function sanitizeCosmetics(raw: unknown): UserCosmetics {
+  if (raw == null || raw === '') return {};
+  if (typeof raw !== 'object' || Array.isArray(raw)) fail(400, 'Cosméticos inválidos.');
+  const obj = raw as Record<string, unknown>;
+  const out: UserCosmetics = {};
+  const checkSlugOrForge = (key: 'avatar_deco' | 'profile_effect' | 'nameplate', label: string) => {
+    const val = obj[key];
+    if (val === undefined || val === null || val === '') return;
+    if (typeof val !== 'string') fail(400, `${label} inválido.`);
+    const clean = val.trim().toLowerCase();
+    if (!COSMETIC_SLUGS.has(clean) && !FORGE_RE.test(clean)) fail(400, `${label} inválido.`);
+    out[key] = clean;
+  };
+  checkSlugOrForge('avatar_deco', 'Decoração de avatar');
+  checkSlugOrForge('profile_effect', 'Efeito de perfil');
+  checkSlugOrForge('nameplate', 'Placa de identificação');
+
+  if (obj.name_font !== undefined && obj.name_font !== '') {
+    if (typeof obj.name_font !== 'string' || !NAME_FONTS.includes(obj.name_font as NameStyleFont)) fail(400, 'Fonte do nome inválida.');
+    if (obj.name_font !== 'default') out.name_font = obj.name_font as NameStyleFont;
+  }
+  if (obj.name_effect !== undefined && obj.name_effect !== '') {
+    if (typeof obj.name_effect !== 'string' || !NAME_EFFECTS.includes(obj.name_effect as NameStyleEffect)) fail(400, 'Efeito do nome inválido.');
+    if (obj.name_effect !== 'solid') out.name_effect = obj.name_effect as NameStyleEffect;
+  }
+  for (const cKey of ['name_color_a', 'name_color_b', 'profile_color_b'] as const) {
+    const val = obj[cKey];
+    if (val === undefined || val === null || val === '') continue;
+    const clean = hexColor(val);
+    if (clean) out[cKey] = clean;
+  }
+  if (obj.profile_surface !== undefined && obj.profile_surface !== '') {
+    if (typeof obj.profile_surface !== 'string' || !PROFILE_SURFACES.includes(obj.profile_surface as ProfileSurface)) fail(400, 'Estilo de cartão inválido.');
+    if (obj.profile_surface !== 'dark') out.profile_surface = obj.profile_surface as ProfileSurface;
+  }
+  return out;
+}
+
+function parsePresencePreference(raw: unknown): PresencePreference {
+  if (typeof raw === 'string' && PRESENCE_PREFS.includes(raw as PresencePreference)) return raw as PresencePreference;
+  return 'online';
+}
+
+function validatePresencePreference(raw: unknown): PresencePreference {
+  if (typeof raw !== 'string' || !PRESENCE_PREFS.includes(raw as PresencePreference)) fail(400, 'Status de presença inválido.');
+  return raw as PresencePreference;
+}
+
+const selfUser = (u: User) => ({
+  id: u.id, username: u.username, email: u.email, display_name: u.display_name, avatar: u.avatar || '',
   bio: u.bio || '', custom_status: u.custom_status || '', banner: u.banner || '',
   pronouns: u.pronouns || '', profile_color: u.profile_color || '', profile_tag: u.profile_tag || '',
-  created_at: Number(u.created_at || 0), server_tag: serverTagOf(u.id),
+  cosmetics: parseCosmetics(u.cosmetics),
+  presence_status: parsePresencePreference(u.presence_status),
+  server_tag_id: u.server_tag_id ?? null,
+  created_at: Number(u.created_at || 0),
+  server_tag: serverTagOf(u.id, u.server_tag_id),
 });
 
 class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
@@ -124,7 +251,7 @@ function sessionOf(req: IncomingMessage): Session | undefined {
   const token = req.headers.cookie?.split(';').map(v => v.trim()).find(v => v.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
   if (!token || !/^[a-f0-9]{64}$/.test(token)) return;
   const hash = digest(token);
-  const row = one('SELECT u.id,u.username,u.email,u.display_name,u.avatar,u.bio,u.custom_status,u.banner,u.pronouns,u.profile_color,u.profile_tag,u.server_tag_id,u.created_at,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?', hash, Date.now());
+  const row = one('SELECT u.id,u.username,u.email,u.display_name,u.avatar,u.bio,u.custom_status,u.banner,u.pronouns,u.profile_color,u.profile_tag,u.cosmetics,u.presence_status,u.server_tag_id,u.created_at,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?', hash, Date.now());
   if (row) return { user: row as User, hash, expires: row.expires_at };
 }
 function originAllowed(req: IncomingMessage): boolean {
@@ -377,7 +504,7 @@ async function facebookEmbed(id: string): Promise<LinkEmbed> {
 }
 
 const messageSQL = `
-  SELECT m.*, u.username, u.display_name, u.avatar, u.profile_tag,
+  SELECT m.*, u.username, u.display_name, u.avatar, u.profile_tag, u.cosmetics AS user_cosmetics,
     a.id AS attachment_id, a.name AS attachment_name, a.mime AS attachment_mime, a.size AS attachment_size, COALESCE(a.spoiler, 0) AS attachment_spoiler,
     rm.id AS reply_id, rm.user_id AS reply_user_id, rm.content AS reply_content,
     ru.display_name AS reply_display_name, ru.username AS reply_username
@@ -388,7 +515,7 @@ const messageSQL = `
   LEFT JOIN users ru ON ru.id = rm.user_id
 `;
 const dmMessageSQL = `
-  SELECT m.*, u.username, u.display_name, u.avatar, u.profile_tag,
+  SELECT m.*, u.username, u.display_name, u.avatar, u.profile_tag, u.cosmetics AS user_cosmetics,
     a.id AS attachment_id, a.name AS attachment_name, a.mime AS attachment_mime, a.size AS attachment_size, COALESCE(a.spoiler, 0) AS attachment_spoiler,
     rm.id AS reply_id, rm.user_id AS reply_user_id, rm.content AS reply_content,
     ru.display_name AS reply_display_name, ru.username AS reply_username
@@ -432,8 +559,8 @@ function hydrateRows(rows: Record<string, any>[], rxMap: Map<number, { emoji: st
       username: r.reply_username,
       content: String(r.reply_content || '').slice(0, 140),
     } : null;
-    const { reply_id, reply_user_id, reply_content, reply_display_name, reply_username, ...rest } = r;
-    return { ...rest, server_tag: serverTagOf(String(r.user_id)), reply_to, reactions: rxMap.get(Number(r.id)) || [] };
+    const { reply_id, reply_user_id, reply_content, reply_display_name, reply_username, user_cosmetics, ...rest } = r;
+    return { ...rest, cosmetics: parseCosmetics(user_cosmetics), server_tag: serverTagOf(String(r.user_id)), reply_to, reactions: rxMap.get(Number(r.id)) || [] };
   });
 }
 function hydrateMessages(rows: Record<string, any>[]) {
@@ -496,15 +623,34 @@ export function createCommunity(app: Express) {
   function isOnline(userId: string) {
     return [...clients].some(c => c.session.user.id === userId && c.ws.readyState === WebSocket.OPEN);
   }
+  function effectivePresence(userId: string, stored?: string | null): { online: boolean; presence_status: PresenceStatus } {
+    const raw = stored !== undefined ? stored : one<{ presence_status?: string }>('SELECT presence_status FROM users WHERE id=?', userId)?.presence_status;
+    const pref = parsePresencePreference(raw);
+    const connected = isOnline(userId);
+    if (!connected || pref === 'invisible') return { online: false, presence_status: 'offline' };
+    return { online: true, presence_status: pref };
+  }
+  const publicUser = (u: User) => {
+    const eff = effectivePresence(u.id, u.presence_status);
+    return {
+      id: u.id, username: u.username, display_name: u.display_name, avatar: u.avatar || '',
+      bio: u.bio || '', custom_status: u.custom_status || '', banner: u.banner || '',
+      pronouns: u.pronouns || '', profile_color: u.profile_color || '', profile_tag: u.profile_tag || '',
+      cosmetics: parseCosmetics(u.cosmetics),
+      presence_status: eff.presence_status,
+      online: eff.online,
+      created_at: Number(u.created_at || 0), server_tag: serverTagOf(u.id),
+    };
+  };
   function notifyPresence(userId: string) {
-    const online = isOnline(userId);
+    const eff = effectivePresence(userId);
     const serverUsers = new Set<string>();
     for (const row of all('SELECT server_id FROM server_members WHERE user_id=?', userId)) {
-      broadcast(row.server_id, { type: 'presence:update', userId, online });
+      broadcast(row.server_id, { type: 'presence:update', userId, online: eff.online, presence_status: eff.presence_status });
       for (const m of all<{ user_id: string }>('SELECT user_id FROM server_members WHERE server_id=?', row.server_id)) serverUsers.add(m.user_id);
     }
     for (const peerId of relatedPeerIds(userId)) {
-      if (!serverUsers.has(peerId)) sendToUser(peerId, { type: 'presence:update', userId, online });
+      if (!serverUsers.has(peerId)) sendToUser(peerId, { type: 'presence:update', userId, online: eff.online, presence_status: eff.presence_status });
     }
   }
   function broadcastStreamViewers(serverId: string, channelId: string, streamKey: string) {
@@ -615,7 +761,7 @@ export function createCommunity(app: Express) {
     res.status(201).json({
       user: {
         id: userId, username, email, display_name: username, avatar: '', bio: '', custom_status: '',
-        banner: '', pronouns: '', profile_color: '', profile_tag: '', created_at: now,
+        banner: '', pronouns: '', profile_color: '', profile_tag: '', cosmetics: {}, presence_status: 'online', created_at: now,
       },
     });
   }));
@@ -631,7 +777,7 @@ export function createCommunity(app: Express) {
     // A reset can complete while scrypt is running.
     if (!user || !valid || !one('SELECT 1 FROM users WHERE id=? AND password_hash=?', user.id, user.password_hash)) fail(401, 'Login ou senha incorretos.');
     newSession(req, res, user.id);
-    res.json({ user: { ...publicUser(user as User), email: user.email } });
+    res.json({ user: selfUser(user as User) });
   }));
 
   api.post('/auth/reset-password', route(async (req, res) => {
@@ -752,7 +898,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     const user = one<User>('SELECT * FROM users WHERE id=?', entry.userId);
     if (!user) { res.status(404).json({ error: 'Usuário não encontrado.' }); return; }
     newSession(req, res, user.id);
-    res.json({ status: 'ready', user: { ...publicUser(user), email: user.email } });
+    res.json({ status: 'ready', user: selfUser(user) });
   }));
 
   api.get('/auth/google', route((req, res) => {
@@ -921,7 +1067,17 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     broadcast(row.server_id, { type: 'stream:thumb', serverId: row.server_id, channelId, streamKey, updatedAt });
   });
   api.use('/cinema', cinema.router);
-  api.get('/auth/me', route((_req, res) => { const u = me(res).user; res.json({ user: { ...u, server_tag: serverTagOf(u.id, u.server_tag_id) } }); }));
+  api.get('/auth/me', route((_req, res) => { const u = me(res).user; res.json({ user: selfUser(u) }); }));
+  api.put('/auth/me/presence', route((req, res) => {
+    const user = me(res).user;
+    const status = validatePresencePreference(req.body?.status ?? req.body?.presence_status);
+    run('UPDATE users SET presence_status=? WHERE id=?', status, user.id);
+    const updatedUser: User = { ...user, presence_status: status };
+    for (const c of clients) if (c.session.user.id === user.id) c.session.user = updatedUser;
+    sendToUser(user.id, { type: 'self:presence', presence_status: status });
+    notifyPresence(user.id);
+    res.json({ user: selfUser(updatedUser) });
+  }));
   api.put('/auth/me/server-tag', route((req, res) => {
     const user = me(res).user;
     const raw = req.body?.server_id;
@@ -941,7 +1097,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
       for (const m of all<{ user_id: string }>('SELECT user_id FROM server_members WHERE server_id=?', row.server_id)) serverUsers.add(m.user_id);
     }
     for (const peerId of relatedPeerIds(user.id)) if (!serverUsers.has(peerId)) sendToUser(peerId, { type: 'user:update', user: publicUpdate });
-    res.json({ user: { ...updatedUser, server_tag: publicUpdate.server_tag } });
+    res.json({ user: selfUser(updatedUser) });
   }));
   async function resolveEmbed(provider: 'youtube' | 'fxtwitter' | 'instagram' | 'facebook', id: string, userId: string) {
     const key = `${provider}:${id}`;
@@ -1024,13 +1180,15 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     const pronouns = req.body?.pronouns === undefined ? (user.pronouns || '') : singleLineText(req.body?.pronouns, 0, 24, 'Pronomes');
     const profileColor = req.body?.profile_color === undefined ? (user.profile_color || '') : hexColor(req.body?.profile_color);
     const profileTag = req.body?.profile_tag === undefined ? (user.profile_tag || '') : singleLineText(req.body?.profile_tag, 0, 10, 'Tag');
+    const cosmeticsObj = req.body?.cosmetics === undefined ? parseCosmetics(user.cosmetics) : sanitizeCosmetics(req.body?.cosmetics);
+    const cosmeticsJson = JSON.stringify(cosmeticsObj);
     run(
-      'UPDATE users SET display_name=?,avatar=?,bio=?,custom_status=?,banner=?,pronouns=?,profile_color=?,profile_tag=? WHERE id=?',
-      name, avatar, bio, customStatus, banner, pronouns, profileColor, profileTag, user.id
+      'UPDATE users SET display_name=?,avatar=?,bio=?,custom_status=?,banner=?,pronouns=?,profile_color=?,profile_tag=?,cosmetics=? WHERE id=?',
+      name, avatar, bio, customStatus, banner, pronouns, profileColor, profileTag, cosmeticsJson, user.id
     );
     const updatedUser: User = {
       ...user, display_name: name, avatar, bio, custom_status: customStatus,
-      banner, pronouns, profile_color: profileColor, profile_tag: profileTag,
+      banner, pronouns, profile_color: profileColor, profile_tag: profileTag, cosmetics: cosmeticsObj,
     };
     const publicUpdate = publicUser(updatedUser);
     for (const c of clients) if (c.session.user.id === user.id) {
@@ -1046,7 +1204,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     for (const peerId of relatedPeerIds(user.id)) {
       if (!serverUsers.has(peerId)) sendToUser(peerId, { type: 'user:update', user: publicUpdate });
     }
-    res.json({ user: { ...updatedUser, server_tag: publicUpdate.server_tag } });
+    res.json({ user: selfUser(updatedUser) });
   }));
 
   function formatServerRow(srv: Record<string, any>, myId: string, role?: string) {
@@ -1092,15 +1250,17 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     const serverId = String(req.params.id);
     const myId = me(res).user.id;
     const role = member(myId, serverId).role;
-    const online = new Set([...clients].filter(c => c.ws.readyState === WebSocket.OPEN).map(c => c.session.user.id));
     const roleMap = memberRoleIdsMap(serverId);
     res.json({
       server: formatServerRow(one('SELECT * FROM servers WHERE id=?', serverId)!, myId, role),
       categories: all('SELECT * FROM categories WHERE server_id=? ORDER BY position,rowid', serverId),
       channels: all('SELECT * FROM channels WHERE server_id=? ORDER BY position,rowid', serverId),
       roles: serverRolesList(serverId),
-      members: all('SELECT u.id,u.username,u.display_name,u.avatar,u.bio,u.custom_status,u.banner,u.pronouns,u.profile_color,u.profile_tag,u.created_at,m.role,m.joined_at FROM server_members m JOIN users u ON u.id=m.user_id WHERE m.server_id=? ORDER BY m.role DESC,u.display_name', serverId)
-        .map(u => ({ ...u, server_tag: serverTagOf(u.id), joined_at: Number(u.joined_at || 0), role_ids: roleMap.get(u.id) || [], online: online.has(u.id) })),
+      members: all('SELECT u.id,u.username,u.display_name,u.avatar,u.bio,u.custom_status,u.banner,u.pronouns,u.profile_color,u.profile_tag,u.cosmetics,u.presence_status,u.created_at,m.role,m.joined_at FROM server_members m JOIN users u ON u.id=m.user_id WHERE m.server_id=? ORDER BY m.role DESC,u.display_name', serverId)
+        .map(u => {
+          const eff = effectivePresence(u.id, u.presence_status);
+          return { ...u, cosmetics: parseCosmetics(u.cosmetics), server_tag: serverTagOf(u.id), joined_at: Number(u.joined_at || 0), role_ids: roleMap.get(u.id) || [], online: eff.online, presence_status: eff.presence_status };
+        }),
       voices: [...clients].flatMap(c => c.voice?.serverId === serverId ? [c.voice] : []),
       cinemaChannels: cinema.activeChannels().filter(id => one('SELECT 1 FROM channels WHERE id=? AND server_id=?', id, serverId)),
       cinemaMeta: cinema.activeMeta().filter(m => one('SELECT 1 FROM channels WHERE id=? AND server_id=?', m.channelId, serverId)),
@@ -1377,7 +1537,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     if (isBannedFromServer(u.id, row.server_id)) fail(403, 'Você está banido deste servidor.');
     const now = Date.now();
     const inserted = run('INSERT OR IGNORE INTO server_members VALUES (?,?,?,?)', row.server_id, u.id, 'member', now);
-    if (inserted.changes) broadcast(row.server_id, { type: 'member:join', userId: u.id, member: { ...publicUser(u), role: 'member', joined_at: now, role_ids: [], online: true } });
+    if (inserted.changes) broadcast(row.server_id, { type: 'member:join', userId: u.id, member: { ...publicUser(u), role: 'member', joined_at: now, role_ids: [] } });
     res.json({ serverId: row.server_id });
   }));
 
@@ -1680,18 +1840,21 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
   api.get('/users/:id/profile', route((req, res) => {
     const myId = me(res).user.id;
     const targetId = String(req.params.id);
-    const target = one('SELECT id,username,display_name,email,avatar,bio,custom_status,banner,pronouns,profile_color,profile_tag,created_at FROM users WHERE id=?', targetId) as User | undefined;
+    const target = one('SELECT id,username,display_name,email,avatar,bio,custom_status,banner,pronouns,profile_color,profile_tag,cosmetics,presence_status,created_at FROM users WHERE id=?', targetId) as User | undefined;
     if (!target) fail(404, 'Usuário não encontrado.');
     if (!canInteractWithUser(myId, targetId)) fail(403, 'Sem permissão para ver este perfil.');
     const mutualFriends = myId === targetId ? [] : all(
-      `SELECT u.id,u.username,u.display_name,u.avatar,u.custom_status,u.profile_tag
+      `SELECT u.id,u.username,u.display_name,u.avatar,u.custom_status,u.profile_tag,u.cosmetics,u.presence_status
        FROM friendships f1
        JOIN friendships f2 ON f1.friend_id=f2.friend_id
        JOIN users u ON u.id=f1.friend_id
        WHERE f1.user_id=? AND f1.status='accepted' AND f2.user_id=? AND f2.status='accepted'
        ORDER BY u.display_name`,
       myId, targetId
-    ).map(u => ({ ...u, online: isOnline(u.id) }));
+    ).map(u => {
+      const eff = effectivePresence(u.id, u.presence_status);
+      return { ...u, cosmetics: parseCosmetics(u.cosmetics), online: eff.online, presence_status: eff.presence_status };
+    });
     const mutualServers = myId === targetId ? [] : all(
       `SELECT s.id,s.name,s.icon,m2.role AS role
        FROM server_members m1
@@ -1704,7 +1867,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     const ownedCount = Number(one('SELECT count(*) AS n FROM servers WHERE owner_id=?', targetId)?.n || 0);
     const noteRow = one('SELECT note FROM user_notes WHERE owner_id=? AND target_id=?', myId, targetId);
     res.json({
-      user: { ...publicUser(target), online: isOnline(targetId) },
+      user: publicUser(target),
       relationship: relationshipBetween(myId, targetId),
       mutual_friends: mutualFriends,
       mutual_servers: mutualServers,
@@ -1730,26 +1893,35 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
   api.get('/friends', route((_req, res) => {
     const myId = me(res).user.id;
     const friends = all(
-      `SELECT u.id,u.username,u.display_name,u.avatar,u.bio,u.custom_status,u.banner,u.pronouns,u.profile_color,u.profile_tag,u.created_at,f.accepted_at AS friends_since
+      `SELECT u.id,u.username,u.display_name,u.avatar,u.bio,u.custom_status,u.banner,u.pronouns,u.profile_color,u.profile_tag,u.cosmetics,u.presence_status,u.created_at,f.accepted_at AS friends_since
        FROM friendships f JOIN users u ON u.id=f.friend_id
        WHERE f.user_id=? AND f.status='accepted'
        ORDER BY u.display_name`,
       myId
-    ).map(u => ({ ...u, online: isOnline(u.id) }));
+    ).map(u => {
+      const eff = effectivePresence(u.id, u.presence_status);
+      return { ...u, cosmetics: parseCosmetics(u.cosmetics), online: eff.online, presence_status: eff.presence_status };
+    });
     const incoming = all(
-      `SELECT u.id,u.username,u.display_name,u.avatar,u.custom_status,u.profile_tag,f.created_at
+      `SELECT u.id,u.username,u.display_name,u.avatar,u.custom_status,u.profile_tag,u.cosmetics,u.presence_status,f.created_at
        FROM friendships f JOIN users u ON u.id=f.user_id
        WHERE f.friend_id=? AND f.status='pending'
        ORDER BY f.created_at DESC`,
       myId
-    ).map(u => ({ ...u, online: isOnline(u.id) }));
+    ).map(u => {
+      const eff = effectivePresence(u.id, u.presence_status);
+      return { ...u, cosmetics: parseCosmetics(u.cosmetics), online: eff.online, presence_status: eff.presence_status };
+    });
     const outgoing = all(
-      `SELECT u.id,u.username,u.display_name,u.avatar,u.custom_status,u.profile_tag,f.created_at
+      `SELECT u.id,u.username,u.display_name,u.avatar,u.custom_status,u.profile_tag,u.cosmetics,u.presence_status,f.created_at
        FROM friendships f JOIN users u ON u.id=f.friend_id
        WHERE f.user_id=? AND f.status='pending'
        ORDER BY f.created_at DESC`,
       myId
-    ).map(u => ({ ...u, online: isOnline(u.id) }));
+    ).map(u => {
+      const eff = effectivePresence(u.id, u.presence_status);
+      return { ...u, cosmetics: parseCosmetics(u.cosmetics), online: eff.online, presence_status: eff.presence_status };
+    });
     const blocked = all(
       `SELECT u.id,u.username,u.display_name,u.avatar,f.created_at
        FROM friendships f JOIN users u ON u.id=f.friend_id
@@ -1840,7 +2012,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
   // ---------- Mensagens Diretas (DMs) ----------
   function formatDmThread(row: Record<string, any>, myId: string) {
     const peerId = row.user1_id === myId ? row.user2_id : row.user1_id;
-    const peer = one('SELECT id,username,display_name,email,avatar,bio,custom_status,banner,pronouns,profile_color,profile_tag,created_at FROM users WHERE id=?', peerId) as User;
+    const peer = one('SELECT id,username,display_name,email,avatar,bio,custom_status,banner,pronouns,profile_color,profile_tag,cosmetics,presence_status,created_at FROM users WHERE id=?', peerId) as User;
     const lastMsg = one(
       `SELECT m.id,m.user_id,m.content,m.created_at,a.name AS attachment_name
        FROM dm_messages m LEFT JOIN dm_attachments a ON a.message_id=m.id
@@ -1850,7 +2022,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     return {
       id: row.id,
       last_message_at: Number(row.last_message_at),
-      peer: { ...publicUser(peer), online: isOnline(peerId) },
+      peer: publicUser(peer),
       relationship: relationshipBetween(myId, peerId),
       last_message: lastMsg ? {
         id: lastMsg.id,

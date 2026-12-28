@@ -373,12 +373,38 @@ export function VolumeDuo({
 }
 
 // ---------------------------------------------------------------- ThemeSelector
-export type Theme = "dark" | "toxic" | "violet" | "light" | "contrast";
+export type Theme =
+  | "dark"
+  | "midnight"
+  | "crimson"
+  | "aurora"
+  | "sakura"
+  | "cyberpunk"
+  | "sunset"
+  | "abyss"
+  | "royal"
+  | "emerald"
+  | "souls"
+  | "hextech"
+  | "noxus"
+  | "starguardian"
+  | "vaporwave"
+  | "obsidian"
+  | "toxic"
+  | "violet"
+  | "light"
+  | "contrast";
+
+const ALL_THEMES = new Set<Theme>([
+  "dark", "midnight", "crimson", "aurora", "sakura", "cyberpunk", "sunset",
+  "abyss", "royal", "emerald", "souls", "hextech", "noxus", "starguardian",
+  "vaporwave", "obsidian", "toxic", "violet", "light", "contrast",
+]);
 
 export function loadTheme(): Theme {
   try {
-    const t = localStorage.getItem("resenhacast:theme");
-    if (t === "light" || t === "contrast" || t === "dark" || t === "toxic" || t === "violet") return t;
+    const t = localStorage.getItem("resenhacast:theme") as Theme | null;
+    if (t && ALL_THEMES.has(t)) return t;
   } catch {
     /* padrão */
   }
@@ -396,6 +422,21 @@ export function applyTheme(t: Theme) {
 
 export const THEME_OPTIONS: { t: Theme; icon: ReactNode; label: string; swatch: string }[] = [
   { t: "dark", icon: <IcMoon size={15} />, label: "Padrão (Slate)", swatch: "#39B9EB" },
+  { t: "midnight", icon: <IcMoon size={15} />, label: "Meia-Noite Onyx", swatch: "#60a5fa" },
+  { t: "souls", icon: <IcCrown size={15} />, label: "Cinzas de Lothric", swatch: "#f59e0b" },
+  { t: "hextech", icon: <IcStar size={15} />, label: "Piltover Hextech", swatch: "#22d3ee" },
+  { t: "starguardian", icon: <IcStar size={15} />, label: "Guardiã Estelar", swatch: "#f472b6" },
+  { t: "noxus", icon: <IcCrown size={15} />, label: "Trono de Noxus", swatch: "#ef4444" },
+  { t: "vaporwave", icon: <IcStar size={15} />, label: "Synthwave 80s", swatch: "#e879f9" },
+  { t: "obsidian", icon: <IcMoon size={15} />, label: "Obsidiana Pura", swatch: "#cbd5e1" },
+  { t: "sakura", icon: <IcStar size={15} />, label: "Sakura Velvet", swatch: "#f472b6" },
+  { t: "cyberpunk", icon: <IcStar size={15} />, label: "Cyber Night", swatch: "#00f5d4" },
+  { t: "crimson", icon: <IcStar size={15} />, label: "Brasa Rubra", swatch: "#f43f5e" },
+  { t: "aurora", icon: <IcStar size={15} />, label: "Aurora Boreal", swatch: "#22d38a" },
+  { t: "sunset", icon: <IcStar size={15} />, label: "Crepúsculo Solar", swatch: "#fb923c" },
+  { t: "abyss", icon: <IcStar size={15} />, label: "Abismo Cósmico", swatch: "#818cf8" },
+  { t: "royal", icon: <IcCrown size={15} />, label: "Ouro Imperial", swatch: "#fbbf24" },
+  { t: "emerald", icon: <IcStar size={15} />, label: "Esmeralda Matrix", swatch: "#34d399" },
   { t: "toxic", icon: <IcStar size={15} />, label: "Toxic 2000", swatch: "#39ff14" },
   { t: "violet", icon: <IcStar size={15} />, label: "Luminous Violet", swatch: "#a855f7" },
   { t: "light", icon: <IcSun size={15} />, label: "Claro", swatch: "#ffffff" },
@@ -492,15 +533,21 @@ export function UserPopup({
     if (mobile) return; // bottom sheet não precisa de clamp
     const el = ref.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
-    const pad = 10;
-    let left = x;
-    let top = y;
-    if (left + r.width + pad > window.innerWidth) left = window.innerWidth - r.width - pad;
-    if (top + r.height + pad > window.innerHeight) top = window.innerHeight - r.height - pad;
-    left = Math.max(pad, left);
-    top = Math.max(pad, top);
-    setPos({ left, top, ready: true });
+    const clampPos = () => {
+      const r = el.getBoundingClientRect();
+      const pad = 12;
+      let left = x;
+      let top = y;
+      if (left + r.width + pad > window.innerWidth) left = window.innerWidth - r.width - pad;
+      if (top + r.height + pad > window.innerHeight) top = window.innerHeight - r.height - pad;
+      left = Math.max(pad, left);
+      top = Math.max(pad, top);
+      setPos({ left, top, ready: true });
+    };
+    clampPos();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(clampPos) : null;
+    ro?.observe(el);
+    return () => ro?.disconnect();
   }, [x, y, mobile]);
 
   useEffect(() => {

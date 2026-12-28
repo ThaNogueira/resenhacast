@@ -1,3 +1,21 @@
+export type PresenceStatus = 'online' | 'idle' | 'dnd' | 'offline';
+export type PresencePreference = 'online' | 'idle' | 'dnd' | 'invisible';
+export type NameStyleFont = 'default' | 'pixel' | 'cyber' | 'serif' | 'bubble' | 'marker' | 'gothic' | 'cursive' | 'glitch' | 'stencil' | 'comic' | 'mono';
+export type NameStyleEffect = 'solid' | 'gradient' | 'neon' | 'toon' | 'pop' | 'gummy' | 'prism' | 'gold' | 'fire' | 'ice' | 'glitch' | 'chrome' | 'holo' | 'emboss';
+export type ProfileSurface = 'dark' | 'tinted' | 'light';
+
+export interface UserCosmetics {
+  avatar_deco?: string;
+  profile_effect?: string;
+  nameplate?: string;
+  name_font?: NameStyleFont;
+  name_effect?: NameStyleEffect;
+  name_color_a?: string;
+  name_color_b?: string;
+  profile_color_b?: string;
+  profile_surface?: ProfileSurface;
+}
+
 export interface User {
   id: string;
   username: string;
@@ -10,6 +28,8 @@ export interface User {
   pronouns?: string;
   profile_color?: string;
   profile_tag?: string;
+  cosmetics?: UserCosmetics;
+  presence_status?: PresenceStatus | PresencePreference;
   created_at?: number;
   server_tag_id?: string | null;
   server_tag?: ServerTag | null;
@@ -77,6 +97,7 @@ export interface Message {
   display_name: string;
   avatar: string;
   profile_tag?: string;
+  cosmetics?: UserCosmetics;
   server_tag?: ServerTag | null;
   content: string;
   created_at: number;
@@ -188,7 +209,7 @@ export type RelationshipStatus = 'self' | 'none' | 'pending_outgoing' | 'pending
 export interface UserProfileData {
   user: User & { online: boolean };
   relationship: { status: RelationshipStatus; friends_since: number | null };
-  mutual_friends: { id: string; username: string; display_name: string; avatar: string; custom_status: string; profile_tag: string; online: boolean }[];
+  mutual_friends: { id: string; username: string; display_name: string; avatar: string; custom_status: string; profile_tag: string; cosmetics?: UserCosmetics; presence_status?: PresenceStatus; online: boolean }[];
   mutual_servers: { id: string; name: string; icon: string; role: 'owner' | 'member' }[];
   owned_server_count: number;
   note: string;

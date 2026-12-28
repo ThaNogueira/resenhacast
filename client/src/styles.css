@@ -25,7 +25,7 @@
   --gloss: rgba(255, 255, 255, 0.10);
   --hairline: rgba(255, 255, 255, 0.06);
   --depth-face: rgba(0, 0, 0, 0.58);
-  --radius: 2px;
+  --radius: 8px;
   --font-display: "Futura", "Jost", "Century Gothic", system-ui, sans-serif;
   --font-body: "Futura", "Jost", "Century Gothic", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
@@ -120,6 +120,456 @@
   --hairline: rgba(20, 30, 48, 0.10);
   --depth-face: rgba(20, 30, 48, 0.18);
   color-scheme: light;
+}
+
+/* SKIN MEIA-NOITE ONYX: preto OLED profundo + azul safira */
+:root[data-theme="midnight"] {
+  --bg: #080a0f;
+  --bg-rail: rgba(12, 16, 24, 0.94);
+  --bg-raise: rgba(17, 22, 34, 0.95);
+  --bg-raise2: rgba(24, 32, 50, 0.96);
+  --glass-top: rgba(140, 185, 255, 0.06);
+  --glass-bot: rgba(3, 5, 10, 0.42);
+  --border: rgba(148, 180, 255, 0.14);
+  --border-strong: rgba(148, 180, 255, 0.30);
+  --text: #f1f5ff;
+  --text-dim: rgba(205, 218, 245, 0.64);
+  --accent: #3b82f6;
+  --accent-neon: #60a5fa;
+  --accent-hover: #93c5fd;
+  --accent-rgb: 96, 165, 250;
+  --accent-soft: rgba(96, 165, 250, 0.18);
+  --accent-glow: rgba(96, 165, 250, 0.42);
+  --accent-fg: #050a14;
+  --icon: #60a5fa;
+  --danger: #fb7185;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --shadow: rgba(0, 0, 0, 0.78);
+  --gloss: rgba(190, 215, 255, 0.18);
+  --hairline: rgba(148, 180, 255, 0.085);
+  --depth-face: rgba(0, 0, 0, 0.64);
+  color-scheme: dark;
+}
+
+/* SKIN BRASA RUBRA: grafite quente + coral escarlate */
+:root[data-theme="crimson"] {
+  --bg: #120a0d;
+  --bg-rail: rgba(24, 14, 18, 0.94);
+  --bg-raise: rgba(33, 19, 25, 0.95);
+  --bg-raise2: rgba(44, 25, 33, 0.96);
+  --glass-top: rgba(255, 160, 180, 0.065);
+  --glass-bot: rgba(8, 3, 5, 0.42);
+  --border: rgba(244, 63, 94, 0.18);
+  --border-strong: rgba(251, 113, 133, 0.36);
+  --text: #fff2f5;
+  --text-dim: rgba(248, 210, 220, 0.66);
+  --accent: #e11d48;
+  --accent-neon: #f43f5e;
+  --accent-hover: #fb7185;
+  --accent-rgb: 244, 63, 94;
+  --accent-soft: rgba(244, 63, 94, 0.19);
+  --accent-glow: rgba(244, 63, 94, 0.42);
+  --accent-fg: #ffffff;
+  --icon: #fb7185;
+  --danger: #ff4d6d;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --shadow: rgba(0, 0, 0, 0.75);
+  --gloss: rgba(255, 200, 215, 0.18);
+  --hairline: rgba(255, 150, 175, 0.09);
+  --depth-face: rgba(0, 0, 0, 0.62);
+  color-scheme: dark;
+}
+
+/* SKIN AURORA BOREAL: petróleo fundo + esmeralda viva */
+:root[data-theme="aurora"] {
+  --bg: #071112;
+  --bg-rail: rgba(11, 24, 25, 0.94);
+  --bg-raise: rgba(16, 33, 35, 0.95);
+  --bg-raise2: rgba(23, 46, 49, 0.96);
+  --glass-top: rgba(135, 255, 230, 0.065);
+  --glass-bot: rgba(3, 8, 9, 0.42);
+  --border: rgba(34, 211, 138, 0.18);
+  --border-strong: rgba(34, 211, 138, 0.36);
+  --text: #edfcf9;
+  --text-dim: rgba(195, 242, 234, 0.66);
+  --accent: #10b981;
+  --accent-neon: #22d38a;
+  --accent-hover: #6ee7b7;
+  --accent-rgb: 34, 211, 138;
+  --accent-soft: rgba(34, 211, 138, 0.18);
+  --accent-glow: rgba(34, 211, 138, 0.40);
+  --accent-fg: #031510;
+  --icon: #22d38a;
+  --danger: #fb7185;
+  --ok: #39D89B;
+  --warn: #fbbf24;
+  --shadow: rgba(0, 0, 0, 0.74);
+  --gloss: rgba(195, 255, 240, 0.18);
+  --hairline: rgba(120, 245, 210, 0.09);
+  --depth-face: rgba(0, 0, 0, 0.6);
+  color-scheme: dark;
+}
+
+/* SKIN SAKURA VELVET: veludo ameixa + cerejeira rosa */
+:root[data-theme="sakura"] {
+  --bg: #140b14;
+  --bg-rail: rgba(28, 16, 28, 0.90);
+  --bg-raise: rgba(37, 21, 38, 0.92);
+  --bg-raise2: rgba(51, 28, 53, 0.94);
+  --glass-top: rgba(255, 185, 225, 0.08);
+  --glass-bot: rgba(12, 4, 14, 0.45);
+  --border: rgba(244, 114, 182, 0.22);
+  --border-strong: rgba(249, 168, 212, 0.42);
+  --text: #fff1f8;
+  --text-dim: rgba(249, 200, 228, 0.68);
+  --accent: #ec4899;
+  --accent-neon: #f472b6;
+  --accent-hover: #f9a8d4;
+  --accent-rgb: 244, 114, 182;
+  --accent-soft: rgba(244, 114, 182, 0.20);
+  --accent-glow: rgba(244, 114, 182, 0.46);
+  --accent-fg: #ffffff;
+  --icon: #f9a8d4;
+  --danger: #ff4d6d;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --shadow: rgba(0, 0, 0, 0.74);
+  --gloss: rgba(255, 210, 238, 0.22);
+  --hairline: rgba(249, 168, 212, 0.11);
+  --depth-face: rgba(0, 0, 0, 0.6);
+  color-scheme: dark;
+}
+
+/* SKIN CYBER NIGHT: índigo tech + ciano & magenta */
+:root[data-theme="cyberpunk"] {
+  --bg: #060a14;
+  --bg-rail: rgba(11, 17, 34, 0.88);
+  --bg-raise: rgba(17, 25, 50, 0.90);
+  --bg-raise2: rgba(25, 36, 71, 0.93);
+  --glass-top: rgba(0, 245, 212, 0.07);
+  --glass-bot: rgba(3, 5, 16, 0.48);
+  --border: rgba(0, 245, 212, 0.22);
+  --border-strong: rgba(0, 245, 212, 0.46);
+  --text: #ecfeff;
+  --text-dim: rgba(180, 235, 250, 0.68);
+  --accent: #06b6d4;
+  --accent-neon: #00f5d4;
+  --accent-hover: #67e8f9;
+  --accent-rgb: 0, 245, 212;
+  --accent-soft: rgba(0, 245, 212, 0.18);
+  --accent-glow: rgba(0, 245, 212, 0.48);
+  --accent-fg: #03151a;
+  --icon: #00f5d4;
+  --danger: #f43f5e;
+  --ok: #39ff14;
+  --warn: #facc15;
+  --shadow: rgba(0, 0, 0, 0.78);
+  --gloss: rgba(140, 255, 240, 0.22);
+  --hairline: rgba(0, 245, 212, 0.10);
+  --depth-face: rgba(0, 0, 0, 0.64);
+  color-scheme: dark;
+}
+
+/* SKIN CREPÚSCULO SOLAR: roxo poente + laranja âmbar */
+:root[data-theme="sunset"] {
+  --bg: #130b14;
+  --bg-rail: rgba(27, 16, 27, 0.90);
+  --bg-raise: rgba(37, 22, 36, 0.92);
+  --bg-raise2: rgba(51, 30, 48, 0.94);
+  --glass-top: rgba(255, 195, 130, 0.075);
+  --glass-bot: rgba(10, 4, 12, 0.46);
+  --border: rgba(251, 146, 60, 0.22);
+  --border-strong: rgba(251, 146, 60, 0.44);
+  --text: #fff7ed;
+  --text-dim: rgba(254, 215, 170, 0.68);
+  --accent: #ea580c;
+  --accent-neon: #fb923c;
+  --accent-hover: #fdba74;
+  --accent-rgb: 251, 146, 60;
+  --accent-soft: rgba(251, 146, 60, 0.20);
+  --accent-glow: rgba(251, 146, 60, 0.46);
+  --accent-fg: #180802;
+  --icon: #fdba74;
+  --danger: #fb7185;
+  --ok: #34d399;
+  --warn: #fde047;
+  --shadow: rgba(0, 0, 0, 0.76);
+  --gloss: rgba(255, 215, 175, 0.20);
+  --hairline: rgba(251, 146, 60, 0.11);
+  --depth-face: rgba(0, 0, 0, 0.62);
+  color-scheme: dark;
+}
+
+/* SKIN ABISMO CÓSMICO: nebulosa profunda + índigo */
+:root[data-theme="abyss"] {
+  --bg: #060713;
+  --bg-rail: rgba(11, 13, 32, 0.90);
+  --bg-raise: rgba(17, 21, 46, 0.92);
+  --bg-raise2: rgba(25, 31, 66, 0.94);
+  --glass-top: rgba(165, 180, 252, 0.08);
+  --glass-bot: rgba(3, 4, 14, 0.48);
+  --border: rgba(129, 140, 248, 0.22);
+  --border-strong: rgba(165, 180, 252, 0.44);
+  --text: #eef2ff;
+  --text-dim: rgba(199, 210, 254, 0.68);
+  --accent: #6366f1;
+  --accent-neon: #818cf8;
+  --accent-hover: #a5b4fc;
+  --accent-rgb: 129, 140, 248;
+  --accent-soft: rgba(129, 140, 248, 0.22);
+  --accent-glow: rgba(129, 140, 248, 0.48);
+  --accent-fg: #ffffff;
+  --icon: #a5b4fc;
+  --danger: #fb7185;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --shadow: rgba(0, 0, 0, 0.78);
+  --gloss: rgba(200, 210, 255, 0.22);
+  --hairline: rgba(129, 140, 248, 0.11);
+  --depth-face: rgba(0, 0, 0, 0.64);
+  color-scheme: dark;
+}
+
+/* SKIN OURO IMPERIAL: ébano fosco + ouro real */
+:root[data-theme="royal"] {
+  --bg: #0c0b09;
+  --bg-rail: rgba(20, 18, 14, 0.92);
+  --bg-raise: rgba(28, 25, 19, 0.94);
+  --bg-raise2: rgba(39, 34, 25, 0.95);
+  --glass-top: rgba(253, 224, 130, 0.075);
+  --glass-bot: rgba(5, 4, 2, 0.48);
+  --border: rgba(251, 191, 36, 0.22);
+  --border-strong: rgba(251, 191, 36, 0.44);
+  --text: #fefce8;
+  --text-dim: rgba(253, 230, 138, 0.65);
+  --accent: #d97706;
+  --accent-neon: #fbbf24;
+  --accent-hover: #fde68a;
+  --accent-rgb: 251, 191, 36;
+  --accent-soft: rgba(251, 191, 36, 0.18);
+  --accent-glow: rgba(251, 191, 36, 0.42);
+  --accent-fg: #140e02;
+  --icon: #fbbf24;
+  --danger: #fb7185;
+  --ok: #34d399;
+  --warn: #fde047;
+  --shadow: rgba(0, 0, 0, 0.78);
+  --gloss: rgba(254, 240, 138, 0.20);
+  --hairline: rgba(251, 191, 36, 0.11);
+  --depth-face: rgba(0, 0, 0, 0.64);
+  color-scheme: dark;
+}
+
+/* SKIN ESMERALDA MATRIX: floresta abissal + menta luminosa */
+:root[data-theme="emerald"] {
+  --bg: #05100c;
+  --bg-rail: rgba(8, 24, 18, 0.90);
+  --bg-raise: rgba(14, 36, 27, 0.92);
+  --bg-raise2: rgba(21, 51, 39, 0.94);
+  --glass-top: rgba(110, 231, 183, 0.075);
+  --glass-bot: rgba(2, 8, 5, 0.48);
+  --border: rgba(52, 211, 153, 0.22);
+  --border-strong: rgba(52, 211, 153, 0.44);
+  --text: #ecfdf5;
+  --text-dim: rgba(167, 243, 208, 0.66);
+  --accent: #059669;
+  --accent-neon: #34d399;
+  --accent-hover: #6ee7b7;
+  --accent-rgb: 52, 211, 153;
+  --accent-soft: rgba(52, 211, 153, 0.18);
+  --accent-glow: rgba(52, 211, 153, 0.42);
+  --accent-fg: #03150e;
+  --icon: #34d399;
+  --danger: #fb7185;
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --shadow: rgba(0, 0, 0, 0.76);
+  --gloss: rgba(167, 243, 208, 0.20);
+  --hairline: rgba(52, 211, 153, 0.11);
+  --depth-face: rgba(0, 0, 0, 0.62);
+  color-scheme: dark;
+}
+
+/* SKIN CINZAS DE LOTHRIC: ferro forjado + brasa dourada */
+:root[data-theme="souls"] {
+  --bg: #0c0a09;
+  --bg-rail: rgba(18, 15, 13, 0.94);
+  --bg-raise: rgba(26, 21, 18, 0.95);
+  --bg-raise2: rgba(36, 29, 24, 0.96);
+  --glass-top: rgba(251, 191, 36, 0.08);
+  --glass-bot: rgba(4, 2, 1, 0.56);
+  --border: rgba(245, 158, 11, 0.24);
+  --border-strong: rgba(251, 191, 36, 0.46);
+  --text: #fef3c7;
+  --text-dim: rgba(253, 230, 138, 0.68);
+  --accent: #d97706;
+  --accent-neon: #f59e0b;
+  --accent-hover: #fbbf24;
+  --accent-rgb: 245, 158, 11;
+  --accent-soft: rgba(245, 158, 11, 0.20);
+  --accent-glow: rgba(245, 158, 11, 0.45);
+  --accent-fg: #140d02;
+  --icon: #fbbf24;
+  --danger: #f87171;
+  --ok: #34d399;
+  --warn: #fde047;
+  --shadow: rgba(0, 0, 0, 0.84);
+  --gloss: rgba(253, 224, 130, 0.20);
+  --hairline: rgba(245, 158, 11, 0.12);
+  --depth-face: rgba(0, 0, 0, 0.72);
+  color-scheme: dark;
+}
+
+/* SKIN PILTOVER HEXTECH: latão real + ciano arcano */
+:root[data-theme="hextech"] {
+  --bg: #050c14;
+  --bg-rail: rgba(8, 18, 30, 0.93);
+  --bg-raise: rgba(12, 26, 42, 0.94);
+  --bg-raise2: rgba(18, 38, 60, 0.95);
+  --glass-top: rgba(251, 191, 36, 0.08);
+  --glass-bot: rgba(2, 6, 14, 0.54);
+  --border: rgba(34, 211, 238, 0.26);
+  --border-strong: rgba(251, 191, 36, 0.44);
+  --text: #ecfeff;
+  --text-dim: rgba(165, 243, 252, 0.68);
+  --accent: #0ea5e9;
+  --accent-neon: #22d3ee;
+  --accent-hover: #fbbf24;
+  --accent-rgb: 34, 211, 238;
+  --accent-soft: rgba(34, 211, 238, 0.20);
+  --accent-glow: rgba(34, 211, 238, 0.48);
+  --accent-fg: #03131b;
+  --icon: #67e8f9;
+  --danger: #fb7185;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --shadow: rgba(0, 0, 0, 0.80);
+  --gloss: rgba(253, 224, 130, 0.22);
+  --hairline: rgba(34, 211, 238, 0.13);
+  --depth-face: rgba(0, 0, 0, 0.66);
+  color-scheme: dark;
+}
+
+/* SKIN GUARDIÃ ESTELAR: lilás crepúsculo + prisma rosa */
+:root[data-theme="starguardian"] {
+  --bg: #12081c;
+  --bg-rail: rgba(24, 11, 36, 0.92);
+  --bg-raise: rgba(32, 16, 48, 0.94);
+  --bg-raise2: rgba(45, 22, 66, 0.95);
+  --glass-top: rgba(244, 114, 182, 0.10);
+  --glass-bot: rgba(8, 3, 14, 0.48);
+  --border: rgba(244, 114, 182, 0.28);
+  --border-strong: rgba(232, 121, 249, 0.50);
+  --text: #fdf4ff;
+  --text-dim: rgba(245, 208, 254, 0.70);
+  --accent: #ec4899;
+  --accent-neon: #f472b6;
+  --accent-hover: #f9a8d4;
+  --accent-rgb: 244, 114, 182;
+  --accent-soft: rgba(244, 114, 182, 0.22);
+  --accent-glow: rgba(244, 114, 182, 0.48);
+  --accent-fg: #1d0413;
+  --icon: #f9a8d4;
+  --danger: #fb7185;
+  --ok: #34d399;
+  --warn: #fde047;
+  --shadow: rgba(0, 0, 0, 0.78);
+  --gloss: rgba(251, 207, 232, 0.24);
+  --hairline: rgba(244, 114, 182, 0.14);
+  --depth-face: rgba(0, 0, 0, 0.62);
+  color-scheme: dark;
+}
+
+/* SKIN TRONO DE NOXUS: aço negro + sangue carmesim */
+:root[data-theme="noxus"] {
+  --bg: #0f0708;
+  --bg-rail: rgba(20, 10, 12, 0.94);
+  --bg-raise: rgba(28, 13, 16, 0.95);
+  --bg-raise2: rgba(40, 18, 22, 0.96);
+  --glass-top: rgba(248, 113, 113, 0.08);
+  --glass-bot: rgba(5, 1, 2, 0.56);
+  --border: rgba(220, 38, 38, 0.28);
+  --border-strong: rgba(248, 113, 113, 0.48);
+  --text: #fef2f2;
+  --text-dim: rgba(254, 202, 202, 0.66);
+  --accent: #dc2626;
+  --accent-neon: #ef4444;
+  --accent-hover: #f87171;
+  --accent-rgb: 239, 68, 68;
+  --accent-soft: rgba(239, 68, 68, 0.22);
+  --accent-glow: rgba(239, 68, 68, 0.48);
+  --accent-fg: #ffffff;
+  --icon: #fca5a5;
+  --danger: #fb7185;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --shadow: rgba(0, 0, 0, 0.84);
+  --gloss: rgba(254, 202, 202, 0.18);
+  --hairline: rgba(239, 68, 68, 0.13);
+  --depth-face: rgba(0, 0, 0, 0.72);
+  color-scheme: dark;
+}
+
+/* SKIN SYNTHWAVE 80S: púrpura outrun + magenta neon */
+:root[data-theme="vaporwave"] {
+  --bg: #0f0722;
+  --bg-rail: rgba(21, 10, 46, 0.92);
+  --bg-raise: rgba(30, 15, 62, 0.94);
+  --bg-raise2: rgba(42, 22, 84, 0.95);
+  --glass-top: rgba(232, 121, 249, 0.10);
+  --glass-bot: rgba(8, 3, 22, 0.50);
+  --border: rgba(232, 121, 249, 0.28);
+  --border-strong: rgba(56, 189, 248, 0.46);
+  --text: #faf5ff;
+  --text-dim: rgba(233, 213, 255, 0.70);
+  --accent: #c026d3;
+  --accent-neon: #e879f9;
+  --accent-hover: #38bdf8;
+  --accent-rgb: 232, 121, 249;
+  --accent-soft: rgba(232, 121, 249, 0.22);
+  --accent-glow: rgba(232, 121, 249, 0.48);
+  --accent-fg: #ffffff;
+  --icon: #f0abfc;
+  --danger: #fb7185;
+  --ok: #2dd4bf;
+  --warn: #fde047;
+  --shadow: rgba(0, 0, 0, 0.80);
+  --gloss: rgba(245, 208, 254, 0.22);
+  --hairline: rgba(232, 121, 249, 0.13);
+  --depth-face: rgba(0, 0, 0, 0.64);
+  color-scheme: dark;
+}
+
+/* SKIN OBSIDIANA PURA: grafite neutro monocromático de estúdio */
+:root[data-theme="obsidian"] {
+  --bg: #08090b;
+  --bg-rail: rgba(13, 15, 19, 0.94);
+  --bg-raise: rgba(19, 22, 27, 0.95);
+  --bg-raise2: rgba(27, 31, 38, 0.96);
+  --glass-top: rgba(255, 255, 255, 0.06);
+  --glass-bot: rgba(0, 0, 0, 0.56);
+  --border: rgba(203, 213, 225, 0.16);
+  --border-strong: rgba(226, 232, 240, 0.34);
+  --text: #f8fafc;
+  --text-dim: rgba(203, 213, 225, 0.66);
+  --accent: #94a3b8;
+  --accent-neon: #cbd5e1;
+  --accent-hover: #ffffff;
+  --accent-rgb: 203, 213, 225;
+  --accent-soft: rgba(203, 213, 225, 0.16);
+  --accent-glow: rgba(203, 213, 225, 0.32);
+  --accent-fg: #090b0f;
+  --icon: #e2e8f0;
+  --danger: #f87171;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --shadow: rgba(0, 0, 0, 0.85);
+  --gloss: rgba(255, 255, 255, 0.16);
+  --hairline: rgba(255, 255, 255, 0.08);
+  --depth-face: rgba(0, 0, 0, 0.72);
+  color-scheme: dark;
 }
 
 /* DARK HIGH CONTRAST */

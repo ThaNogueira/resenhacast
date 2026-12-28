@@ -133,7 +133,8 @@ try {
   await member.request(`/messages/${message.id}`,'PATCH',{content:'forbidden'},403);
   await member.request(`/messages/${message.id}`,'DELETE',undefined,403);
   await owner.request(`/messages/${message.id}`,'PATCH',{content:'Editada'});
-  assert.equal((await b.next('message:update')).message.content,'Editada');
+  const msgCheck=await b.next('message:update');
+  assert.equal(msgCheck.message.content,'Editada');
   // Populate only this isolated database to exercise pagination without throttling delays.
   const db=new DatabaseSync(dbPath);db.exec('PRAGMA foreign_keys=ON');
   const insert=db.prepare('INSERT INTO messages(channel_id,user_id,content,created_at) VALUES (?,?,?,?)');
@@ -143,7 +144,75 @@ try {
   assert.ok(second.messages.at(-1).id<first.messages[0].id);
   assert.ok(db.prepare('SELECT password_hash FROM users WHERE id=?').get(ownerUser.id).password_hash.startsWith('scrypt$'));
   assert.equal(db.prepare('SELECT count(*) AS n FROM sessions WHERE token_hash=?').get(owner.cookie.split('=')[1]).n,0);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version,11);db.close();
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version,12);db.close();
+  // Cosmetics & 4-state presence verification
+  await owner.request('/auth/me','PATCH',{display_name:'Owner',cosmetics:{avatar_deco:'invalid-hack!'}},400);
+  const patchedCosm=(await owner.request('/auth/me','PATCH',{
+    display_name:'Owner',
+    profile_color:'#a855f7',
+    cosmetics:{
+      avatar_deco:'sakura',
+      profile_effect:'forge:petals:#f9a8d4:#a855f7',
+      nameplate:'sakura-mist',
+      name_font:'cyber',
+      name_effect:'neon',
+      name_color_a:'#f9a8d4',
+      name_color_b:'#38bdf8',
+      profile_color_b:'#ec4899',
+      profile_surface:'light',
+    },
+  })).user;
+  assert.equal(patchedCosm.cosmetics.avatar_deco,'sakura');
+  assert.equal(patchedCosm.cosmetics.profile_effect,'forge:petals:#f9a8d4:#a855f7');
+  assert.equal(patchedCosm.cosmetics.profile_surface,'light');
+  await a.next('member:update');
+  await b.next('member:update');
+  const profAfter=(await member.request(`/users/${ownerUser.id}/profile`)).user;
+  assert.equal(profAfter.cosmetics.nameplate,'sakura-mist');
+  assert.equal(profAfter.cosmetics.name_font,'cyber');
+  // New collection slugs must also validate cleanly on server allowlist
+  const revampCosm=(await owner.request('/auth/me','PATCH',{
+    display_name:'Owner',
+    cosmetics:{
+      avatar_deco:'souls-ember',
+      profile_effect:'black-hole-vortex',
+      nameplate:'hextech-vault',
+    },
+  })).user;
+  assert.equal(revampCosm.cosmetics.avatar_deco,'souls-ember');
+  assert.equal(revampCosm.cosmetics.profile_effect,'black-hole-vortex');
+  assert.equal(revampCosm.cosmetics.nameplate,'hextech-vault');
+  await owner.request('/auth/me','PATCH',{
+    display_name:'Owner',
+    cosmetics:{
+      avatar_deco:'sakura',
+      profile_effect:'forge:petals:#f9a8d4:#a855f7',
+      nameplate:'sakura-mist',
+      name_font:'cyber',
+      name_effect:'neon',
+      name_color_a:'#f9a8d4',
+      name_color_b:'#38bdf8',
+      profile_color_b:'#ec4899',
+      profile_surface:'light',
+    },
+  });
+  const detailCosm=await member.request(`/servers/${server.id}`);
+  assert.equal(detailCosm.members.find(m=>m.id===ownerUser.id).cosmetics.avatar_deco,'sakura');
+  const msgAfter=(await member.request(`/channels/${textChannel.id}/messages`)).messages.find(m=>m.user_id===ownerUser.id);
+  assert.ok(msgAfter);
+  assert.equal(msgAfter.cosmetics.name_effect,'neon');
+  const dndSelf=(await owner.request('/auth/me/presence','PUT',{status:'dnd'})).user;
+  assert.equal(dndSelf.presence_status,'dnd');
+  const pDnd=await b.next('presence:update');
+  assert.equal(pDnd.presence_status,'dnd');assert.equal(pDnd.online,true);
+  const invSelf=(await owner.request('/auth/me/presence','PUT',{status:'invisible'})).user;
+  assert.equal(invSelf.presence_status,'invisible');
+  const pInv=await b.next('presence:update');
+  assert.equal(pInv.online,false);assert.equal(pInv.presence_status,'offline');
+  assert.equal((await member.request(`/users/${ownerUser.id}/profile`)).user.online,false);
+  await owner.request('/auth/me/presence','PUT',{status:'online'});
+  const pOn=await b.next('presence:update');
+  assert.equal(pOn.online,true);assert.equal(pOn.presence_status,'online');
   const snapshot=path.join(directory,'snapshot.sqlite');
   execFileSync(process.execPath,['dist/backup.js',snapshot],{cwd:fileURLToPath(new URL('../server/',import.meta.url)),env:{...process.env,DATABASE_PATH:dbPath},windowsHide:true,stdio:'pipe'});
   const restored=new DatabaseSync(snapshot,{readOnly:true});
@@ -511,8 +580,8 @@ try {
   await otherSession.request('/auth/me','GET',undefined,401);
   await anon.request('/auth/login','POST',{login:'owner',password:'testing-pass-123'},401);
   await anon.request('/auth/login','POST',{login:'owner',password});
-  console.log('PASS: schema v11, reset expiration, replacement, atomic use, session revocation and login.');
-  console.log('PASS: auth, unique identities, CSRF, private membership, invites, owner/role permissions, realtime edits/deletes, pagination, password/session hashing, malformed WS, unavailable SFU, migrations v11, attachment spoilers, pinned messages, profiles/notes/animated-gif, friends/blocks, DMs/attachments, expressions (emojis/stickers/sounds), GIF library/favorites, bans, audit logs, online backup integrity, persistence/restart and logout.');
+  console.log('PASS: schema v12, reset expiration, replacement, atomic use, session revocation and login.');
+  console.log('PASS: auth, unique identities, CSRF, private membership, invites, owner/role permissions, realtime edits/deletes, pagination, password/session hashing, malformed WS, unavailable SFU, migrations v12, attachment spoilers, pinned messages, profiles/notes/animated-gif, cosmetics/presence, friends/blocks, DMs/attachments, expressions (emojis/stickers/sounds), GIF library/favorites, bans, audit logs, online backup integrity, persistence/restart and logout.');
 } finally {
   await stop();
   // Only the unique directory created by this test is removed.

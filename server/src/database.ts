@@ -272,7 +272,9 @@ const migrations = [
     pinned_at INTEGER NOT NULL,
     PRIMARY KEY(scope, scope_id, message_id)
   );
-  CREATE INDEX pinned_by_scope ON pinned_messages(scope, scope_id, pinned_at DESC);`
+  CREATE INDEX pinned_by_scope ON pinned_messages(scope, scope_id, pinned_at DESC);`,
+  `ALTER TABLE users ADD COLUMN cosmetics TEXT NOT NULL DEFAULT '{}';
+   ALTER TABLE users ADD COLUMN presence_status TEXT NOT NULL DEFAULT 'online';`
 ];
 const version = Number((db.prepare('PRAGMA user_version').get() as {user_version: number}).user_version);
 if (version > migrations.length) throw new Error('Database newer than this application. Restore a compatible release.');

@@ -12,8 +12,10 @@ import {
   type InputProfile,
   type NoiseEngine,
 } from './audioProcessing';
-import type { User } from './community';
-import { Avatar, LedMeter, type Theme } from './components';
+import type { User, UserCosmetics } from './community';
+import { LedMeter, type Theme } from './components';
+import { AvatarWithCosmetics, StyledDisplayName } from './cosmetics';
+import { CosmeticsStudio } from './CosmeticsStudio';
 import {
   IcBell, IcCam, IcClose, IcEdit, IcLeave, IcMic, IcNoiseWave,
   IcPalette, IcScreen, IcSearch, IcSettings, IcSignal, IcUser, IcVolume,
@@ -42,7 +44,7 @@ export type VoicePrefs = AudioPreferences & {
   viewerSoundsEnabled?: boolean;
 };
 
-export type SettingsSection = 'account' | 'profile' | 'voice' | 'appearance' | 'performance' | 'sounds';
+export type SettingsSection = 'account' | 'profile' | 'cosmetics' | 'voice' | 'appearance' | 'performance' | 'sounds';
 
 function ProfileRadio({
   active,
@@ -146,6 +148,17 @@ export function SettingsModal({
   const [cacheStatus, setCacheStatus] = useState('');
   const [voiceAnchor, setVoiceAnchor] = useState<'voice' | 'processing' | 'stream' | 'sounds' | 'advanced'>('voice');
   const [, bumpMedia] = useState(0);
+  const [cosmDraft, setCosmDraft] = useState<UserCosmetics>(() => user.cosmetics || {});
+  const [cosmColor, setCosmColor] = useState<string>(() => user.profile_color || '');
+  const [cosmBanner, setCosmBanner] = useState<string>(() => user.banner || '');
+  const [cosmSaving, setCosmSaving] = useState(false);
+  const [cosmSaved, setCosmSaved] = useState('');
+
+  useEffect(() => {
+    setCosmDraft(user.cosmetics || {});
+    setCosmColor(user.profile_color || '');
+    setCosmBanner(user.banner || '');
+  }, [user.id, user.cosmetics, user.profile_color, user.banner]);
 
   const boxRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -240,11 +253,32 @@ export function SettingsModal({
   const sectionTitle: Record<SettingsSection, string> = {
     account: 'Minha Conta',
     profile: 'Perfil',
+    cosmetics: 'Cosméticos Nitro',
     voice: 'Voz e vídeo',
     appearance: 'Aparência',
     performance: 'Desempenho e Leveza',
     sounds: 'Notificações e Sons',
   };
+
+  async function saveCosmeticsDraft() {
+    if (cosmSaving) return;
+    setCosmSaving(true);
+    setCosmSaved('');
+    try {
+      await onSaveProfile({
+        display_name: user.display_name,
+        cosmetics: cosmDraft,
+        profile_color: cosmColor,
+        banner: cosmBanner,
+      });
+      setCosmSaved('Salvo ✓');
+      window.setTimeout(() => setCosmSaved(''), 2200);
+    } catch (err) {
+      onError(err);
+    } finally {
+      setCosmSaving(false);
+    }
+  }
 
   function updatePerfPatch(patch: Partial<PerformancePrefs>) {
     onChangePerformance(normalizePerformance({ ...performancePrefs, ...patch }));
@@ -278,9 +312,17 @@ export function SettingsModal({
             onClick={() => switchSection('profile')}
             title="Editar perfil"
           >
-            <Avatar avatar={avatarOf(user.avatar, user.display_name)} size={36} />
+            <AvatarWithCosmetics
+              avatar={avatarOf(user.avatar, user.display_name)}
+              name={user.display_name}
+              size={36}
+              cosmetics={user.cosmetics}
+              presenceStatus={user.presence_status || 'online'}
+              showPresence
+              dotCutout="var(--bg-deep)"
+            />
             <span>
-              <strong>{user.display_name}</strong>
+              <strong><StyledDisplayName name={user.display_name} cosmetics={user.cosmetics} /></strong>
               <small>Editar perfil <IcEdit size={11} /></small>
             </span>
           </button>
@@ -315,6 +357,16 @@ export function SettingsModal({
                   onClick={() => switchSection('profile')}
                 >
                   <IcEdit size={15} /> Perfil
+                </button>
+              )}
+              {navMatches('cosmeticos nitro moldura avatar efeito placa nameplate forja nome estilo fonte neon') && (
+                <button
+                  type="button"
+                  className={section === 'cosmetics' ? 'selected' : ''}
+                  onClick={() => switchSection('cosmetics')}
+                >
+                  <span style={{ display: 'inline-flex', width: 15, justifyContent: 'center' }}>✦</span> Cosméticos
+                  <em className="rc-settings-pill-count">Novo</em>
                 </button>
               )}
             </div>
@@ -404,6 +456,7 @@ export function SettingsModal({
           {([
             ['account', 'Conta'],
             ['profile', 'Perfil'],
+            ['cosmetics', 'Cosméticos'],
             ['voice', 'Voz e vídeo'],
             ['appearance', 'Aparência'],
             ['performance', 'Desempenho'],
@@ -423,15 +476,18 @@ export function SettingsModal({
         <section className="rc-settings-pane">
           <header className="rc-settings-head">
             <h2>{sectionTitle[section]}</h2>
-            <button
-              type="button"
-              className="rc-icon"
-              title="Fechar"
-              aria-label="Fechar"
-              onClick={onClose}
-            >
-              <IcClose size={17} />
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span className="rc-esc-hint" aria-hidden="true">ESC</span>
+              <button
+                type="button"
+                className="rc-icon"
+                title="Fechar"
+                aria-label="Fechar"
+                onClick={onClose}
+              >
+                <IcClose size={17} />
+              </button>
+            </div>
           </header>
 
           <div className="rc-settings-body" ref={bodyRef}>
@@ -447,9 +503,17 @@ export function SettingsModal({
                     }
                   />
                   <div className="rc-account-head">
-                    <Avatar avatar={avatarOf(user.avatar, user.display_name)} size={66} />
+                    <AvatarWithCosmetics
+                      avatar={avatarOf(user.avatar, user.display_name)}
+                      name={user.display_name}
+                      size={66}
+                      cosmetics={user.cosmetics}
+                      presenceStatus={user.presence_status || 'online'}
+                      showPresence
+                      dotCutout="var(--bg-panel)"
+                    />
                     <div>
-                      <strong>{user.display_name}</strong>
+                      <strong><StyledDisplayName name={user.display_name} cosmetics={user.cosmetics} /></strong>
                       <small>@{user.username}</small>
                     </div>
                     <button type="button" className="rc-primary" onClick={() => switchSection('profile')}>
@@ -514,8 +578,25 @@ export function SettingsModal({
                 avatarOf={avatarOf}
                 onSave={onSaveProfile}
                 onServerTagChange={onServerTagChange}
+                onOpenCosmetics={() => switchSection('cosmetics')}
                 onLogout={onLogout}
                 onError={onError}
+              />
+            )}
+
+            {section === 'cosmetics' && (
+              <CosmeticsStudio
+                user={user}
+                avatarOf={avatarOf}
+                cosmetics={cosmDraft}
+                profileColor={cosmColor}
+                banner={cosmBanner}
+                onChangeCosmetics={setCosmDraft}
+                onChangeProfileColor={setCosmColor}
+                onChangeBanner={setCosmBanner}
+                onSave={() => void saveCosmeticsDraft()}
+                saving={cosmSaving}
+                savedNotice={cosmSaved}
               />
             )}
 
@@ -854,16 +935,7 @@ export function SettingsModal({
                   )}
 
                   <div className="rc-voice-two-col">
-                    <label className="rc-toggle">
-                    <span>Notificação sonora de espectadores na live</span>
-                    <input
-                      type="checkbox"
-                      checked={prefs.viewerSoundsEnabled !== false}
-                      disabled={!prefs.soundsEnabled}
-                      onChange={(e) => safe(() => onChangePrefs({ viewerSoundsEnabled: e.target.checked }))}
-                    />
-                  </label>
-                  <label className="rc-slider-field">
+                    <label className="rc-slider-field">
                       <span>Volume do Microfone — {prefs.inputVolume}%</span>
                       <input
                         type="range"
@@ -874,16 +946,7 @@ export function SettingsModal({
                       />
                     </label>
 
-                    <label className="rc-toggle">
-                    <span>Notificação sonora de espectadores na live</span>
-                    <input
-                      type="checkbox"
-                      checked={prefs.viewerSoundsEnabled !== false}
-                      disabled={!prefs.soundsEnabled}
-                      onChange={(e) => safe(() => onChangePrefs({ viewerSoundsEnabled: e.target.checked }))}
-                    />
-                  </label>
-                  <label className="rc-slider-field">
+                    <label className="rc-slider-field">
                       <span>Volume do Alto-falante — {prefs.outputVolume}%</span>
                       <input
                         type="range"
@@ -971,16 +1034,7 @@ export function SettingsModal({
 
                   {!prefs.autoSensitivity && (
                     <div className="rc-gate-box">
-                      <label className="rc-toggle">
-                    <span>Notificação sonora de espectadores na live</span>
-                    <input
-                      type="checkbox"
-                      checked={prefs.viewerSoundsEnabled !== false}
-                      disabled={!prefs.soundsEnabled}
-                      onChange={(e) => safe(() => onChangePrefs({ viewerSoundsEnabled: e.target.checked }))}
-                    />
-                  </label>
-                  <label className="rc-slider-field">
+                      <label className="rc-slider-field">
                         <span>Sensibilidade manual (Noise Gate) — {prefs.sensitivityDb} dB</span>
                         <input
                           type="range"

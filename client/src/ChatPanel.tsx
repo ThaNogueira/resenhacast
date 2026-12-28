@@ -2,10 +2,11 @@ import type { ChatTimeline } from './chatTimeline';
 import { NearbyMedia } from './NearbyMedia';
 import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Avatar, ServerTagBadge } from './components';
+import { ServerTagBadge } from './components';
+import { AvatarWithCosmetics, StyledDisplayName } from './cosmetics';
 import { SoundSticker, stickerText } from './SoundSticker';
 import { RezenhexLogo } from './Rezenhex';
-import type { Channel, ExpressionsState, GifItem, Member, Message, ServerRole, ServerSticker } from './community';
+import type { Channel, ExpressionsState, GifItem, Member, Message, ServerRole, ServerSticker, UserCosmetics } from './community';
 import { Attachment } from './ChatExtras';
 import { IcEye, IcMore, IcPin, IcReaction, IcReply, IcSearch, IcSend } from './icons';
 import { ChatGifCard, isGifMediaUrl, LinkEmbeds } from './LinkEmbeds';
@@ -360,6 +361,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   canManageExpressions,
   currentServerId,
   authorColor,
+  authorCosmetics,
   roles,
   mentionCtx,
   safeExpressions,
@@ -382,6 +384,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   canManageExpressions?: boolean;
   currentServerId?: string;
   authorColor?: string;
+  authorCosmetics?: UserCosmetics;
   roles?: ServerRole[];
   mentionCtx: MentionContext;
   safeExpressions: ExpressionsState;
@@ -434,7 +437,12 @@ const ChatMessageRow = memo(function ChatMessageRow({
                 onClick={e => dispatchRef.current.onInspect(message.user_id, { x: e.clientX, y: e.clientY })}
                 title={`Ver perfil de ${message.display_name}`}
               >
-                <Avatar avatar={avatarOf(message.avatar, message.display_name)} size={compact ? 30 : 36} />
+                <AvatarWithCosmetics
+                  avatar={avatarOf(message.avatar, message.display_name)}
+                  name={message.display_name}
+                  size={compact ? 30 : 36}
+                  cosmetics={authorCosmetics || message.cosmetics}
+                />
               </button>
             ) : <time>{time(message.created_at)}</time>}
           </div>
@@ -448,7 +456,11 @@ const ChatMessageRow = memo(function ChatMessageRow({
                   title={`@${message.username}`}
                   onClick={e => dispatchRef.current.onInspect(message.user_id, { x: e.clientX, y: e.clientY })}
                 >
-                  {message.display_name}
+                  <StyledDisplayName
+                    name={message.display_name}
+                    cosmetics={authorCosmetics || message.cosmetics}
+                    fallbackColor={authorColor}
+                  />
                 </button>
                 {message.profile_tag && <span className="rc-msg-user-tag">{message.profile_tag}</span>}
                 <ServerTagBadge tag={message.server_tag} />
@@ -610,6 +622,7 @@ export const ChatPanel = memo(function ChatPanel({
   canManageExpressions,
   canModerateMessages,
   memberColorMap,
+  cosmeticsByUser,
   members,
   roles,
   myUsername,
@@ -657,6 +670,7 @@ export const ChatPanel = memo(function ChatPanel({
   canManageExpressions?: boolean;
   canModerateMessages?: boolean;
   memberColorMap?: Map<string, string>;
+  cosmeticsByUser?: Record<string, UserCosmetics>;
   members?: Member[];
   roles?: ServerRole[];
   myUsername?: string;
@@ -976,6 +990,12 @@ export const ChatPanel = memo(function ChatPanel({
     return 0;
   }, [visibleMessages, windowed]);
 
+  const memberCosmeticsMap = useMemo(() => {
+    const map = new Map<string, UserCosmetics>();
+    for (const m of members || []) if (m.cosmetics) map.set(m.id, m.cosmetics);
+    return map;
+  }, [members]);
+
   const messageRows = useMemo(() => {
     let previousDate = '';
     return visibleMessages.slice(skip).flatMap((message, index) => {
@@ -1006,6 +1026,7 @@ export const ChatPanel = memo(function ChatPanel({
           canManageExpressions={canManageExpressions}
           currentServerId={currentServerId}
           authorColor={memberColorMap?.get(message.user_id)}
+          authorCosmetics={cosmeticsByUser?.[message.user_id] ?? memberCosmeticsMap.get(message.user_id) ?? message.cosmetics}
           roles={roles}
           mentionCtx={mentionCtx}
           safeExpressions={safeExpressions}
@@ -1026,7 +1047,7 @@ export const ChatPanel = memo(function ChatPanel({
     });
   }, [visibleMessages, skip, firstUnreadId, editingId, selectedMsgId, editText, reactPickerMsg,
     stickerInfoMsg, userId, compact, canModerateMessages, canManageExpressions, currentServerId,
-    memberColorMap, roles, mentionCtx, safeExpressions, avatarOf, pinnedIds]);
+    memberColorMap, cosmeticsByUser, memberCosmeticsMap, roles, mentionCtx, safeExpressions, avatarOf, pinnedIds]);
 
   if (!channel || channel.type !== 'text') {
     return <p className="rc-muted">Selecione um canal de texto para conversar.</p>;
@@ -1343,11 +1364,20 @@ export const ChatPanel = memo(function ChatPanel({
                       onMouseDown={e => { e.preventDefault(); applyMentionCandidate(cand); }}
                     >
                       <span className="rc-mention-opt-avatar">
-                        <Avatar avatar={avatarOf(cand.member.avatar, cand.member.display_name)} size={24} />
-                        <i className={`rc-mention-dot ${cand.member.online ? 'on' : ''}`} />
+                        <AvatarWithCosmetics
+                          avatar={avatarOf(cand.member.avatar, cand.member.display_name)}
+                          name={cand.member.display_name}
+                          size={24}
+                          cosmetics={cand.member.cosmetics}
+                          presenceStatus={cand.member.presence_status ?? (cand.member.online ? 'online' : 'offline')}
+                          showPresence
+                          dotCutout="var(--bg-elev)"
+                        />
                       </span>
                       <span className="rc-mention-opt-main">
-                        <strong style={mColor ? { color: mColor } : undefined}>{cand.member.display_name}</strong>
+                        <strong style={mColor ? { color: mColor } : undefined}>
+                          <StyledDisplayName name={cand.member.display_name} cosmetics={cand.member.cosmetics} fallbackColor={mColor} />
+                        </strong>
                       </span>
                       <small className="rc-mention-opt-sub">@{cand.member.username}</small>
                     </button>

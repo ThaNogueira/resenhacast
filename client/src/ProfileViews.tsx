@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
-import { Avatar, ServerTagBadge, UserPopup, VolumeDuo, type PeerAudioPrefs } from './components';
-import { api, type Community, type Member, type RelationshipStatus, type User, type UserProfileData, type Voice } from './community';
+import { ServerTagBadge, UserPopup, VolumeDuo, type PeerAudioPrefs } from './components';
+import { api, type Community, type RelationshipStatus, type User, type UserProfileData, type Voice } from './community';
+import { AvatarWithCosmetics, ProfileEffectLayer, StyledDisplayName } from './cosmetics';
 import {
   IcBan, IcChat, IcClose, IcCopy, IcEdit, IcKick, IcLink, IcMore, IcUser, IcUserCheck, IcUserPlus,
 } from './icons';
@@ -119,9 +120,11 @@ export function MiniProfilePopover({
   const [profile, setProfile] = useState<UserProfileData | null>(null);
   const [quickDm, setQuickDm] = useState('');
   const [sending, setSending] = useState(false);
+  const [copiedUser, setCopiedUser] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
+    setProfile(null);
     api<UserProfileData>(`/users/${targetUserId}/profile`)
       .then(data => { if (!cancelled) setProfile(data); })
       .catch(() => {});
@@ -133,7 +136,16 @@ export function MiniProfilePopover({
   const username = u?.username || '';
   const isSelf = targetUserId === meId;
   const rel = profile?.relationship.status || (isSelf ? 'self' : 'none');
-  const styleVars = profileThemeStyle(u?.profile_color) as CSSProperties | undefined;
+  const styleVars = profileThemeStyle(u?.profile_color, u?.cosmetics?.profile_color_b, u?.cosmetics?.profile_surface) as CSSProperties | undefined;
+  const effPresence = u?.presence_status ?? (u?.online ? 'online' : 'offline');
+
+  function copyUsername() {
+    if (!username) return;
+    void navigator.clipboard.writeText(`@${username}`).then(() => {
+      setCopiedUser(true);
+      window.setTimeout(() => setCopiedUser(false), 1500);
+    }).catch(() => {});
+  }
 
   async function submitQuickDm(e: FormEvent) {
     e.preventDefault();
@@ -152,7 +164,8 @@ export function MiniProfilePopover({
   return (
     <UserPopup x={anchor.x} y={anchor.y} onClose={onClose}>
       <div className="rc-mini-card" style={styleVars}>
-        <div className="rc-mini-banner" style={{ background: bannerBackground(u?.banner, u?.profile_color) }}>
+        <ProfileEffectLayer effect={u?.cosmetics?.profile_effect} allowOverflow />
+        <div className="rc-mini-banner" style={{ background: bannerBackground(u?.banner, u?.profile_color, u?.cosmetics?.profile_color_b) }}>
           <div className="rc-mini-banner-actions">
             {isSelf ? (
               <button type="button" className="rc-mini-pill-btn" title="Editar perfil" onClick={() => { onClose(); onOpenEditProfile(); }}>
@@ -175,16 +188,34 @@ export function MiniProfilePopover({
 
         <div className="rc-mini-avatar-row">
           <div className="rc-mini-avatar-ring">
-            <Avatar avatar={avatarOf(u?.avatar || '', displayName)} size={66} speaking={voicePeer?.speaking} />
-            <i className={`rc-presence-lg ${u?.online ? 'online' : ''}`} />
+            <AvatarWithCosmetics
+              avatar={avatarOf(u?.avatar || '', displayName)}
+              name={displayName}
+              size={66}
+              speaking={voicePeer?.speaking}
+              cosmetics={u?.cosmetics}
+              presenceStatus={effPresence}
+              showPresence
+              dotCutout="var(--rc-p-surface, var(--bg-panel))"
+            />
           </div>
+          {u?.custom_status && (
+            <div className="rc-status-bubble" title={u.custom_status}>
+              {u.custom_status}
+            </div>
+          )}
         </div>
 
         <div className="rc-mini-body">
           <div className="rc-mini-name-block">
-            <h3>{displayName}</h3>
+            <h3>
+              <StyledDisplayName name={displayName} cosmetics={u?.cosmetics} />
+              {u?.server_tag && <ServerTagBadge tag={u.server_tag} />}
+            </h3>
             <p className="rc-mini-handle">
-              @{username}
+              <button type="button" className="rc-handle-copy" onClick={copyUsername} title="Copiar @username">
+                @{username} {copiedUser && <em>Copiado ✓</em>}
+              </button>
               {u?.pronouns && <> · <span>{u.pronouns}</span></>}
             </p>
             <ProfileBadges
@@ -196,20 +227,49 @@ export function MiniProfilePopover({
             />
           </div>
 
+          {!profile && !seedUser ? (
+            <div className="rc-skeleton-block" aria-hidden="true">
+              <span className="rc-skeleton-line w80" />
+              <span className="rc-skeleton-line w55" />
+            </div>
+          ) : null}
+
           {!isSelf && profile && (profile.mutual_friends.length > 0 || profile.mutual_servers.length > 0) && (
             <div className="rc-mutual-inline">
-              <button type="button" onClick={() => { onClose(); onOpenFullProfile(targetUserId, 'friends'); }}>
-                {profile.mutual_friends.length} amigo{profile.mutual_friends.length === 1 ? '' : 's'} mútuo{profile.mutual_friends.length === 1 ? '' : 's'}
-              </button>
-              <span>·</span>
-              <button type="button" onClick={() => { onClose(); onOpenFullProfile(targetUserId, 'servers'); }}>
-                {profile.mutual_servers.length} servidor{profile.mutual_servers.length === 1 ? '' : 'es'} mútuo{profile.mutual_servers.length === 1 ? '' : 's'}
-              </button>
+              {profile.mutual_friends.length > 0 && (
+                <button type="button" className="rc-mutual-chip-btn" onClick={() => { onClose(); onOpenFullProfile(targetUserId, 'friends'); }}>
+                  <span className="rc-avatar-stack">
+                    {profile.mutual_friends.slice(0, 3).map(mf => (
+                      <img key={mf.id} src={avatarOf(mf.avatar, mf.display_name)} alt="" />
+                    ))}
+                  </span>
+                  <span>{profile.mutual_friends.length} {profile.mutual_friends.length === 1 ? 'amigo em comum' : 'amigos em comum'}</span>
+                </button>
+              )}
+              {profile.mutual_friends.length > 0 && profile.mutual_servers.length > 0 && <span>·</span>}
+              {profile.mutual_servers.length > 0 && (
+                <button type="button" onClick={() => { onClose(); onOpenFullProfile(targetUserId, 'servers'); }}>
+                  {profile.mutual_servers.length} servidor{profile.mutual_servers.length === 1 ? '' : 'es'} mútuo{profile.mutual_servers.length === 1 ? '' : 's'}
+                </button>
+              )}
             </div>
           )}
 
-          {u?.custom_status && <div className="rc-mini-status">{u.custom_status}</div>}
           {u?.bio && <p className="rc-mini-bio">{u.bio}</p>}
+
+          {voicePeer && (
+            <div className="rc-mini-activity-chip">
+              <span className="rc-mini-activity-dot" />
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <strong>Em chamada de voz</strong>
+                <small>
+                  {voicePeer.screen
+                    ? (voicePeer.screenLabel ? `Transmitindo: ${voicePeer.screenLabel}` : 'Transmitindo tela ao vivo')
+                    : voicePeer.cam ? 'Com câmera ligada' : voicePeer.deafened ? 'Áudio ensurdecido' : voicePeer.mic ? 'Microfone ativo' : 'Silenciado no canal'}
+                </small>
+              </div>
+            </div>
+          )}
 
           {u?.created_at ? (
             <div className="rc-mini-dates">
@@ -286,7 +346,7 @@ export function DmProfileSidebar({
 
   const u = profile?.user || peerSeed;
   const rel = profile?.relationship.status || 'none';
-  const styleVars = profileThemeStyle(u.profile_color) as CSSProperties | undefined;
+  const styleVars = profileThemeStyle(u.profile_color, u.cosmetics?.profile_color_b, u.cosmetics?.profile_surface) as CSSProperties | undefined;
 
   async function saveNote() {
     await api(`/users/${userId}/note`, 'PUT', { note: noteText });
@@ -296,8 +356,9 @@ export function DmProfileSidebar({
 
   return (
     <aside className="rc-dm-profile-panel" style={styleVars} aria-label={`Perfil de ${u.display_name}`}>
+      <ProfileEffectLayer effect={u.cosmetics?.profile_effect} />
       <div className="rc-dm-p-scroll">
-        <div className="rc-mini-banner tall" style={{ background: bannerBackground(u.banner, u.profile_color) }}>
+        <div className="rc-mini-banner tall" style={{ background: bannerBackground(u.banner, u.profile_color, u.cosmetics?.profile_color_b) }}>
           {onClose && (
             <button type="button" className="rc-mini-pill-btn rc-drawer-close-pill" title="Fechar perfil" aria-label="Fechar painel de perfil" onClick={onClose}>
               <IcClose size={13} />
@@ -324,13 +385,24 @@ export function DmProfileSidebar({
 
         <div className="rc-mini-avatar-row">
           <div className="rc-mini-avatar-ring">
-            <Avatar avatar={avatarOf(u.avatar, u.display_name)} size={72} />
-            <i className={`rc-presence-lg ${u.online ? 'online' : ''}`} />
+            <AvatarWithCosmetics
+              avatar={avatarOf(u.avatar, u.display_name)}
+              name={u.display_name}
+              size={72}
+              cosmetics={u.cosmetics}
+              presenceStatus={u.presence_status ?? (u.online ? 'online' : 'offline')}
+              showPresence
+              dotCutout="var(--rc-p-surface, var(--bg-panel))"
+            />
           </div>
+          {u.custom_status && <div className="rc-status-bubble">{u.custom_status}</div>}
         </div>
 
         <div className="rc-dm-p-body">
-          <h3>{u.display_name}</h3>
+          <h3>
+            <StyledDisplayName name={u.display_name} cosmetics={u.cosmetics} />
+            {u.server_tag && <ServerTagBadge tag={u.server_tag} />}
+          </h3>
           <p className="rc-mini-handle">
             @{u.username}
             {u.pronouns && <> · <span>{u.pronouns}</span></>}
@@ -475,7 +547,7 @@ export function FullProfileModal({
   const isSelf = userId === meId;
   const rel = profile?.relationship.status || (isSelf ? 'self' : 'none');
   const activeVoice = voices.find(v => v.userId === userId);
-  const styleVars = profileThemeStyle(u?.profile_color) as CSSProperties | undefined;
+  const styleVars = profileThemeStyle(u?.profile_color, u?.cosmetics?.profile_color_b, u?.cosmetics?.profile_surface) as CSSProperties | undefined;
 
   async function saveNote() {
     await api(`/users/${userId}/note`, 'PUT', { note: noteText });
@@ -486,6 +558,7 @@ export function FullProfileModal({
   return (
     <div className="rc-overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="rc-full-profile" style={styleVars} role="dialog" aria-modal="true" aria-label={u ? `Perfil de ${u.display_name}` : 'Perfil'}>
+        {u && <ProfileEffectLayer effect={u.cosmetics?.profile_effect} allowOverflow />}
         <button type="button" className="rc-full-close rc-icon" aria-label="Fechar" onClick={onClose}>
           <IcClose size={16} />
         </button>
@@ -496,16 +569,28 @@ export function FullProfileModal({
           <div className="rc-full-grid">
             {/* Coluna esquerda */}
             <div className="rc-full-left">
-              <div className="rc-full-banner" style={{ background: bannerBackground(u.banner, u.profile_color) }} />
+              <div className="rc-full-banner" style={{ background: bannerBackground(u.banner, u.profile_color, u.cosmetics?.profile_color_b) }} />
               <div className="rc-mini-avatar-row full">
                 <div className="rc-mini-avatar-ring lg">
-                  <Avatar avatar={avatarOf(u.avatar, u.display_name)} size={86} speaking={activeVoice?.speaking} />
-                  <i className={`rc-presence-lg ${u.online ? 'online' : ''}`} />
+                  <AvatarWithCosmetics
+                    avatar={avatarOf(u.avatar, u.display_name)}
+                    name={u.display_name}
+                    size={86}
+                    speaking={activeVoice?.speaking}
+                    cosmetics={u.cosmetics}
+                    presenceStatus={u.presence_status ?? (u.online ? 'online' : 'offline')}
+                    showPresence
+                    dotCutout="var(--rc-p-surface, var(--bg-panel))"
+                  />
                 </div>
+                {u.custom_status && <div className="rc-status-bubble">{u.custom_status}</div>}
               </div>
 
               <div className="rc-full-identity">
-                <h2>{u.display_name}</h2>
+                <h2>
+                  <StyledDisplayName name={u.display_name} cosmetics={u.cosmetics} />
+                  {u.server_tag && <ServerTagBadge tag={u.server_tag} />}
+                </h2>
                 <p className="rc-mini-handle">
                   @{u.username}
                   {u.pronouns && <> · <span>{u.pronouns}</span></>}
@@ -676,12 +761,17 @@ export function FullProfileModal({
                   <div className="rc-mutual-list">
                     {profile.mutual_friends.length ? profile.mutual_friends.map(mf => (
                       <button key={mf.id} type="button" className="rc-mutual-item" onClick={() => onSwitchProfile(mf.id)}>
-                        <span className="rc-member-avatar">
-                          <Avatar avatar={avatarOf(mf.avatar, mf.display_name)} size={36} />
-                          <i className={`rc-presence ${mf.online ? 'online' : ''}`} />
-                        </span>
+                        <AvatarWithCosmetics
+                          avatar={avatarOf(mf.avatar, mf.display_name)}
+                          name={mf.display_name}
+                          size={36}
+                          cosmetics={mf.cosmetics}
+                          presenceStatus={mf.presence_status ?? (mf.online ? 'online' : 'offline')}
+                          showPresence
+                          dotCutout="var(--bg-deep)"
+                        />
                         <span>
-                          <strong>{mf.display_name} {mf.profile_tag && <span className="rc-msg-user-tag">{mf.profile_tag}</span>}</strong>
+                          <strong><StyledDisplayName name={mf.display_name} cosmetics={mf.cosmetics} /> {mf.profile_tag && <span className="rc-msg-user-tag">{mf.profile_tag}</span>}</strong>
                           <small>@{mf.username}{mf.custom_status ? ` · ${mf.custom_status}` : ''}</small>
                         </span>
                       </button>
@@ -718,6 +808,7 @@ export function ProfileEditor({
   avatarOf,
   onSave,
   onServerTagChange,
+  onOpenCosmetics,
   onLogout,
   onError,
 }: {
@@ -725,6 +816,7 @@ export function ProfileEditor({
   avatarOf: (value: string, name: string) => string;
   onSave: (patch: Partial<User>) => Promise<void>;
   onServerTagChange?: (user: User) => void;
+  onOpenCosmetics?: () => void;
   onLogout: () => Promise<void>;
   onError: (err: unknown) => void;
 }) {
@@ -754,7 +846,11 @@ export function ProfileEditor({
   const [uploadingKind, setUploadingKind] = useState<'' | 'avatar' | 'banner'>('');
   const [gifPickFor, setGifPickFor] = useState<null | 'avatar' | 'banner'>(null);
 
-  const previewStyle = profileThemeStyle(profileColor) as CSSProperties | undefined;
+  const previewStyle = profileThemeStyle(
+    profileColor,
+    user.cosmetics?.profile_color_b,
+    user.cosmetics?.profile_surface,
+  ) as CSSProperties | undefined;
 
   async function handleAvatarFile(file: File) {
     if (file.type === 'image/gif') {
@@ -928,29 +1024,45 @@ export function ProfileEditor({
         <div className="rc-profile-editor-preview">
           <span className="rc-p-label">Pré-visualização do mini perfil</span>
           <div className="rc-mini-card preview" style={previewStyle}>
-            <div className="rc-mini-banner" style={{ background: bannerBackground(banner, profileColor) }} />
+            <ProfileEffectLayer effect={user.cosmetics?.profile_effect} allowOverflow />
+            <div className="rc-mini-banner" style={{ background: bannerBackground(banner, profileColor, user.cosmetics?.profile_color_b) }} />
             <div className="rc-mini-avatar-row">
               <div className="rc-mini-avatar-ring">
-                <Avatar avatar={avatarOf(avatar, displayName || user.username)} size={64} />
-                <i className="rc-presence-lg online" />
+                <AvatarWithCosmetics
+                  avatar={avatarOf(avatar, displayName || user.username)}
+                  name={displayName || user.username}
+                  size={64}
+                  cosmetics={user.cosmetics}
+                  presenceStatus={user.presence_status || 'online'}
+                  showPresence
+                  dotCutout="var(--rc-p-surface, var(--bg-panel))"
+                />
               </div>
+              {status && <div className="rc-status-bubble">{status}</div>}
             </div>
             <div className="rc-mini-body">
               <div className="rc-mini-name-block">
-                <h3>{displayName || user.username}</h3>
+                <h3>
+                  <StyledDisplayName name={displayName || user.username} cosmetics={user.cosmetics} />
+                  {user.server_tag && <ServerTagBadge tag={user.server_tag} />}
+                </h3>
                 <p className="rc-mini-handle">
                   @{user.username}
                   {pronouns && <> · <span>{pronouns}</span></>}
                 </p>
                 <ProfileBadges profileTag={profileTag} createdAt={user.created_at} />
               </div>
-              {status && <div className="rc-mini-status">{status}</div>}
               <p className="rc-mini-bio">{bio || 'Sua descrição aparece aqui.'}</p>
               <div className="rc-mini-dates">
                 <span>Membro desde {formatPtDate(user.created_at || Date.now())}</span>
               </div>
             </div>
           </div>
+          {onOpenCosmetics && (
+            <button type="button" className="rc-secondary" style={{ marginTop: 10, width: '100%' }} onClick={onOpenCosmetics}>
+              ✦ Personalizar Molduras, Efeitos &amp; Placas
+            </button>
+          )}
         </div>
       </div>
 

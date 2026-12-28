@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Avatar } from './components';
+import { AvatarWithCosmetics, NameplateBackdrop, StyledDisplayName } from './cosmetics';
 import { RezenhexLogo } from './Rezenhex';
 import type { FriendsState } from './community';
 import { IcBan, IcChat, IcClose, IcSearch, IcUser, IcUserCheck, IcUserPlus } from './icons';
@@ -118,7 +119,8 @@ export function FriendsView({
                 {tab === 'online' ? `DISPONÍVEIS — ${visibleFriends.length}` : `TODOS OS AMIGOS — ${visibleFriends.length}`}
               </header>
               {visibleFriends.length ? visibleFriends.map(friend => (
-                <div className="rc-friend-row" key={friend.id}>
+                <div className={`rc-friend-row ${friend.cosmetics?.nameplate ? 'rc-has-nameplate' : ''}`} key={friend.id}>
+                  <NameplateBackdrop nameplate={friend.cosmetics?.nameplate} />
                   <button
                     type="button"
                     className="rc-friend-main"
@@ -130,13 +132,18 @@ export function FriendsView({
                       }
                     }}
                   >
-                    <span className="rc-member-avatar">
-                      <Avatar avatar={avatarOf(friend.avatar, friend.display_name)} size={38} />
-                      <i className={`rc-presence ${friend.online ? 'online' : ''}`} />
-                    </span>
+                    <AvatarWithCosmetics
+                      avatar={avatarOf(friend.avatar, friend.display_name)}
+                      name={friend.display_name}
+                      size={38}
+                      cosmetics={friend.cosmetics}
+                      presenceStatus={friend.presence_status ?? (friend.online ? 'online' : 'offline')}
+                      showPresence
+                      dotCutout="var(--bg-panel)"
+                    />
                     <span className="rc-friend-meta">
                       <strong>
-                        {friend.display_name}
+                        <StyledDisplayName name={friend.display_name} cosmetics={friend.cosmetics} />
                         {friend.profile_tag && <span className="rc-msg-user-tag">{friend.profile_tag}</span>}
                         <small className="rc-friend-handle">@{friend.username}</small>
                       </strong>
@@ -186,9 +193,9 @@ export function FriendsView({
               {friendsState.incoming.map(req => (
                 <div className="rc-friend-row" key={`in-${req.id}`}>
                   <button type="button" className="rc-friend-main" onClick={() => onOpenProfile(req.id)}>
-                    <Avatar avatar={avatarOf(req.avatar, req.display_name)} size={38} />
+                    <AvatarWithCosmetics avatar={avatarOf(req.avatar, req.display_name)} name={req.display_name} size={38} cosmetics={req.cosmetics} />
                     <span className="rc-friend-meta">
-                      <strong>{req.display_name} <small className="rc-friend-handle">@{req.username}</small></strong>
+                      <strong><StyledDisplayName name={req.display_name} cosmetics={req.cosmetics} /> <small className="rc-friend-handle">@{req.username}</small></strong>
                       <small>Pedido de amizade recebido</small>
                     </span>
                   </button>
@@ -206,9 +213,9 @@ export function FriendsView({
               {friendsState.outgoing.map(req => (
                 <div className="rc-friend-row" key={`out-${req.id}`}>
                   <button type="button" className="rc-friend-main" onClick={() => onOpenProfile(req.id)}>
-                    <Avatar avatar={avatarOf(req.avatar, req.display_name)} size={38} />
+                    <AvatarWithCosmetics avatar={avatarOf(req.avatar, req.display_name)} name={req.display_name} size={38} cosmetics={req.cosmetics} />
                     <span className="rc-friend-meta">
-                      <strong>{req.display_name} <small className="rc-friend-handle">@{req.username}</small></strong>
+                      <strong><StyledDisplayName name={req.display_name} cosmetics={req.cosmetics} /> <small className="rc-friend-handle">@{req.username}</small></strong>
                       <small>Pedido enviado · aguardando resposta</small>
                     </span>
                   </button>

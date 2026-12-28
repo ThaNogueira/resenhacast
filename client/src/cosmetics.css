@@ -1,0 +1,719 @@
+/* =========================================================================
+ * ResenhaCast — Sistema de Cosméticos Dinâmicos
+ * (Molduras Adaptativas + Sprites Animados + 12 Fontes + 14 Efeitos)
+ * ========================================================================= */
+
+:root {
+  --bg-deep: var(--bg, #121215);
+  --bg-panel: var(--bg-raise, #19191f);
+  --bg-elev: var(--bg-raise2, #22222a);
+  --ink-1: var(--text, #ffffff);
+  --ink-2: var(--text-dim, rgba(255, 255, 255, 0.66));
+  --ink-3: color-mix(in srgb, var(--text-dim, rgba(255, 255, 255, 0.6)) 74%, transparent);
+  --hover: rgba(255, 255, 255, 0.06);
+  --border-2: var(--border-strong, rgba(255, 255, 255, 0.18));
+}
+
+:root[data-theme="light"] {
+  --hover: rgba(15, 23, 42, 0.06);
+}
+
+.rc-has-nameplate {
+  color: #f8fafc;
+}
+.rc-has-nameplate small,
+.rc-has-nameplate .rc-cosm-tile-tag {
+  color: rgba(241, 245, 249, 0.84);
+}
+
+@keyframes rcCosmSpin { to { transform: rotate(360deg); } }
+@keyframes rcCosmSpinRev { to { transform: rotate(-360deg); } }
+@keyframes rcCosmPulse {
+  0%, 100% { filter: drop-shadow(0 0 4px rgba(255,255,255,0.18)); transform: scale(1); }
+  50% { filter: drop-shadow(0 0 9px rgba(255,255,255,0.42)); transform: scale(1.03); }
+}
+@keyframes rcCosmFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+@keyframes rcCosmGradientShift {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+@keyframes rcCosmShimmer {
+  0% { transform: translateX(-140%) skewX(-18deg); }
+  100% { transform: translateX(260%) skewX(-18deg); }
+}
+@keyframes rcCosmGlitchJitter {
+  0%, 88%, 100% { transform: translate(0, 0); text-shadow: -1.5px 0 #22d3ee, 1.5px 0 #f43f5e; }
+  90% { transform: translate(-1.5px, 0.5px); text-shadow: -2.5px 0 #22d3ee, 2.5px 0 #ec4899; }
+  94% { transform: translate(1.5px, -0.5px); text-shadow: 2px 0 #39ff14, -2px 0 #a855f7; }
+}
+@keyframes rcCosmFall {
+  0% { transform: translate3d(0, -14%, 0) rotate(0deg); opacity: 0; }
+  15% { opacity: 0.92; }
+  85% { opacity: 0.85; }
+  100% { transform: translate3d(18px, 118%, 0) rotate(220deg); opacity: 0; }
+}
+@keyframes rcCosmRise {
+  0% { transform: translate3d(0, 108%, 0) scale(0.7); opacity: 0; }
+  18% { opacity: 0.95; }
+  82% { opacity: 0.75; }
+  100% { transform: translate3d(-12px, -12%, 0) scale(1.15); opacity: 0; }
+}
+
+/* ---------- Avatar + AI Deco Overlay + Presence ---------- */
+.rc-avatar-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 0;
+  vertical-align: middle;
+}
+
+.rc-avatar-wrap .av-img {
+  border-radius: var(--ui-avatar-radius, 50%);
+  object-fit: cover;
+  display: block;
+}
+
+.rc-avatar-wrap .av-fallback {
+  border-radius: var(--ui-avatar-radius, 50%);
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 42%, var(--bg-elev)), var(--bg-deep));
+  border: 1px solid var(--border-2);
+  color: var(--ink-1);
+  font-family: var(--font-display);
+  font-weight: 700;
+  line-height: 1;
+}
+
+@keyframes rcFxIntroSweep {
+  0% { opacity: 0.98; transform: scale(0.95); }
+  45% { opacity: 0.96; transform: scale(1.0); }
+  100% { opacity: 0.88; transform: scale(1.055); }
+}
+
+.rc-avatar-deco {
+  position: absolute;
+  inset: -24%;
+  width: 148%;
+  height: 148%;
+  pointer-events: none;
+  z-index: 2;
+  overflow: visible;
+}
+
+.rc-avatar-deco.is-rounded,
+:root[data-ui-avatar-shape="rounded"] .rc-avatar-deco,
+:root[data-ui-avatar-shape="rounded"] .rc-avatar-deco-img {
+  inset: -28%;
+  width: 156%;
+  height: 156%;
+}
+
+.rc-avatar-deco.is-square,
+:root[data-ui-avatar-shape="square"] .rc-avatar-deco,
+:root[data-ui-avatar-shape="square"] .rc-avatar-deco-img {
+  inset: -34%;
+  width: 168%;
+  height: 168%;
+}
+
+.rc-avatar-deco-img {
+  position: absolute;
+  inset: -24%;
+  width: 148%;
+  height: 148%;
+  object-fit: contain;
+  pointer-events: none;
+  z-index: 2;
+  animation: rcCosmPulse 3.6s ease-in-out infinite;
+}
+
+.rc-avatar-deco-img.is-rounded,
+.rc-avatar-deco-img.is-square {
+  animation: none;
+}
+
+.rc-avatar-deco .rc-deco-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: rcCosmSpin 14s linear infinite;
+}
+
+.rc-avatar-deco .rc-deco-spin-rev {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: rcCosmSpinRev 19s linear infinite;
+}
+
+.rc-avatar-deco .rc-deco-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: rcCosmPulse 3.2s ease-in-out infinite;
+}
+
+.rc-avatar-presence-pin {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  z-index: 3;
+  display: inline-flex;
+  pointer-events: none;
+}
+
+/* ---------- Discord-accurate 4-state Presence Dot ---------- */
+.rc-presence-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2.5px var(--rc-dot-cutout, var(--bg-panel, #18191e));
+  flex-shrink: 0;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.rc-presence-dot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* ---------- 12 Display Name Fonts ---------- */
+.rc-dname {
+  display: inline;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  vertical-align: baseline;
+}
+
+.rc-dname--pixel   { font-family: 'Silkscreen', 'JetBrains Mono', monospace; letter-spacing: 0.01em; font-size: 0.90em; }
+.rc-dname--cyber   { font-family: 'Orbitron', 'Jost', sans-serif; letter-spacing: 0.03em; font-size: 0.92em; }
+.rc-dname--serif   { font-family: 'Cinzel', Georgia, serif; letter-spacing: 0.02em; }
+.rc-dname--gothic  { font-family: 'Cinzel Decorative', Georgia, serif; letter-spacing: 0.025em; }
+.rc-dname--bubble  { font-family: 'Fredoka', 'Jost', sans-serif; letter-spacing: 0.01em; }
+.rc-dname--marker  { font-family: 'Permanent Marker', 'Jost', cursive, sans-serif; font-weight: 400; letter-spacing: 0.02em; }
+.rc-dname--comic   { font-family: 'Bangers', 'Jost', sans-serif; font-weight: 400; letter-spacing: 0.055em; font-size: 1.07em; }
+.rc-dname--stencil { font-family: 'Black Ops One', 'Jost', sans-serif; font-weight: 400; letter-spacing: 0.03em; }
+.rc-dname--cursive { font-family: 'Pacifico', Georgia, cursive; font-weight: 400; letter-spacing: 0.01em; font-size: 1.03em; }
+.rc-dname--glitch  { font-family: 'Rubik Glitch', 'Orbitron', sans-serif; font-weight: 400; letter-spacing: 0.02em; }
+.rc-dname--mono    { font-family: 'JetBrains Mono', monospace; font-size: 0.92em; letter-spacing: -0.02em; }
+
+/* ---------- 14 Display Name Effects ---------- */
+.rc-dname--solid {
+  color: var(--rc-n1, inherit);
+}
+
+.rc-dname--gradient {
+  background: linear-gradient(95deg, var(--rc-n1, #ff79c6), var(--rc-n2, #6ee7b7), var(--rc-n1, #ff79c6));
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: rcCosmGradientShift 4.5s ease infinite;
+}
+
+.rc-dname--prism {
+  background: linear-gradient(90deg, #ff5e7e, #ffbe55, #4ade80, #38bdf8, #c084fc, #ff5e7e);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: rcCosmGradientShift 3.6s linear infinite;
+}
+
+.rc-dname--holo {
+  background: linear-gradient(110deg, #67e8f9, #f472b6, #fde047, #a855f7, #38bdf8, #67e8f9);
+  background-size: 260% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 0 6px rgba(103, 232, 249, 0.35));
+  animation: rcCosmGradientShift 3.2s ease-in-out infinite;
+}
+
+.rc-dname--gold {
+  background: linear-gradient(110deg, #b45309 0%, #fde047 28%, #fffbeb 48%, #f59e0b 68%, #fde047 85%, #b45309 100%);
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.72)) drop-shadow(0 0 7px rgba(251, 191, 36, 0.36));
+  animation: rcCosmGradientShift 3.8s linear infinite;
+}
+
+.rc-dname--fire {
+  background: linear-gradient(95deg, #fef08a 0%, #fb923c 38%, #ef4444 72%, #fb923c 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 0 6px rgba(239, 68, 68, 0.6)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.8));
+  animation: rcCosmGradientShift 2.8s ease infinite;
+}
+
+.rc-dname--ice {
+  background: linear-gradient(100deg, #ffffff 0%, #bae6fd 35%, #38bdf8 70%, #e0f2fe 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.55));
+  animation: rcCosmGradientShift 4.2s ease infinite;
+}
+
+.rc-dname--chrome {
+  background: linear-gradient(180deg, #ffffff 0%, #e2e8f0 32%, #64748b 54%, #f8fafc 78%, #94a3b8 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 4px rgba(255, 255, 255, 0.25));
+}
+
+.rc-dname--neon {
+  color: var(--rc-n1, #67e8f9);
+  text-shadow:
+    0 0 6px color-mix(in srgb, var(--rc-n1, #67e8f9) 80%, transparent),
+    0 0 14px color-mix(in srgb, var(--rc-n2, var(--rc-n1, #38bdf8)) 65%, transparent);
+}
+
+.rc-dname--toon {
+  color: var(--rc-n1, #fef08a);
+  -webkit-text-stroke: 0.7px rgba(8, 10, 14, 0.92);
+  text-shadow:
+    2px 2px 0 var(--rc-n2, #090b10),
+    -0.7px -0.7px 0 rgba(9, 11, 16, 0.9),
+    0 2px 7px rgba(0, 0, 0, 0.6);
+}
+
+.rc-dname--pop {
+  color: var(--rc-n1, #f472b6);
+  text-shadow:
+    2px 2px 0 color-mix(in srgb, var(--rc-n2, #38bdf8) 78%, #000),
+    0 0 8px color-mix(in srgb, var(--rc-n1, #f472b6) 35%, transparent);
+}
+
+.rc-dname--emboss {
+  color: var(--rc-n1, #f8fafc);
+  text-shadow:
+    1px 1px 0 color-mix(in srgb, var(--rc-n2, #6366f1) 90%, #000),
+    2px 2px 0 color-mix(in srgb, var(--rc-n2, #6366f1) 65%, #000),
+    3px 3px 6px rgba(0, 0, 0, 0.75);
+}
+
+.rc-dname--gummy {
+  background: linear-gradient(180deg, #ffffff 0%, var(--rc-n1, #a855f7) 44%, var(--rc-n2, #ec4899) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.6)) drop-shadow(0 0 6px color-mix(in srgb, var(--rc-n1, #a855f7) 35%, transparent));
+}
+
+.rc-dname--glitch {
+  color: var(--rc-n1, #f8fafc);
+  animation: rcCosmGlitchJitter 3.6s steps(1) infinite;
+}
+
+/* ---------- Member & Dock Nameplates ---------- */
+.rc-has-nameplate {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius, 8px);
+  isolation: isolate;
+}
+
+.rc-nameplate-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.rc-nameplate-layer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(11, 13, 19, 0.78) 0%,
+    rgba(11, 13, 19, 0.44) 48%,
+    rgba(11, 13, 19, 0.08) 100%
+  );
+}
+
+.rc-nameplate-photo {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: right center;
+  background-repeat: no-repeat;
+  transition: transform 0.38s cubic-bezier(.22,1,.36,1), filter 0.25s ease;
+}
+
+.rc-has-nameplate:hover .rc-nameplate-photo {
+  transform: scale(1.04);
+}
+
+.rc-nameplate-art {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, color-mix(in srgb, var(--rc-np1, #7c3aed) 30%, #14161f) 0%, color-mix(in srgb, var(--rc-np2, #ec4899) 52%, #161822) 100%);
+}
+
+.rc-nameplate-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.9;
+}
+
+.rc-nameplate-shimmer {
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16), transparent);
+  animation: rcCosmShimmer 5.6s ease-in-out infinite;
+}
+
+.rc-has-nameplate > :not(.rc-nameplate-layer) {
+  position: relative;
+  z-index: 1;
+}
+
+/* ---------- Full-Card Profile Effects (Intro Sweep -> Outer Frame Recession) ---------- */
+.rc-profile-fx {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.rc-profile-fx--overflow {
+  overflow: visible;
+}
+
+.rc-fx-art-layer {
+  position: absolute;
+  inset: -2%;
+  width: 104%;
+  height: 104%;
+  object-fit: cover;
+  pointer-events: none;
+  border-radius: inherit;
+  -webkit-mask-image: radial-gradient(ellipse 64% 58% at 44% 58%, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.08) 54%, rgba(0, 0, 0, 1) 86%);
+  mask-image: radial-gradient(ellipse 64% 58% at 44% 58%, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.08) 54%, rgba(0, 0, 0, 1) 86%);
+  animation: rcFxIntroSweep 2.4s cubic-bezier(.22, 1, .36, 1) forwards;
+}
+
+.rc-fx-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.rc-fx-border-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow:
+    inset 0 0 28px color-mix(in srgb, var(--rc-fx1, #a855f7) 26%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--rc-fx2, #ec4899) 45%, transparent);
+}
+
+.rc-fx-aurora-ribbon {
+  position: absolute;
+  inset: -18% -15% auto -15%;
+  height: 56%;
+  background: radial-gradient(ellipse at 30% 35%, color-mix(in srgb, var(--rc-fx1, #22d38a) 36%, transparent), transparent 65%),
+              radial-gradient(ellipse at 72% 45%, color-mix(in srgb, var(--rc-fx2, #38bdf8) 34%, transparent), transparent 60%);
+  filter: blur(18px);
+  animation: rcCosmFloat 7s ease-in-out infinite;
+}
+
+.rc-fx-particle {
+  position: absolute;
+  will-change: transform, opacity;
+}
+.rc-fx-particle--fall { top: -12px; animation: rcCosmFall var(--dur, 7s) linear var(--delay, 0s) infinite; }
+.rc-fx-particle--rise { bottom: -10px; animation: rcCosmRise var(--dur, 6s) ease-out var(--delay, 0s) infinite; }
+
+/* ---------- Performance / Reduced Motion Guards ---------- */
+.rc-perf-reduced .rc-avatar-deco *,
+.rc-perf-reduced .rc-avatar-deco-img,
+.rc-perf-reduced .rc-profile-fx *,
+.rc-perf-reduced .rc-nameplate-shimmer,
+.rc-perf-reduced .rc-dname,
+.rc-perf-off .rc-avatar-deco *,
+.rc-perf-off .rc-avatar-deco-img,
+.rc-perf-off .rc-profile-fx *,
+.rc-perf-off .rc-nameplate-shimmer,
+.rc-perf-off .rc-dname {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rc-avatar-deco *,
+  .rc-avatar-deco-img,
+  .rc-profile-fx *,
+  .rc-nameplate-shimmer,
+  .rc-dname {
+    animation: none !important;
+  }
+}
+
+/* ---------- Cosmetics Studio UI ---------- */
+.rc-cosm-studio {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(270px, 0.92fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.rc-cosm-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.rc-cosm-preview-col {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rc-cosm-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 5px;
+  border-radius: var(--radius, 8px);
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+}
+
+.rc-cosm-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-2);
+  padding: 6px 9px;
+  border-radius: calc(var(--radius, 8px) - 2px);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.rc-cosm-tab:hover { color: var(--ink-1); background: var(--hover); }
+.rc-cosm-tab.active {
+  background: color-mix(in srgb, var(--accent) 20%, var(--bg-elev));
+  color: var(--ink-1);
+  border-color: color-mix(in srgb, var(--accent) 52%, transparent);
+}
+
+.rc-cosm-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 9px;
+}
+
+.rc-cosm-tile {
+  appearance: none;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 14px 8px 10px;
+  border-radius: var(--radius, 8px);
+  border: 1px solid var(--border);
+  background: var(--bg-deep);
+  color: var(--ink-1);
+  cursor: pointer;
+  text-align: center;
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.rc-cosm-tile:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-2));
+  background: var(--bg-panel);
+}
+
+.rc-cosm-tile.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-panel));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent), 0 8px 18px rgba(0, 0, 0, 0.28);
+}
+
+.rc-cosm-tile-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-1);
+  line-height: 1.2;
+}
+
+.rc-cosm-tile-tag {
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-3);
+}
+
+.rc-cosm-np-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 9px;
+}
+
+.rc-cosm-np-tile {
+  appearance: none;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: var(--radius, 8px);
+  border: 1px solid var(--border);
+  background: var(--bg-deep);
+  color: var(--ink-1);
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.rc-cosm-np-tile:hover { transform: translateY(-1px); border-color: var(--border-2); }
+.rc-cosm-np-tile.active { border-color: var(--accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent); }
+
+.rc-cosm-bundle-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.rc-cosm-bundle {
+  appearance: none;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 13px;
+  border-radius: var(--radius, 8px);
+  border: 1px solid var(--rc-p-border, var(--border));
+  background: var(--rc-p-bg, var(--bg-deep));
+  color: var(--rc-p-ink, var(--ink-1));
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.rc-cosm-bundle:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-2));
+  box-shadow: 0 12px 24px rgba(0, 0, 0, 0.34);
+}
+
+.rc-forge-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius, 8px);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: linear-gradient(155deg, color-mix(in srgb, var(--accent) 10%, var(--bg-deep)), var(--bg-panel));
+}
+
+.rc-forge-colors {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.rc-color-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: var(--radius, 8px);
+  border: 1px solid var(--border);
+  background: var(--bg-deep);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.rc-color-input input[type="color"] {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.rc-cosm-preview-card {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: var(--radius, 10px);
+  border: 1px solid var(--rc-p-border, var(--border-2));
+  background: var(--rc-p-bg, #13151d);
+  background-color: #13151d;
+  color: var(--rc-p-ink, var(--ink-1));
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.44);
+}
+
+.rc-cosm-preview-banner {
+  position: relative;
+  height: 76px;
+  border-radius: calc(var(--radius, 10px) - 1px) calc(var(--radius, 10px) - 1px) 0 0;
+}
+
+.rc-cosm-preview-body {
+  padding: 0 14px 14px;
+  position: relative;
+  z-index: 8;
+}
+
+.rc-cosm-preview-av {
+  margin-top: -28px;
+  margin-bottom: 8px;
+  display: inline-flex;
+}
+
+@media (max-width: 900px) {
+  .rc-cosm-studio { grid-template-columns: 1fr; }
+  .rc-cosm-preview-col { position: static; }
+}
