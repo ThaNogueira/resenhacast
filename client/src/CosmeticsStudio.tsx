@@ -28,6 +28,7 @@ import {
   type CosmeticFamily,
 } from "./cosmetics";
 import { ServerTagBadge } from "./components";
+import { DISCORD_FRAMES } from "./discordFrames";
 
 export type StudioTab = "bundles" | "deco" | "effect" | "nameplate" | "name";
 
@@ -343,6 +344,53 @@ function VisualForgeDrawer({
   );
 }
 
+const FRAMES_PER_PAGE = 12;
+
+function DiscordFramePicker({ selected, avatar, name, onSelect }: {
+  selected?: string;
+  avatar: string;
+  name: string;
+  onSelect: (id: string) => void;
+}) {
+  const selectedIndex = DISCORD_FRAMES.findIndex(frame => frame.id === selected);
+  const [open, setOpen] = useState(selectedIndex >= 0);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(() => Math.max(0, Math.floor(selectedIndex / FRAMES_PER_PAGE)));
+  const query = search.trim().toLowerCase();
+  const matches = query ? DISCORD_FRAMES.filter(frame => frame.label.toLowerCase().includes(query)) : DISCORD_FRAMES;
+  const pages = Math.ceil(matches.length / FRAMES_PER_PAGE);
+
+  return (
+    <section className="rc-forge-box">
+      <button type="button" className="rc-secondary" aria-expanded={open} onClick={() => setOpen(!open)}>
+        Molduras Discord ({DISCORD_FRAMES.length}) {open ? "▴" : "▾"}
+      </button>
+      {open && <>
+        <div className="rc-frame-tools">
+          <input type="search" placeholder="Buscar moldura" aria-label="Buscar moldura Discord" value={search}
+            onChange={event => { setSearch(event.target.value); setPage(0); }} />
+          {pages > 0 && <nav aria-label="Páginas de molduras Discord">
+            <button type="button" className="rc-secondary" disabled={!page} aria-label="Página anterior" onClick={() => setPage(page - 1)}>‹</button>
+            <span aria-live="polite">{page + 1} / {pages}</span>
+            <button type="button" className="rc-secondary" disabled={page + 1 >= pages} aria-label="Próxima página" onClick={() => setPage(page + 1)}>›</button>
+          </nav>}
+        </div>
+        {!pages && <span role="status">Nenhuma moldura encontrada.</span>}
+        <div className="rc-cosm-grid">
+          {matches.slice(page * FRAMES_PER_PAGE, (page + 1) * FRAMES_PER_PAGE).map(frame => (
+            <button key={frame.id} type="button" className={`rc-cosm-tile ${selected === frame.id ? "active" : ""}`}
+              aria-pressed={selected === frame.id} onClick={() => onSelect(frame.id)}>
+              <AvatarWithCosmetics avatar={avatar} name={name} size={48} cosmetics={{ avatar_deco: frame.id }} />
+              <span className="rc-cosm-tile-label">{frame.label}</span>
+              <span className="rc-cosm-tile-tag">{frame.animated ? "Animada" : "Estática"}</span>
+            </button>
+          ))}
+        </div>
+      </>}
+    </section>
+  );
+}
+
 export function CosmeticsStudio({
   user,
   avatarOf,
@@ -417,7 +465,7 @@ export function CosmeticsStudio({
                 Ateliê de Cosméticos
               </div>
               <div style={{ fontSize: 11.5, color: "var(--ink-2)" }}>
-                {AVATAR_DECO_FAMILIES.length} temas de moldura ({AVATAR_DECOS.length} variações), {PROFILE_EFFECT_FAMILIES.length} famílias de efeito, {NAMEPLATE_FAMILIES.length} séries de placas animadas e criador visual.
+                {AVATAR_DECO_FAMILIES.length} temas de moldura ({AVATAR_DECOS.length} variações), {DISCORD_FRAMES.length} molduras Discord, {PROFILE_EFFECT_FAMILIES.length} famílias de efeito, {NAMEPLATE_FAMILIES.length} séries de placas animadas e criador visual.
               </div>
             </div>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -445,7 +493,7 @@ export function CosmeticsStudio({
         <div className="rc-cosm-tabs" role="tablist" aria-label="Categorias de cosméticos">
           {([
             ["bundles", `✦ Combos (${COSMETIC_BUNDLES.length})`],
-            ["deco", `Molduras (${AVATAR_DECO_FAMILIES.length})`],
+            ["deco", `Molduras (${AVATAR_DECOS.length + DISCORD_FRAMES.length})`],
             ["effect", `Efeitos (${PROFILE_EFFECT_FAMILIES.length})`],
             ["nameplate", `Placas (${NAMEPLATE_FAMILIES.length})`],
             ["name", "Texto & Cartão"],
@@ -512,6 +560,12 @@ export function CosmeticsStudio({
 
         {tab === "deco" && (
           <>
+            <DiscordFramePicker
+              selected={cosmetics.avatar_deco}
+              avatar={avatarOf(user.avatar, previewName)}
+              name={previewName}
+              onSelect={(id) => patch({ avatar_deco: id })}
+            />
             <VariantSelectorBar
               family={activeDecoFamily}
               selectedId={cosmetics.avatar_deco}

@@ -1,5 +1,10 @@
 # Histórico
 
+## 28/12/2026 — Molduras Discord na Web e no Desktop 1.0.44 • iOS 1.0.32 (33)
+
+- Na Web e no Windows, o Ateliê ganhou uma coleção separada com busca e 45 páginas. São 521 APNGs e 14 PNGs estáticos em `client/public/cosmetics/molduras-discord/`, servidos pelo próprio ResenhaCast.
+- A seleção usa o campo existente `avatar_deco`. O servidor aceita os novos identificadores apenas para molduras instaladas. As 33 opções anteriores e o sorteio de visual foram preservados.
+
 ## 28/12/2026 — Cosméticos em Moldura Integrada 1:1, Placas Animadas, Criador Visual, Novidades da Versão e Temas Multijogos • Web e Desktop 1.0.43 (iOS mantido adiado em 1.0.31)
 
 - **Reconstrução dos Efeitos de Perfil por Cantos 1:1 Integrados à Borda ([`client/public/cosmetics/`](client/public/cosmetics/), [`cosmetics.tsx`](client/src/cosmetics.tsx), [`cosmetics.css`](client/src/cosmetics.css), [`ProfileViews.tsx`](client/src/ProfileViews.tsx), [`Workspace.tsx`](client/src/Workspace.tsx), [`workspace.css`](client/src/workspace.css), [`components.tsx`](client/src/components.tsx)):**

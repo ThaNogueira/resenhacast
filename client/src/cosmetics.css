@@ -112,6 +112,40 @@
   line-height: 1;
 }
 
+.rc-discord-frame {
+  position: absolute;
+  inset: -15%;
+  width: 130%;
+  height: 130%;
+  max-width: none;
+  object-fit: contain;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.rc-avatar-wrap:has(> .rc-discord-frame) > :is(.av-img, .av-fallback) {
+  border-radius: 50%;
+}
+
+.rc-frame-tools,
+.rc-frame-tools nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.rc-frame-tools input {
+  flex: 1 1 150px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-2);
+  border-radius: 8px;
+  background: var(--bg-deep);
+  color: var(--ink-1);
+}
+
 .rc-avatar-deco {
   position: absolute;
   inset: -22%;

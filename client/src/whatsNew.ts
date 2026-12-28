@@ -1,7 +1,7 @@
 import type { StudioTab as CosmeticsTab } from "./CosmeticsStudio";
 import type { UserCosmetics } from "./community";
 
-export const APP_DISPLAY_VERSION = "1.0.43";
+export const APP_DISPLAY_VERSION = "1.0.44";
 export const WHATS_NEW_STORAGE_KEY = "resenhacast:whats-new-seen";
 
 export type WhatsNewAction =
@@ -111,9 +111,9 @@ export const WHATS_NEW_RELEASE = {
     {
       id: "wn-frames",
       badge: "Multijogos",
-      title: "Novas molduras + traço afinado e seletor de cores",
+      title: "535 novas molduras para o seu avatar",
       description:
-        "Estreias inspiradas em Elden Ring, Hollow Knight, God of War, Minecraft, Valorant, Mecha e Persona — com adaptações para círculo, squircle e quadrado, mais versões afinadas sem excesso.",
+        "Abra Molduras Discord no Ateliê e busque pelo nome. São 521 opções animadas e 14 estáticas. Veja a prévia no perfil e no chat antes de salvar.",
       previewKind: "frames",
       action: { kind: "cosmetics", tab: "deco", label: "Testar aqui as molduras" },
     },

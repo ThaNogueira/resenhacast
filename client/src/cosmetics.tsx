@@ -8,6 +8,7 @@ import type {
   UserCosmetics,
 } from "./community";
 import "./cosmetics.css";
+import { discordFrameById } from "./discordFrames";
 
 export type FxCornerKey = "tr" | "tl" | "bl" | "br";
 export type FxArchetype = "dragon" | "sakura" | "singularity" | "gothic" | "bracket" | "halo";
@@ -908,6 +909,7 @@ export function forgeRandomCosmetics(seed?: number): {
 
 export function describeCosmeticToken(value: string | undefined, catalog: CosmeticItem[]): string {
   if (!value) return "Nenhum";
+  if (catalog === AVATAR_DECOS && discordFrameById.has(value)) return discordFrameById.get(value)!.label;
   if (value.startsWith("forge:")) {
     const [, motif] = value.split(":");
     return `Personalizado (${motif})`;
@@ -1084,6 +1086,10 @@ function renderForgeSvg(motif: string, c1: string, c2: string, shape: AvatarDeco
 }
 
 export function renderAvatarDecorationLayer(value?: string, shape: AvatarDecoShape = "circle"): ReactNode {
+  const frame = value && discordFrameById.get(value);
+  if (frame) {
+    return <img src={frame.src} className="rc-discord-frame" alt="" aria-hidden="true" draggable={false} decoding="async" />;
+  }
   const resolved = resolveForgeOrCatalog(value, AVATAR_DECOS, "orbital");
   if (!resolved) return null;
   if (resolved.artUrl) {

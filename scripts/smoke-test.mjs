@@ -147,6 +147,13 @@ try {
   assert.equal(db.prepare('PRAGMA user_version').get().user_version,12);db.close();
   // Cosmetics & 4-state presence verification
   await owner.request('/auth/me','PATCH',{display_name:'Owner',cosmetics:{avatar_deco:'invalid-hack!'}},400);
+  await owner.request('/auth/me','PATCH',{display_name:'Owner',cosmetics:{avatar_deco:'discord-missing-frame'}},400);
+  await owner.request('/auth/me','PATCH',{display_name:'Owner',cosmetics:{profile_effect:'discord-air'}},400);
+  await owner.request('/auth/me','PATCH',{display_name:'Owner',cosmetics:{avatar_deco:'discord-air'}});
+  assert.equal((await owner.request('/auth/me')).user.cosmetics.avatar_deco,'discord-air');
+  const frame = await fetch(base + '/cosmetics/molduras-discord/air.png');
+  assert.equal(frame.headers.get('content-type'),'image/png');
+  assert.ok(Buffer.from(await frame.arrayBuffer()).includes('acTL'));
   const patchedCosm=(await owner.request('/auth/me','PATCH',{
     display_name:'Owner',
     profile_color:'#a855f7',

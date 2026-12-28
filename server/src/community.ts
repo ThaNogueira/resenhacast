@@ -98,6 +98,18 @@ const PROFILE_SURFACES: readonly ProfileSurface[] = ['dark', 'tinted', 'light'];
 const PRESENCE_PREFS: readonly PresencePreference[] = ['online', 'idle', 'dnd', 'invisible'];
 const FORGE_RE = /^forge:[a-z0-9-]{2,16}:#[0-9a-fA-F]{6}:#[0-9a-fA-F]{6}$/;
 
+// Vite serve client/public em desenvolvimento e copia os mesmos PNGs para server/public no build.
+const frameDir = ['../public/', '../../client/public/']
+  .map(root => new URL(root + 'cosmetics/molduras-discord/', import.meta.url))
+  .find(dir => fs.existsSync(dir));
+const discordFrames = new Set(frameDir ? fs.readdirSync(frameDir, { withFileTypes: true })
+  .filter(entry => entry.isFile() && /^[a-z0-9_-]+\.png$/.test(entry.name))
+  .map(entry => 'discord-' + entry.name.slice(0, -4)) : []);
+
+function validCosmetic(value: unknown, avatar = false) {
+  return typeof value === 'string' && (COSMETIC_SLUGS.has(value) || FORGE_RE.test(value) || (avatar && discordFrames.has(value)));
+}
+
 function parseCosmetics(raw: unknown): UserCosmetics {
   let obj: Record<string, unknown> | null = null;
   if (typeof raw === 'string' && raw.trim()) {
@@ -110,10 +122,9 @@ function parseCosmetics(raw: unknown): UserCosmetics {
   }
   if (!obj) return {};
   const out: UserCosmetics = {};
-  const validToken = (v: unknown) => typeof v === 'string' && (COSMETIC_SLUGS.has(v) || FORGE_RE.test(v));
-  if (validToken(obj.avatar_deco)) out.avatar_deco = String(obj.avatar_deco).toLowerCase();
-  if (validToken(obj.profile_effect)) out.profile_effect = String(obj.profile_effect).toLowerCase();
-  if (validToken(obj.nameplate)) out.nameplate = String(obj.nameplate).toLowerCase();
+  if (validCosmetic(obj.avatar_deco, true)) out.avatar_deco = String(obj.avatar_deco).toLowerCase();
+  if (validCosmetic(obj.profile_effect)) out.profile_effect = String(obj.profile_effect).toLowerCase();
+  if (validCosmetic(obj.nameplate)) out.nameplate = String(obj.nameplate).toLowerCase();
   if (typeof obj.name_font === 'string' && NAME_FONTS.includes(obj.name_font as NameStyleFont) && obj.name_font !== 'default') {
     out.name_font = obj.name_font as NameStyleFont;
   }
@@ -139,7 +150,7 @@ function sanitizeCosmetics(raw: unknown): UserCosmetics {
     if (val === undefined || val === null || val === '') return;
     if (typeof val !== 'string') fail(400, `${label} inválido.`);
     const clean = val.trim().toLowerCase();
-    if (!COSMETIC_SLUGS.has(clean) && !FORGE_RE.test(clean)) fail(400, `${label} inválido.`);
+    if (!validCosmetic(clean, key === 'avatar_deco')) fail(400, `${label} inválido.`);
     out[key] = clean;
   };
   checkSlugOrForge('avatar_deco', 'Decoração de avatar');
