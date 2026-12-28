@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   ACCENT_PRESETS,
   AMBIENT_BG_OPTIONS,
@@ -62,6 +62,7 @@ export function AppearanceStudio({
   appearance,
   customCount,
   avatarOf,
+  focusRequest,
   onChangeTheme,
   onChangeAppearance,
   onResetAppearance,
@@ -71,11 +72,15 @@ export function AppearanceStudio({
   appearance: AppearancePrefs;
   customCount: number;
   avatarOf: (value: string, name: string) => string;
+  focusRequest?: { tab?: StudioTab; nonce: number } | null;
   onChangeTheme: (theme: Theme) => void;
   onChangeAppearance: (patch: Partial<AppearancePrefs>) => void;
   onResetAppearance: () => void;
 }) {
-  const [studioTab, setStudioTab] = useState<StudioTab>('all');
+  const [studioTab, setStudioTab] = useState<StudioTab>(focusRequest?.tab || 'all');
+  useEffect(() => {
+    if (focusRequest?.tab) setStudioTab(focusRequest.tab);
+  }, [focusRequest]);
   const show = (tab: Exclude<StudioTab, 'all'>) => studioTab === 'all' || studioTab === tab;
 
   return (

@@ -535,7 +535,7 @@ export function UserPopup({
     if (!el) return;
     const clampPos = () => {
       const r = el.getBoundingClientRect();
-      const pad = 12;
+      const pad = 34;
       let left = x;
       let top = y;
       if (left + r.width + pad > window.innerWidth) left = window.innerWidth - r.width - pad;

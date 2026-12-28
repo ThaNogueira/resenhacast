@@ -72,19 +72,23 @@ const COSMETIC_SLUGS = new Set([
   'sakura', 'sakura-void', 'cyber', 'crimson-cyber', 'inferno', 'blue-fire',
   'celestial', 'arcane', 'emerald-arcane', 'kitsune', 'gold-kitsune',
   'frost', 'rose-crystal', 'arcade',
-  'souls-ember', 'hextech', 'star-guardian', 'shadow-isles', 'black-hole', 'noxus',
+  'souls-ember', 'elden-grace', 'hollow-void', 'nordic-runes', 'nether-portal',
+  'radiant-shard', 'mecha-eva', 'phantom-velvet',
+  'hextech', 'star-guardian', 'shadow-isles', 'black-hole', 'noxus',
   'plasma', 'aurora', 'crimson-thorn', 'void-halo', 'golden-laurel',
   'frost-crystal', 'starlight', 'toxic-hazard', 'synthwave', 'pixel-heart', 'solar-flare', 'void',
   // Animated Sprite & VFX Profile effects
   'sakura-petals', 'abyssal-blossom', 'crimson-petals',
   'cyber-scan', 'dragon-storm', 'toxic-cyber', 'crimson-cyber-fx',
   'black-hole-vortex', 'souls-ash', 'hextech-surge',
+  'elden-grace-fx', 'hollow-void-fx', 'nordic-bifrost-fx', 'nether-portal-fx',
   'stardust', 'flame-embers', 'aurora-mist', 'matrix-rain',
   'electric-arc', 'frost-drift', 'void-ripples', 'petal-storm', 'kitsune-wisps', 'arcane-sigil', 'pixel-rush',
-  // Panoramic Nameplates
+  // Panoramic Animated Nameplates
   'sakura-mist', 'sakura-void-plate', 'kitsune-shrine', 'cyber-rain', 'emerald-cyber', 'crimson-cyber-plate',
   'magma-core', 'blue-fire-plate', 'violet-nebula', 'frost-glass', 'golden-supernova', 'synth-horizon',
-  'souls-bonfire', 'hextech-vault', 'black-hole-horizon', 'star-guardian-sky', 'shadow-isles-mist',
+  'souls-bonfire', 'elden-grace-plate', 'hollow-void-plate', 'nordic-bifrost-plate', 'nether-portal-plate',
+  'hextech-vault', 'black-hole-horizon', 'star-guardian-sky', 'shadow-isles-mist',
   'emerald-grid', 'midnight-stars', 'toxic-pulse', 'royal-velvet', 'gold-circuit',
   'arcane-tome', 'crimson-roses', 'arcade-neon', 'supernova',
 ]);

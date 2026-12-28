@@ -20,7 +20,10 @@ import {
 } from './audioProcessing';
 import { MediaRoom, type Quality } from './livekit';
 import { avatarFromFile, bannerBackground } from './profile';
-import { type SettingsSection, type VoicePrefs } from './SettingsModal';
+import type { SettingsSection, VoicePrefs } from './SettingsModal';
+import type { StudioTab as CosmeticsTab } from './CosmeticsStudio';
+import { APP_DISPLAY_VERSION, WHATS_NEW_RELEASE, WHATS_NEW_STORAGE_KEY, type WhatsNewAction } from './whatsNew';
+const WhatsNewModal = lazy(() => import('./WhatsNewModal').then(m => ({ default: m.WhatsNewModal })));
 import { Signaling } from './signaling';
 import {
   api, ApiError, hasPermMask, PERM, type User, type Community, type Detail, type Category, type Channel, type Member,
@@ -876,6 +879,42 @@ export default function Workspace() {
   }, []);
   const [settings, setSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsSection>('profile');
+  const [cosmeticsFocus, setCosmeticsFocus] = useState<{ tab?: CosmeticsTab; openForge?: boolean; nonce: number } | null>(null);
+  const [appearanceFocus, setAppearanceFocus] = useState<{ tab?: 'all' | 'themes' | 'glass' | 'layout' | 'type'; nonce: number } | null>(null);
+  const [whatsNewOpen, setWhatsNewOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(WHATS_NEW_STORAGE_KEY) !== WHATS_NEW_RELEASE.releaseId;
+    } catch {
+      return false;
+    }
+  });
+  const markWhatsNewSeen = useCallback(() => {
+    try {
+      localStorage.setItem(WHATS_NEW_STORAGE_KEY, WHATS_NEW_RELEASE.releaseId);
+    } catch {}
+  }, []);
+  const closeWhatsNew = useCallback(() => {
+    markWhatsNewSeen();
+    setWhatsNewOpen(false);
+  }, [markWhatsNewSeen]);
+  const handleWhatsNewNavigate = useCallback((action: WhatsNewAction) => {
+    markWhatsNewSeen();
+    setWhatsNewOpen(false);
+    if (isCompactViewport()) {
+      setMembersOpen(false);
+      setDmProfileOpen(false);
+      setCallChatOpen(false);
+      setSidebarOpen(false);
+    }
+    if (action.kind === 'cosmetics') {
+      setCosmeticsFocus({ tab: action.tab, openForge: action.openForge, nonce: Date.now() });
+      setSettingsTab('cosmetics');
+    } else {
+      setAppearanceFocus({ tab: action.tab || 'themes', nonce: Date.now() });
+      setSettingsTab('appearance');
+    }
+    setSettings(true);
+  }, [markWhatsNewSeen]);
   const [theme, setTheme] = useState(loadTheme);
   const [appearance, setAppearance] = useState<AppearancePrefs>(loadAppearance);
   const [performancePrefs, setPerformancePrefs] = useState<PerformancePrefs>(loadPerformance);
@@ -2905,18 +2944,23 @@ export default function Workspace() {
     {isDesktopApp && (
       <header className="rc-desktop-titlebar">
         <div className="rc-dt-brand">
-          <RezenhexLogo size={17} variant="mark" />
-          <strong>Resenha Cast</strong>
-          {desktopUpdater.version && (
-            <button
-              type="button"
-              className="rc-dt-ver-btn"
-              title="Clique para verificar atualizações"
-              onClick={() => void window.resenhaDesktop?.updater.checkNow()}
-            >
-              v{desktopUpdater.version}
-            </button>
-          )}
+          <button
+            type="button"
+            className="rc-dt-brand-btn"
+            title="Ver novidades desta versão"
+            onClick={() => setWhatsNewOpen(true)}
+          >
+            <RezenhexLogo size={17} variant="mark" />
+            <strong>Resenha Cast</strong>
+          </button>
+          <button
+            type="button"
+            className="rc-dt-ver-btn"
+            title="Ver changelog e novidades desta versão"
+            onClick={() => setWhatsNewOpen(true)}
+          >
+            v{desktopUpdater.version || APP_DISPLAY_VERSION}
+          </button>
         </div>
         <div className="rc-dt-actions">
           {desktopUpdater.state === 'checking' && (
@@ -2991,6 +3035,9 @@ export default function Workspace() {
       }}
       avatarOf={avatar}
       initials={initials}
+      showBrandTrigger={!isDesktopApp}
+      versionLabel={desktopUpdater.version || APP_DISPLAY_VERSION}
+      onOpenWhatsNew={() => setWhatsNewOpen(true)}
     />
 
     <div className={`rc-workspace ${rightPanelVisible ? '' : 'without-members'} ${sidebarOpen ? 'sidebar-open' : ''} ${rightPanelVisible ? 'right-drawer-open' : ''}`}>
@@ -3613,7 +3660,8 @@ export default function Workspace() {
 
           {selfPopOpen && (
             <section className="rc-self-pop" role="dialog" aria-label="Status rápido da conta">
-              <ProfileEffectLayer effect={user.cosmetics?.profile_effect} />
+              <ProfileEffectLayer effect={user.cosmetics?.profile_effect} variant="self" allowOverflow />
+              <div className="rc-card-clip">
               <div className="rc-self-pop-banner" style={{ background: bannerBackground(user.banner, user.profile_color, user.cosmetics?.profile_color_b) }} />
               <div className="rc-self-pop-head">
                 <AvatarWithCosmetics
@@ -3736,6 +3784,7 @@ export default function Workspace() {
                 <button type="button" onClick={() => { setSelfPopOpen(false); setSidebarOpen(false); setSettings(true); }}>
                   <IcSettings size={14} /> Configurações
                 </button>
+              </div>
               </div>
             </section>
           )}
@@ -4090,7 +4139,15 @@ export default function Workspace() {
           <div className="rc-home-hub">
             <div className="rc-home-banner">
               <div className="rc-home-hero">
-                <span className="rc-eyebrow">RESENHACAST</span>
+                <button
+                  type="button"
+                  className="rc-eyebrow"
+                  style={{ cursor: 'pointer', background: 'rgba(var(--accent-rgb), 0.14)', border: '1px solid rgba(var(--accent-rgb), 0.34)', borderRadius: 999, padding: '3px 10px', width: 'fit-content' }}
+                  title="Ver novidades desta versão"
+                  onClick={() => setWhatsNewOpen(true)}
+                >
+                  RESENHACAST · v{desktopUpdater.version || APP_DISPLAY_VERSION} · Novidades ✦
+                </button>
                 <h1>Só mais uma resenha, <span>{user.display_name}</span>?</h1>
                 <p>Um espaço privado para conversar, ouvir música no Radinho e transmitir em alta definição.</p>
                 <div className="rc-home-cta-row">
@@ -4783,6 +4840,10 @@ export default function Workspace() {
           user={user}
           avatarOf={avatar}
           initialTab={settingsTab}
+          cosmeticsFocusRequest={cosmeticsFocus}
+          appearanceFocusRequest={appearanceFocus}
+          versionLabel={desktopUpdater.version || APP_DISPLAY_VERSION}
+          onOpenWhatsNew={() => { setSettings(false); setWhatsNewOpen(true); }}
           theme={theme}
           onChangeTheme={setTheme}
           appearance={appearance}
@@ -4828,6 +4889,22 @@ export default function Workspace() {
           onLogout={logout}
           onError={notifyError}
           onClose={() => setSettings(false)}
+        />
+      </Suspense>
+    )}
+
+    {whatsNewOpen && (
+      <Suspense fallback={null}>
+        <WhatsNewModal
+          user={user}
+          avatarOf={avatar}
+          versionLabel={desktopUpdater.version || APP_DISPLAY_VERSION}
+          isDesktopApp={isDesktopApp}
+          desktopUpdater={desktopUpdater}
+          onCheckDesktopUpdates={() => void window.resenhaDesktop?.updater.checkNow()}
+          onInstallDesktopUpdate={() => window.resenhaDesktop?.updater.installNow()}
+          onNavigateFeature={handleWhatsNewNavigate}
+          onClose={closeWhatsNew}
         />
       </Suspense>
     )}

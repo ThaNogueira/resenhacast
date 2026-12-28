@@ -1,5 +1,16 @@
 # Histórico
 
+## 28/12/2026 — Cosméticos em Moldura Integrada 1:1, Placas Animadas, Criador Visual, Novidades da Versão e Temas Multijogos • Web e Desktop 1.0.43 (iOS mantido adiado em 1.0.31)
+
+- **Reconstrução dos Efeitos de Perfil por Cantos 1:1 Integrados à Borda ([`client/public/cosmetics/`](client/public/cosmetics/), [`cosmetics.tsx`](client/src/cosmetics.tsx), [`cosmetics.css`](client/src/cosmetics.css), [`ProfileViews.tsx`](client/src/ProfileViews.tsx), [`Workspace.tsx`](client/src/Workspace.tsx), [`workspace.css`](client/src/workspace.css), [`components.tsx`](client/src/components.tsx)):**
+  - Substituídos os sprites monolíticos antigos por ornamentos de canto `1:1` em alta resolução (`fx-*-tl/tr/bl/br.webp`, `420px–560px`) posicionados atrás do cartão opaco (`.rc-card-clip`), com aro luminoso na borda e partículas/raios em `<canvas>` restritos ao halo externo, eliminando deformações em cards estreitos ou largos e mantendo banner/textos 100% legíveis.
+  - Layouts dedicados por superfície (`mini`, `full`, `dm`, `studio`, `compact`, `self` e `tile`), margem segura `pad = 34` em `UserPopup`, `overflow-x: clip` para preservar prévia sticky no estúdio e contenção limpa no modal mobile e painel lateral da DM (`[Amigo/Bloquear]` e rodapé sem sobreposição).
+  - Molduras afinadas no traço (`frost`, `rose-crystal`, `gold-kitsune`, `blue-fire`), estreia de novos temas e cosméticos multijogos (`elden-grace`, `hollow-void`, `nordic-runes` / `nordic-bifrost`, `nether-portal`, `radiant-shard`, `mecha-eva`, `phantom-velvet`) validados também no backend ([`server/src/community.ts`](server/src/community.ts), [`scripts/smoke-test.mjs`](scripts/smoke-test.mjs)) e placas animadas em `.webp`.
+- **Variantes Agrupadas, Criador Visual (`Oficina Visual`) e Modal de Novidades ([`CosmeticsStudio.tsx`](client/src/CosmeticsStudio.tsx), [`whatsNew.ts`](client/src/whatsNew.ts), [`WhatsNewModal.tsx`](client/src/WhatsNewModal.tsx), [`whatsNew.css`](client/src/whatsNew.css), [`ConversationTabs.tsx`](client/src/ConversationTabs.tsx), [`AppearanceStudio.tsx`](client/src/AppearanceStudio.tsx), [`SettingsModal.tsx`](client/src/SettingsModal.tsx)):**
+  - Recolors organizados em barra de variações ao selecionar a família do cosmético; criador customizado convertido em gaveta expansível com miniaturas visuais de estilo e seletores duplos de paleta.
+  - Adicionado `WhatsNewModal` exibido automaticamente por versão com prévias interativas e atalhos diretos para testar molduras, efeitos, placas, oficina e temas, reabrível pelo logo/versão no topo Web (`ConversationTabs`), barra Desktop e `SettingsModal`.
+- **Escopo iOS:** mantido intencionalmente em `1.0.31` (sem publicação de IPA neste ciclo conforme orientação explícita do usuário).
+
 ## 28/12/2026 — Reformulação Visual: Molduras Adaptativas por Formato, Sprites Animados, Perfis Opacos, Call Limpa e 20 Temas + Controles HUD • Web, Desktop 1.0.42 e iOS 1.0.31
 
 - **Molduras Adaptativas (Círculo, Squircle e Quadrado) e Sprites Animados ([`client/public/cosmetics/`](client/public/cosmetics/), [`cosmetics.tsx`](client/src/cosmetics.tsx), [`cosmetics.css`](client/src/cosmetics.css)):**

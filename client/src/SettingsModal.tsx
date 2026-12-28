@@ -15,7 +15,7 @@ import {
 import type { User, UserCosmetics } from './community';
 import { LedMeter, type Theme } from './components';
 import { AvatarWithCosmetics, StyledDisplayName } from './cosmetics';
-import { CosmeticsStudio } from './CosmeticsStudio';
+import { CosmeticsStudio, type StudioTab as CosmeticsTab } from './CosmeticsStudio';
 import {
   IcBell, IcCam, IcClose, IcEdit, IcLeave, IcMic, IcNoiseWave,
   IcPalette, IcScreen, IcSearch, IcSettings, IcSignal, IcUser, IcVolume,
@@ -77,6 +77,10 @@ export function SettingsModal({
   user,
   avatarOf,
   initialTab,
+  cosmeticsFocusRequest,
+  appearanceFocusRequest,
+  versionLabel,
+  onOpenWhatsNew,
   theme,
   onChangeTheme,
   appearance = DEFAULT_APPEARANCE,
@@ -111,6 +115,10 @@ export function SettingsModal({
   user: User;
   avatarOf: (value: string, name: string) => string;
   initialTab: SettingsSection;
+  cosmeticsFocusRequest?: { tab?: CosmeticsTab; openForge?: boolean; nonce: number } | null;
+  appearanceFocusRequest?: { tab?: 'all' | 'themes' | 'glass' | 'layout' | 'type'; nonce: number } | null;
+  versionLabel?: string;
+  onOpenWhatsNew?: () => void;
   theme: Theme;
   onChangeTheme: (t: Theme) => void;
   appearance?: AppearancePrefs;
@@ -477,6 +485,16 @@ export function SettingsModal({
           <header className="rc-settings-head">
             <h2>{sectionTitle[section]}</h2>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              {onOpenWhatsNew && (
+                <button
+                  type="button"
+                  className="rc-secondary"
+                  style={{ fontSize: 11, padding: '4px 9px' }}
+                  onClick={onOpenWhatsNew}
+                >
+                  ✦ Novidades {versionLabel ? `v${versionLabel}` : ''}
+                </button>
+              )}
               <span className="rc-esc-hint" aria-hidden="true">ESC</span>
               <button
                 type="button"
@@ -591,6 +609,7 @@ export function SettingsModal({
                 cosmetics={cosmDraft}
                 profileColor={cosmColor}
                 banner={cosmBanner}
+                focusRequest={cosmeticsFocusRequest}
                 onChangeCosmetics={setCosmDraft}
                 onChangeProfileColor={setCosmColor}
                 onChangeBanner={setCosmBanner}
@@ -607,6 +626,7 @@ export function SettingsModal({
                 appearance={appearance}
                 customCount={customAppearanceCount}
                 avatarOf={avatarOf}
+                focusRequest={appearanceFocusRequest}
                 onChangeTheme={onChangeTheme}
                 onChangeAppearance={onChangeAppearance}
                 onResetAppearance={onResetAppearance}

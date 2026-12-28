@@ -47,6 +47,9 @@ export function ConversationTabs({
   onOpenNewTab,
   avatarOf,
   initials,
+  showBrandTrigger,
+  versionLabel,
+  onOpenWhatsNew,
 }: {
   tabs: ConversationTab[];
   activeTabId: string;
@@ -64,6 +67,9 @@ export function ConversationTabs({
   onOpenNewTab: (target: TabTarget | { kind: 'dm-user'; userId: string; label: string; avatar?: string }) => void;
   avatarOf: (value: string, name: string) => string;
   initials: (name: string) => string;
+  showBrandTrigger?: boolean;
+  versionLabel?: string;
+  onOpenWhatsNew?: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -193,6 +199,19 @@ export function ConversationTabs({
   return (
     <>
       <div className="rc-tab-bar" role="tablist" aria-label="Abas de conversas">
+        {showBrandTrigger && onOpenWhatsNew && (
+          <button
+            type="button"
+            className="rc-tab-brand-btn"
+            title={`Novidades do ResenhaCast v${versionLabel || ''}`}
+            aria-label={`Ver novidades da versão ${versionLabel || ''}`}
+            onClick={onOpenWhatsNew}
+          >
+            <RezenhexLogo size={15} variant="mark" />
+            <span>ResenhaCast</span>
+            {versionLabel && <b className="rc-tab-brand-ver">v{versionLabel}</b>}
+          </button>
+        )}
         <button
           type="button"
           className="rc-tab-jump"

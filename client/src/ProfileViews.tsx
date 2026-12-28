@@ -164,49 +164,50 @@ export function MiniProfilePopover({
   return (
     <UserPopup x={anchor.x} y={anchor.y} onClose={onClose}>
       <div className="rc-mini-card" style={styleVars}>
-        <ProfileEffectLayer effect={u?.cosmetics?.profile_effect} allowOverflow />
-        <div className="rc-mini-banner" style={{ background: bannerBackground(u?.banner, u?.profile_color, u?.cosmetics?.profile_color_b) }}>
-          <div className="rc-mini-banner-actions">
-            {isSelf ? (
-              <button type="button" className="rc-mini-pill-btn" title="Editar perfil" onClick={() => { onClose(); onOpenEditProfile(); }}>
-                <IcEdit size={13} /> Editar
+        <ProfileEffectLayer effect={u?.cosmetics?.profile_effect} variant="mini" allowOverflow />
+        <div className="rc-card-clip">
+          <div className="rc-mini-banner" style={{ background: bannerBackground(u?.banner, u?.profile_color, u?.cosmetics?.profile_color_b) }}>
+            <div className="rc-mini-banner-actions">
+              {isSelf ? (
+                <button type="button" className="rc-mini-pill-btn" title="Editar perfil" onClick={() => { onClose(); onOpenEditProfile(); }}>
+                  <IcEdit size={13} /> Editar
+                </button>
+              ) : (
+                <FriendshipButton
+                  status={rel}
+                  compact
+                  onAdd={() => void onFriendAction('add', targetUserId).then(() => api<UserProfileData>(`/users/${targetUserId}/profile`).then(setProfile).catch(() => {}))}
+                  onAccept={() => void onFriendAction('accept', targetUserId).then(() => api<UserProfileData>(`/users/${targetUserId}/profile`).then(setProfile).catch(() => {}))}
+                  onRemove={() => void onFriendAction('remove', targetUserId).then(() => api<UserProfileData>(`/users/${targetUserId}/profile`).then(setProfile).catch(() => {}))}
+                />
+              )}
+              <button type="button" className="rc-mini-pill-btn" title="Ver Perfil Completo" aria-label="Ver Perfil Completo" onClick={() => { onClose(); onOpenFullProfile(targetUserId, 'activity'); }}>
+                <IcUser size={13} />
               </button>
-            ) : (
-              <FriendshipButton
-                status={rel}
-                compact
-                onAdd={() => void onFriendAction('add', targetUserId).then(() => api<UserProfileData>(`/users/${targetUserId}/profile`).then(setProfile).catch(() => {}))}
-                onAccept={() => void onFriendAction('accept', targetUserId).then(() => api<UserProfileData>(`/users/${targetUserId}/profile`).then(setProfile).catch(() => {}))}
-                onRemove={() => void onFriendAction('remove', targetUserId).then(() => api<UserProfileData>(`/users/${targetUserId}/profile`).then(setProfile).catch(() => {}))}
-              />
-            )}
-            <button type="button" className="rc-mini-pill-btn" title="Ver Perfil Completo" aria-label="Ver Perfil Completo" onClick={() => { onClose(); onOpenFullProfile(targetUserId, 'activity'); }}>
-              <IcUser size={13} />
-            </button>
-          </div>
-        </div>
-
-        <div className="rc-mini-avatar-row">
-          <div className="rc-mini-avatar-ring">
-            <AvatarWithCosmetics
-              avatar={avatarOf(u?.avatar || '', displayName)}
-              name={displayName}
-              size={66}
-              speaking={voicePeer?.speaking}
-              cosmetics={u?.cosmetics}
-              presenceStatus={effPresence}
-              showPresence
-              dotCutout="var(--rc-p-surface, var(--bg-panel))"
-            />
-          </div>
-          {u?.custom_status && (
-            <div className="rc-status-bubble" title={u.custom_status}>
-              {u.custom_status}
             </div>
-          )}
-        </div>
+          </div>
 
-        <div className="rc-mini-body">
+          <div className="rc-mini-avatar-row">
+            <div className="rc-mini-avatar-ring">
+              <AvatarWithCosmetics
+                avatar={avatarOf(u?.avatar || '', displayName)}
+                name={displayName}
+                size={66}
+                speaking={voicePeer?.speaking}
+                cosmetics={u?.cosmetics}
+                presenceStatus={effPresence}
+                showPresence
+                dotCutout="var(--rc-p-surface, var(--bg-panel))"
+              />
+            </div>
+            {u?.custom_status && (
+              <div className="rc-status-bubble" title={u.custom_status}>
+                {u.custom_status}
+              </div>
+            )}
+          </div>
+
+          <div className="rc-mini-body">
           <div className="rc-mini-name-block">
             <h3>
               <StyledDisplayName name={displayName} cosmetics={u?.cosmetics} />
@@ -303,6 +304,7 @@ export function MiniProfilePopover({
               />
             </form>
           ) : null}
+          </div>
         </div>
       </div>
     </UserPopup>
@@ -356,7 +358,7 @@ export function DmProfileSidebar({
 
   return (
     <aside className="rc-dm-profile-panel" style={styleVars} aria-label={`Perfil de ${u.display_name}`}>
-      <ProfileEffectLayer effect={u.cosmetics?.profile_effect} />
+      <ProfileEffectLayer effect={u.cosmetics?.profile_effect} variant="dm" />
       <div className="rc-dm-p-scroll">
         <div className="rc-mini-banner tall" style={{ background: bannerBackground(u.banner, u.profile_color, u.cosmetics?.profile_color_b) }}>
           {onClose && (
@@ -557,11 +559,12 @@ export function FullProfileModal({
 
   return (
     <div className="rc-overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="rc-full-profile" style={styleVars} role="dialog" aria-modal="true" aria-label={u ? `Perfil de ${u.display_name}` : 'Perfil'}>
-        {u && <ProfileEffectLayer effect={u.cosmetics?.profile_effect} allowOverflow />}
-        <button type="button" className="rc-full-close rc-icon" aria-label="Fechar" onClick={onClose}>
-          <IcClose size={16} />
-        </button>
+      <div className="rc-full-profile-shell" style={styleVars}>
+        {u && <ProfileEffectLayer effect={u.cosmetics?.profile_effect} variant="full" allowOverflow />}
+        <div className="rc-full-profile" role="dialog" aria-modal="true" aria-label={u ? `Perfil de ${u.display_name}` : 'Perfil'}>
+          <button type="button" className="rc-full-close rc-icon" aria-label="Fechar" onClick={onClose}>
+            <IcClose size={16} />
+          </button>
 
         {!u ? (
           <div className="rc-full-loading">Carregando perfil…</div>
@@ -798,6 +801,7 @@ export function FullProfileModal({
             </div>
           </div>
         )}
+        </div>
       </div>
     </div>
   );
@@ -1021,40 +1025,42 @@ export function ProfileEditor({
           </div>
         </div>
 
-        <div className="rc-profile-editor-preview">
+        <div className="rc-profile-editor-preview" style={{ padding: '32px 26px 18px' }}>
           <span className="rc-p-label">Pré-visualização do mini perfil</span>
           <div className="rc-mini-card preview" style={previewStyle}>
-            <ProfileEffectLayer effect={user.cosmetics?.profile_effect} allowOverflow />
-            <div className="rc-mini-banner" style={{ background: bannerBackground(banner, profileColor, user.cosmetics?.profile_color_b) }} />
-            <div className="rc-mini-avatar-row">
-              <div className="rc-mini-avatar-ring">
-                <AvatarWithCosmetics
-                  avatar={avatarOf(avatar, displayName || user.username)}
-                  name={displayName || user.username}
-                  size={64}
-                  cosmetics={user.cosmetics}
-                  presenceStatus={user.presence_status || 'online'}
-                  showPresence
-                  dotCutout="var(--rc-p-surface, var(--bg-panel))"
-                />
+            <ProfileEffectLayer effect={user.cosmetics?.profile_effect} variant="studio" allowOverflow />
+            <div className="rc-card-clip">
+              <div className="rc-mini-banner" style={{ background: bannerBackground(banner, profileColor, user.cosmetics?.profile_color_b) }} />
+              <div className="rc-mini-avatar-row">
+                <div className="rc-mini-avatar-ring">
+                  <AvatarWithCosmetics
+                    avatar={avatarOf(avatar, displayName || user.username)}
+                    name={displayName || user.username}
+                    size={64}
+                    cosmetics={user.cosmetics}
+                    presenceStatus={user.presence_status || 'online'}
+                    showPresence
+                    dotCutout="var(--rc-p-surface, var(--bg-panel))"
+                  />
+                </div>
+                {status && <div className="rc-status-bubble">{status}</div>}
               </div>
-              {status && <div className="rc-status-bubble">{status}</div>}
-            </div>
-            <div className="rc-mini-body">
-              <div className="rc-mini-name-block">
-                <h3>
-                  <StyledDisplayName name={displayName || user.username} cosmetics={user.cosmetics} />
-                  {user.server_tag && <ServerTagBadge tag={user.server_tag} />}
-                </h3>
-                <p className="rc-mini-handle">
-                  @{user.username}
-                  {pronouns && <> · <span>{pronouns}</span></>}
-                </p>
-                <ProfileBadges profileTag={profileTag} createdAt={user.created_at} />
-              </div>
-              <p className="rc-mini-bio">{bio || 'Sua descrição aparece aqui.'}</p>
-              <div className="rc-mini-dates">
-                <span>Membro desde {formatPtDate(user.created_at || Date.now())}</span>
+              <div className="rc-mini-body">
+                <div className="rc-mini-name-block">
+                  <h3>
+                    <StyledDisplayName name={displayName || user.username} cosmetics={user.cosmetics} />
+                    {user.server_tag && <ServerTagBadge tag={user.server_tag} />}
+                  </h3>
+                  <p className="rc-mini-handle">
+                    @{user.username}
+                    {pronouns && <> · <span>{pronouns}</span></>}
+                  </p>
+                  <ProfileBadges profileTag={profileTag} createdAt={user.created_at} />
+                </div>
+                <p className="rc-mini-bio">{bio || 'Sua descrição aparece aqui.'}</p>
+                <div className="rc-mini-dates">
+                  <span>Membro desde {formatPtDate(user.created_at || Date.now())}</span>
+                </div>
               </div>
             </div>
           </div>

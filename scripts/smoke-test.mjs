@@ -182,6 +182,17 @@ try {
   assert.equal(revampCosm.cosmetics.avatar_deco,'souls-ember');
   assert.equal(revampCosm.cosmetics.profile_effect,'black-hole-vortex');
   assert.equal(revampCosm.cosmetics.nameplate,'hextech-vault');
+  const multiGameCosm=(await owner.request('/auth/me','PATCH',{
+    display_name:'Owner',
+    cosmetics:{
+      avatar_deco:'elden-grace',
+      profile_effect:'hollow-void-fx',
+      nameplate:'nether-portal-plate',
+    },
+  })).user;
+  assert.equal(multiGameCosm.cosmetics.avatar_deco,'elden-grace');
+  assert.equal(multiGameCosm.cosmetics.profile_effect,'hollow-void-fx');
+  assert.equal(multiGameCosm.cosmetics.nameplate,'nether-portal-plate');
   await owner.request('/auth/me','PATCH',{
     display_name:'Owner',
     cosmetics:{
