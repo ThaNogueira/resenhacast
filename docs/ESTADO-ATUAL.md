@@ -1,5 +1,26 @@
 # Estado verificado — 28/12/2026
 
+## Produção de 28/12/2026 — primeiro lote de efeitos de perfil
+
+Web e Desktop Windows 1.0.45 em `2d5747d983e1f0d12edb323578b54eee2a8229ab`. Ateliê → Efeitos → Efeitos Discord. As 63 opções completam as 22 variantes prévias. O seletor novo atende à Web e ao Windows. A reprodução usa uma animação de entrada por opção e pode diferir do tempo e das camadas da prévia original.
+
+- A aplicação entrou em operação às 18:59:54 UTC, sem participantes na troca. Build `5d39a7852f6f`, imagem `sha256:25c04713cfef1ef6ccba6e3a6679e3713df12e26f4df81bc9bd99130fe05ae2b`, release `/opt/resenhacast-releases/2d5747d983e1f0d12edb323578b54eee2a8229ab-20261228T185630Z`. Saúde local e HTTPS, volume persistente, login no Edge, LiveKit e Caddy conferidos.
+- Backup em `/opt/resenhacast-backups/20261228T185630Z` com imagem anterior, configuração, Compose, manifesto anterior e SQLite online validado. Sem mudança de schema. Teste isolado com 535 molduras e 126 arquivos de perfil.
+- A mídia permanece fora do GitHub público. O Git separado da VPS em `/home/bxdeploy/git/resenhacast-profile-effects.git` contém o lote em `b8f9db43b0901003bfbcc8ee6f137fc4db0066bb`. Para instalar os arquivos, copie somente os pares PNG e WebP para a pasta `profile-effects` ao lado do SQLite antes de iniciar o servidor. Não use diretório estático público. A rota `/api/profile-effects/:file` exige sessão e retornou 401 sem login em produção. Cada ID usa os primeiros 16 caracteres hexadecimais do SHA-256 do PNG. Conservar esses IDs em futuras revisões.
+- Último item do lote **Ondas Ambientais (Ártico)**. A próxima prévia observada foi **Luzes Cíclicas (Vaporwave)**. A ordem muda, confira por nome e conteúdo. O catálogo fica em `client/src/animatedProfiles.ts`. Ponto de retomada local em `.local/RETOMAR-EFEITOS.md`.
+- Manifesto, EXE Windows sem assinatura (82.912.413 bytes) e blockmap conferidos integralmente via HTTPS. Builds, smoke e testes no Edge com conta descartável local passaram, incluindo pesquisa, página 6, prévia, persistência e remoção.
+- [iOS 1.0.33 (34)](https://github.com/ThaNogueira/resenhacast/actions/runs/52363134140) disparado pela tag do mesmo commit. Aguardando máquina macOS na última consulta. Não há confirmação de IPA nesta etapa. A tentativa anterior da versão 1.0.32 não obteve máquina macOS em duas execuções.
+
+## Produção de 28/12/2026 — 535 molduras de avatar
+
+Web e Desktop Windows 1.0.44 publicados a partir de `db819fbbc2e1851b53cb3a37e8a4f35cf199af83`. O seletor está em Configurações → Cosméticos → Molduras → Molduras Discord. A coleção da Web e do Windows inclui 521 APNGs e 14 PNGs estáticos. A revisão de iOS acompanha o lançamento sem adicionar o seletor ao cliente nativo.
+
+- Troca do aplicativo às 17:33:38 UTC sem participantes. Build `3fb49d587fe6`, imagem `sha256:4ce6eb22f9adcdc7db99b00d9a9a3a172f2c8997e3df3bb0f19f9b15723450cb`, release `/opt/resenhacast-releases/db819fbbc2e1851b53cb3a37e8a4f35cf199af83-20261228T173118Z`. Contêiner saudável, volume preservado, LiveKit e Caddy ativos.
+- Backup em `/opt/resenhacast-backups/20261228T173118Z` com imagem anterior, configuração, Compose, manifesto anterior e SQLite online validado por `quick_check`. Sem mudança de schema. Teste isolado com saúde, FFprobe, libx264 e 535 arquivos.
+- Conferidos em produção o login anônimo no Edge, a resposta 401 para sessão ausente, a saúde local e HTTPS e o conteúdo de toda a coleção por SHA-256 agregado. Air e Blanket Green foram baixadas pelo endereço público, comparadas com os originais e decodificadas no navegador. A seleção e a persistência foram testadas localmente com conta descartável.
+- Manifesto, instalador Windows sem assinatura e blockmap comparados integralmente por HTTPS. `ResenhaCast-Setup-1.0.44.exe` tem 82.912.482 bytes e SHA-512 em Base64 `xwOCY5oD3pJLaftDErfXuCkAdwvMriYmMHqv/yVtUsmvbXoEnXAZelmHWSGyeLFwb5/5gHyxVKOpvM+8JZCR5Q==`.
+- Validações locais concluídas com builds do cliente e do servidor, smoke, testes da linha do tempo e de mídia e sintaxe do processo Electron.
+
 ## Produção de 28/12/2026 — Cosméticos em cantos 1:1 integrados à moldura, placas animadas, Criador Visual, Novidades da Versão e temas multijogos
 
 Web e Desktop Windows (`1.0.43`) publicados a partir de `a26a95b1fdf7cc25fc577b0a901021adfb57319e` (iOS mantido intencionalmente em `1.0.31` conforme orientação explícita do usuário).
