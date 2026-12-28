@@ -1,3 +1,16 @@
+# Estado verificado — 28/12/2026
+
+## Produção de 28/12/2026 — Cosméticos em cantos 1:1 integrados à moldura, placas animadas, Criador Visual, Novidades da Versão e temas multijogos
+
+Web e Desktop Windows (`1.0.43`) publicados a partir de `a26a95b1fdf7cc25fc577b0a901021adfb57319e` (iOS mantido intencionalmente em `1.0.31` conforme orientação explícita do usuário).
+
+- Troca concluída em produção (`~07:31 UTC`). Build `1401f10bb577`, imagem `sha256:8a7e2fe19a5f40469dbfeb93ee17ecc737d07028171a9bc4f87d3ef7ca74f443`, release `/opt/resenhacast-releases/a26a95b1fdf7cc25fc577b0a901021adfb57319e-20261228T073043Z`. Contêiner `resenhacast` ativo e `running healthy`.
+- Backup `/opt/resenhacast-backups/20261228T073043Z` com imagem de rollback (`resenhacast:rollback-20261228T073043Z`), configuração + Caddyfile (`config-and-original-source.tar.gz`, excluindo `data/`) e backup consistente online do SQLite (`dist/backup.js`). Sem alteração adicional de schema (schema v12).
+- Contêiner isolado `resenhacast-check-20261228T073043Z` validado com `/health`; saúde local (`http://127.0.0.1:3000/health` → `{"ok":true,"rooms":0,"peers":0,"buildId":"1401f10bb577"}`), raiz (`200`), `/api/auth/me` anônimo (`401`) e HTTPS (`https://app.resenhacast.online/health` → `{"ok":true,"buildId":"1401f10bb577"}`) conferidos. `livekit` (`running`) e `caddy` (`active`) preservados sem interrupção nem `--remove-orphans`.
+- **Desktop Windows (`1.0.43`):** `/desktop-updates/latest.yml` (`version: 1.0.43`) e `ResenhaCast-Setup-1.0.43.exe` (`82912647` bytes, SHA-512 `LaWjd/HaMb91xIr2wczhMGtSCi9HtCrfS+Uke8UbW58KJs+jEKFvgPfBG8Z7vxXBqQHqJ10c1S45xk3E3wLfnA==`) publicados em `/opt/resenhacast/data/desktop-releases/` e respondendo em `https://app.resenhacast.online/desktop-updates/latest.yml`.
+- **iOS IPA:** mantido em `1.0.31` (sem publicação de IPA neste ciclo por instrução do usuário para adiar alterações móveis iOS).
+- Validações locais executadas antes do commit (`a26a95b`): `client run build`, `server run build`, `node --check desktop/src/main.js`, `chat-timeline-test.cjs`, `media-unit-test.cjs`, `smoke-test.mjs` e auditoria visual ao vivo em browser Desktop `1440x900` e Mobile `390x844` (chamada WebRTC multi-dispositivo real não testada neste ciclo local).
+
 # Estado verificado — 24/12/2026
 
 ## Produção de 24/12/2026 — Prévia pausada do YouTube com título real no pop-up AO VIVO do Cinex
