@@ -1,5 +1,13 @@
 # Estado verificado — 28–29/12/2026
 
+## Produção de 29/12/2026 (21:04 UTC) — Cartinha e ResenX
+
+- Web e Desktop Windows 1.0.52 no commit `ccd06243fae6e945c92b43f20067f2a5675515d6`. Imagem `sha256:93a7918ef3c2ddf473bd6cecc5b5fda7e193edf747e3f42e240223d6d31749ac`. Build `72255bd5e1b3`. GitHub e bare da VPS alinhados.
+- Backup em `/opt/resenhacast-backups/20261229T210113Z`. Configuração sem data, imagem de rollback, manifesto anterior do updater e SQLite online v12 com quick_check ok. Em produção o SQLite migrou para v15. Em rollback, usar banco compatível e preservar dados novos. O segredo Cartinha permanece fora da imagem e do Git com montagem somente leitura. Ver [Cartinha](CARTINHA.md).
+- No contêiner isolado da VPS, o comando com a conta dedicada retornou capa, Plus, música e miniatura HTTP 200. Atualização imediata reutilizou a mesma cópia. Teste automatizado com provedor simulado confirmou zero consultas externas em 20 leituras do histórico após reinício. Edge local com dados simulados validou cartão horizontal, atualização, controle de música, zoom e vitrine. Reprodução externa e mídia em dois dispositivos não foram testadas.
+- Servidor healthy, LiveKit em execução e Caddy ativo. Health local e HTTPS ok, página HTTP 200, sessão e WebSocket anônimos 401. Updater, instalador Windows sem assinatura (82.912.940 bytes) e blockmap conferidos byte a byte por HTTPS.
+- iOS 1.0.39 (40), tag `ios-v1.0.39` no mesmo commit. [Execução do GitHub Actions](https://github.com/ThaNogueira/resenhacast/actions/runs/52612829217) concluída com sucesso. [Release](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.39) com IPA sem assinatura de 13.598.437 bytes. Sem alterações na interface nativa nesta versão.
+
 ## Produção de 29/12/2026 (02:56 UTC) — Áudio 48 kHz sem cortes nas lives, Modo Jogo Zero Input Lag (LoL) e Pastas de Patch Notes
 
 Web e Desktop Windows (`1.0.51`) publicados a partir de `19ac8dcd04ee7c5f1419b9e1683dae46e1f88217` (já incluindo também o catálogo completo de 375 efeitos de `4d7c7e2`; iOS mantido intencionalmente sem nova publicação neste ciclo por instrução explícita do usuário).
