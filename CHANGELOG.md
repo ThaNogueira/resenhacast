@@ -1,5 +1,9 @@
 # Histórico
 
+## 28/12/2026 — Quarto lote de efeitos • Desktop 1.0.48 • iOS 1.0.36 (37)
+
+- A Web e o Windows passam de 125 para 185 efeitos na seção Efeitos Discord. São 60 novas opções de Rosas Sombrias (Azul) até O Quarteto Fantástico, incluindo os 12 signos. Os IDs anteriores foram mantidos. O iOS nativo acompanha a versão sem mudança do seletor.
+
 ## 28/12/2026 — Terceiro lote de efeitos • Desktop 1.0.47 • iOS 1.0.35 (36)
 
 - A Web e o Windows passam de 65 para 125 efeitos na seção Efeitos Discord. As 60 novas opções vão de Ondas Ambientais (Lavanda) até Rosas Sombrias (Branco). Os IDs anteriores foram mantidos.
