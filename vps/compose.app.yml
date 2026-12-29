@@ -8,9 +8,11 @@ services:
     env_file:
       - ${RESENHACAST_ENV_FILE:-/opt/resenhacast/.env}
     environment:
+      CARTINHA_READER_FILE: /run/resenhacast/cartinha.json
       DATABASE_PATH: /app/data/resenhacast.sqlite
       APP_ORIGIN: https://app.resenhacast.online
     volumes:
       - /opt/resenhacast/data:/app/data
+      - /opt/resenhacast-secrets:/run/resenhacast:ro
     ports:
       - "127.0.0.1:3000:3000"

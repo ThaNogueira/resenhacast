@@ -1,14 +1,14 @@
 import type { StudioTab as CosmeticsTab } from "./CosmeticsStudio";
 import type { UserCosmetics } from "./community";
 
-export const APP_DISPLAY_VERSION = "1.0.51";
+export const APP_DISPLAY_VERSION = "1.0.52";
 export const WHATS_NEW_STORAGE_KEY = "resenhacast:whats-new-seen";
 export const MAX_PATCH_NOTE_VERSIONS = 3;
 
 export type WhatsNewAction =
   | { kind: "cosmetics"; tab: CosmeticsTab; openForge?: boolean; label: string }
   | { kind: "appearance"; tab?: "all" | "themes" | "glass" | "layout" | "type"; label: string }
-  | { kind: "settings"; section: "voice" | "performance"; label: string };
+  | { kind: "settings"; section: "voice" | "performance" | "connections"; label: string };
 
 export type WhatsNewPreviewKind =
   | "stream-audio"
@@ -122,12 +122,48 @@ export const WHATS_NEW_SHOWCASE_PRESETS: WhatsNewShowcasePreset[] = [
 // Mantém estritamente apenas as últimas 3 versões para consulta rápida sem poluir a interface.
 const RAW_PATCH_NOTES: PatchNoteRelease[] = [
   {
-    releaseId: "2026.12.29-stream-audio-zero-lag-v1.0.51",
-    version: "1.0.51",
+    releaseId: "2026.12.29-cartinha-resenx-v1.0.52",
+    version: "1.0.52",
     commitShort: "atual",
-    folderTitle: "Página Principal · v1.0.51",
+    folderTitle: "Página Principal · v1.0.52",
     isLatest: true,
     badgeLabel: "Última versão",
+    dateLabel: "29 de Dezembro de 2026",
+    headline: "Integração com o Cartinha & Bot Geral ResenX (/perfil e /cartinha)",
+    summary:
+      "Conecte sua conta do Cartinha em Configurações → Conexões para exibir banner, moldura, coleção, níveis, obras completas e porta-chaveiro interativo no perfil, e use os novos comandos / do bot ResenX no chat.",
+    bullets: [
+      "Vincule seu @ do Cartinha com um código temporário na bio.",
+      "Vitrine Cartinha nos perfis: cartão no Mini Perfil, lateral de DM e Perfil Completo com porta-chaveiro 902×912, níveis/eventos, selos hexagonais de obras completas, música e zoom 3D com Virar carta.",
+      "Novo bot geral ResenX com autocomplete ao digitar / em qualquer canal ou DM.",
+      "Comandos /perfil [usuário] e /cartinha @apelido: desenham o perfil animado do ResenhaCast ou o cartão completo do Cartinha (com o primeiro chaveiro e moldura) direto no chat.",
+    ],
+    items: [
+      {
+        id: "wn-1052-cartinha",
+        badge: "Cartinha",
+        title: "Conecte seu perfil do Cartinha e exiba seu chaveiro",
+        description:
+          "Vá em Configurações → Conexões para vincular sua conta do Cartinha e mostrar banner, moldura, estatísticas, obras completas e suas cartas em destaque.",
+        previewKind: "frames",
+        action: { kind: "settings", section: "connections", label: "Conectar Cartinha" },
+      },
+      {
+        id: "wn-1052-resenx",
+        badge: "Bot ResenX",
+        title: "Comandos /perfil e /cartinha direto no chat",
+        description:
+          "Use /perfil para ver alguém da conversa ou /cartinha @apelido para consultar um álbum público do Cartinha.",
+        previewKind: "effects",
+      },
+    ],
+  },
+  {
+    releaseId: "2026.12.29-stream-audio-zero-lag-v1.0.51",
+    version: "1.0.51",
+    commitShort: "19ac8dc",
+    folderTitle: "v1.0.51",
+    badgeLabel: "Versão anterior",
     dateLabel: "29 de Dezembro de 2026",
     headline: "Lives com Áudio 48 kHz Sem Picotar & Modo Jogo Zero Input Lag",
     summary:

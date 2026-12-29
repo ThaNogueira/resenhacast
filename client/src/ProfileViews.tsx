@@ -12,6 +12,7 @@ import {
 } from './profile';
 import { GifBrowserPanel } from './ExpressionPicker';
 import { RezenhexLogo } from './Rezenhex';
+import { CartinhaBrandIcon, CartinhaMiniCard, CartinhaProfilePanel } from './CartinhaViews';
 
 function ProfileBadges({
   profileTag,
@@ -112,7 +113,7 @@ export function MiniProfilePopover({
   hasScreenAudio: boolean;
   avatarOf: (value: string, name: string) => string;
   onChangePeerAudio?: (patch: Partial<PeerAudioPrefs>) => void;
-  onOpenFullProfile: (userId: string, initialTab?: 'activity' | 'friends' | 'servers') => void;
+  onOpenFullProfile: (userId: string, initialTab?: 'activity' | 'cartinha' | 'friends' | 'servers') => void;
   onOpenEditProfile: () => void;
   onQuickMessage: (userId: string, text: string) => Promise<void>;
   onFriendAction: (action: 'add' | 'accept' | 'remove', userId: string) => Promise<void>;
@@ -126,7 +127,7 @@ export function MiniProfilePopover({
   useEffect(() => {
     let cancelled = false;
     setProfile(null);
-    api<UserProfileData>(`/users/${targetUserId}/profile`)
+    api<UserProfileData>(`/users/${targetUserId}/profile?cartinha=open`)
       .then(data => { if (!cancelled) setProfile(data); })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -259,6 +260,11 @@ export function MiniProfilePopover({
 
           {u?.bio && <p className="rc-mini-bio">{u.bio}</p>}
 
+          {profile?.cartinhaError && <p className="rc-muted">{profile.cartinhaError}</p>}
+            {profile?.cartinha && (
+            <CartinhaMiniCard profile={profile.cartinha} />
+          )}
+
           {voicePeer && (
             <div className="rc-mini-activity-chip">
               <span className="rc-mini-activity-dot" />
@@ -324,7 +330,7 @@ export function DmProfileSidebar({
   userId: string;
   peerSeed: User & { online: boolean };
   avatarOf: (value: string, name: string) => string;
-  onOpenFullProfile: (userId: string, initialTab?: 'activity' | 'friends' | 'servers') => void;
+  onOpenFullProfile: (userId: string, initialTab?: 'activity' | 'cartinha' | 'friends' | 'servers') => void;
   onFriendAction: (action: 'add' | 'accept' | 'remove', userId: string) => Promise<void>;
   onBlockToggle: (userId: string, currentlyBlocked: boolean) => Promise<void>;
   onClose?: () => void;
@@ -432,6 +438,10 @@ export function DmProfileSidebar({
           <div className="rc-dm-p-section">
             {u.custom_status && <p className="rc-mini-status">{u.custom_status}</p>}
             <p className="rc-mini-bio">{u.bio || 'Sem descrição configurada.'}</p>
+            {profile?.cartinhaError && <p className="rc-muted">{profile.cartinhaError}</p>}
+            {profile?.cartinha && (
+              <CartinhaMiniCard profile={profile.cartinha} />
+            )}
           </div>
 
           <div className="rc-dm-p-section">
@@ -496,7 +506,7 @@ export function FullProfileModal({
   onClose,
 }: {
   userId: string;
-  initialTab?: 'activity' | 'friends' | 'servers';
+  initialTab?: 'activity' | 'cartinha' | 'friends' | 'servers';
   meId: string;
   ownedServers: Community[];
   currentServerId?: string;
@@ -520,14 +530,14 @@ export function FullProfileModal({
   onClose: () => void;
 }) {
   const [profile, setProfile] = useState<UserProfileData | null>(null);
-  const [tab, setTab] = useState<'activity' | 'friends' | 'servers'>(initialTab);
+  const [tab, setTab] = useState<'activity' | 'cartinha' | 'friends' | 'servers'>(initialTab);
   const [noteText, setNoteText] = useState('');
   const [noteSaved, setNoteSaved] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
 
   const reload = () => {
-    api<UserProfileData>(`/users/${userId}/profile`)
+    api<UserProfileData>(`/users/${userId}/profile?cartinha=open`)
       .then(data => {
         setProfile(data);
         setNoteText(data.note || '');
@@ -717,6 +727,11 @@ export function FullProfileModal({
                 <button type="button" role="tab" aria-selected={tab === 'activity'} className={tab === 'activity' ? 'active' : ''} onClick={() => setTab('activity')}>
                   Atividade
                 </button>
+                {profile.cartinha && (
+                  <button type="button" role="tab" aria-selected={tab === 'cartinha'} className={tab === 'cartinha' ? 'active' : ''} onClick={() => setTab('cartinha')}>
+                    <CartinhaBrandIcon size={13} /> Cartinha
+                  </button>
+                )}
                 {!isSelf && (
                   <button type="button" role="tab" aria-selected={tab === 'friends'} className={tab === 'friends' ? 'active' : ''} onClick={() => setTab('friends')}>
                     {profile.mutual_friends.length} {profile.mutual_friends.length === 1 ? 'amigo mútuo' : 'amigos mútuos'}
@@ -750,10 +765,17 @@ export function FullProfileModal({
                         <strong>{u.custom_status}</strong>
                         <small>Status definido por {u.display_name}</small>
                       </div>
-                    ) : (
+                    ) : !profile.cartinha ? (
                       <div className="rc-activity-empty">
                         <strong>{u.display_name} não tem nenhuma atividade para compartilhar aqui</strong>
                         <p>Quando entrar em call ou definir um status rápido, ele aparece aqui.</p>
+                      </div>
+                    ) : null}
+                    {profile.cartinhaError && <p className="rc-muted">{profile.cartinhaError}</p>}
+                    {profile.cartinha && (
+                      <div>
+                        <span className="rc-p-label">Conexão verificada · Cartinha</span>
+                        <CartinhaMiniCard profile={profile.cartinha} />
                       </div>
                     )}
                     {!isSelf && (
@@ -762,6 +784,10 @@ export function FullProfileModal({
                       </button>
                     )}
                   </div>
+                )}
+
+                {tab === 'cartinha' && profile.cartinha && (
+                  <CartinhaProfilePanel profile={profile.cartinha} inTab />
                 )}
 
                 {tab === 'friends' && (
@@ -817,6 +843,7 @@ export function ProfileEditor({
   onSave,
   onServerTagChange,
   onOpenCosmetics,
+  onOpenConnections,
   onLogout,
   onError,
 }: {
@@ -825,6 +852,7 @@ export function ProfileEditor({
   onSave: (patch: Partial<User>) => Promise<void>;
   onServerTagChange?: (user: User) => void;
   onOpenCosmetics?: () => void;
+  onOpenConnections?: () => void;
   onLogout: () => Promise<void>;
   onError: (err: unknown) => void;
 }) {
@@ -1071,6 +1099,11 @@ export function ProfileEditor({
           {onOpenCosmetics && (
             <button type="button" className="rc-secondary" style={{ marginTop: 10, width: '100%' }} onClick={onOpenCosmetics}>
               ✦ Personalizar Molduras, Efeitos &amp; Placas
+            </button>
+          )}
+          {onOpenConnections && (
+            <button type="button" className="rc-secondary" style={{ marginTop: 8, width: '100%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 7 }} onClick={onOpenConnections}>
+              <CartinhaBrandIcon size={15} /> Conectar perfil do Cartinha
             </button>
           )}
         </div>

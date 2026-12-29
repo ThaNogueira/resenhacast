@@ -160,17 +160,17 @@ function HighlightPreview({
 
 function LatestReleaseStage() {
   const metrics = [
-    { label: "Áudio da Live", value: "48 kHz · 128 kbps", note: "Estéreo direto (0% cortes em 2º plano)", accent: "#22d3ee" },
-    { label: "Modo Jogo (LoL)", value: "Zero Polling GPU", note: "APNGs, canvas e UI congelados fora de foco", accent: "#34d399" },
-    { label: "Captura & Vídeo", value: "60 Hz · GPU H.264", note: "Sem queda falsa p/ 540p nem restart de tela", accent: "#a78bfa" },
+    { label: "Conexão Cartinha", value: "Perfil & Chaveiro", note: "Moldura, banner, níveis, obras hexagonais e cartas 3D", accent: "#a78bfa" },
+    { label: "Bot ResenX", value: "/perfil · /cartinha", note: "Autocomplete com / em canais e mensagens diretas", accent: "#22d3ee" },
+    { label: "Verificação", value: "Código na bio", note: "Vincule seu @ em Configurações → Conexões", accent: "#34d399" },
   ];
   return (
-    <div className="rc-wn-tech-stage" aria-label="Resumo técnico da otimização de transmissão">
+    <div className="rc-wn-tech-stage" aria-label="Resumo das novidades v1.0.52">
       <div className="rc-wn-tech-head">
-        <span className="rc-live">AO VIVO</span>
-        <strong>Motor de Transmissão v1.0.51</strong>
+        <span className="rc-live">NOVO</span>
+        <strong>Cartinha + Bot ResenX v1.0.52</strong>
         <span className="rc-wn-tech-chip">
-          <IcVolume size={12} /> 1:1 Bit-Clean
+          Comandos /
         </span>
       </div>
       <div className="rc-wn-tech-list">

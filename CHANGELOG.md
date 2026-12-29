@@ -1,5 +1,14 @@
 # Histórico
 
+## 29/12/2026 — Integração Cartinha (cartinha.net) + Bot Geral ResenX (`/perfil` e `/cartinha`) • Web e Desktop 1.0.52 • iOS 1.0.39 (40)
+
+- Web e Desktop recebem o cartão horizontal com Cartinha+ junto ao nome, música sob demanda e atualização manual. O histórico lê apenas a cópia local. O iOS acompanha o build sem alteração de interface nativa.
+
+- O ResenX aceita `/cartinha @apelido` em canais e DMs para consultar perfis públicos pelo identificador do Cartinha. `/perfil` continua procurando membros do ResenhaCast. A vitrine inclui banner, moldura, chaveiro, obras e zoom das cartas.
+- Para exibir a vitrine no perfil, informe o @ em Configurações → Conexões e confirme um código temporário na bio do Cartinha. Não há formulário de senha do Cartinha para os usuários nem captura de sessão no Electron.
+- A migração 14 separa o vínculo pessoal da conta de consulta. Vínculos de teste da migração 13 precisam de nova confirmação. O servidor usa uma conta dedicada e tenta reautenticar em caso de expiração. Se o acesso não voltar, exibe “Cartinha em manutenção”.
+- Alteração local em validação. A integração com o serviço real depende da configuração administrativa.
+
 ## 29/12/2026 — Áudio 48 kHz sem cortes nas lives, Modo Jogo Zero Input Lag (LoL) e Pastas de Patch Notes • Web e Desktop 1.0.51 (iOS mantido em 1.0.38)
 
 - **Pipeline de Áudio de Transmissão Direto em 48 kHz Estéreo (`ScreenShareAudio` — [`screenAudioDsp.ts`](client/src/screenAudioDsp.ts), [`screenAudioFrames.ts`](client/src/screenAudioFrames.ts), [`screenAudioFrames.worker.ts`](client/src/screenAudioFrames.worker.ts), [`livekit.ts`](client/src/livekit.ts), [`components.tsx`](client/src/components.tsx), [`CallStage.tsx`](client/src/CallStage.tsx), [`StreamPip.tsx`](client/src/StreamPip.tsx), [`desktop/src/main.js`](desktop/src/main.js)):**

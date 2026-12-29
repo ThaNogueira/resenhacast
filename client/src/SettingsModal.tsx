@@ -17,9 +17,10 @@ import { LedMeter, type Theme } from './components';
 import { AvatarWithCosmetics, StyledDisplayName } from './cosmetics';
 import { CosmeticsStudio, type StudioTab as CosmeticsTab } from './CosmeticsStudio';
 import {
-  IcBell, IcCam, IcClose, IcEdit, IcLeave, IcMic, IcNoiseWave,
+  IcBell, IcCam, IcClose, IcEdit, IcLeave, IcLink, IcMic, IcNoiseWave,
   IcPalette, IcScreen, IcSearch, IcSettings, IcSignal, IcUser, IcVolume,
 } from './icons';
+import { CartinhaConnectionsSettings } from './CartinhaViews';
 import { QUALITIES, type MediaRoom, type Quality, type ScreenFocus } from './livekit';
 import {
   DEFAULT_PERFORMANCE,
@@ -44,7 +45,7 @@ export type VoicePrefs = AudioPreferences & {
   viewerSoundsEnabled?: boolean;
 };
 
-export type SettingsSection = 'account' | 'profile' | 'cosmetics' | 'voice' | 'appearance' | 'performance' | 'sounds';
+export type SettingsSection = 'account' | 'profile' | 'connections' | 'cosmetics' | 'voice' | 'appearance' | 'performance' | 'sounds';
 
 function ProfileRadio({
   active,
@@ -109,6 +110,7 @@ export function SettingsModal({
   onSaveProfile,
   onServerTagChange,
   onLogout,
+  onNotice,
   onError,
   onClose,
 }: {
@@ -147,6 +149,7 @@ export function SettingsModal({
   onSaveProfile: (patch: Partial<User>) => Promise<void>;
   onServerTagChange?: (user: User) => void;
   onLogout: () => Promise<void>;
+  onNotice?: (msg: string) => void;
   onError: (err: unknown) => void;
   onClose: () => void;
 }) {
@@ -261,6 +264,7 @@ export function SettingsModal({
   const sectionTitle: Record<SettingsSection, string> = {
     account: 'Minha Conta',
     profile: 'Perfil',
+    connections: 'Conexões',
     cosmetics: 'Cosméticos Nitro',
     voice: 'Voz e vídeo',
     appearance: 'Aparência',
@@ -367,6 +371,16 @@ export function SettingsModal({
                   <IcEdit size={15} /> Perfil
                 </button>
               )}
+              {navMatches('conexoes cartinha integracao contas chaveiro colecao cartas') && (
+                <button
+                  type="button"
+                  className={section === 'connections' ? 'selected' : ''}
+                  onClick={() => switchSection('connections')}
+                >
+                  <IcLink size={15} /> Conexões
+                  <em className="rc-settings-pill-count">Novo</em>
+                </button>
+              )}
               {navMatches('cosmeticos nitro moldura avatar efeito placa nameplate forja nome estilo fonte neon') && (
                 <button
                   type="button"
@@ -464,6 +478,7 @@ export function SettingsModal({
           {([
             ['account', 'Conta'],
             ['profile', 'Perfil'],
+            ['connections', 'Conexões'],
             ['cosmetics', 'Cosméticos'],
             ['voice', 'Voz e vídeo'],
             ['appearance', 'Aparência'],
@@ -597,9 +612,14 @@ export function SettingsModal({
                 onSave={onSaveProfile}
                 onServerTagChange={onServerTagChange}
                 onOpenCosmetics={() => switchSection('cosmetics')}
+                onOpenConnections={() => switchSection('connections')}
                 onLogout={onLogout}
                 onError={onError}
               />
+            )}
+
+            {section === 'connections' && (
+              <CartinhaConnectionsSettings onError={onError} onNotice={onNotice} />
             )}
 
             {section === 'cosmetics' && (

@@ -10,6 +10,16 @@ import type { Channel, ExpressionsState, GifItem, Member, Message, ServerRole, S
 import { Attachment } from './ChatExtras';
 import { IcEye, IcMore, IcPin, IcReaction, IcReply, IcSearch, IcSend } from './icons';
 import { ChatGifCard, isGifMediaUrl, LinkEmbeds } from './LinkEmbeds';
+import { CartinhaBrandIcon } from './CartinhaViews';
+import {
+  formatResenxSnippet,
+  parseResenxPayload,
+  RESENX_AVATAR,
+  RESENX_BOT_ID,
+  RESENX_COMMANDS,
+  ResenXMessageEmbed,
+  type SlashCommandDef,
+} from './ResenXViews';
 
 const noMessages: Message[] = [];
 const ExpressionPicker = lazy(() => import('./ExpressionPicker').then(m => ({ default: m.ExpressionPicker })));
@@ -81,6 +91,9 @@ function isMessageMentioningMe(
 
 function formatSnippetText(content: string, roles?: ServerRole[]): string {
   if (!content) return 'Anexo';
+  if (content.startsWith('{"resenx":')) {
+    return formatResenxSnippet(RESENX_BOT_ID, content) || 'Comando ResenX';
+  }
   if (STICKER_RE.test(content.trim())) return 'Figurinha';
   const roleMap = new Map((roles || []).map(r => [r.id.toLowerCase(), r.name]));
   return content
@@ -315,7 +328,34 @@ type MentionCandidate =
   | { kind: 'role'; key: string; role: ServerRole; insert: string }
   | { kind: 'special'; key: 'everyone' | 'here'; label: string; desc: string; insert: string };
 
+type SlashTrigger =
+  | { kind: 'cmd'; query: string }
+  | { kind: 'user'; cmd: 'perfil' | 'cartinha'; query: string };
+
+type SlashCandidate =
+  | { kind: 'cmd'; key: string; def: SlashCommandDef }
+  | { kind: 'user'; key: string; cmd: 'perfil' | 'cartinha'; member: Member };
+
+function findSlashTrigger(text: string, caret: number): SlashTrigger | null {
+  if (!text.startsWith('/') || text.includes('\n')) return null;
+  if (caret < 1) return null;
+  const cmdOnly = /^\/([A-Za-z0-9_-]{0,24})$/.exec(text);
+  if (cmdOnly) {
+    return { kind: 'cmd', query: cmdOnly[1].toLowerCase() };
+  }
+  const argMatch = /^\/(perfil|cartinha)\s+@?([^\s]{0,32})$/i.exec(text);
+  if (argMatch && caret >= text.indexOf(' ') + 1) {
+    return {
+      kind: 'user',
+      cmd: argMatch[1].toLowerCase() as 'perfil' | 'cartinha',
+      query: argMatch[2].toLowerCase(),
+    };
+  }
+  return null;
+}
+
 function findMentionTrigger(text: string, caret: number): { start: number; end: number; query: string } | null {
+  if (text.startsWith('/') && !text.includes('\n') && /^\/(perfil|cartinha)(?:\s|$)/i.test(text)) return null;
   const before = text.slice(0, caret);
   const match = /(?:^|\s)@([^\s@]{0,32})$/.exec(before);
   if (!match) return null;
@@ -392,17 +432,19 @@ const ChatMessageRow = memo(function ChatMessageRow({
   dispatchRef: React.MutableRefObject<RowDispatch>;
 }) {
   const trimmedContent = (message.content || '').trim();
-  const stickerMatch = STICKER_RE.exec(trimmedContent);
-  const pureGifUrl = !stickerMatch && !message.attachment_id && isGifMediaUrl(trimmedContent) ? trimmedContent : '';
+  const resenxPayload = parseResenxPayload(message.user_id, trimmedContent);
+  const stickerMatch = !resenxPayload ? STICKER_RE.exec(trimmedContent) : null;
+  const pureGifUrl = !resenxPayload && !stickerMatch && !message.attachment_id && isGifMediaUrl(trimmedContent) ? trimmedContent : '';
   const stickerMeta = stickerMatch ? safeExpressions.stickers.find((s) => s.id === stickerMatch[1]) : undefined;
   const soundSticker = stickerMeta ? stickerMeta.mime === 'video/mp4' : /^\[sticker-sound:/i.test(trimmedContent);
-  const isMentioned = !stickerMatch && !pureGifUrl && isMessageMentioningMe(
+  const isMentioned = !resenxPayload && !stickerMatch && !pureGifUrl && isMessageMentioningMe(
     message.content || '',
     mentionCtx.myUsername,
     mentionCtx.myRoleIds,
     roles,
     mentionCtx.isDm,
   );
+  const effectiveCanDelete = canDelete || Boolean(resenxPayload?.invokedBy?.id === userId);
 
   return (
     <div data-msg-id={message.id} className="rc-msg-row-wrap">
@@ -480,6 +522,13 @@ const ChatMessageRow = memo(function ChatMessageRow({
                 />
                 <small>Enter para salvar · Esc para cancelar · <button type="button" onClick={() => dispatchRef.current.onCancelEdit()}>Cancelar</button></small>
               </form>
+            ) : resenxPayload ? (
+              <ResenXMessageEmbed
+                payload={resenxPayload}
+                members={mentionCtx.members}
+                avatarOf={avatarOf}
+                onInspect={(uid, rect) => dispatchRef.current.onInspect(uid, rect)}
+              />
             ) : stickerMatch ? (
               <div className="rc-chat-sticker-wrap">
                 {soundSticker ? <SoundSticker key={stickerMatch[1]} src={`/api/stickers/${stickerMatch[1]}`} name={stickerMatch[2]}
@@ -507,7 +556,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
             ) : (
               message.content && <p><FormatText text={message.content} mentionCtx={mentionCtx} />{message.edited_at && <small className="rc-edited"> (editada)</small>}</p>
             )}
-            {!isEditing && message.content && !stickerMatch && !pureGifUrl && /https?:\/\//i.test(message.content) && <LinkEmbeds text={message.content} />}
+            {!isEditing && !resenxPayload && message.content && !stickerMatch && !pureGifUrl && /https?:\/\//i.test(message.content) && <LinkEmbeds text={message.content} />}
             {message.attachment_id && <Attachment message={message} />}
             {!!message.reactions?.length && (
               <div className="rc-msg-reactions">
@@ -536,10 +585,10 @@ const ChatMessageRow = memo(function ChatMessageRow({
           ))}
           <button type="button" title="Mais reações" onClick={() => dispatchRef.current.onToggleReactPicker(message.id)}><IcReaction size={13} /></button>
           <button type="button" title="Responder" onClick={() => dispatchRef.current.onReply(message)}><IcReply size={13} /></button>
-          {message.user_id === userId && !stickerMatch && (
+          {message.user_id === userId && !stickerMatch && !resenxPayload && (
             <button type="button" aria-label="Editar mensagem" onClick={() => dispatchRef.current.onStartEdit(message)}>Editar</button>
           )}
-          {canDelete && (
+          {effectiveCanDelete && (
             <button type="button" aria-label="Apagar mensagem" onClick={() => dispatchRef.current.onDelete(message)}>Apagar</button>
           )}
           <button
@@ -716,6 +765,9 @@ export const ChatPanel = memo(function ChatPanel({
   const [mentionTrigger, setMentionTrigger] = useState<{ start: number; end: number; query: string } | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionDismissedAt, setMentionDismissedAt] = useState<number | null>(null);
+  const [slashTrigger, setSlashTrigger] = useState<SlashTrigger | null>(null);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
   const initialSettledRef = useRef(false);
   const pinnedToBottomRef = useRef(true);
   const firstMsgIdRef = useRef<number | null>(null);
@@ -785,7 +837,43 @@ export const ChatPanel = memo(function ChatPanel({
     return out.slice(0, 14);
   }, [mentionTrigger, members, roles, isDm, userId]);
 
+  const slashCandidates = useMemo<SlashCandidate[]>(() => {
+    if (!slashTrigger) return [];
+    if (slashTrigger.kind === 'cmd') {
+      const q = slashTrigger.query;
+      return RESENX_COMMANDS
+        .filter(c => !q || c.name.startsWith(q) || c.name.includes(q))
+        .map(def => ({ kind: 'cmd' as const, key: `cmd:${def.name}`, def }));
+    }
+    if (slashTrigger.cmd === 'cartinha') return [];
+    const q = slashTrigger.query;
+    const sortedMembers = [...(members || [])].sort((a, b) => {
+      if (a.online !== b.online) return a.online ? -1 : 1;
+      return a.display_name.localeCompare(b.display_name, 'pt-BR');
+    });
+    const out: SlashCandidate[] = [];
+    for (const m of sortedMembers) {
+      if (!q || m.username.toLowerCase().includes(q) || m.display_name.toLowerCase().includes(q)) {
+        out.push({ kind: 'user', key: `su:${m.id}`, cmd: slashTrigger.cmd, member: m });
+      }
+      if (out.length >= 10) break;
+    }
+    return out;
+  }, [slashTrigger, members]);
+
+  const slashMenuOpen = Boolean(
+    slashTrigger &&
+    !slashDismissed &&
+    slashCandidates.length > 0 &&
+    !composerDisabledReason,
+  );
+
+  useEffect(() => {
+    setSlashIndex(0);
+  }, [slashTrigger?.kind, slashTrigger?.query]);
+
   const mentionMenuOpen = Boolean(
+    !slashMenuOpen &&
     mentionTrigger &&
     mentionDismissedAt !== mentionTrigger.start &&
     mentionCandidates.length > 0 &&
@@ -800,6 +888,8 @@ export const ChatPanel = memo(function ChatPanel({
     if (!draft) {
       setMentionTrigger(null);
       setMentionDismissedAt(null);
+      setSlashTrigger(null);
+      setSlashDismissed(false);
     }
   }, [draft]);
 
@@ -1001,7 +1091,7 @@ export const ChatPanel = memo(function ChatPanel({
     return visibleMessages.slice(skip).flatMap((message, index) => {
       const previous = visibleMessages[skip + index - 1];
       const isFirstUnread = firstUnreadId === message.id;
-      const same = !isFirstUnread && !message.reply_to && previous?.user_id === message.user_id && message.created_at - previous.created_at < 300000;
+      const same = !isFirstUnread && !message.reply_to && message.user_id !== RESENX_BOT_ID && previous?.user_id === message.user_id && message.created_at - previous.created_at < 300000;
       const msgDate = dayStr(message.created_at);
       const showDate = previousDate !== msgDate;
       previousDate = msgDate;
@@ -1084,8 +1174,26 @@ export const ChatPanel = memo(function ChatPanel({
     });
   }
 
+  function applySlashCandidate(cand: SlashCandidate) {
+    const next = cand.kind === 'cmd'
+      ? cand.def.name === 'cartinha' ? '/cartinha @' : '/perfil '
+      : `/${cand.cmd} ${cand.member.username} `;
+    const pos = next.length;
+    selectionRef.current = { start: pos, end: pos };
+    setSlashDismissed(false);
+    setSlashTrigger(findSlashTrigger(next, pos));
+    onDraftChange(next);
+    requestAnimationFrame(() => {
+      composerRef.current?.focus();
+      composerRef.current?.setSelectionRange(pos, pos);
+    });
+  }
+
   function syncMentionFromCaret(value: string, caret: number) {
-    const trigger = findMentionTrigger(value, caret);
+    const st = findSlashTrigger(value, caret);
+    setSlashTrigger(st);
+    if (!st) setSlashDismissed(false);
+    const trigger = st ? null : findMentionTrigger(value, caret);
     setMentionTrigger(trigger);
     if (!trigger) setMentionDismissedAt(null);
   }
@@ -1205,6 +1313,8 @@ export const ChatPanel = memo(function ChatPanel({
     if (sending || composerDisabledReason) return;
     setMentionTrigger(null);
     setMentionDismissedAt(null);
+    setSlashTrigger(null);
+    setSlashDismissed(false);
     setFmtSel(null);
     keepFocusRef.current = true;
     const replyId = replyTo?.id ?? null;
@@ -1342,6 +1452,83 @@ export const ChatPanel = memo(function ChatPanel({
       )}
 
       <div key="composer" className="rc-composer-shell">
+        {slashMenuOpen && (
+          <div className="rc-mention-menu" role="listbox" aria-label="Comandos do ResenX">
+            <div className="rc-mention-menu-head">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <img src={RESENX_AVATAR} alt="" width="16" height="16" style={{ borderRadius: '50%' }} />
+                {slashTrigger?.kind === 'cmd'
+                  ? 'RESENX · COMANDOS'
+                  : `RESENX · ESCOLHER PESSOA PARA /${slashTrigger?.cmd.toUpperCase()}`}
+              </span>
+              <small>↑↓ navegar · Tab/Enter selecionar</small>
+            </div>
+            <div className="rc-mention-menu-list">
+              {slashCandidates.map((cand, idx) => {
+                const active = idx === slashIndex;
+                if (cand.kind === 'cmd') {
+                  return (
+                    <button
+                      key={cand.key}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      className={`rc-mention-opt ${active ? 'active' : ''}`}
+                      onMouseEnter={() => setSlashIndex(idx)}
+                      onMouseDown={e => { e.preventDefault(); applySlashCandidate(cand); }}
+                    >
+                      <span className="rc-slash-opt-icon">
+                        {cand.def.name === 'cartinha' ? (
+                          <CartinhaBrandIcon size={16} />
+                        ) : (
+                          <img src={RESENX_AVATAR} alt="" />
+                        )}
+                      </span>
+                      <span className="rc-mention-opt-main">
+                        <strong>
+                          {cand.def.command}
+                          <span className="rc-slash-arg-pill">{cand.def.argHint}</span>
+                        </strong>
+                      </span>
+                      <small className="rc-mention-opt-sub">{cand.def.description}</small>
+                    </button>
+                  );
+                }
+                const mColor = memberColorMap?.get(cand.member.id);
+                return (
+                  <button
+                    key={cand.key}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    className={`rc-mention-opt ${active ? 'active' : ''}`}
+                    onMouseEnter={() => setSlashIndex(idx)}
+                    onMouseDown={e => { e.preventDefault(); applySlashCandidate(cand); }}
+                  >
+                    <span className="rc-mention-opt-avatar">
+                      <AvatarWithCosmetics
+                        avatar={avatarOf(cand.member.avatar, cand.member.display_name)}
+                        name={cand.member.display_name}
+                        size={24}
+                        cosmetics={cand.member.cosmetics}
+                        presenceStatus={cand.member.presence_status ?? (cand.member.online ? 'online' : 'offline')}
+                        showPresence
+                        dotCutout="var(--bg-elev)"
+                      />
+                    </span>
+                    <span className="rc-mention-opt-main">
+                      <strong style={mColor ? { color: mColor } : undefined}>
+                        <StyledDisplayName name={cand.member.display_name} cosmetics={cand.member.cosmetics} fallbackColor={mColor} />
+                      </strong>
+                    </span>
+                    <small className="rc-mention-opt-sub">@{cand.member.username}</small>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {mentionMenuOpen && (
           <div className="rc-mention-menu" role="listbox" aria-label="Sugestões de menção">
             <div className="rc-mention-menu-head">
@@ -1499,6 +1686,42 @@ export const ChatPanel = memo(function ChatPanel({
             onBlur={() => setFmtSel(null)}
             onPaste={e => { if (e.clipboardData.files.length && !composerDisabledReason) { e.preventDefault(); onChooseFile(e.clipboardData.files); } }}
             onKeyDown={e => {
+              if (slashMenuOpen) {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setSlashIndex(i => (i + 1) % slashCandidates.length);
+                  return;
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setSlashIndex(i => (i - 1 + slashCandidates.length) % slashCandidates.length);
+                  return;
+                }
+                if (e.key === 'Tab') {
+                  e.preventDefault();
+                  const chosen = slashCandidates[slashIndex] || slashCandidates[0];
+                  if (chosen) applySlashCandidate(chosen);
+                  return;
+                }
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  const chosen = slashCandidates[slashIndex] || slashCandidates[0];
+                  if (chosen) {
+                    const alreadyExactUser = chosen.kind === 'user'
+                      && slashTrigger?.kind === 'user'
+                      && slashTrigger.query === chosen.member.username.toLowerCase();
+                    if (!alreadyExactUser) {
+                      e.preventDefault();
+                      applySlashCandidate(chosen);
+                      return;
+                    }
+                  }
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setSlashDismissed(true);
+                  return;
+                }
+              }
               if (mentionMenuOpen) {
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();
@@ -1607,7 +1830,7 @@ export const ChatPanel = memo(function ChatPanel({
               </button>
             );
           })()}
-          {msgMenu.message.content && (
+          {msgMenu.message.content && msgMenu.message.user_id !== RESENX_BOT_ID && (
             <button type="button" role="menuitem" onClick={() => {
               const txt = msgMenu.message.content;
               setMsgMenu(null);
@@ -1621,7 +1844,7 @@ export const ChatPanel = memo(function ChatPanel({
               <span>Editar mensagem</span>
             </button>
           )}
-          {(msgMenu.message.user_id === userId || Boolean(canModerateMessages)) && (
+          {(msgMenu.message.user_id === userId || Boolean(canModerateMessages) || parseResenxPayload(msgMenu.message.user_id, (msgMenu.message.content || '').trim())?.invokedBy?.id === userId) && (
             <>
               <div className="rc-context-separator" />
               <button type="button" role="menuitem" className="danger" onClick={() => { const m = msgMenu.message; setMsgMenu(null); onRequestDelete(m); }}>

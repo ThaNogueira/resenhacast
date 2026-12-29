@@ -274,7 +274,30 @@ const migrations = [
   );
   CREATE INDEX pinned_by_scope ON pinned_messages(scope, scope_id, pinned_at DESC);`,
   `ALTER TABLE users ADD COLUMN cosmetics TEXT NOT NULL DEFAULT '{}';
-   ALTER TABLE users ADD COLUMN presence_status TEXT NOT NULL DEFAULT 'online';`
+   ALTER TABLE users ADD COLUMN presence_status TEXT NOT NULL DEFAULT 'online';`,
+  `CREATE TABLE user_cartinha_connections (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    cartinha_user_id TEXT NOT NULL,
+    nickname TEXT NOT NULL,
+    display_name TEXT NOT NULL DEFAULT '',
+    session_enc TEXT NOT NULL DEFAULT '',
+    snapshot_json TEXT NOT NULL DEFAULT '{}',
+    assets_json TEXT NOT NULL DEFAULT '{}',
+    show_on_profile INTEGER NOT NULL DEFAULT 1,
+    connected_at INTEGER NOT NULL,
+    synced_at INTEGER NOT NULL,
+    sync_error TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX idx_cartinha_nickname ON user_cartinha_connections(nickname);`,
+  `-- Old sessions cannot prove a public handle. Stop using and discard those secrets.
+   UPDATE user_cartinha_connections SET session_enc='', show_on_profile=0;
+   CREATE TABLE cartinha_links (
+     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+     player_id TEXT NOT NULL UNIQUE, nickname TEXT NOT NULL COLLATE NOCASE,
+     show_on_profile INTEGER NOT NULL DEFAULT 1, connected_at INTEGER NOT NULL
+   );`,
+  `CREATE TABLE cartinha_cache (nickname TEXT PRIMARY KEY, player_id TEXT NOT NULL, synced_at INTEGER NOT NULL, profile TEXT NOT NULL, assets TEXT NOT NULL);
+   CREATE INDEX cartinha_cache_time ON cartinha_cache(synced_at);`
 ];
 const version = Number((db.prepare('PRAGMA user_version').get() as {user_version: number}).user_version);
 if (version > migrations.length) throw new Error('Database newer than this application. Restore a compatible release.');

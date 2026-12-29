@@ -1,0 +1,1639 @@
+/* ==========================================================================
+   Cartinha Integration — Profile Widget, Porta-Chaveiro, Collection & Modal
+   ========================================================================== */
+
+.rc-ct-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+/* ---------- Cartinha Avatar + Moldura (exact scale(1.3) geometry) ---------- */
+.rc-ct-avatar {
+  position: relative;
+  border-radius: 50%;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  background: #14141f;
+  user-select: none;
+}
+
+.rc-ct-avatar-img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+  background: #191926;
+}
+
+.rc-ct-avatar-fallback {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  color: #f4efe3;
+  background: linear-gradient(135deg, #2b2445, #171624);
+}
+
+.rc-ct-avatar-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  border-radius: 0;
+  transform: scale(1.3);
+  z-index: 2;
+}
+
+/* ---------- Name effects & Tags ---------- */
+.rc-ct-name.fx-aurora {
+  background: linear-gradient(95deg, #63f5ff 0%, #8e8bff 46%, #ff82d6 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.rc-ct-name.fx-gold,
+.rc-ct-name.fx-plus {
+  background: linear-gradient(95deg, #ffe29a 0%, #f5b952 50%, #fff0c2 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.rc-ct-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+  white-space: nowrap;
+}
+
+.rc-ct-tag.is-icon-only {
+  padding: 2px 6px;
+}
+
+.rc-ct-plus-glyph {
+  font-weight: 900;
+  letter-spacing: -0.04em;
+  font-size: 10.5px;
+}
+
+.rc-ct-likes-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(122, 92, 255, 0.2);
+  border: 1px solid rgba(154, 128, 255, 0.42);
+  color: #e8e1ff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* ---------- Compact Profile Widget (MiniProfilePopover & DmProfileSidebar) ---------- */
+.rc-ct-mini-widget {
+  --ct-from: #7a5cff;
+  --ct-to: #ff5c8a;
+  position: relative;
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 0;
+  margin-top: 8px;
+  border-radius: 10px;
+  overflow: hidden;
+  cursor: pointer;
+  color: #f4f4fa;
+  background:
+    linear-gradient(160deg, color-mix(in srgb, var(--ct-from) 24%, #11121c) 0%, color-mix(in srgb, var(--ct-to) 18%, #0d0e16) 100%);
+  border: 1px solid color-mix(in srgb, var(--ct-from) 46%, rgba(255, 255, 255, 0.14));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.rc-ct-mini-widget:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--ct-from) 72%, #ffffff);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.46);
+}
+
+.rc-ct-mini-banner {
+  position: relative;
+  height: 56px;
+  background-color: #191829;
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+
+.rc-ct-mini-banner::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(10, 10, 16, 0.24) 0%, rgba(13, 14, 22, 0.86) 100%);
+}
+
+.rc-ct-mini-top-bar {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 9px;
+}
+
+.rc-ct-brand-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(10, 10, 16, 0.76);
+  border: 1px solid rgba(226, 204, 150, 0.38);
+  color: #efe2be;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  backdrop-filter: blur(6px);
+}
+
+.rc-ct-mini-body {
+  position: relative;
+  padding: 0 10px 10px;
+}
+
+.rc-ct-mini-ident {
+  display: flex;
+  align-items: flex-end;
+  gap: 11px;
+  margin-top: -20px;
+  margin-bottom: 8px;
+}
+
+.rc-ct-mini-avatar-wrap {
+  padding: 3px;
+  border-radius: 50%;
+  background: rgba(14, 15, 23, 0.92);
+  flex: none;
+}
+
+.rc-ct-mini-titles {
+  min-width: 0;
+  flex: 1;
+  padding-top: 20px;
+}
+
+.rc-ct-mini-name-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.rc-ct-mini-name-row strong {
+  font-size: 13.5px;
+  font-weight: 800;
+  line-height: 1.2;
+  color: #fff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.rc-ct-mini-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: rgba(235, 235, 248, 0.72);
+  margin-top: 1px;
+}
+
+.rc-ct-mini-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+.rc-ct-stat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.065);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: 11px;
+  color: #e6e7f2;
+}
+
+.rc-ct-stat-chip b {
+  font-weight: 800;
+  color: #fff;
+}
+
+.rc-ct-mini-keychain-strip {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 7px;
+}
+
+.rc-ct-mini-kc-slot {
+  aspect-ratio: 250 / 390;
+  border-radius: 4px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  position: relative;
+}
+
+.rc-ct-mini-kc-slot img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.rc-ct-mini-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #d4c6ff;
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* ---------- Full Showcase Panel & Modal ---------- */
+.rc-ct-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1600;
+  background: rgba(5, 6, 11, 0.78);
+  backdrop-filter: blur(8px);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.rc-ct-modal {
+  position: relative;
+  width: min(920px, 100%);
+  max-height: min(88dvh, 860px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #0d0e16;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 26px 70px rgba(0, 0, 0, 0.7);
+  color: #f3f4fa;
+}
+
+.rc-ct-modal-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  background: rgba(16, 17, 26, 0.96);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  z-index: 3;
+}
+
+.rc-ct-modal-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #f0e3c0;
+}
+
+.rc-ct-modal-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rc-ct-ext-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f2f3fa;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.rc-ct-ext-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.rc-ct-modal-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  flex: 1;
+  position: relative;
+}
+
+/* Panel shared between Modal and FullProfileModal tab */
+.rc-ct-panel {
+  --ct-from: #7a5cff;
+  --ct-to: #ff5c8a;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px;
+}
+
+.rc-ct-panel.in-tab {
+  padding: 4px 2px 12px;
+}
+
+.rc-ct-wallpaper-bg {
+  position: absolute;
+  inset: 0;
+  background-position: center top;
+  background-size: cover;
+  opacity: 0.15;
+  pointer-events: none;
+  filter: blur(8px);
+}
+
+.rc-ct-hero-card {
+  position: relative;
+  z-index: 1;
+  border-radius: 12px;
+  overflow: hidden;
+  background:
+    linear-gradient(168deg, color-mix(in srgb, var(--ct-from) 22%, #131420) 0%, color-mix(in srgb, var(--ct-to) 15%, #10111b) 58%, #0e0f18 100%);
+  border: 1px solid color-mix(in srgb, var(--ct-from) 42%, rgba(255, 255, 255, 0.12));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+
+.rc-ct-hero-cover {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 1;
+  min-height: 112px;
+  max-height: 210px;
+  background-color: #181828;
+  background-position: center;
+  background-size: cover;
+}
+
+.rc-ct-hero-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(10, 10, 18, 0.08) 40%, rgba(14, 15, 24, 0.88) 100%);
+}
+
+.rc-ct-hero-body {
+  position: relative;
+  padding: 0 18px 16px;
+}
+
+.rc-ct-hero-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: -36px;
+  flex-wrap: wrap;
+}
+
+.rc-ct-hero-ident {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  min-width: 0;
+}
+
+.rc-ct-hero-avatar-shell {
+  padding: 5px;
+  border-radius: 50%;
+  background: #11121d;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  flex: none;
+}
+
+.rc-ct-hero-titles {
+  padding-top: 38px;
+  min-width: 0;
+}
+
+.rc-ct-hero-titles h3 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rc-ct-hero-handle {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: rgba(235, 236, 248, 0.74);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rc-ct-tags-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.rc-ct-hero-bio {
+  margin: 12px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #ececf6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.rc-ct-music-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.rc-ct-listening-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  font-size: 12px;
+  color: #eef0fa;
+  text-decoration: none;
+  max-width: 100%;
+}
+
+.rc-ct-listening-pill img {
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
+  object-fit: cover;
+  flex: none;
+}
+
+.rc-ct-listening-pill span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rc-ct-spotify-frame {
+  margin-top: 10px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #090a10;
+}
+
+.rc-ct-socials-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.rc-ct-social-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #dcdff0;
+  font-size: 11px;
+  text-decoration: none;
+}
+
+.rc-ct-social-chip b {
+  color: #a9b1d6;
+  font-weight: 700;
+}
+
+/* ---------- Navigation Tabs inside Cartinha Showcase ---------- */
+.rc-ct-subtabs {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  padding-bottom: 8px;
+}
+
+.rc-ct-subtabs button {
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #cfd2e6;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rc-ct-subtabs button.active {
+  background: linear-gradient(135deg, rgba(122, 92, 255, 0.34), rgba(255, 92, 138, 0.24));
+  border-color: rgba(164, 140, 255, 0.6);
+  color: #fff;
+}
+
+.rc-ct-subtabs button em {
+  font-style: normal;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* ---------- Overview Split: Porta-Chaveiro + Stats ---------- */
+.rc-ct-overview-grid {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(270px, 395px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 760px) {
+  .rc-ct-overview-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.rc-ct-PanelBox {
+  background: rgba(18, 19, 30, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 12px;
+  padding: 13px;
+}
+
+.rc-ct-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.rc-ct-section-head h4 {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: #b7bdd8;
+}
+
+.rc-ct-page-pills {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.rc-ct-page-pills button {
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #d6d9ec;
+  cursor: pointer;
+}
+
+.rc-ct-page-pills button.active {
+  background: rgba(122, 92, 255, 0.35);
+  border-color: rgba(159, 136, 255, 0.65);
+  color: #fff;
+}
+
+/* Exact 902x912 Cartinha Porta-Chaveiro coordinate geometry */
+.rc-ct-porta-chaveiro {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  max-width: 390px;
+  margin: 0 auto;
+  aspect-ratio: 902 / 912;
+  padding: 6.14035% 6.20843%;
+  box-sizing: border-box;
+  border-radius: 12px;
+}
+
+.rc-ct-porta-chaveiro.no-border {
+  aspect-ratio: auto;
+  padding: 2px;
+}
+
+.rc-ct-pc-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+}
+
+.rc-ct-pc-layer.is-bg {
+  z-index: 0;
+  background-position: 50%;
+  background-size: cover;
+}
+
+.rc-ct-pc-layer.is-mid {
+  z-index: 1;
+}
+
+.rc-ct-pc-layer.is-front {
+  z-index: 3;
+}
+
+.rc-ct-pc-grid {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  column-gap: 2.53165%;
+  row-gap: 2.5%;
+}
+
+.rc-ct-card-tile {
+  position: relative;
+  aspect-ratio: 250 / 390;
+  border-radius: 7px;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #171826;
+  cursor: pointer;
+  color: #fff;
+  text-align: left;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.rc-ct-card-tile:hover {
+  transform: translateY(-2px) scale(1.02);
+  border-color: rgba(255, 226, 154, 0.72);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+  z-index: 4;
+}
+
+.rc-ct-card-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.rc-ct-card-tile.is-foil::after,
+.rc-ct-zoom-face.is-foil::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(125deg, transparent 20%, rgba(255, 255, 255, 0.18) 45%, rgba(168, 130, 255, 0.22) 55%, transparent 78%);
+  mix-blend-mode: screen;
+}
+
+.rc-ct-card-overlay {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 18px 6px 5px;
+  background: linear-gradient(180deg, transparent 0%, rgba(7, 8, 14, 0.92) 72%);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.rc-ct-card-overlay strong {
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.15;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rc-ct-card-overlay small {
+  font-size: 9.5px;
+  color: rgba(232, 234, 248, 0.76);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rc-ct-card-lvl {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(9, 10, 16, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #f4e3b2;
+}
+
+.rc-ct-card-qty {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(122, 92, 255, 0.86);
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #fff;
+}
+
+.rc-ct-empty-slot {
+  aspect-ratio: 250 / 390;
+  border-radius: 7px;
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+/* ---------- Stats Boxes, Rarities & Completed Works ---------- */
+.rc-ct-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.rc-ct-kpi-card {
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rc-ct-kpi-card strong {
+  font-size: 21px;
+  font-weight: 900;
+  line-height: 1.1;
+  color: #fff;
+}
+
+.rc-ct-kpi-card span {
+  font-size: 11.5px;
+  color: #aab0cc;
+}
+
+.rc-ct-rarities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rc-ct-rarity-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #e8eaf6;
+}
+
+.rc-ct-rarity-pill i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #cbd5e1;
+  display: inline-block;
+}
+
+.rc-ct-rarity-pill.tone-lvl-1 i { background: #e2e8f0; }
+.rc-ct-rarity-pill.tone-lvl-2 i { background: #4ade80; }
+.rc-ct-rarity-pill.tone-lvl-3 i { background: #60a5fa; }
+.rc-ct-rarity-pill.tone-lvl-4 i,
+.rc-ct-rarity-pill.tone-lvl-5 i { background: #c084fc; }
+.rc-ct-rarity-pill.tone-lvl-6 i,
+.rc-ct-rarity-pill.tone-lvl-7 i,
+.rc-ct-rarity-pill.tone-lvl-8 i,
+.rc-ct-rarity-pill.tone-lvl-9 i,
+.rc-ct-rarity-pill.tone-lvl-10 i { background: #fbbf24; }
+.rc-ct-rarity-pill.tone-christmas i { background: #ef4444; box-shadow: 0 0 6px rgba(239, 68, 68, 0.7); }
+.rc-ct-rarity-pill.tone-halloween i { background: #f97316; }
+.rc-ct-rarity-pill.tone-holo i,
+.rc-ct-rarity-pill.tone-prism i { background: linear-gradient(135deg, #38bdf8, #e879f9, #facc15); }
+.rc-ct-rarity-pill b { color: #9fa6c7; font-weight: 700; }
+
+.rc-ct-works-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 8px;
+}
+
+.rc-ct-work-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(74, 222, 128, 0.09);
+  border: 1px solid rgba(74, 222, 128, 0.28);
+  font-size: 12px;
+  color: #e6fced;
+}
+
+.rc-ct-work-chip small {
+  color: #9be7b5;
+  font-size: 11px;
+}
+
+/* ---------- Collection & Wishlist Grids ---------- */
+.rc-ct-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.rc-ct-filter-bar input {
+  flex: 1;
+  min-width: 180px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 12.5px;
+}
+
+.rc-ct-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 10px;
+}
+
+.rc-ct-collections-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
+  gap: 9px;
+  margin-bottom: 14px;
+}
+
+.rc-ct-col-folder {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.rc-ct-col-folder img {
+  width: 34px;
+  height: 48px;
+  border-radius: 5px;
+  object-fit: cover;
+  flex: none;
+}
+
+.rc-ct-col-folder strong {
+  display: block;
+  font-size: 12.5px;
+  color: #fff;
+}
+
+.rc-ct-col-folder small {
+  font-size: 11px;
+  color: #9ea4c4;
+}
+
+/* ---------- 3D Card Inspector Modal ---------- */
+.rc-ct-zoom-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1700;
+  background: rgba(4, 5, 10, 0.84);
+  backdrop-filter: blur(8px);
+  display: grid;
+  place-items: center;
+  padding: 18px;
+}
+
+.rc-ct-zoom-dialog {
+  width: min(560px, 100%);
+  background: #12131e;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 14px;
+  padding: 18px;
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 18px;
+  align-items: center;
+  color: #f3f4fa;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+}
+
+@media (max-width: 560px) {
+  .rc-ct-zoom-dialog {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    text-align: center;
+  }
+}
+
+.rc-ct-zoom-stage {
+  width: 210px;
+  aspect-ratio: 250 / 390;
+  perspective: 1100px;
+}
+
+.rc-ct-zoom-flipper {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rc-ct-zoom-flipper.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.rc-ct-zoom-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  backface-visibility: hidden;
+  border: 1px solid rgba(255, 225, 156, 0.42);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.6);
+  background: #181928;
+}
+
+.rc-ct-zoom-face img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.rc-ct-zoom-back {
+  transform: rotateY(180deg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: radial-gradient(circle at 30% 25%, #2a2248 0%, #11111b 72%);
+  border: 2px solid rgba(214, 188, 124, 0.55);
+}
+
+.rc-ct-zoom-back.is-plus {
+  background:
+    radial-gradient(circle at 20% 20%, rgba(122, 92, 255, 0.55), transparent 55%),
+    radial-gradient(circle at 80% 80%, rgba(255, 110, 0, 0.45), transparent 55%),
+    #11101c;
+  border-color: rgba(186, 148, 255, 0.72);
+}
+
+.rc-ct-zoom-info h3 {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.rc-ct-zoom-work {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: #b7bedc;
+}
+
+.rc-ct-zoom-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 560px) {
+  .rc-ct-zoom-badges {
+    justify-content: center;
+  }
+}
+
+.rc-ct-zoom-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+  text-align: left;
+}
+
+.rc-ct-zoom-meta div {
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.rc-ct-zoom-meta small {
+  display: block;
+  font-size: 10.5px;
+  color: #9ba2c2;
+}
+
+.rc-ct-zoom-meta strong {
+  font-size: 13px;
+  color: #fff;
+}
+
+.rc-ct-zoom-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ---------- Settings → Conexões ---------- */
+.rc-ct-settings-card {
+  background: linear-gradient(155deg, rgba(25, 24, 40, 0.96), rgba(16, 17, 26, 0.96));
+  border: 1px solid rgba(179, 161, 118, 0.34);
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.rc-ct-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.rc-ct-settings-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.rc-ct-settings-badge {
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  background: linear-gradient(135deg, #27223d, #151421);
+  border: 1px solid rgba(226, 204, 150, 0.42);
+  display: grid;
+  place-items: center;
+  color: #ecd9a8;
+  flex: none;
+}
+
+.rc-ct-login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.rc-ct-login-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+}
+
+.rc-ct-connected-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: rgba(57, 216, 155, 0.08);
+  border: 1px solid rgba(57, 216, 155, 0.28);
+  flex-wrap: wrap;
+}
+
+.rc-ct-error-note {
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #fecaca;
+  font-size: 12px;
+}
+
+:root[data-game-background] .rc-ct-mini-widget,
+:root[data-game-background] .rc-ct-card-tile,
+:root[data-game-background] .rc-ct-zoom-flipper {
+  transition: none !important;
+}
+
+/* ==========================================================================
+   Cartinha Authentic Hexagonal Completed Works, Rarity Icons & ResenX Cards
+   ========================================================================== */
+
+.rc-ct-rarity-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+.rc-ct-hex-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.rc-ct-hex-item {
+  --col-de: #f3cf6b;
+  --col-ate: #7a5410;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px 5px 6px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid color-mix(in srgb, var(--col-de) 34%, rgba(255, 255, 255, 0.1));
+  max-width: 100%;
+}
+
+.rc-ct-hex-wrap {
+  position: relative;
+  width: 34px;
+  height: 38px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+.rc-ct-hex-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.45));
+}
+
+.rc-ct-hex-core {
+  position: relative;
+  z-index: 1;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: -0.03em;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+
+.rc-ct-hex-core img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.rc-ct-hex-check {
+  position: absolute;
+  right: -2px;
+  bottom: -1px;
+  z-index: 2;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #22c55e;
+  border: 1.5px solid #0e0f18;
+  color: #052e16;
+  display: grid;
+  place-items: center;
+  font-size: 9px;
+  font-weight: 900;
+}
+
+.rc-ct-hex-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.rc-ct-hex-meta strong {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #f5f6fc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rc-ct-hex-meta small {
+  font-size: 10.5px;
+  color: #a4accb;
+}
+
+/* Compact borderless keychain grid: shows ONLY the cards the player owns */
+.rc-ct-compact-kc-grid {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+}
+
+.rc-ct-compact-kc-grid.cols-1 {
+  grid-template-columns: minmax(0, 126px);
+  justify-content: start;
+}
+
+.rc-ct-compact-kc-grid.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 122px));
+}
+
+.rc-ct-compact-kc-grid.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* ---------- ResenX Slash Command Autocomplete & Chat Cards ---------- */
+.rc-slash-opt-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: rgba(57, 185, 235, 0.14);
+  border: 1px solid rgba(57, 185, 235, 0.35);
+  display: grid;
+  place-items: center;
+  flex: none;
+  overflow: hidden;
+}
+
+.rc-slash-opt-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.rc-slash-arg-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #9ddcf5;
+}
+
+.rc-resenx-wrap {
+  container: resenx / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+  max-width: 100%;
+}
+
+.rc-resenx-invoked {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-dim, #9ba3bf);
+}
+
+.rc-resenx-invoked code {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(57, 185, 235, 0.13);
+  border: 1px solid rgba(57, 185, 235, 0.28);
+  color: #7dd3fc;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.rc-resenx-empty-msg {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text, #eef0f8);
+}
+
+/* ResenhaCast /perfil card drawn inside chat */
+.rc-resenx-profile-stage {
+  position: relative;
+  width: min(308px, 100%);
+  padding: 6px 0;
+}
+
+.rc-resenx-profile-stage .rc-mini-card {
+  width: 100%;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+}
+
+/* The available chat width determines the layout, including inside calls. */
+.rc-ct-chat-card {
+  --ct-from: #7a5cff;
+  --ct-to: #ff5c8a;
+  position: relative;
+  width: min(352px, 100%);
+  border-radius: 12px;
+  overflow: hidden;
+  color: #f4f5fc;
+  background:
+    linear-gradient(168deg, color-mix(in srgb, var(--ct-from) 24%, #12131f) 0%, color-mix(in srgb, var(--ct-to) 16%, #0f101a) 55%, #0c0d15 100%);
+  border: 1px solid color-mix(in srgb, var(--ct-from) 46%, rgba(255, 255, 255, 0.14));
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+}
+
+.rc-ct-chat-banner {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 1;
+  min-height: 96px;
+  background-color: #19192a;
+  background-position: center;
+  background-size: cover;
+}
+
+.rc-ct-chat-banner::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(8, 9, 15, 0.12) 35%, rgba(12, 13, 21, 0.9) 100%);
+}
+
+.rc-ct-chat-banner-top {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+}
+
+.rc-ct-chat-body {
+  position: relative;
+  padding: 0 13px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rc-ct-chat-ident {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: -28px;
+}
+
+.rc-ct-chat-ident-left {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.rc-ct-chat-avatar-shell {
+  padding: 4px;
+  border-radius: 50%;
+  background: #10111c;
+  box-shadow: 0 5px 15px rgba(0, 0, 0, 0.46);
+  flex: none;
+}
+
+.rc-ct-chat-titles {
+  padding-top: 28px;
+  min-width: 0;
+  flex: 1;
+}
+
+.rc-ct-chat-titles h4 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rc-ct-chat-sub {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: rgba(233, 235, 248, 0.75);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.rc-ct-chat-since {
+  margin: 3px 0 0;
+  font-size: 11px;
+  color: rgba(210, 214, 235, 0.68);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rc-ct-chat-bio {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.42;
+  color: #eceef8;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.rc-ct-chat-section {
+  background: rgba(8, 9, 16, 0.46);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rc-ct-chat-sec-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: #b4bbd8;
+}
+
+.rc-ct-chat-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.rc-ct-chat-kpis.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.rc-ct-chat-kpi {
+  display: flex;
+  flex-direction: column;
+}
+
+.rc-ct-chat-kpi strong {
+  font-size: 17px;
+  font-weight: 900;
+  line-height: 1.1;
+  color: #fff;
+}
+
+.rc-ct-chat-kpi span {
+  font-size: 10.5px;
+  color: #a8b0ce;
+}
+
+/* Scaled Porta-Chaveiro inside compact chat card */
+
+.rc-ct-chat-kc-box .rc-ct-card-overlay strong {
+  font-size: 9.5px;
+}
+
+.rc-ct-chat-kc-box .rc-ct-card-overlay small {
+  font-size: 8.5px;
+}
+
+.rc-ct-chat-kc-box .rc-ct-card-lvl,
+.rc-ct-chat-kc-box .rc-ct-card-qty {
+  font-size: 8.5px;
+  padding: 1px 4px;
+}
+
+.rc-ct-chat-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.rc-ct-plus { background: linear-gradient(135deg, #6800ff, #ff6e00); }
+.rc-ct-chat-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rc-ct-chat-name .rc-ct-tag { flex: none; }
+.rc-ct-chat-info { min-width: 0; }
+.rc-ct-chat-card .rc-ct-chat-bio {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; font-size: 12px; line-height: 1.35;
+}
+.rc-ct-chat-card .rc-ct-chat-sub { font-size: 12px; line-height: 1.35; }
+.rc-ct-chat-card .rc-ct-chat-since { font-size: 11px; line-height: 1.25; }
+.rc-ct-chat-card .rc-ct-tags-row { margin: 0; }
+.rc-ct-chat-stats { display: grid; gap: 8px; }
+.rc-ct-chat-stats .rc-ct-rarities { gap: 5px; }
+.rc-ct-chat-stats .rc-ct-rarity-pill { font-size: 10.5px; gap: 4px; padding: 3px 6px; }
+.rc-ct-chat-kpi { padding: 0 4px; border: 0; background: none; border-radius: 0; }
+.rc-ct-chat-kpi + .rc-ct-chat-kpi { border-left: 1px solid #ffffff23; padding-left: 12px; }
+.rc-ct-chat-kpi span { overflow-wrap: anywhere; }
+.rc-ct-chat-awards { padding-top: 8px; border-top: 1px solid #ffffff18; }
+.rc-ct-chat-awards .rc-ct-hex-item { padding: 0; border: 0; background: transparent; }
+.rc-ct-chat-kc-box { min-width: 0; border: none; border-radius: 0; padding: 14px; justify-content: center; }
+.rc-ct-chat-kc-box .rc-ct-porta-chaveiro { max-width: 320px; }
+.rc-ct-chat-kc-box .rc-ct-compact-kc-grid { justify-content: center; }
+.rc-ct-chat-kc-box .rc-ct-card-overlay { opacity: 0; }
+.rc-ct-chat-kc-box .rc-ct-card-tile:is(:hover, :focus-visible) .rc-ct-card-overlay { opacity: 1; }
+.rc-ct-chat-foot { flex-wrap: wrap; }
+.rc-ct-chat-foot .rc-ct-ext-btn { flex: 1 0 auto; justify-content: center; font-size: 11.5px; padding: 7px; }
+.rc-ct-spotify-frame { flex: 1 0 100%; order: 3; margin: 0; }
+.rc-ct-spotify-frame iframe { display: block; border: none; }
+.rc-ct-spotify-frame .rc-ct-ext-btn { border: none; width: 100%; }
+.rc-ct-refresh {
+  display: grid; place-items: center; flex: none; width: 26px; height: 26px;
+  padding: 0; border-radius: 50%; background: #0b0b1666; color: #eeeef5;
+  border: 1px solid #ffffff30; cursor: pointer;
+}
+.rc-ct-refresh:hover { background: #0b0b16db; }
+.rc-ct-refresh:disabled { opacity: .6; cursor: wait; }
+.rc-ct-chat-banner-top { gap: 6px; }
+.rc-ct-chat-banner-top .rc-ct-brand-pill { margin-right: auto; }
+.rc-ct-refresh-note { font-size: 11px; color: #cccfe3; }
+@container resenx (min-width: 535px) {
+  .rc-ct-chat-card.has-keychain {
+    display: grid; width: min(690px, 100%); grid-template-columns: minmax(0, 1fr) 48%;
+  }
+  .rc-ct-chat-kc-box { border-left: 1px solid #ffffff16; padding: 12px; }
+}

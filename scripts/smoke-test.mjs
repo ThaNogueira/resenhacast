@@ -4,6 +4,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
@@ -21,11 +22,122 @@ await new Promise(resolve=>listener.close(resolve));
 const base = `http://127.0.0.1:${port}`;
 const sockets = [];
 const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
+let cdnValidSig = 'sig-v1';
+let cardsOffline = false;
+let cartinhaSessionExpired = false;
+let cartinhaAuthRequests = 0;
+let cdnLoginPage = false;
+const mockImage = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+const readerFile = path.join(directory,'reader.json');
+const readerConfig = {login:'reader', password:'fixture-only',cookie:''};
+fs.writeFileSync(readerFile,JSON.stringify(readerConfig));
+let proof='',playerId='site-u1',privateAlbum=false,requireTwo=false;
+let externalCalls = 0, albumCalls = 0;
+const mockCartinha = http.createServer(async (req, res) => {
+  externalCalls++;
+  if (req.url === '/backend/people/thore') albumCalls++;
+  const u = new URL(req.url || '/', 'http://127.0.0.1');
+  const sendJson = (code, obj, extraHeaders = {}) => {
+    res.writeHead(code, { 'Content-Type': 'application/json', ...extraHeaders });
+    res.end(JSON.stringify(obj));
+  };
+  if (u.pathname === '/backend/auth/login') {
+    cartinhaAuthRequests++;
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const auth = JSON.parse(raw);
+    assert.equal(auth.login, 'reader');
+    assert.equal(auth.password, 'fixture-only');
+    if (requireTwo) return sendJson(200, { codigo:true, ticket:'fixture' });
+    cartinhaSessionExpired = false;
+    return sendJson(200, {user:{nickname:'reader'}}, {'Set-Cookie':'ct_sid=fixture; HttpOnly; Path=/'});
+  }
+  if (u.pathname.startsWith('/backend/')) {
+    if (cartinhaSessionExpired || req.headers.cookie !== 'ct_sid=fixture') return sendJson(401,{});
+    if (u.pathname === '/backend/auth/cartinha-token') return sendJson(200,{token:'mock-bearer-jwt'});
+    if (u.pathname === '/backend/people/thore/friends') return sendJson(200,{total:4});
+    if (u.pathname === '/backend/people/thore') return sendJson(200,{user:{
+      nickname:'thore', name:'Thore', id:playerId, bio:proof, apiUserId:'mock-id',
+      avatarUrl:mockCartinhaBase+'/avatar.webp?verify='+cdnValidSig,
+      avatarFrameUrl:mockCartinhaBase+'/frame.webp?verify='+cdnValidSig,
+      coverUrl:mockCartinhaBase+'/cover.webp?verify='+cdnValidSig,
+    }});
+    return sendJson(404,{});
+  }
+  if (u.pathname.startsWith('/v1/')) {
+    assert.equal(req.headers.authorization, 'Bearer mock-bearer-jwt');
+    assert.equal(req.headers.cookie, undefined);
+    assert.ok(!u.pathname.startsWith('/v1/me'));
+    if (u.pathname === '/v1/users/'+playerId+'/cards') {
+      if (privateAlbum) return sendJson(200,{private:true});
+      if (cardsOffline) return sendJson(503, { error: 'unavailable' });
+      const cardChuu = {
+        id: 'fbdefc80-221a-478e-9ac0-d3d01387d650',
+        character_id: 'char-chuu',
+        character_name: 'Chuu',
+        work: { id: 'loona', name: 'LOOΠΔ', slug: 'loonaverse' },
+        level: 1,
+        finish: 'christmas',
+        foil: true,
+        count: 2,
+        owners: 42,
+        wanters: 19,
+        slot: 0,
+        image: `${mockCartinhaBase}/cards/chuu-full.webp?verify=${cdnValidSig}`,
+        image_thumb: `${mockCartinhaBase}/cards/chuu-thumb.webp?verify=${cdnValidSig}`,
+      };
+      sendJson(200, {
+        wallpaper_url: mockCartinhaBase+'/wallpaper.webp?verify='+cdnValidSig,
+        total: 176,
+        total_pages: 4,
+        summary: { total: 176, characters: 173, by_rarity: { '1': 155, '2': 9, '3': 1, evt: 11, christmas: 11 } },
+        completed_works: [{ work_id: 'pr-2017', work_name: 'Power Rangers (2017)', format_slug: 'filmes', characters: 1 }],
+        keychain_pages: [{
+          border: { id: 'own', name: 'Cristal', overlay_url: `${mockCartinhaBase}/borders/overlay.webp?verify=${cdnValidSig}` },
+          keychain: [cardChuu],
+        }],
+        slots: [cardChuu],
+      });
+      return;
+    }
+    if (u.pathname === '/v1/users/site-u1/collections') {
+      sendJson(200, { collections: [{ id: 'col-1', name: 'Favoritas LOONA', count: 6, cover_url: `${mockCartinhaBase}/cards/chuu-thumb.webp?verify=${cdnValidSig}` }] });
+      return;
+    }
+    if (u.pathname === '/v1/users/site-u1/wishlist') {
+      sendJson(200, { used: 1, max: 10, works: [{ id: 'w1', name: 'NMIXX', format: { name: 'Música' } }], characters: [] });
+      return;
+    }
+    if (u.pathname === '/v1/players/thore/listening') {
+      sendJson(200, { enabled: true, listening: { now_playing: true, track: 'Butterfly', artist: 'LOOΠΔ', album: '[X X]', url: 'https://www.last.fm/music/LOONA' } });
+      return;
+    }
+  }
+  if (u.pathname.endsWith('.webp') || u.pathname.endsWith('.png')) {
+    if (cdnLoginPage) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<html>Entrar</html>');
+      return;
+    }
+    if (u.searchParams.get('verify') !== cdnValidSig) {
+      res.writeHead(403);
+      res.end('expired');
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': String(mockImage.length) });
+    res.end(mockImage);
+    return;
+  }
+  sendJson(404, { error: 'not_found' });
+});
+mockCartinha.listen(0, '127.0.0.1');
+await once(mockCartinha, 'listening');
+const mockCartinhaBase = `http://127.0.0.1:${mockCartinha.address().port}`;
 let child;
 async function start(extraEnv={}) {
   child = spawn(process.execPath,['dist/index.js'],{
     cwd:fileURLToPath(new URL('../server/',import.meta.url)),windowsHide:true,
-    env:{...process.env,PORT:String(port),DATABASE_PATH:dbPath,CINEMA_DIR:path.join(directory,'cinema'),NODE_ENV:'test',LIVEKIT_URL:'',LIVEKIT_API_KEY:'',LIVEKIT_API_SECRET:'',SSL_CERT_FILE:'',SSL_KEY_FILE:'',APP_ORIGIN:base,...extraEnv},
+    env:{...process.env,PORT:String(port),DATABASE_PATH:dbPath,CARTINHA_READER_FILE:readerFile,CINEMA_DIR:path.join(directory,'cinema'),CARTINHA_SITE_URL:mockCartinhaBase,CARTINHA_API_URL:mockCartinhaBase,CARTINHA_CDN_URL:mockCartinhaBase,NODE_ENV:'test',LIVEKIT_URL:'',LIVEKIT_API_KEY:'',LIVEKIT_API_SECRET:'',SSL_CERT_FILE:'',SSL_KEY_FILE:'',APP_ORIGIN:base,...extraEnv},
     stdio:['ignore','ignore','pipe']
   });
   let error=''; child.stderr.on('data',data=>{error+=data;});
@@ -148,7 +260,7 @@ try {
   assert.ok(second.messages.at(-1).id<first.messages[0].id);
   assert.ok(db.prepare('SELECT password_hash FROM users WHERE id=?').get(ownerUser.id).password_hash.startsWith('scrypt$'));
   assert.equal(db.prepare('SELECT count(*) AS n FROM sessions WHERE token_hash=?').get(owner.cookie.split('=')[1]).n,0);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version,12);db.close();
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version,15);db.close();
   // Cosmetics & 4-state presence verification
   await owner.request('/auth/me','PATCH',{display_name:'Owner',cosmetics:{avatar_deco:'invalid-hack!'}},400);
   await owner.request('/auth/me','PATCH',{display_name:'Owner',cosmetics:{avatar_deco:'discord-missing-frame'}},400);
@@ -572,6 +684,121 @@ try {
     const radioBr = await owner.request('/radio/stations?category=brasil&country=BR&limit=24');
     assert.ok(Array.isArray(radioBr.stations) && radioBr.stations.length >= 4);
     console.log('PASS: /api/radio/stations multi-API directory and HTTPS enforcement');
+
+    // Only the dedicated reader authenticates. Viewers and linked accounts never send credentials.
+    function ageSnapshot(minutes) {
+      const db = new DatabaseSync(dbPath);
+      db.prepare('UPDATE cartinha_cache SET synced_at=? WHERE nickname=?').run(Date.now()-minutes*60_000,'thore');
+      db.close();
+    }
+    const root = '/connections/cartinha';
+    const player = '/users/' + ownerUser.id + '/profile';
+    await anon.request(root,'GET',undefined,401);
+    for (const legacy of ['/login','/login/2fa','/cookie']) await owner.request(root+legacy,'POST',{},404);
+    const claim = {nickname:'@Thore'};
+    await owner.request(root+'/challenge','POST',{nickname:'../me'},400);
+    const challenge = await owner.request(root+'/challenge','POST',claim);
+    assert.equal(cartinhaAuthRequests,1);
+    await member.request(root+'/verify','POST',claim,400);
+    await owner.request(root+'/verify','POST',claim,409);
+    proof = 'bio ' + challenge.code;
+    const linked = await owner.request(root+'/verify','POST',claim);
+    assert.ok(!JSON.stringify(linked).includes(challenge.code));
+    assert.equal(linked.connected,true);
+    await owner.request(root+'/verify','POST',claim,400);
+    assert.equal((await member.request(root)).connected,false);
+    const {cartinha: profile} = await member.request(player+'?cartinha=open');
+    assert.equal(profile.stats.totalCards,176);
+    assert.equal(profile.listening.track,'Butterfly');
+    assert.equal(profile.keychainPages[0].cards[0].name,'Chuu');
+    const img = profile.keychainPages[0].cards[0].imageUrl;
+    const read = () => fetch(base+img,{headers:{Cookie:member.cookie}});
+    assert.equal((await fetch(base+img)).status,401);
+    ageSnapshot(2);
+    cdnValidSig='sig-v2';
+    assert.deepEqual(Buffer.from(await (await read()).arrayBuffer()),mockImage);
+    await owner.request(root,'PATCH',{show_on_profile:false});
+    assert.equal((await member.request(player)).cartinha,null);
+    await owner.request(root,'PATCH',{show_on_profile:true});
+    cdnLoginPage = true;
+    assert.ok(profile.wallpaperUrl);
+    const wallpaper = base + profile.wallpaperUrl;
+    assert.equal((await fetch(wallpaper,{headers:{Cookie:member.cookie}})).status,502);
+    cdnLoginPage = false;
+    assert.equal((await fetch(wallpaper,{headers:{Cookie:member.cookie}})).status,200);
+    ageSnapshot(2);
+    cardsOffline = true;
+    assert.equal((await owner.request(root+'/sync','POST',{})).syncError,'Cartinha em manutenção');
+    cardsOffline = false;
+    fs.writeFileSync(readerFile,JSON.stringify({...readerConfig,cookie:'ct_sid=fixture'}));
+    await stop(); await start();
+    const command = async (content) => (await member.request('/channels/'+textChannel.id+'/messages','POST',{content},201)).message;
+    const local = await command('/perfil owner');
+    assert.equal(JSON.parse(local.content).target.username,'owner');
+    await member.request('/messages/'+local.id,'DELETE');
+    const msg = await command('/cartinha @thore');
+    assert.equal(msg.user_id,'bot:resenx');
+    const ref = JSON.parse(msg.content);
+    assert.equal(ref.nickname,'thore');
+    assert.doesNotMatch(msg.content,/verify=|ct_sid|mock-bearer|fixture|RC-|Chuu/);
+    const display = '/cartinha/player/thore/'+ref.playerKey;
+    await anon.request(display,'GET',undefined,401);
+    assert.equal((await member.request(display)).profile.nickname,'thore');
+    const dm = (await member.request('/dms/'+thread.id+'/messages','POST',{content:'/cartinha @thore'},201)).message;
+    assert.equal(JSON.parse(dm.content).playerKey,ref.playerKey);
+    await owner.request('/dm/messages/'+dm.id,'DELETE',undefined,403);
+    await member.request('/dm/messages/'+dm.id,'DELETE');
+    assert.match(JSON.parse((await command('/cartinha @missing')).content).text,/não encontrado/);
+    // A timeline reload, expired token and evicted image must all stay offline.
+    ageSnapshot(21);
+    await stop(); await start();
+    const before = externalCalls;
+    const views = await Promise.all(Array.from({length:20}, () => member.request(display)));
+    const passive = views[0].profile;
+    assert.match(passive.coverUrl, /preview=1$/);
+    assert.equal((await fetch(base+passive.coverUrl,{headers:{Cookie:member.cookie}})).status,200);
+    assert.equal((await fetch(base+passive.keychainPages[0].cards[0].imageUrl,{headers:{Cookie:member.cookie}})).status,200);
+    await member.request(player);
+    assert.equal(externalCalls,before);
+    const old = albumCalls;
+    await Promise.all([member.request(display,'POST',{}),owner.request(display,'POST',{}),member.request(player+'?cartinha=open')]);
+    assert.equal(albumCalls,old+1);
+    await member.request(display,'POST',{force:true});
+    assert.equal(albumCalls,old+1);
+    ageSnapshot(2);
+    await member.request(display,'POST',{});
+    assert.equal(albumCalls,old+1);
+    await Promise.all([member.request(display,'POST',{force:true}),owner.request(display,'POST',{force:true})]);
+    assert.equal(albumCalls,old+2);
+    console.log('PASS: passive history 20 reads + images after restart = 0 upstream calls; concurrent refresh = 1 lookup');
+    ageSnapshot(2);
+    playerId='other';
+    assert.match((await owner.request(root+'/sync','POST',{})).syncError,/mudou/);
+    await member.request(display,'GET',undefined,404);
+    ageSnapshot(2);
+    playerId='site-u1';privateAlbum=true;
+    assert.match((await owner.request(root+'/sync','POST',{})).syncError,/público/);
+    assert.equal((await member.request(player)).cartinha,null);
+    privateAlbum=false;
+    await stop(); await start();
+    assert.ok((await owner.request(root+'/sync','POST',{})).profile);
+    // Rotate the dedicated secret to simulate a restart and challenge the next login.
+    ageSnapshot(21);
+    cartinhaSessionExpired=true;requireTwo=true;
+    fs.writeFileSync(readerFile,JSON.stringify({...readerConfig,cookie:'ct_sid=expired'}));
+    const failure=await Promise.all([member.request(display,'POST',{},503),member.request(display,'POST',{},503)]);
+    assert.equal(failure[0].error,'Cartinha em manutenção');
+    assert.equal(cartinhaAuthRequests,2);
+    assert.equal((await member.request(player)).cartinhaError,'Cartinha em manutenção');
+    assert.equal(JSON.parse((await command('/cartinha @thore')).content).text,'Cartinha em manutenção');
+    assert.equal(cartinhaAuthRequests,2);
+    requireTwo=false;cartinhaSessionExpired=false;
+    fs.writeFileSync(readerFile,JSON.stringify({...readerConfig,cookie:'ct_sid=fixture',renewed:true}));
+    assert.equal((await member.request(display)).profile.nickname,'thore');
+    await owner.request(root,'DELETE');
+    assert.equal((await member.request(player)).cartinha,null);
+    assert.equal((await member.request(display)).profile.nickname,'thore');
+    console.log('PASS: Cartinha by handle, ownership, private album, reconnect, 2FA maintenance, recovery, CDN, channel and DM');
   }
   assert.equal((await owner.request('/auth/me')).user.display_name,'Owner Test');
   assert.equal((await owner.request(`/servers/${server.id}`)).members.length,2);
@@ -613,10 +840,11 @@ try {
   await otherSession.request('/auth/me','GET',undefined,401);
   await anon.request('/auth/login','POST',{login:'owner',password:'testing-pass-123'},401);
   await anon.request('/auth/login','POST',{login:'owner',password});
-  console.log('PASS: schema v12, reset expiration, replacement, atomic use, session revocation and login.');
-  console.log('PASS: auth, unique identities, CSRF, private membership, invites, owner/role permissions, realtime edits/deletes, pagination, password/session hashing, malformed WS, unavailable SFU, migrations v12, attachment spoilers, pinned messages, profiles/notes/animated-gif, cosmetics/presence, friends/blocks, DMs/attachments, expressions (emojis/stickers/sounds), GIF library/favorites, bans, audit logs, online backup integrity, persistence/restart and logout.');
+  console.log('PASS: schema v15, reset expiration, replacement, atomic use, session revocation and login.');
+  console.log('PASS: auth, unique identities, CSRF, private membership, invites, owner/role permissions, realtime edits/deletes, pagination, password/session hashing, malformed WS, unavailable SFU, migrations v15, attachment spoilers, pinned messages, profiles/notes/animated-gif, cosmetics/presence, friends/blocks, DMs/attachments, expressions (emojis/stickers/sounds), GIF library/favorites, bans, audit logs, online backup integrity, persistence/restart and logout.');
 } finally {
   await stop();
+  await new Promise(resolve => mockCartinha.close(resolve));
   // Only the unique directory created by this test is removed.
   fs.rmSync(directory,{recursive:true,force:true});
 }

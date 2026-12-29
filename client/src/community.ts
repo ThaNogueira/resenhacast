@@ -206,6 +206,153 @@ export interface AuditLogEntry {
 }
 
 export type RelationshipStatus = 'self' | 'none' | 'pending_outgoing' | 'pending_incoming' | 'friends' | 'blocked_by_me' | 'blocked_me';
+
+export interface CartinhaTagItem {
+  id: string;
+  label: string;
+  display: 'icon' | 'text' | 'both';
+  iconName: string;
+  color: string;
+  bgFrom: string;
+  bgTo: string;
+}
+export interface CartinhaRarityItem {
+  key: string;
+  label: string;
+  count: number;
+  tone: string;
+}
+export interface CartinhaCompletedWork {
+  id: string;
+  name: string;
+  slug: string;
+  formatSlug?: string;
+  characterCount: number;
+  logoUrl: string;
+}
+export interface CartinhaCollectorMedal {
+  workId: string;
+  workName: string;
+  workSlug: string;
+  formatSlug: string;
+  position: number;
+  logoUrl: string;
+}
+export interface CartinhaCardItem {
+  id: string;
+  code: string;
+  characterId: string;
+  name: string;
+  workName: string;
+  workSlug: string;
+  workLogoUrl: string;
+  level: number;
+  variant: string;
+  foil: boolean;
+  count: number;
+  imageUrl: string;
+  thumbUrl: string;
+  owners: number;
+  wanters: number;
+  locked: boolean;
+  transmuted: boolean;
+  slot?: number;
+}
+export interface CartinhaKeychainBorder {
+  id: string;
+  name: string;
+  imageUrl: string;
+  backgroundUrl: string;
+  overlayUrl: string;
+}
+export interface CartinhaKeychainPage {
+  index: number;
+  border: CartinhaKeychainBorder | null;
+  cards: CartinhaCardItem[];
+}
+export interface CartinhaCustomCollection {
+  id: string;
+  name: string;
+  count: number;
+  coverUrl: string;
+}
+export interface CartinhaSocialLink {
+  key: string;
+  label: string;
+  value: string;
+  url: string;
+}
+export interface CartinhaPublicProfile {
+  cartinhaUserId: string;
+  playerKey: string;
+  nickname: string;
+  displayName: string;
+  pronouns: string;
+  bio: string;
+  joinedAt: string;
+  plus: boolean;
+  tradeLikes: number;
+  friendsCount: number | null;
+  profileUrl: string;
+  avatarUrl: string;
+  avatarFrameUrl: string;
+  coverUrl: string;
+  wallpaperUrl: string;
+  cardBack: string;
+  nameEffect: string;
+  profileEffect: string;
+  profileEffectColor: string;
+  profileColor: { from: string; to: string } | null;
+  collectorBadgeColor?: string;
+  mainTags: CartinhaTagItem[];
+  collectorTags: CartinhaTagItem[];
+  collectorMedals?: CartinhaCollectorMedal[];
+  profileMusic: {
+    service: string;
+    kind: string;
+    id: string;
+    embedUrl: string;
+    openUrl: string;
+  } | null;
+  listening: {
+    nowPlaying: boolean;
+    track: string;
+    artist: string;
+    album: string;
+    imageUrl: string;
+    url: string;
+  } | null;
+  socials: CartinhaSocialLink[];
+  stats: {
+    totalCards: number;
+    totalCharacters: number;
+    friendsCount: number | null;
+    tradeLikes: number;
+    completedWorksCount: number;
+    rarities: CartinhaRarityItem[];
+  };
+  completedWorks: CartinhaCompletedWork[];
+  keychainPages: CartinhaKeychainPage[];
+  collectionCards: CartinhaCardItem[];
+  customCollections: CartinhaCustomCollection[];
+  wishlist: {
+    used: number | null;
+    max: number | null;
+    works: { id: string; name: string; formatName: string }[];
+    characters: CartinhaCardItem[];
+  };
+  syncedAt: number;
+}
+export interface CartinhaConnectionState {
+  nickname?: string;
+  connected: boolean;
+  showOnProfile: boolean;
+  connectedAt: number | null;
+  syncedAt: number | null;
+  syncError: string;
+  profile: CartinhaPublicProfile | null;
+}
+
 export interface UserProfileData {
   user: User & { online: boolean };
   relationship: { status: RelationshipStatus; friends_since: number | null };
@@ -213,6 +360,8 @@ export interface UserProfileData {
   mutual_servers: { id: string; name: string; icon: string; role: 'owner' | 'member' }[];
   owned_server_count: number;
   note: string;
+  cartinhaError?: string;
+  cartinha?: CartinhaPublicProfile | null;
 }
 export interface FriendEntry extends User {
   online: boolean;

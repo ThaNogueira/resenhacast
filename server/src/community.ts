@@ -10,6 +10,7 @@ import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
 import { all, db, one, run, transaction, databasePath } from './database.js';
 import { createCinema } from './cinema.js';
 import { queryRadioStations } from './radio.js';
+import { attachCartinhaRoutes } from './cartinha.js';
 import { StreamRegistry, parseStreamKey, parseThumbDataUrl, MAX_THUMB_BYTES } from './streamState.js';
 import {
   attachServerExtras, canManageExpressions, hasPerm, indexGifBytes, isBannedFromServer,
@@ -1699,10 +1700,11 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     };
   }
 
-  api.post('/channels/:id/messages', route((req, res) => {
-    const row = channel(me(res).user.id, String(req.params.id));
+  api.post('/channels/:id/messages', route(async (req, res) => {
+    const sender = me(res).user;
+    const row = channel(sender.id, String(req.params.id));
     if (row.type !== 'text') fail(400, 'Escolha um canal de texto.');
-    limit(`chat:${me(res).user.id}`, 8, 3000);
+    limit(`chat:${sender.id}`, 8, 3000);
     const content = text(req.body?.content, 1, 4000, 'Mensagem');
     const replyRaw = req.body?.reply_to_id == null ? null : Number(req.body.reply_to_id);
     let replyToId: number | null = null;
@@ -1710,9 +1712,20 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
       if (!Number.isSafeInteger(replyRaw) || !one('SELECT id FROM messages WHERE id=? AND channel_id=?', replyRaw, row.id)) fail(400, 'Mensagem respondida inválida.');
       replyToId = replyRaw;
     }
-    const result = run('INSERT INTO messages(channel_id,user_id,content,created_at,reply_to_id) VALUES (?,?,?,?,?)', row.id, me(res).user.id, content, Date.now(), replyToId);
+    const botPayload = await tryBuildResenxPayload(content, sender, { kind: 'channel', serverId: row.server_id });
+    if (botPayload) {
+      channel(sender.id, String(req.params.id));
+      ensureResenxBotUser();
+      const result = run('INSERT INTO messages(channel_id,user_id,content,created_at,reply_to_id) VALUES (?,?,?,?,?)', row.id, RESENX_BOT_ID, botPayload, Date.now(), replyToId);
+      const message = hydrateMessage(Number(result.lastInsertRowid));
+      const serverName = one<{ name: string }>('SELECT name FROM servers WHERE id=?', row.server_id)?.name || '';
+      broadcast(row.server_id, { type: 'message:new', message, mentions: { everyone: false, here: false, roleIds: [], userIds: [] }, channelName: row.name, serverName });
+      res.status(201).json({ message });
+      return;
+    }
+    const result = run('INSERT INTO messages(channel_id,user_id,content,created_at,reply_to_id) VALUES (?,?,?,?,?)', row.id, sender.id, content, Date.now(), replyToId);
     const message = hydrateMessage(Number(result.lastInsertRowid));
-    const mentions = extractChannelMentions(row.server_id, content, me(res).user.id);
+    const mentions = extractChannelMentions(row.server_id, content, sender.id);
     const serverName = one<{ name: string }>('SELECT name FROM servers WHERE id=?', row.server_id)?.name || '';
     broadcast(row.server_id, { type: 'message:new', message, mentions, channelName: row.name, serverName }); res.status(201).json({ message });
   }));
@@ -1744,7 +1757,8 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
       run('UPDATE messages SET content=?,edited_at=? WHERE id=?', text(req.body?.content, hasAttachment ? 0 : 1, 4000, 'Mensagem'), Date.now(), message.id);
       broadcast(row.server_id, { type: 'message:update', message: hydrateMessage(Number(message.id)) });
     } else {
-      if (message.user_id !== myId && !hasPerm(myId, row.server_id, PERM.MANAGE_MESSAGES)) {
+      const canDeleteBot = message.user_id === RESENX_BOT_ID && isResenxInvoker(message.content, myId);
+      if (message.user_id !== myId && !canDeleteBot && !hasPerm(myId, row.server_id, PERM.MANAGE_MESSAGES)) {
         fail(403, 'Você só pode apagar suas mensagens.');
       }
       const file = one('SELECT id FROM attachments WHERE message_id=?', message.id);
@@ -1869,11 +1883,13 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
   }));
 
   // ---------- Perfis completos, notas privadas, amizades e bloqueios ----------
-  api.get('/users/:id/profile', route((req, res) => {
+  api.get('/users/:id/profile', route(async (req, res) => {
     const myId = me(res).user.id;
     const targetId = String(req.params.id);
     const target = one('SELECT id,username,display_name,email,avatar,bio,custom_status,banner,pronouns,profile_color,profile_tag,cosmetics,presence_status,created_at FROM users WHERE id=?', targetId) as User | undefined;
     if (!target) fail(404, 'Usuário não encontrado.');
+    if (!canInteractWithUser(myId, targetId)) fail(403, 'Sem permissão para ver este perfil.');
+    const showcase = await cartinha.getPublicProfile(targetId, req.query.cartinha === 'open');
     if (!canInteractWithUser(myId, targetId)) fail(403, 'Sem permissão para ver este perfil.');
     const mutualFriends = myId === targetId ? [] : all(
       `SELECT u.id,u.username,u.display_name,u.avatar,u.custom_status,u.profile_tag,u.cosmetics,u.presence_status
@@ -1905,6 +1921,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
       mutual_servers: mutualServers,
       owned_server_count: ownedCount,
       note: noteRow?.note || '',
+      cartinha: null, ...showcase,
     });
   }));
 
@@ -1967,8 +1984,8 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
   api.post('/friends/request', route((req, res) => {
     const myId = me(res).user.id;
     const target = req.body?.userId
-      ? one('SELECT id,username FROM users WHERE id=?', String(req.body.userId))
-      : one('SELECT id,username FROM users WHERE username=?', text(req.body?.username, 1, 32, 'Username').replace(/^@/, '').toLowerCase());
+      ? one('SELECT id,username FROM users WHERE id=? AND id NOT LIKE \'bot:%\'', String(req.body.userId))
+      : one('SELECT id,username FROM users WHERE username=? AND id NOT LIKE \'bot:%\'', text(req.body?.username, 1, 32, 'Username').replace(/^@/, '').toLowerCase());
     if (!target) fail(404, 'Usuário não encontrado.');
     if (target.id === myId) fail(400, 'Você não pode adicionar a si mesmo.');
     if (isBlockedEitherWay(myId, target.id)) fail(403, 'Não foi possível enviar solicitação para este usuário.');
@@ -2115,8 +2132,9 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     res.json({ messages: hydrateDmMessages(rows.slice(0, 50).reverse()), hasMore });
   }));
 
-  api.post('/dms/:id/messages', route((req, res) => {
-    const myId = me(res).user.id;
+  api.post('/dms/:id/messages', route(async (req, res) => {
+    const sender = me(res).user;
+    const myId = sender.id;
     const thread = dmParticipant(myId, String(req.params.id));
     if (isBlockedEitherWay(thread.user1_id, thread.user2_id)) fail(403, 'Você não pode enviar mensagens para este usuário.');
     limit(`chat:${myId}`, 8, 3000);
@@ -2127,9 +2145,16 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
       if (!Number.isSafeInteger(replyRaw) || !one('SELECT id FROM dm_messages WHERE id=? AND thread_id=?', replyRaw, thread.id)) fail(400, 'Mensagem respondida inválida.');
       replyToId = replyRaw;
     }
+    const botPayload = await tryBuildResenxPayload(content, sender, { kind: 'dm', user1Id: thread.user1_id, user2Id: thread.user2_id });
+    if (botPayload) {
+      dmParticipant(myId, thread.id);
+      if (isBlockedEitherWay(thread.user1_id, thread.user2_id)) fail(403, 'Conversa indisponível.');
+    }
     const now = Date.now();
+    const authorId = botPayload ? (ensureResenxBotUser(), RESENX_BOT_ID) : myId;
+    const finalContent = botPayload || content;
     const messageId = transaction(() => {
-      const result = run('INSERT INTO dm_messages(thread_id,user_id,content,created_at,reply_to_id) VALUES (?,?,?,?,?)', thread.id, myId, content, now, replyToId);
+      const result = run('INSERT INTO dm_messages(thread_id,user_id,content,created_at,reply_to_id) VALUES (?,?,?,?,?)', thread.id, authorId, finalContent, now, replyToId);
       run('UPDATE dm_threads SET last_message_at=?, user1_hidden=0, user2_hidden=0 WHERE id=?', now, thread.id);
       return Number(result.lastInsertRowid);
     });
@@ -2220,8 +2245,10 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
   for (const method of ['patch', 'delete'] as const) api[method]('/dm/messages/:id', route((req, res) => {
     const message = one('SELECT * FROM dm_messages WHERE id=?', String(req.params.id));
     if (!message) fail(404, 'Mensagem não encontrada.');
-    const thread = dmParticipant(me(res).user.id, message.thread_id);
-    if (message.user_id !== me(res).user.id) fail(403, 'Você só pode alterar suas mensagens.');
+    const myId = me(res).user.id;
+    const thread = dmParticipant(myId, message.thread_id);
+    const canDeleteBot = method === 'delete' && message.user_id === RESENX_BOT_ID && isResenxInvoker(message.content, myId);
+    if (message.user_id !== myId && !canDeleteBot) fail(403, 'Você só pode alterar suas mensagens.');
     if (method === 'patch') {
       const hasAttachment = !!one('SELECT id FROM dm_attachments WHERE message_id=?', message.id);
       run('UPDATE dm_messages SET content=?,edited_at=? WHERE id=?', text(req.body?.content, hasAttachment ? 0 : 1, 4000, 'Mensagem'), Date.now(), message.id);
@@ -2238,6 +2265,172 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     }
     res.json({ ok: true });
   }));
+
+  const RESENX_BOT_ID = 'bot:resenx';
+  const RESENX_AVATAR = '/assets/resenhacast/02-app-icons/avatar-circular-dark.svg';
+
+  function ensureResenxBotUser() {
+    if (one('SELECT 1 FROM users WHERE id=?', RESENX_BOT_ID)) return;
+    run(
+      `INSERT OR IGNORE INTO users(id,username,email,display_name,password_hash,avatar,profile_tag,created_at)
+       VALUES (?,?,?,?,?,?,?,?)`,
+      RESENX_BOT_ID,
+      '__resenx__',
+      'resenx@bot.resenhacast.local',
+      'ResenX',
+      'bot:resenx',
+      RESENX_AVATAR,
+      'BOT',
+      Date.now(),
+    );
+  }
+
+  function isResenxInvoker(rawContent: unknown, userId: string): boolean {
+    if (typeof rawContent !== 'string' || !rawContent.startsWith('{"resenx":')) return false;
+    try {
+      const parsed = JSON.parse(rawContent);
+      return parsed?.invokedBy?.id === userId;
+    } catch {
+      return false;
+    }
+  }
+
+  function resolveResenxTarget(
+    rawArg: string,
+    sender: User,
+    ctx: { kind: 'channel'; serverId: string } | { kind: 'dm'; user1Id: string; user2Id: string },
+  ): { user: User; role?: 'owner' | 'member' } | null {
+    const clean = rawArg.trim().replace(/^@+/, '').trim();
+    if (!clean) {
+      const fullSender = one('SELECT * FROM users WHERE id=?', sender.id) as User | undefined;
+      const role = ctx.kind === 'channel'
+        ? (one<{ role: 'owner' | 'member' }>('SELECT role FROM server_members WHERE server_id=? AND user_id=?', ctx.serverId, sender.id)?.role)
+        : undefined;
+      return fullSender ? { user: fullSender, role } : { user: sender, role };
+    }
+    const q = clean.toLowerCase();
+    if (ctx.kind === 'channel') {
+      const members = all<User & { role: 'owner' | 'member' }>(
+        `SELECT u.*, m.role
+         FROM server_members m JOIN users u ON u.id=m.user_id
+         WHERE m.server_id=? AND u.id NOT LIKE 'bot:%'`,
+        ctx.serverId,
+      );
+      const exactUser = members.find(m => m.username.toLowerCase() === q);
+      if (exactUser) return { user: exactUser, role: exactUser.role };
+      const exactName = members.find(m => m.display_name.toLowerCase() === q);
+      if (exactName) return { user: exactName, role: exactName.role };
+      const prefixMatch = members.find(m => m.username.toLowerCase().startsWith(q) || m.display_name.toLowerCase().startsWith(q));
+      if (prefixMatch) return { user: prefixMatch, role: prefixMatch.role };
+      const subMatch = members.find(m => m.username.toLowerCase().includes(q) || m.display_name.toLowerCase().includes(q));
+      if (subMatch) return { user: subMatch, role: subMatch.role };
+    } else {
+      const peers = all<User>(
+        `SELECT * FROM users WHERE id IN (?,?) AND id NOT LIKE 'bot:%'`,
+        ctx.user1Id,
+        ctx.user2Id,
+      );
+      const exactPeer = peers.find(p => p.username.toLowerCase() === q || p.display_name.toLowerCase() === q);
+      if (exactPeer) return { user: exactPeer };
+      const subPeer = peers.find(p => p.username.toLowerCase().includes(q) || p.display_name.toLowerCase().includes(q));
+      if (subPeer) return { user: subPeer };
+    }
+    const friendCandidate = one<User>(
+      `SELECT * FROM users WHERE lower(username)=? AND id NOT LIKE 'bot:%'`,
+      q,
+    );
+    if (friendCandidate && canInteractWithUser(sender.id, friendCandidate.id)) {
+      return { user: friendCandidate };
+    }
+    return null;
+  }
+
+  async function tryBuildResenxPayload(
+    rawText: string,
+    sender: User,
+    ctx: { kind: 'channel'; serverId: string } | { kind: 'dm'; user1Id: string; user2Id: string },
+  ): Promise<string | null> {
+    const trimmed = rawText.trim();
+    const match = /^\/(perfil|cartinha)(?:\s+([\s\S]+))?$/i.exec(trimmed);
+    if (!match) return null;
+    const cmd = match[1].toLowerCase() as 'perfil' | 'cartinha';
+    const arg = (match[2] || '').trim();
+    const invokedBy = {
+      id: sender.id,
+      username: sender.username,
+      displayName: sender.display_name,
+    };
+    if (cmd === 'cartinha') {
+      try {
+        const ref = await cartinha.command(sender.id, arg);
+        return JSON.stringify({ resenx: 'cartinha', v: 2, command: '/cartinha', invokedBy, ...ref });
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 429) throw err;
+        return JSON.stringify({ resenx: 'notice', v: 2, command: '/cartinha', invokedBy,
+          text: err instanceof ApiError ? err.message : 'Cartinha em manutenção' });
+      }
+    }
+    const resolved = resolveResenxTarget(arg, sender, ctx);
+    if (!resolved) {
+      return JSON.stringify({
+        resenx: 'notice',
+        v: 1,
+        command: `/${cmd}`,
+        invokedBy,
+        text: `Não encontrei "${arg.slice(0, 32)}" neste chat.`,
+      });
+    }
+    const target = resolved.user;
+    {
+      const pub = publicUser(target);
+      const ownedServerCount = Number(one<{ n: number }>('SELECT count(*) AS n FROM servers WHERE owner_id=?', target.id)?.n || 0);
+      return JSON.stringify({
+        resenx: 'perfil',
+        v: 1,
+        command: '/perfil',
+        invokedBy,
+        target: {
+          id: pub.id,
+          username: pub.username,
+          display_name: pub.display_name,
+          avatar: pub.avatar.startsWith('data:') ? '' : pub.avatar,
+          banner: pub.banner.startsWith('data:') ? '' : pub.banner,
+          hasDataMedia: pub.avatar.startsWith('data:') || pub.banner.startsWith('data:'),
+          bio: pub.bio,
+          custom_status: pub.custom_status,
+          pronouns: pub.pronouns,
+          profile_color: pub.profile_color,
+          profile_tag: pub.profile_tag,
+          cosmetics: pub.cosmetics,
+          presence_status: pub.presence_status,
+          online: pub.online,
+          created_at: pub.created_at,
+          server_tag: pub.server_tag,
+          role: resolved.role,
+          owned_server_count: ownedServerCount,
+        },
+      });
+    }
+
+  }
+
+  const cartinha = attachCartinhaRoutes(api, {
+    route, fail, limit, me,
+    notifyProfileChanged(userId: string) {
+      const uRow = one('SELECT id,username,display_name,email,avatar,bio,custom_status,banner,pronouns,profile_color,profile_tag,cosmetics,presence_status,created_at,server_tag_id FROM users WHERE id=?', userId) as User | undefined;
+      if (!uRow) return;
+      const pub = publicUser(uRow);
+      const notified = new Set<string>();
+      for (const row of all<{ server_id: string }>('SELECT server_id FROM server_members WHERE user_id=?', userId)) {
+        broadcast(row.server_id, { type: 'member:update', userId, member: pub });
+        for (const m of all<{ user_id: string }>('SELECT user_id FROM server_members WHERE server_id=?', row.server_id)) notified.add(m.user_id);
+      }
+      for (const peerId of relatedPeerIds(userId)) {
+        if (!notified.has(peerId)) sendToUser(peerId, { type: 'user:update', user: pub });
+      }
+      sendToUser(userId, { type: 'cartinha:update', userId });
+    },
+  });
 
   attachServerExtras(api, {
     route, fail, text, singleLineText, hexColor, limit, me, membership, member, broadcast,

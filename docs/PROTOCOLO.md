@@ -39,7 +39,11 @@ Fonte: `server/src/community.ts`. API JSON em `/api`, autenticação por cookie 
 | `POST /auth/reset-password` | Recebe `token` e `password` (8–128 caracteres). Uso único, sem login automático. Retorna 400 para link expirado, inválido ou usado. |
 | `GET /auth/me`, `POST /auth/logout` | Usuário autenticado; lê conta/revoga sessão |
 | `PATCH /auth/me` | `display_name`, avatar/banner dataURL JPG/PNG/WebP ou preset de banner (payload JSON até 350 KB), `bio` (300), `custom_status` (60), `pronouns`, `profile_color` e `profile_tag` |
-| `GET /users/:id/profile` | Autenticado (exige vínculo prévio: próprio usuário, amigo ou servidor em comum); perfil completo, relação/datas, amigos e servidores mútuos e nota privada do leitor |
+| `GET /users/:id/profile` | Autenticado (exige vínculo prévio: próprio usuário, amigo ou servidor em comum); perfil completo, relação/datas, amigos e servidores mútuos, nota privada do leitor e `cartinha` (quando conectado e visível) |
+| `GET /connections/cartinha`, `PATCH /connections/cartinha`, `DELETE /connections/cartinha` | Estado do vínculo, exibição no perfil e desvinculação. Ocultar a associação não altera a visibilidade de um álbum público no Cartinha. |
+| `POST /connections/cartinha/challenge`, `POST /connections/cartinha/verify`, `POST /connections/cartinha/sync` | Os dois primeiros recebem `{nickname}`. O servidor confere o código na bio, a conta local e o ID estável. O último permite atualizar após 60 s. |
+| `POST /cartinha/player/:nickname/:id` | Interação com o cartão. Janela de 20 min ou 60 s com `{force:true}`. A abertura explícita do perfil usa `?cartinha=open`. GET do cartão e imagens com `?preview=1` usam apenas cache local. |
+| `GET /cartinha/player/:nickname/:id`, `GET /cartinha/asset/:nickname/:id/:assetHash` | Exigem sessão do ResenhaCast. O comando `/cartinha @apelido` entrega a referência ao álbum público. O servidor confere a chave do jogador e só serve imagens cadastradas na vitrine. 503 em manutenção. |
 | `PUT /users/:id/note` | Salva/limpa nota privada (até 250 chars) visível apenas ao usuário autenticado |
 | `GET /friends` | Lista amigos aceitos, solicitações recebidas/enviadas e bloqueios ativos |
 | `POST /friends/request` | Envia pedido por `userId` ou `username`; aceita automaticamente se já houver solicitação inversa |

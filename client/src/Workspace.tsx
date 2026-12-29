@@ -11,6 +11,7 @@ import {
 } from './icons';
 import { RezenhexLogo, RezenhexMascot } from './Rezenhex';
 import { BRAND_ASSETS } from './brand';
+import { formatResenxSnippet, RESENX_AVATAR, RESENX_BOT_ID } from './ResenXViews';
 import {
   DEFAULT_AUDIO_PREFERENCES,
   effectiveNoiseEngine,
@@ -782,6 +783,7 @@ export default function Workspace() {
   const [cinemaOpen, setCinemaOpen] = useState(false);
   const [cinexProfile, setCinexProfile] = useState(false);
   const [radexProfile, setRadexProfile] = useState(false);
+  const [resenxProfile, setResenxProfile] = useState(false);
   const [listenRadio, setListenRadio] = useState(false);
   const pendingRadioListenRef = useRef<string | null>(null);
   const changingAudio = useRef(false);
@@ -959,7 +961,7 @@ export default function Workspace() {
   } | null>(null);
   const [fullProfile, setFullProfile] = useState<{
     userId: string;
-    tab: 'activity' | 'friends' | 'servers';
+    tab: 'activity' | 'cartinha' | 'friends' | 'servers';
     serverRole?: 'owner' | 'member';
   } | null>(null);
   const [devices, setDevices] = useState<{ mics: MediaDeviceInfo[]; cams: MediaDeviceInfo[]; outputs: MediaDeviceInfo[] }>({ mics: [], cams: [], outputs: [] });
@@ -2758,6 +2760,10 @@ export default function Workspace() {
     : selected ? Object.values(typingMap[selected.id] || {}).map(x => x.name) : [];
 
   const openInspect = (uid: string, rect?: { x: number; y: number }) => {
+    if (uid === RESENX_BOT_ID) {
+      setResenxProfile(true);
+      return;
+    }
     const srvMember = detail?.members.find(x => x.id === uid);
     const friendPeer = friendsState.friends.find(x => x.id === uid) || dmThreads.find(t => t.peer.id === uid)?.peer;
     const seed = uid === user.id ? { ...user, online: true } : (srvMember || friendPeer);
@@ -3992,7 +3998,7 @@ export default function Workspace() {
                               <strong>{pm.display_name}</strong>
                               <small>{new Date(pm.created_at).toLocaleDateString('pt-BR')}</small>
                             </div>
-                            <p>{pm.content || (pm.attachment_name ? `Anexo: ${pm.attachment_name}` : 'Mensagem')}</p>
+                            <p>{formatResenxSnippet(pm.user_id, pm.content) || pm.content || (pm.attachment_name ? `Anexo: ${pm.attachment_name}` : 'Mensagem')}</p>
                             <div className="rc-pin-card-actions">
                               <button type="button" onClick={() => { setJumpToMsgId(pm.id); setPinsOpen(false); }}>Ir até mensagem</button>
                               {(activeDmThread || pm.user_id === user.id || canModerateMessages) && (
@@ -4263,7 +4269,7 @@ export default function Workspace() {
                             <strong>{pm.display_name}</strong>
                             <small>{new Date(pm.created_at).toLocaleDateString('pt-BR')}</small>
                           </div>
-                          <p>{pm.content || (pm.attachment_name ? `Anexo: ${pm.attachment_name}` : 'Mensagem')}</p>
+                          <p>{formatResenxSnippet(pm.user_id, pm.content) || pm.content || (pm.attachment_name ? `Anexo: ${pm.attachment_name}` : 'Mensagem')}</p>
                           <div className="rc-pin-card-actions">
                             <button type="button" onClick={() => { setJumpToMsgId(pm.id); setPinsOpen(false); }}>Ir até mensagem</button>
                             {(activeDmThread || pm.user_id === user.id || canModerateMessages) && (
@@ -4305,11 +4311,17 @@ export default function Workspace() {
       ) : membersOpen && !activeDmThread && (
         <aside className="rc-members" aria-label="Membros">
           <header>
-            <span>MEMBROS — {detail ? detail.members.length + 2 : 0}</span>
+            <span>MEMBROS — {detail ? detail.members.length + 3 : 0}</span>
             <IconButton className="rc-drawer-close" title="Fechar membros" onClick={() => setMembersOpen(false)}><IcClose size={15} /></IconButton>
           </header>
           {detail && <section>
-            <h3>BOTS — 2</h3>
+            <h3>BOTS — 3</h3>
+            <div className="rc-member">
+              <button onClick={() => setResenxProfile(true)}>
+                <span className="rc-member-avatar"><img width="32" height="32" src={RESENX_AVATAR} alt="" /><i className="rc-presence online" /></span>
+                <span><strong>ResenX</strong><small>Online · Comandos /</small></span>
+              </button>
+            </div>
             <div className="rc-member">
               <button onClick={() => setCinexProfile(true)}>
                 <span className="rc-member-avatar"><img width="32" height="32" src="/cinex.webp" alt="" /><i className="rc-presence online" /></span>
@@ -4636,6 +4648,41 @@ export default function Workspace() {
 
     {inviteLink && <Dialog title="Chama a galera" onClose={() => setInviteLink('')}><p>Quem receber este link pode entrar no servidor depois de criar uma conta. Válido por 7 dias.</p><label>Link de convite<input readOnly value={inviteLink} onFocus={e => e.target.select()} /></label><button className="rc-primary" onClick={() => safe(async () => { await navigator.clipboard.writeText(inviteLink); setNotice('Convite copiado!'); })}>Copiar convite</button></Dialog>}
     {invitation && <Dialog title="Você recebeu um convite" onClose={() => { setInvitation(null); setInviteCode(''); history.replaceState(null, '', '/'); }}><div className="rc-invitation"><Avatar avatar={avatar(invitation.icon, invitation.name)} size={64} /><p>Você foi convidado para</p><h2>{invitation.name}</h2><small>Servidor privado · ResenhaCast</small></div><button className="rc-primary" disabled={formBusy} onClick={() => safe(acceptInvite)}>Entrar no servidor</button></Dialog>}
+    {resenxProfile && (
+      <Dialog title="ResenX" className="rc-cinex-profile" onClose={() => setResenxProfile(false)}>
+        <div className="rc-cinex-portrait">
+          <img src={RESENX_AVATAR} alt="" width="96" height="96" />
+          <strong>● Online · Bot Geral do ResenhaCast</strong>
+        </div>
+        <p>
+          Digite <code>/</code> em qualquer canal ou DM para abrir os comandos rápidos do ResenX:
+        </p>
+        <button
+          type="button"
+          className="rc-secondary"
+          onClick={() => {
+            setResenxProfile(false);
+            setMembersOpen(false);
+            setDraft('/perfil ');
+            requestAnimationFrame(() => composerInput.current?.focus());
+          }}
+        >
+          <code>/perfil [usuário]</code> — Desenhar perfil do ResenhaCast no chat
+        </button>
+        <button
+          type="button"
+          className="rc-secondary"
+          onClick={() => {
+            setResenxProfile(false);
+            setMembersOpen(false);
+            setDraft('/cartinha @');
+            requestAnimationFrame(() => composerInput.current?.focus());
+          }}
+        >
+          <code>/cartinha @apelido</code> — Desenhar perfil e chaveiro do Cartinha no chat
+        </button>
+      </Dialog>
+    )}
     {cinexProfile && detail && <Dialog title="Cinex" className="rc-cinex-profile" onClose={() => setCinexProfile(false)}>
       <div className="rc-cinex-portrait"><img src="/cinex.webp" alt="" width="96" height="96" /><strong>● Online · Bot do Cineminha</strong></div>
       <p>Eu passo o filme e mantenho a sala em sincronia. Entre em um canal de voz e abra o Cineminha para começar uma sessão.</p>
@@ -4910,6 +4957,7 @@ export default function Workspace() {
           }}
           onServerTagChange={setUser}
           onLogout={logout}
+          onNotice={setNotice}
           onError={notifyError}
           onClose={() => setSettings(false)}
         />
