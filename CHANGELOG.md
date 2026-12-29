@@ -1,5 +1,10 @@
 # Histórico
 
+## 28/12/2026 — Fim da lista de efeitos • Desktop 1.0.50 • iOS 1.0.38 (39)
+
+- Adicionadas as últimas 70 opções visíveis no seletor, de Travessuras na Neve (Suave) a Sentindo-se com Charme. Web e Windows agora oferecem 375 efeitos na seção Efeitos Discord. Artes diferentes com o mesmo nome conservam IDs próprios e recebem numeração.
+- A interface do iOS nativo permanece igual. A compilação usa o arquivo oficial do XcodeGen 2.49.1 com SHA-256 fixo para evitar a instalação demorada pelo Homebrew.
+
 ## 28/12/2026 — Nomes em chamada e quinto lote de efeitos • Desktop 1.0.49 • iOS 1.0.37 (38)
 
 - Web e Windows preservam o degradê e a fonte do nome nos cartões de chamada. O fundo fica apenas no rótulo externo e os indicadores ficam juntos à direita. Passe o mouse para ler nomes longos.
