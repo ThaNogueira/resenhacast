@@ -559,7 +559,7 @@ export function CallStage({
                       )}
                       {v.userId === userId && v.cam && <div className="rc-self-cam-pill">Sua câmera tá ligada</div>}
                       <div className="rc-tile-label">
-                        <span><StyledDisplayName name={v.name} cosmetics={cosmeticsByUser?.[v.userId]} />{v.userId === userId ? ' (você)' : ''}</span>
+                        <span title={v.name}><StyledDisplayName name={v.name} cosmetics={cosmeticsByUser?.[v.userId]} />{v.userId === userId ? ' (você)' : ''}</span>
                         {(!v.mic || v.deafened) && <IcMicOff size={17} />}
                         {v.deafened && <IcHeadphonesOff size={17} />}
                       </div>

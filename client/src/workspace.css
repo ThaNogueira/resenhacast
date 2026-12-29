@@ -1247,8 +1247,9 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 .rc-video-tile.speaking { border-color: var(--ok); box-shadow: 0 0 20px rgba(34,211,138,.36); }
 .rc-video-tile video { height: 100%; width: 100%; object-fit: cover; }
 .rc-video-avatar { display: grid; place-items: center; width: 100%; height: 100%; }
-.rc-tile-label { position: absolute; bottom: 9px; left: 10px; right: 10px; display: flex; justify-content: space-between; gap: 6px; color: #fff; font-size: 11px; }
-.rc-tile-label span { max-width: 85%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; background: rgba(10,13,18,.78); backdrop-filter: blur(8px); border: 1px solid var(--border-strong); padding: 3px 9px; border-radius: 2px; font-weight: 600; }
+.rc-tile-label { position: absolute; bottom: 9px; left: 10px; right: 10px; display: flex; align-items: center; gap: 6px; color: #fff; font-size: 11px; }
+/* Only the outer label gets a surface. Nested names paint their own text gradients. */
+.rc-tile-label > span { min-width: 0; margin-right: auto; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; background: rgba(10,13,18,.78); backdrop-filter: blur(8px); border: 1px solid var(--border-strong); padding: 3px 9px; border-radius: 2px; font-weight: 600; }
 .rc-tile-live { position: absolute; top: 9px; left: 9px; border: 1px solid var(--border-strong); background: rgba(10,13,18,.82); backdrop-filter: blur(8px); color: #fff; font-size: 10px !important; padding: 4px 8px; border-radius: 2px; display: flex; align-items: center; gap: 5px; }
 .rc-tile-volume { position: absolute; top: 8px; right: 8px; border: 1px solid var(--border); border-radius: 3px; background: rgba(10,13,18,.78); color: white; padding: 5px; display: flex; }
 .rc-self-cam-pill { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); background: rgba(10,13,18,.82); backdrop-filter: blur(8px); border: 1px solid var(--border-strong); color: #fff; padding: 4px 12px; border-radius: 2px; font-size: 11px; font-weight: 600; pointer-events: none; }
@@ -6535,7 +6536,7 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   contain: layout style;
 }
 
-:root[data-perf-blur='optimized'] .rc-tile-label span,
+:root[data-perf-blur='optimized'] .rc-tile-label > span,
 :root[data-perf-blur='optimized'] .rc-tile-live,
 :root[data-perf-blur='optimized'] .rc-self-cam-pill,
 :root[data-perf-blur='optimized'] .rc-stream-label,
@@ -7091,15 +7092,6 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 .rc-tile-live-row .rc-tile-live {
   position: static;
   white-space: nowrap;
-}
-.rc-tile-label {
-  max-width: calc(100% - 14px);
-}
-.rc-tile-label > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
 }
 .rc-tile-label svg {
   flex-shrink: 0;

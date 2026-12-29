@@ -1,7 +1,7 @@
 import type { StudioTab as CosmeticsTab } from "./CosmeticsStudio";
 import type { UserCosmetics } from "./community";
 
-export const APP_DISPLAY_VERSION = "1.0.48";
+export const APP_DISPLAY_VERSION = "1.0.49";
 export const WHATS_NEW_STORAGE_KEY = "resenhacast:whats-new-seen";
 
 export type WhatsNewAction =
@@ -95,9 +95,9 @@ export const WHATS_NEW_SHOWCASE_PRESETS: WhatsNewShowcasePreset[] = [
 export const WHATS_NEW_RELEASE = {
   releaseId: "2026.12.28-profile-effects",
   dateLabel: "28 de Dezembro de 2026",
-  headline: "185 efeitos animados de perfil",
+  headline: "305 efeitos animados de perfil",
   summary:
-    "Os efeitos preservam as proporções e o brilho originais e recomeçam quando você abre o perfil. Explore os 12 signos, Ondas Oníricas, Brilho Neon e as novas cores de Rosas Sombrias.",
+    "Os efeitos preservam as proporções e o brilho originais e recomeçam quando você abre o perfil. Explore 120 novidades, de Surfista Prateado a Travessuras na Neve. Os nomes personalizados voltaram a aparecer nos cartões da chamada.",
   items: [
     {
       id: "wn-effects",

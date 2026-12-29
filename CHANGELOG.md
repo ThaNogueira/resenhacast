@@ -1,5 +1,11 @@
 # Histórico
 
+## 28/12/2026 — Nomes em chamada e quinto lote de efeitos • Desktop 1.0.49 • iOS 1.0.37 (38)
+
+- Web e Windows preservam o degradê e a fonte do nome nos cartões de chamada. O fundo fica apenas no rótulo externo e os indicadores ficam juntos à direita. Passe o mouse para ler nomes longos.
+- A coleção Efeitos Discord passa de 185 a 305 opções. Os 120 novos efeitos vão de Surfista Prateado a Travessuras na Neve (Beijinho). As miniaturas continuam estáticas.
+- O aplicativo nativo iOS acompanha a numeração. A tag usa macOS 15 Intel para evitar a fila ARM da branch.
+
 ## 28/12/2026 — Quarto lote de efeitos • Desktop 1.0.48 • iOS 1.0.36 (37)
 
 - A Web e o Windows passam de 125 para 185 efeitos na seção Efeitos Discord. São 60 novas opções de Rosas Sombrias (Azul) até O Quarteto Fantástico, incluindo os 12 signos. Os IDs anteriores foram mantidos. O iOS nativo acompanha a versão sem mudança do seletor.

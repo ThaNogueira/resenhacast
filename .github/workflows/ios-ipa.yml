@@ -24,7 +24,8 @@ permissions:
 jobs:
   build-ipa:
     name: Build Unsigned iOS IPA (App + ReplayKit Extension)
-    runs-on: macos-15
+    # Keep tag builds independent of the ARM queue used by branch builds.
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/ios-v') && 'macos-15-intel' || 'macos-15' }}
 
     steps:
       - name: Checkout repository
