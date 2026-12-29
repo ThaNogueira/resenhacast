@@ -1,5 +1,19 @@
 # Estado verificado — 28/12/2026
 
+## Produção de 28/12/2026 à noite (Brasília) — 185 efeitos, coleta pausada
+
+**Retomada.** O último efeito integrado foi **O Quarteto Fantástico** (`fx-e9d82220207012a8`, posição 185). Começar em **Surfista Prateado**, depois **Galactus** e **Patos Boiando de Ahri**. Nenhum item após o 185 foi baixado nesta rodada. Conferir nomes no seletor e SHA-256 antes de anexar novos itens. A ordem do catálogo externo pode mudar. Não salvar alterações no perfil do Discord.
+
+| Lote | Faixa | Web e Windows | Git privado de mídia | Backup da VPS (UTC) |
+|---|---|---|---|---|
+| 3 | 66–125, Ondas Ambientais (Lavanda) a Rosas Sombrias (Branco) | `516478d5d904add2af45ee97b8487563752cc10c`, 1.0.47 | `5e29a6090b779a5b06718ddce502a9d211d3867b` | `/opt/resenhacast-backups/20261228T194655Z` |
+| 4 | 126–185, Rosas Sombrias (Azul) a O Quarteto Fantástico | `ca61d2e74bd1b4aff4fd605724f59e3e9e000b8a`, 1.0.48 | `7fc65f418ea0a8630a70e99bc01ed813be041de2` | `/opt/resenhacast-backups/20261229T000905Z` |
+
+- Web em `153e8921312d`, imagem `sha256:784ce2312976a48f0c4dcb949d31a44085b70f1783091e95421cab34f4a0eb38`, release `/opt/resenhacast-releases/ca61d2e74bd1b4aff4fd605724f59e3e9e000b8a-20261229T000905Z`. A imagem anterior era `sha256:6f28477a09021275610e0cbebf10c4db1f02ba8d42c941a344525b9ecc4def7f`. Backups de imagem, configuração, manifesto e SQLite com quick_check ok. Saúde local e HTTPS, LiveKit e Caddy verificados. Manifestos, EXEs sem assinatura e blockmaps das duas versões comparados via HTTPS.
+- Houve um participante na primeira troca e dois na segunda. Às 00h11min23 UTC de 29/12, antes da segunda troca, o contêiner anterior saiu com código 1 e reiniciou. Não houve evento OOM do Docker. O motivo não pôde ser confirmado com os registros restantes. O contêiner novo estava saudável, sem reinícios, com três participantes na verificação posterior.
+- Builds e smoke passaram em ambos os lotes. A validação local no Edge percorreu as 11 e depois as 16 páginas, conferiu todos os nomes, busca, prévia, salvar, reabrir e remover. Em contêiner isolado na VPS, o teste selecionou cada um dos 120 efeitos novos e carregou cada par de arquivos com sessão. A rota de mídia em produção respondeu 401 sem login. A pasta privada contém 185 APNGs e 185 WebPs, além de catalog.json. O código e os nomes estão em `client/src/animatedProfiles.ts`. A mídia está no Git separado `/home/bxdeploy/git/resenhacast-profile-effects.git` e em `/opt/resenhacast/data/profile-effects`. Instalar pares e catálogo antes de iniciar o servidor, que lê os arquivos no início.
+- O seletor é da Web e do Windows. As versões nativas do iOS só acompanham a numeração. [1.0.35 (36)](https://github.com/ThaNogueira/resenhacast/actions/runs/52371920187) ficou sem máquina macOS durante 15 minutos e foi reenviada. [1.0.36 (37)](https://github.com/ThaNogueira/resenhacast/actions/runs/52414360983) foi acionada pela tag do commit do lote 4. As duas execuções estavam na fila no encerramento solicitado. Último IPA confirmado na consulta foi 1.0.34. Antes de retomar, consultar os dois links e verificar a existência dos anexos com gh release view.
+
 ## Produção de 28/12/2026 — cartões verticais e 65 efeitos
 
 Web, Windows 1.0.46 e iOS 1.0.34 (35) partem do commit `bab90d405a1037127ac2a72538332475d882e3d2`. A alteração de interface é da Web e do Windows. O cartão usa 300 × 587 px de referência e cada abertura ganha uma reprodução independente do APNG. Medidas e comportamento documentados em [Desenvolvimento](DESENVOLVIMENTO.md).
