@@ -1652,18 +1652,48 @@ function ProfileEffectCanvas({ motif, c1, c2, hasArt }: { motif: string; c1: str
       }
     };
 
+    const isPausedByFocus = () =>
+      document.hidden ||
+      root.hasAttribute("data-game-background") ||
+      root.dataset.perfAnimations === "off" ||
+      root.dataset.uiMotion === "reduced";
+
+    const tick = (now: number) => {
+      raf = 0;
+      if (isPausedByFocus()) return;
+      drawFrame(now);
+      raf = window.requestAnimationFrame(tick);
+    };
+
+    const syncLoop = () => {
+      if (reduced || isPausedByFocus()) {
+        if (raf) {
+          window.cancelAnimationFrame(raf);
+          raf = 0;
+        }
+        return;
+      }
+      if (!raf) raf = window.requestAnimationFrame(tick);
+    };
+
+    let mo: MutationObserver | null = null;
     if (reduced) {
       drawFrame(1200);
     } else {
-      const tick = (now: number) => {
-        drawFrame(now);
-        raf = window.requestAnimationFrame(tick);
-      };
-      raf = window.requestAnimationFrame(tick);
+      drawFrame(1200);
+      syncLoop();
+      mo = new MutationObserver(syncLoop);
+      mo.observe(root, {
+        attributes: true,
+        attributeFilter: ["data-game-background", "data-perf-animations", "data-ui-motion", "class"],
+      });
+      document.addEventListener("visibilitychange", syncLoop);
     }
 
     return () => {
       if (raf) window.cancelAnimationFrame(raf);
+      mo?.disconnect();
+      document.removeEventListener("visibilitychange", syncLoop);
       ro?.disconnect();
     };
   }, [motif, c1, c2, hasArt]);
@@ -1781,7 +1811,8 @@ function AnimatedProfile({ id, duration, still }: { id: string; duration: number
       }
     };
     const update = () => {
-      const next = visible && !document.hidden && !motion.matches && root.dataset.uiMotion !== "reduced"
+      const next = visible && !document.hidden && !motion.matches && !root.hasAttribute("data-game-background")
+        && root.dataset.uiMotion !== "reduced"
         && root.dataset.perfAnimations !== "off" && !root.matches(".rc-perf-reduced,.rc-perf-off");
       if (enabled === next) return;
       enabled = next;
@@ -1794,7 +1825,7 @@ function AnimatedProfile({ id, duration, still }: { id: string; duration: number
     });
     observer.observe(layer);
     const preferences = new MutationObserver(update);
-    preferences.observe(root, { attributes: true, attributeFilter: ["data-perf-animations", "data-ui-motion", "class"] });
+    preferences.observe(root, { attributes: true, attributeFilter: ["data-game-background", "data-perf-animations", "data-ui-motion", "class"] });
     const onLoad = () => {
       clearTimeout(timer);
       timer = window.setTimeout(stop, duration + 100);

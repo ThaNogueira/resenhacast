@@ -140,7 +140,11 @@ function getRemoteAudioCtx(): AudioContext | null {
   const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!AC) return null;
   if (!sharedRemoteAudioCtx || sharedRemoteAudioCtx.state === 'closed') {
-    sharedRemoteAudioCtx = new AC();
+    try {
+      sharedRemoteAudioCtx = new AC({ latencyHint: 'playback', sampleRate: 48000 });
+    } catch {
+      sharedRemoteAudioCtx = new AC();
+    }
   }
   if (sharedRemoteAudioCtx.state === 'suspended') {
     void sharedRemoteAudioCtx.resume().catch(() => {});
@@ -152,8 +156,9 @@ function remoteGainValue(volume: number, voice: boolean): number {
   const v = Math.max(0, Number.isFinite(volume) ? volume : 100);
   if (v <= 0) return 0;
   if (voice) return Math.min(6, v <= 100 ? v * 0.025 : 2.5 + (v - 100) * 0.035);
-  if (v <= 100) return (v / 100) * 1.85;
-  return Math.min(5.0, 1.85 + ((v - 100) / 100) * 2.35);
+  // Screen audio: 1.0x unity at 100% (no double-compression pumping), smooth boost up to 3.0x at 200%.
+  if (v <= 100) return v / 100;
+  return Math.min(3.0, 1.0 + ((v - 100) / 100) * 2.0);
 }
 
 export const RemoteAudio = memo(function RemoteAudio({
@@ -177,16 +182,24 @@ export const RemoteAudio = memo(function RemoteAudio({
   const kickRef = useRef<HTMLAudioElement | null>(null);
   const gainRef = useRef<GainNode | null>(null);
   const lastSinkRef = useRef('');
+  const volRef = useRef(volume);
+  const mutedRef = useRef(muted);
+  volRef.current = volume;
+  mutedRef.current = muted;
+  // For screen/live audio at <= 100%, render directly on <audio srcObject={stream}> via Chromium's
+  // native C++ WebRTC playout path — zero AudioContext clock drift in background tabs/games and
+  // zero compressor pumping. Only engage WebAudio when voice makeup gain or >100% boost is needed.
+  const useBoostGraph = voice || volume > 100;
 
   useEffect(() => {
     const el = elRef.current;
     const kick = kickRef.current;
     if (!el) return;
 
-    const ctx = getRemoteAudioCtx();
     let cleanup: (() => void) | null = null;
+    const ctx = useBoostGraph ? getRemoteAudioCtx() : null;
 
-    if (ctx && stream.getAudioTracks().length > 0) {
+    if (useBoostGraph && ctx && stream.getAudioTracks().length > 0) {
       try {
         // Keep raw WebRTC MediaStream active in Chromium so MediaStreamSource pulls packets
         if (kick) {
@@ -196,34 +209,47 @@ export const RemoteAudio = memo(function RemoteAudio({
         }
         const source = ctx.createMediaStreamSource(stream);
         const gain = ctx.createGain();
-        const initialGain = muted ? 0 : remoteGainValue(volume, voice);
+        const initialGain = mutedRef.current ? 0 : remoteGainValue(volRef.current, voice);
         gain.gain.setValueAtTime(initialGain, ctx.currentTime);
         gain.gain.value = initialGain;
         const limiter = ctx.createDynamicsCompressor();
-        limiter.threshold.value = voice ? -6 : -3.5;
-        limiter.knee.value = 5;
-        limiter.ratio.value = voice ? 20 : 16;
+        limiter.threshold.value = voice ? -6 : -2.0;
+        limiter.knee.value = voice ? 5 : 6;
+        limiter.ratio.value = voice ? 20 : 12;
         limiter.attack.value = 0.002;
         limiter.release.value = voice ? 0.14 : 0.08;
-        // Default device can play directly from the shared context. Avoid a
-        // second MediaStream, clock and playout buffer per remote participant.
-        const dest = outputDevice || ctx.state !== 'running' ? ctx.createMediaStreamDestination() : null;
+        // Connect directly to ctx.destination whenever no custom sink is requested; avoid trapping
+        // audio inside a secondary createMediaStreamDestination() clock when ctx starts suspended.
+        const dest = outputDevice ? ctx.createMediaStreamDestination() : null;
         source.connect(gain);
         gain.connect(limiter);
         limiter.connect(dest ?? ctx.destination);
         gainRef.current = gain;
 
+        const onCtxState = () => {
+          if (ctx.state === 'running' && !mutedRef.current) onPlaying?.();
+        };
+        ctx.addEventListener('statechange', onCtxState);
+        if (ctx.state === 'suspended') {
+          void ctx.resume().then(() => {
+            if (ctx.state === 'running' && !mutedRef.current) onPlaying?.();
+          }).catch(() => {});
+        } else if (ctx.state === 'running' && !mutedRef.current && !dest) {
+          onPlaying?.();
+        }
+
         el.volume = 1;
-        el.muted = muted;
+        el.muted = mutedRef.current;
         el.srcObject = dest?.stream ?? null;
         if (dest) void el.play()
-          .then(() => { if (!muted) onPlaying?.(); })
+          .then(() => { if (!mutedRef.current) onPlaying?.(); })
           .catch((err: unknown) => {
             const name = (err as { name?: string } | null)?.name;
             if (name === 'NotAllowedError') onBlocked();
           });
 
         cleanup = () => {
+          ctx.removeEventListener('statechange', onCtxState);
           gainRef.current = null;
           dest?.stream.getTracks().forEach(t => t.stop());
           try { source.disconnect(); } catch {}
@@ -237,11 +263,12 @@ export const RemoteAudio = memo(function RemoteAudio({
     }
 
     if (!cleanup) {
-      el.volume = Math.max(0, Math.min(1, volume / 100));
-      el.muted = muted;
+      gainRef.current = null;
+      el.volume = Math.max(0, Math.min(1, volRef.current / 100));
+      el.muted = mutedRef.current;
       el.srcObject = stream;
       void el.play()
-        .then(() => { if (!muted) onPlaying?.(); })
+        .then(() => { if (!mutedRef.current) onPlaying?.(); })
         .catch((err: unknown) => {
           const name = (err as { name?: string } | null)?.name;
           if (name === 'NotAllowedError') onBlocked();
@@ -254,7 +281,7 @@ export const RemoteAudio = memo(function RemoteAudio({
       el.srcObject = null;
       if (kick) { kick.pause(); kick.srcObject = null; }
     };
-  }, [stream, onBlocked, onPlaying, outputDevice, voice]);
+  }, [stream, onBlocked, onPlaying, outputDevice, voice, useBoostGraph]);
 
   useEffect(() => {
     const el = elRef.current;

@@ -402,7 +402,7 @@ export function CallStage({
                   aria-label={`Volume da transmissão de ${v.name}`}
                   type="range"
                   min={0}
-                  max={100}
+                  max={200}
                   value={prefs.screenMuted ? 0 : prefs.screenVol}
                   onChange={e => onSetPeerAudio(v.userId, { screenVol: Number(e.target.value), screenMuted: false })}
                 />

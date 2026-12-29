@@ -246,7 +246,7 @@ export function StreamPip({
           <input
             type="range"
             min={0}
-            max={100}
+            max={kind === 'screen' ? 200 : 100}
             value={muted ? 0 : Math.round(volume)}
             aria-label="Volume da mini janela"
             onChange={(e) => onVolumeChange(Number(e.target.value))}

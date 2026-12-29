@@ -5,16 +5,15 @@ import {
   ForgeDecoThumb,
   NameplateBackdrop,
   ProfileEffectLayer,
-  StyledDisplayName,
 } from "./cosmetics";
-import { IcClose } from "./icons";
-import { bannerBackground, profileThemeStyle } from "./profile";
+import { IcClose, IcFolder, IcScreen, IcSignal, IcVolume } from "./icons";
 import { RezenhexLogo } from "./Rezenhex";
 import type { DesktopUpdaterState } from "./vite-env";
 import {
   APP_DISPLAY_VERSION,
+  PATCH_NOTES_RELEASES,
   WHATS_NEW_RELEASE,
-  WHATS_NEW_SHOWCASE_PRESETS,
+  type PatchNoteRelease,
   type WhatsNewAction,
   type WhatsNewItem,
 } from "./whatsNew";
@@ -30,6 +29,75 @@ function HighlightPreview({
   avatarOf: (value: string, name: string) => string;
 }) {
   const name = user.display_name || user.username;
+  if (kind === "stream-audio") {
+    return (
+      <div
+        className="rc-wn-item-thumb"
+        style={{
+          background: "linear-gradient(135deg, #071923 0%, #0e3a47 100%)",
+          color: "#22d3ee",
+        }}
+      >
+        <div className="rc-wn-mini-bars" aria-hidden="true">
+          <span style={{ height: 14 }} />
+          <span style={{ height: 26 }} />
+          <span style={{ height: 34 }} />
+          <span style={{ height: 22 }} />
+          <span style={{ height: 30 }} />
+        </div>
+      </div>
+    );
+  }
+  if (kind === "game-lag") {
+    return (
+      <div
+        className="rc-wn-item-thumb"
+        style={{
+          background: "linear-gradient(135deg, #0f172a 0%, #14332b 100%)",
+          color: "#34d399",
+        }}
+      >
+        <div style={{ display: "grid", placeItems: "center", gap: 2 }}>
+          <IcSignal size={22} />
+          <span style={{ fontSize: 9.5, fontWeight: 800, fontFamily: "var(--font-mono)" }}>0ms UI</span>
+        </div>
+      </div>
+    );
+  }
+  if (kind === "stream-video") {
+    return (
+      <div
+        className="rc-wn-item-thumb"
+        style={{
+          background: "linear-gradient(135deg, #1b1332 0%, #132842 100%)",
+          color: "#a78bfa",
+        }}
+      >
+        <div style={{ display: "grid", placeItems: "center", gap: 2 }}>
+          <IcScreen size={21} />
+          <span style={{ fontSize: 9, fontWeight: 800, fontFamily: "var(--font-mono)", color: "#67e8f9" }}>
+            1080p60
+          </span>
+        </div>
+      </div>
+    );
+  }
+  if (kind === "patch-folders") {
+    return (
+      <div
+        className="rc-wn-item-thumb"
+        style={{
+          background: "linear-gradient(135deg, #1f1b14 0%, #2c2111 100%)",
+          color: "#fbbf24",
+        }}
+      >
+        <div style={{ display: "grid", placeItems: "center", gap: 2 }}>
+          <IcFolder size={22} />
+          <span style={{ fontSize: 9, fontWeight: 800, fontFamily: "var(--font-mono)" }}>3 vers.</span>
+        </div>
+      </div>
+    );
+  }
   if (kind === "effects") {
     return (
       <div className="rc-wn-item-thumb" style={{ background: "#141722" }}>
@@ -90,6 +158,36 @@ function HighlightPreview({
   );
 }
 
+function LatestReleaseStage() {
+  const metrics = [
+    { label: "Áudio da Live", value: "48 kHz · 128 kbps", note: "Estéreo direto (0% cortes em 2º plano)", accent: "#22d3ee" },
+    { label: "Modo Jogo (LoL)", value: "Zero Polling GPU", note: "APNGs, canvas e UI congelados fora de foco", accent: "#34d399" },
+    { label: "Captura & Vídeo", value: "60 Hz · GPU H.264", note: "Sem queda falsa p/ 540p nem restart de tela", accent: "#a78bfa" },
+  ];
+  return (
+    <div className="rc-wn-tech-stage" aria-label="Resumo técnico da otimização de transmissão">
+      <div className="rc-wn-tech-head">
+        <span className="rc-live">AO VIVO</span>
+        <strong>Motor de Transmissão v1.0.51</strong>
+        <span className="rc-wn-tech-chip">
+          <IcVolume size={12} /> 1:1 Bit-Clean
+        </span>
+      </div>
+      <div className="rc-wn-tech-list">
+        {metrics.map((m) => (
+          <div key={m.label} className="rc-wn-tech-row" style={{ "--wn-metric-color": m.accent } as CSSProperties}>
+            <div className="rc-wn-tech-row-top">
+              <span>{m.label}</span>
+              <strong>{m.value}</strong>
+            </div>
+            <small>{m.note}</small>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function WhatsNewModal({
   user,
   avatarOf,
@@ -111,11 +209,11 @@ export function WhatsNewModal({
   onNavigateFeature: (action: WhatsNewAction) => void;
   onClose: () => void;
 }) {
-  const [presetIdx, setPresetIdx] = useState(0);
-  const preset = WHATS_NEW_SHOWCASE_PRESETS[presetIdx] || WHATS_NEW_SHOWCASE_PRESETS[0];
+  const [selectedFolderIdx, setSelectedFolderIdx] = useState(0);
   const displayVersion = versionLabel || desktopUpdater?.version || APP_DISPLAY_VERSION;
-  const previewName = user.display_name || user.username;
-  const themeStyle = profileThemeStyle(preset.profileColor, preset.cosmetics.profile_color_b, "dark") as CSSProperties | undefined;
+  const activeRelease: PatchNoteRelease =
+    PATCH_NOTES_RELEASES[selectedFolderIdx] || WHATS_NEW_RELEASE;
+  const isMainFolder = selectedFolderIdx === 0;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -127,17 +225,17 @@ export function WhatsNewModal({
 
   return (
     <div className="rc-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="rc-dialog rc-wn-modal" role="dialog" aria-modal="true" aria-label={`Novidades da versão ${displayVersion}`}>
+      <div className="rc-dialog rc-wn-modal" role="dialog" aria-modal="true" aria-label={`Patch Notes — versão ${displayVersion}`}>
         <header className="rc-wn-header">
           <div className="rc-wn-title-row">
             <RezenhexLogo size={20} variant="mark" />
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>Novidades do ResenhaCast</h2>
+                <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>Patch Notes · ResenhaCast</h2>
                 <span className="rc-wn-ver-pill">v{displayVersion}</span>
               </div>
               <small style={{ fontSize: 11, color: "var(--text-dim)" }}>
-                {WHATS_NEW_RELEASE.dateLabel} · Clique nos botões para testar direto
+                {activeRelease.dateLabel} · Navegue pelas pastas abaixo para ver o que mudou nas últimas 3 versões
               </small>
             </div>
           </div>
@@ -169,92 +267,86 @@ export function WhatsNewModal({
           </div>
         </header>
 
-        <div className="rc-wn-body">
-          {/* Interactive Hero Showcase */}
-          <section className="rc-wn-hero">
+        {/* Folder Bar — strictly last 3 versions */}
+        <div className="rc-wn-folder-bar" role="tablist" aria-label="Pastas de versões dos Patch Notes">
+          <div className="rc-wn-folder-tabs">
+            {PATCH_NOTES_RELEASES.map((rel, idx) => {
+              const active = idx === selectedFolderIdx;
+              return (
+                <button
+                  key={rel.releaseId}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  className={`rc-wn-folder-tab ${active ? "active" : ""} ${rel.isLatest ? "is-latest" : ""}`}
+                  onClick={() => setSelectedFolderIdx(idx)}
+                >
+                  <IcFolder size={14} />
+                  <span>{rel.isLatest ? `Página Principal · v${rel.version}` : `Pasta v${rel.version}`}</span>
+                  {rel.isLatest && <em className="rc-wn-folder-tag">Atual</em>}
+                </button>
+              );
+            })}
+          </div>
+          <span className="rc-wn-folder-cap">Últimas {PATCH_NOTES_RELEASES.length} versões</span>
+        </div>
+
+        <div className="rc-wn-body" role="tabpanel">
+          {/* Hero / Version Summary Sheet */}
+          <section className={`rc-wn-hero ${isMainFolder ? "" : "is-history"}`}>
             <div className="rc-wn-hero-copy">
-              <span className="rc-wn-item-badge">Atualização Visual</span>
-              <h3>{WHATS_NEW_RELEASE.headline}</h3>
-              <p>{WHATS_NEW_RELEASE.summary}</p>
-              <div style={{ fontSize: 11, fontWeight: 700, color: "var(--text-dim)", marginTop: 2 }}>
-                Alterne a prévia ao vivo ao lado:
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span className="rc-wn-item-badge">{activeRelease.badgeLabel}</span>
+                <span className="rc-wn-commit-pill">
+                  v{activeRelease.version}
+                  {activeRelease.commitShort !== "atual" ? ` · ${activeRelease.commitShort}` : ""}
+                </span>
+                <span style={{ fontSize: 11.5, color: "var(--text-dim)" }}>{activeRelease.dateLabel}</span>
               </div>
-              <div className="rc-wn-preset-switch" role="group" aria-label="Alternar amostra ao vivo">
-                {WHATS_NEW_SHOWCASE_PRESETS.map((p, idx) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className={`rc-wn-preset-btn ${idx === presetIdx ? "active" : ""}`}
-                    onClick={() => setPresetIdx(idx)}
-                  >
-                    {p.label}
-                  </button>
+              <h3>{activeRelease.headline}</h3>
+              <p>{activeRelease.summary}</p>
+
+              <ul className="rc-wn-bullet-list">
+                {activeRelease.bullets.map((line, i) => (
+                  <li key={i}>{line}</li>
                 ))}
-              </div>
+              </ul>
+
+              {!isMainFolder && (
+                <div style={{ marginTop: 4 }}>
+                  <button
+                    type="button"
+                    className="rc-wn-preset-btn active"
+                    onClick={() => setSelectedFolderIdx(0)}
+                  >
+                    ← Voltar para a Página Principal (v{WHATS_NEW_RELEASE.version})
+                  </button>
+                </div>
+              )}
             </div>
 
-            <div className="rc-wn-hero-stage">
-              <div className="rc-cosm-preview-card" style={themeStyle}>
-                <ProfileEffectLayer effect={preset.cosmetics.profile_effect} variant="compact" allowOverflow />
-                <div className="rc-card-clip">
-                  <div
-                    className="rc-cosm-preview-banner"
-                    style={{ height: 64, background: bannerBackground(preset.banner, preset.profileColor, preset.cosmetics.profile_color_b) }}
-                  />
-                  <div className="rc-cosm-preview-body" style={{ paddingBottom: 11 }}>
-                    <div className="rc-cosm-preview-av" style={{ marginTop: -24 }}>
-                      <AvatarWithCosmetics
-                        avatar={avatarOf(user.avatar, previewName)}
-                        name={previewName}
-                        size={52}
-                        cosmetics={preset.cosmetics}
-                        presenceStatus="online"
-                        showPresence
-                        dotCutout="var(--rc-p-surface, var(--bg-panel))"
-                      />
-                    </div>
-                    <div style={{ fontSize: 15 }}>
-                      <StyledDisplayName name={previewName} cosmetics={preset.cosmetics} />
-                    </div>
-                    <div style={{ fontSize: 11, color: "var(--rc-p-ink-2, var(--ink-2))", marginTop: 2 }}>
-                      @{user.username} · bordas &amp; banner livres
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="rc-member rc-has-nameplate" style={{ padding: "6px 9px", border: "1px solid var(--border)" }}>
-                <NameplateBackdrop nameplate={preset.cosmetics.nameplate} />
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <AvatarWithCosmetics avatar={avatarOf(user.avatar, previewName)} name={previewName} size={26} cosmetics={preset.cosmetics} />
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 12.5 }}>
-                      <StyledDisplayName name={previewName} cosmetics={preset.cosmetics} />
-                    </div>
-                    <div style={{ fontSize: 10, color: "rgba(241,245,249,0.85)" }}>Placa animada em ação</div>
-                  </div>
-                </div>
-              </div>
-            </div>
+            {isMainFolder && <LatestReleaseStage />}
           </section>
 
-          {/* Direct Action Feature Cards */}
+          {/* Feature Cards for the Selected Version Folder */}
           <div className="rc-wn-items">
-            {WHATS_NEW_RELEASE.items.map((item) => (
+            {activeRelease.items.map((item) => (
               <article key={item.id} className="rc-wn-item">
                 <HighlightPreview kind={item.previewKind} user={user} avatarOf={avatarOf} />
                 <div className="rc-wn-item-content">
                   <span className="rc-wn-item-badge">{item.badge}</span>
                   <h4>{item.title}</h4>
                   <p>{item.description}</p>
-                  <button
-                    type="button"
-                    className="rc-wn-cta"
-                    onClick={() => onNavigateFeature(item.action)}
-                  >
-                    <span>{item.action.label}</span>
-                    <span aria-hidden="true">→</span>
-                  </button>
+                  {item.action && (
+                    <button
+                      type="button"
+                      className="rc-wn-cta"
+                      onClick={() => onNavigateFeature(item.action!)}
+                    >
+                      <span>{item.action.label}</span>
+                      <span aria-hidden="true">→</span>
+                    </button>
+                  )}
                 </div>
               </article>
             ))}
@@ -263,7 +355,7 @@ export function WhatsNewModal({
 
         <footer className="rc-wn-footer">
           <small style={{ fontSize: 11.5, color: "var(--text-dim)" }}>
-            Dica: clique em <strong>v{displayVersion}</strong> {isDesktopApp ? "no topo da janela" : "ou no logo no topo"} quando quiser rever esta tela.
+            Dica: clique em <strong>v{displayVersion}</strong> {isDesktopApp ? "na barra superior" : "ou no logo no topo"} quando quiser abrir as pastas de Patch Notes.
           </small>
           <button type="button" className="rc-primary" onClick={onClose}>
             Explorar ResenhaCast

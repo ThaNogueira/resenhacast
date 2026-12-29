@@ -101,8 +101,8 @@ vm.runInNewContext(output.outputText, {
   ] }) },
   performance: { now: () => timers.now },
 });
-assert.equal(api.captureRate(60, true, true), 68);
-assert.equal(api.captureRate(30, true, true), 34);
+assert.equal(api.captureRate(60, true, true), 60);
+assert.equal(api.captureRate(30, true, true), 30);
 assert.equal(api.motionScale(1280, 688, 2), 4/3);
 assert.equal(api.motionScale(1280, 720, 2), 4/3);
 assert.equal(api.motionScale(1920, 1032, 1), 1.5);
@@ -184,7 +184,7 @@ async function checkSender() {
     powerEfficient: video.contentType === 'video/H264;profile-level-id=42001f;packetization-mode=1',
   });
   assert.equal(await api.screenCodec(track, target, true), 'h264');
-  assert.equal(await api.screenCodec(track, target), 'vp8');
+  assert.equal(await api.screenCodec(track, target, false), 'h264');
   capabilities.encodingInfo = async () => { throw Error('no WebRTC capabilities'); };
   assert.equal(await api.screenCodec(track, target, true), 'vp8');
   let samples = 0;
@@ -293,47 +293,51 @@ async function checkSender() {
   await load(30,90,3);
   assert.deepEqual(ratesUnderLoad, [25,20]);
   await load(68,75,10);
-  assert.deepEqual(ratesUnderLoad, [25,20,25,34]);
+  assert.deepEqual(ratesUnderLoad, [25,20,25,30]);
   await load(92,-1,2);
   assert.equal(ratesUnderLoad.at(-1), 25);
   timers.now += 8000;
   await tick();
-  assert.equal(ratesUnderLoad.at(-1), 34);
+  assert.equal(ratesUnderLoad.at(-1), 30);
   finish();
   assert.equal(sample,null);
-  // Reproduce a slow source followed by motion, then sustained local load.
-  // Preserve both the captured track and independent bitrate settings.
+  // Reproduce dynacast pause (0 viewers watching -> active: false, 0 encoded fps while 60 input fps),
+  // slow source followed by motion, then sustained local load.
+  // Desktop scaling must adjust RTCRtpSender parameters WITHOUT calling track.applyConstraints()
+  // (which restarts Windows Graphics Capture / DWM swapchains and causes game input lag).
   const levels = [];
   let counter = 0;
   let sourceFrames = 0;
   let encodedFrames = 0;
-  let sourceFps = 50;
+  let sourceFps = 60;
+  let dynacastActive = false;
   let dimensions = { width: 1920, height: 1080 };
   const captureChanges = [];
   const desktopTrack = {
     ...gameTrack,
-    getSettings: () => ({ ...dimensions, frameRate: 68 }),
-    getConstraints: () => ({ width: { max: 1920 }, height: { max: 1080 }, frameRate: { max: 68, ideal: 68 } }),
+    getSettings: () => ({ ...dimensions, frameRate: 60 }),
+    getConstraints: () => ({ width: { max: 1920 }, height: { max: 1080 }, frameRate: { max: 60, ideal: 60 } }),
     applyConstraints: async c => {
       dimensions = { width: c.width.max, height: c.height.max };
       captureChanges.push([dimensions.width, dimensions.height, c.frameRate.max]);
     },
   };
-  let encoding = { maxFramerate: 60, maxBitrate: 3600000 };
+  let encoding = { maxFramerate: 60, maxBitrate: 3600000, scaleResolutionDownBy: 1 };
   const subscriber = {
     track: desktopTrack,
-    getParameters: () => ({ encodings: [{ ...encoding }] }),
+    getParameters: () => ({ encodings: [{ ...encoding, active: dynacastActive }] }),
     async setParameters(params) {
       encoding = params.encodings[0];
       levels.push([encoding.maxFramerate, encoding.scaleResolutionDownBy]);
     },
     async getStats() {
       sourceFrames += sourceFps * 2;
-      encodedFrames += 2 * Math.min(sourceFps, encoding.maxFramerate);
+      encodedFrames += dynacastActive ? 2 * Math.min(sourceFps, encoding.maxFramerate) : 0;
       return new Map([
         ['src', { frames: sourceFrames }],
         ['out', {
           type: 'outbound-rtp', kind: 'video', ssrc: 1, mediaSourceId: 'src',
+          active: dynacastActive,
           timestamp: ++counter * 2000, framesEncoded: encodedFrames, framesSent: encodedFrames,
           qualityLimitationReason: 'none',
         }],
@@ -342,6 +346,12 @@ async function checkSender() {
   };
   const startChanges = ratesUnderLoad.length;
   const dispose = api.watchScreen(desktopTrack, subscriber, target, true, true);
+  // While nobody is subscribed (dynacastActive = false), 0 encoded frames must NEVER trigger downscale!
+  await load(25, -1, 6);
+  assert.deepEqual(levels, [], 'dynacast-paused stream must never downscale to 540p');
+  assert.deepEqual(captureChanges, [], 'dynacast-paused stream must never restart Windows capture');
+  dynacastActive = true;
+  sourceFps = 50;
   await load(31, 22, 3);
   sourceFps = 8;
   await load(31, 22, 8);
@@ -350,20 +360,68 @@ async function checkSender() {
   assert.deepEqual(levels, []);
   assert.deepEqual(captureChanges, []);
   await load(93, 20, 6);
-  assert.deepEqual(captureChanges, [[1280, 720, 68], [960, 540, 68]]);
-  assert.equal(encoding.maxFramerate, 60, 'reduce capture pixels before FPS');
-  assert.deepEqual(levels, [], 'do not also scale a capture already at the pixel ceiling');
+  assert.deepEqual(captureChanges, [], 'never call track.applyConstraints mid-stream on Windows desktop');
+  assert.deepEqual(levels, [[60, 1.5], [60, 2]], 'scale smoothly via RTCRtpSender pixels before cutting FPS');
   sourceFps = 60;
   await load(100, 20, 4);
-  assert.deepEqual(levels, [[48, 1]], 'critical sustained load can still protect the game');
+  assert.deepEqual(levels, [[60, 1.5], [60, 2], [48, 2]], 'critical sustained load can still protect the game');
   await load(29, 24, 3);
-  assert.deepEqual(levels, [[48, 1], [60, 1]]);
-  assert.deepEqual(captureChanges, [[1280, 720, 68], [960, 540, 68], [1920, 1080, 68]]);
+  assert.deepEqual(levels, [[60, 1.5], [60, 2], [48, 2], [60, 1]]);
   assert.equal(encoding.maxBitrate, 3600000);
   assert.equal(ratesUnderLoad.length, startChanges);
   dispose();
   assert.equal(sample, null);
-  console.log('PASS: 8 fps source recovery, queue ramp, capture-first desktop scaling and 60 fps cadence');
+
+  // Verify zero-AudioContext StereoPcmFramer (arbitrary pipe splits, unaligned slab views, unity gain, soft-knee & trim cap)
+  const dspApi = {};
+  vm.runInNewContext(
+    ts.transpileModule(fs.readFileSync('client/src/screenAudioDsp.ts', 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText,
+    { exports: dspApi, Float32Array, Uint8Array, ArrayBuffer, Math, Number },
+  );
+  const framer = new dspApi.StereoPcmFramer(100, 4);
+  // Generate 3 blocks (1440 stereo frames = 11520 bytes) and push in nasty prime-sized unaligned slices
+  const totalTestFrames = 480 * 3;
+  const rawInterleaved = new Float32Array(totalTestFrames * 2);
+  for (let i = 0; i < totalTestFrames; i++) {
+    rawInterleaved[i * 2] = Math.sin(i / 17) * 0.8;
+    rawInterleaved[i * 2 + 1] = -Math.sin(i / 17) * 0.8;
+  }
+  const slab = new Uint8Array(rawInterleaved.byteLength + 7);
+  slab.set(new Uint8Array(rawInterleaved.buffer), 3); // intentionally 3-byte unaligned offset!
+  let cursor = 3;
+  const end = 3 + rawInterleaved.byteLength;
+  const stepSizes = [13, 511, 1920, 7, 3841, 10000];
+  let stepIdx = 0;
+  while (cursor < end) {
+    const len = Math.min(stepSizes[stepIdx++ % stepSizes.length], end - cursor);
+    framer.pushChunk(slab.subarray(cursor, cursor + len));
+    cursor += len;
+  }
+  assert.equal(framer.blockCount, 3);
+  assert.equal(framer.queuedBlocks, 3);
+  assert.equal(framer.trims, 0);
+  for (let b = 0; b < 3; b++) {
+    const blk = framer.shift();
+    assert.equal(blk.timestampUs, b * 10000);
+    assert.equal(blk.frames, 480);
+    for (let f = 0; f < 480; f++) {
+      const idx = b * 480 + f;
+      assert(Math.abs(blk.planar[f] - rawInterleaved[idx * 2]) < 1e-6);
+      assert(Math.abs(blk.planar[480 + f] - rawInterleaved[idx * 2 + 1]) < 1e-6);
+    }
+  }
+  // Test 200% boost + soft-knee peak protection & bounded queue trim
+  framer.setVolume(200);
+  const loudBlock = new Float32Array(480 * 2).fill(0.85);
+  for (let k = 0; k < 6; k++) framer.pushChunk(loudBlock);
+  assert.equal(framer.queuedBlocks, 4, 'queue never accumulates > maxQueuedBlocks latency');
+  assert.equal(framer.trims, 2);
+  const boosted = framer.shift();
+  assert(boosted.planar.every(s => Number.isFinite(s) && s > 0.92 && s <= 1.0), 'soft-knee protects 200% boost from hard clipping');
+  console.log('PASS: StereoPcmFramer unaligned chunks, bit-exact 48 kHz unity gain, 200% soft-knee and latency cap');
+  console.log('PASS: dynacast 0-viewer immunity, RTP-only desktop scaling (zero capturer restarts) and 60 fps cadence');
   console.log('PASS: desktop H264 profile, CPU/GPU headroom and stale sampler recovery');
   console.log('PASS: screen pressure, 720p motion, send queue and missing encode time');
   console.log('PASS: stereo PCM, wraparound, refill, stale data, codec and capture FPS recovery');

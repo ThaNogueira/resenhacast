@@ -677,10 +677,15 @@ function setupIpc() {
         const aligned = merged.length - (merged.length % 8);
         if (aligned > 0 && mainWindow && !mainWindow.isDestroyed()) {
           const pcm = aligned === merged.length ? merged : merged.subarray(0, aligned);
+          // Detach from Node's shared 8 KiB slab pool when byteOffset != 0 so
+          // structured clone / IPC always receives a tight 4-byte-aligned Uint8Array.
+          const clean = pcm.byteOffset === 0 && pcm.byteLength === pcm.buffer.byteLength
+            ? new Uint8Array(pcm.buffer, 0, pcm.byteLength)
+            : Uint8Array.prototype.slice.call(pcm, 0, pcm.byteLength);
           if (direct) {
-            try { port.postMessage(pcm); } catch { direct = false; }
+            try { port.postMessage(clean); } catch { direct = false; }
           }
-          if (!direct) mainWindow.webContents.send('desktop:loopback-pcm', pcm);
+          if (!direct) mainWindow.webContents.send('desktop:loopback-pcm', clean);
         }
         leftover = aligned < merged.length ? Buffer.from(merged.subarray(aligned)) : null;
       });
@@ -716,8 +721,11 @@ function setupIpc() {
     else mainWindow.maximize();
   });
   ipcMain.on('window:close', () => mainWindow?.close());
+  let lastBadgeCount = -1;
   ipcMain.on('desktop:unread-badge', (_ev, payload) => {
     const count = Math.max(0, Number(payload?.count || 0));
+    if (count === lastBadgeCount) return;
+    lastBadgeCount = count;
     const dataUrl = typeof payload?.dataUrl === 'string' ? payload.dataUrl : '';
     try { app.setBadgeCount(count); } catch {}
     if (mainWindow && !mainWindow.isDestroyed()) {

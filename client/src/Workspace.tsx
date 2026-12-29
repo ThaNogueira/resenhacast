@@ -909,6 +909,8 @@ export default function Workspace() {
     if (action.kind === 'cosmetics') {
       setCosmeticsFocus({ tab: action.tab, openForge: action.openForge, nonce: Date.now() });
       setSettingsTab('cosmetics');
+    } else if (action.kind === 'settings') {
+      setSettingsTab(action.section);
     } else {
       setAppearanceFocus({ tab: action.tab || 'themes', nonce: Date.now() });
       setSettingsTab('appearance');
@@ -992,19 +994,26 @@ export default function Workspace() {
     ? new Set([user.id, ...voices.filter(v => v.channelId === discordCall.channelId).map(v => v.userId)]).size
     : 0;
   const discordStreaming = local.screenOn && !local.screenAudioOnly;
+  const activeScreenShare = local.screenOn;
   useEffect(() => {
-    if (!isDesktopApp || !discordStreaming) return;
-    // Keep audio clocks and WebRTC timers running. Pause only decorative UI work.
-    const syncFocus = () => document.documentElement.toggleAttribute('data-game-background', !document.hasFocus());
+    if (!activeScreenShare) return;
+    // Freeze decorative UI animations, canvases and APNG decoders whenever the streamer is
+    // focused inside their game/app (Desktop & Web) so Chromium's GPU compositor drops to ~0 FPS.
+    const syncFocus = () => {
+      const inBackground = document.hidden || !document.hasFocus();
+      document.documentElement.toggleAttribute('data-game-background', inBackground);
+    };
     syncFocus();
     window.addEventListener('blur', syncFocus);
     window.addEventListener('focus', syncFocus);
+    document.addEventListener('visibilitychange', syncFocus);
     return () => {
       document.documentElement.removeAttribute('data-game-background');
       window.removeEventListener('blur', syncFocus);
       window.removeEventListener('focus', syncFocus);
+      document.removeEventListener('visibilitychange', syncFocus);
     };
-  }, [isDesktopApp, discordStreaming]);
+  }, [activeScreenShare]);
   useEffect(() => {
     window.resenhaDesktop?.setDiscordCall?.(discordCall && discordServer && discordChannel
       ? { server: discordServer, channel: discordChannel, streaming: discordStreaming, people: discordPeople, startedAt: discordCall.startedAt }
@@ -2001,10 +2010,16 @@ export default function Workspace() {
     const chId = call.channelId;
     const myId = user.id;
     let cancelled = false;
+    let capturedInitial = false;
     const pushThumb = async () => {
       if (cancelled || !local.screenOn) return;
+      // Avoid spawning a temporary <video> + <canvas> decode on the GPU while the user is focused in-game.
+      if (capturedInitial && (document.hidden || document.documentElement.hasAttribute('data-game-background'))) {
+        return;
+      }
       const dataUrl = await local.captureScreenThumbnail();
       if (!dataUrl || cancelled) return;
+      capturedInitial = true;
       void api(`/streams/thumb/${chId}/screen/${myId}`, 'POST', { dataUrl }).catch(() => {});
     };
     const first = window.setTimeout(() => void pushThumb(), 1500);

@@ -1,30 +1,32 @@
 // One sender per share. Do not change the user's saved capture preset.
 type ScreenTarget = { width: number; height: number; frameRate: number; maxBitrate: number };
 
-// In Windows capture tests, a 60 Hz request sometimes delivered only 32 Hz.
-// Allow a small capture margin only for motion. RTP remains capped at the
-// user's preset, and pressure tiers always drop the extra work first.
-export function captureRate(fps: number, desktop: boolean, motion: boolean) {
-  if (!desktop || !motion) return fps;
-  return fps === 60 ? 68 : fps === 30 ? 34 : fps;
+// Request the exact target frameRate (30 or 60 Hz) so Windows Graphics Capture /
+// DXGI stays phase-aligned with 60/120/144 Hz monitors and never wastes GPU->RAM
+// readbacks on 68/34 Hz over-captured frames that WebRTC immediately drops.
+export function captureRate(fps: number, _desktop?: boolean, _motion?: boolean) {
+  return fps;
 }
 
 export async function screenCodec(track: MediaStreamTrack, target: ScreenTarget, desktop = false): Promise<'h264' | 'vp8'> {
   try {
     const { width, height } = track.getSettings();
     let contentType = 'video/H264';
-    if (desktop && typeof RTCRtpSender !== 'undefined' && RTCRtpSender.getCapabilities) {
-      // LiveKit negotiates the first common packetized baseline profile. A generic
-      // H264 query may test constrained baseline (42e0) instead of baseline (4200).
-      // Never select an accelerated High-only profile that peers may not decode.
+    if (typeof RTCRtpSender !== 'undefined' && RTCRtpSender.getCapabilities) {
+      // LiveKit negotiates packetized baseline H.264 (42xxxx, packetization-mode=1).
+      // Querying bare 'video/H264' without profile-level-id hits software OpenH264
+      // in Chromium on Windows (forcing Web shares onto CPU VP8 instead of NVENC/AMF/QSV).
       const baseline = RTCRtpSender.getCapabilities('video')?.codecs.find(codec =>
         codec.mimeType.toLowerCase() === 'video/h264' &&
         /(?:^|;)\s*packetization-mode=1(?:;|$)/i.test(codec.sdpFmtpLine ?? '') &&
         /(?:^|;)\s*profile-level-id=42[0-9a-f]{4}(?:;|$)/i.test(codec.sdpFmtpLine ?? ''),
       );
-      if (!baseline) return 'vp8';
-      const profile = baseline.sdpFmtpLine!.match(/profile-level-id=([0-9a-f]{6})/i)![1];
-      contentType += ';profile-level-id=' + profile + ';packetization-mode=1';
+      if (baseline?.sdpFmtpLine) {
+        const profile = baseline.sdpFmtpLine.match(/profile-level-id=([0-9a-f]{6})/i)?.[1];
+        if (profile) contentType += ';profile-level-id=' + profile + ';packetization-mode=1';
+      } else if (desktop) {
+        return 'vp8';
+      }
     }
     const result = await navigator.mediaCapabilities.encodingInfo({
       type: 'webrtc',
@@ -225,7 +227,7 @@ export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, targe
   const game = new GameBudget();
   const upload = new UploadBudget();
   const motionSender = new MotionSender();
-  let useSender = desktop && motion && typeof sender.getParameters === 'function' && typeof sender.setParameters === 'function';
+  let useSender = (desktop || motion) && typeof sender.getParameters === 'function' && typeof sender.setParameters === 'function';
   const stopLoad = desktop ? window.resenhaDesktop?.monitorGame?.((cpu, gpu) =>
     game.sample(cpu, gpu, performance.now())) : undefined;
   let previous: RTCOutboundRtpStreamStats | undefined;
@@ -245,19 +247,16 @@ export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, targe
   };
   let retryAfter = 0;
   let establishedMotion = false;
-  let captureLevel = 0;
-  let attemptedCaptureLevel = 0;
   let severeSamples = 0;
   let clearSamples = 0;
   let cadenceLimited = false;
-  let restoreAttempts = 0;
   const timer = window.setInterval(async () => {
     if (pending || stopped || track.readyState !== 'live' || sender.track !== track) return;
     pending = true;
     try {
       const report = await sender.getStats().catch(() => undefined);
       if (!report || stopped) return;
-      let current: (RTCOutboundRtpStreamStats & { powerEfficientEncoder?: boolean }) | undefined;
+      let current: (RTCOutboundRtpStreamStats & { powerEfficientEncoder?: boolean; active?: boolean }) | undefined;
       report.forEach(row => {
         if (row.type === 'outbound-rtp' && row.kind === 'video' && row.framesEncoded != null) current = row;
       });
@@ -267,6 +266,16 @@ export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, targe
       const input = captured - (previousCaptured ?? captured);
       previousCaptured = captured;
       if (!last || !current || last.ssrc !== current.ssrc || sender.track !== track) {
+        establishedMotion = false;
+        return;
+      }
+      // LiveKit dynacast + autoSubscribe: false pauses encoding (active === false -> 0 encoded fps)
+      // whenever zero viewers are currently watching. Never mistake an unwatched stream for an
+      // encoder drop or crush it down to 540p before viewers join.
+      const encodingActive = typeof sender.getParameters === 'function'
+        ? sender.getParameters()?.encodings?.[0]?.active
+        : undefined;
+      if (current.active === false || encodingActive === false) {
         establishedMotion = false;
         return;
       }
@@ -343,43 +352,13 @@ export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, targe
         );
       }
       if (retryAfter > 0) { retryAfter--; return; }
-      // RTP scaling only reduces work *after* capture. On sustained host load,
-      // reduce the capture track itself so fewer pixels reach the encoder and
-      // the CPU-backed Windows frame path. Retain the 60 Hz capture margin.
-      // Only change constraints on a new game-budget tier, not each sample.
-      // Keep the original track, audio and publication; use RTP scaling if the
-      // capturer rejects the constraints or reports dimensions above the cap.
-      let captureChanged = false;
-      const scale = motionScale(width, height, gameLevel);
-      const wantedCaptureLevel = scale > 1 ? gameLevel : 0;
-      if (desktop60 && (wantedCaptureLevel !== attemptedCaptureLevel ||
-          wantedCaptureLevel === 0 && captureLevel > 0 && restoreAttempts < 3)) {
-        if (wantedCaptureLevel !== attemptedCaptureLevel) restoreAttempts = 0;
-        attemptedCaptureLevel = wantedCaptureLevel;
-        const constraints = wantedCaptureLevel === 0 ? { ...original } : {
-          ...original,
-          width: { max: 2 * Math.floor(width / scale / 2) },
-          height: { max: 2 * Math.floor(height / scale / 2) },
-          frameRate: { max: captureRate(target.frameRate, true, true), ideal: captureRate(target.frameRate, true, true) },
-        };
-        if (wantedCaptureLevel !== captureLevel) {
-          try {
-            await track.applyConstraints(constraints);
-            captureLevel = wantedCaptureLevel;
-            captureChanged = true;
-          } catch {
-            // Retry a failed restore, but don't repeatedly restart a source
-            // that refuses to shrink while a game is running.
-            if (!wantedCaptureLevel) restoreAttempts++;
-          }
-          if (stopped || sender.track !== track) return;
-        }
-      }
-      if (!captureChanged && level === applied && frameRate === appliedFps) return;
+      // Scale and pace via RTCRtpSender.setParameters (MotionSender) whenever supported instead of
+      // calling track.applyConstraints() mid-stream on Windows Desktop. Mutating width/height on a
+      // live Windows Graphics Capture / DXGI track restarts the OS capturer, causing DWM swapchain
+      // hitches (input lag spikes in fullscreen/borderless games like LoL) and multi-second freezes.
+      if (level === applied && frameRate === appliedFps) return;
       if (useSender) {
         try {
-          // Read the resulting dimensions rather than applying the same scale
-          // twice when the source already satisfies the pixel ceiling.
           const settings = track.getSettings();
           if (await motionSender.adapt(sender, target, level, settings.width || width, settings.height || height, frameRate)) {
             applied = level;
@@ -387,8 +366,6 @@ export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, targe
             return;
           }
         } catch {
-          // A renegotiation may invalidate one transaction. Never double-scale
-          // an already adjusted encoding by also reducing the source.
           if (applied !== 0) return;
         }
         if (stopped || sender.track !== track) return;
