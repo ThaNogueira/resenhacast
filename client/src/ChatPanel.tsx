@@ -384,8 +384,17 @@ type RowDispatch = {
 
 const EMPTY_EXPRESSIONS: ExpressionsState = { emojis: [], stickers: [], sounds: [] };
 
+// On small screens the toolbar occupies space even before interaction.
+const inlineToolbar = window.matchMedia('(max-width: 768px), (hover: none)');
+const subscribeToolbar = (notify: () => void) => {
+  inlineToolbar.addEventListener('change', notify);
+  return () => inlineToolbar.removeEventListener('change', notify);
+};
+const showInlineToolbar = () => inlineToolbar.matches;
+
 const ChatMessageRow = memo(function ChatMessageRow({
   message,
+  inlineActions,
   same,
   showDate,
   msgDate,
@@ -409,6 +418,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   dispatchRef,
 }: {
   message: Message;
+  inlineActions: boolean;
   same: boolean;
   showDate: boolean;
   msgDate: string;
@@ -431,6 +441,9 @@ const ChatMessageRow = memo(function ChatMessageRow({
   avatarOf: (value: string, name: string) => string;
   dispatchRef: React.MutableRefObject<RowDispatch>;
 }) {
+  const [visited, setVisited] = useState(false);
+  const showActions = inlineActions || visited || isSelected || reactPickerOpen;
+  const revealActions = showActions ? undefined : () => setVisited(true);
   const trimmedContent = (message.content || '').trim();
   const resenxPayload = parseResenxPayload(message.user_id, trimmedContent);
   const stickerMatch = !resenxPayload ? STICKER_RE.exec(trimmedContent) : null;
@@ -450,6 +463,9 @@ const ChatMessageRow = memo(function ChatMessageRow({
     <div data-msg-id={message.id} className="rc-msg-row-wrap">
       {showDate && <div className="rc-date"><span>{msgDate}</span></div>}
       <article
+        onPointerEnter={revealActions}
+        onFocusCapture={revealActions}
+        tabIndex={inlineActions ? undefined : 0}
         className={`rc-message ${same && !showDate ? 'grouped' : ''} ${isSelected ? 'is-selected' : ''} ${isMentioned ? 'is-mentioned' : ''} ${isPinned ? 'is-pinned' : ''}`}
         onClick={e => {
           const t = e.target as HTMLElement;
@@ -579,7 +595,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
           </div>
         </div>
 
-        <div className="rc-message-actions">
+        {showActions && <div className="rc-message-actions">
           {QUICK_REACTS.map(emoji => (
             <button key={emoji} type="button" className="rc-act-emoji" title={`Reagir ${emoji}`} onClick={() => dispatchRef.current.onToggleReaction(message.id, emoji)}>{emoji}</button>
           ))}
@@ -603,7 +619,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
           >
             <IcMore size={13} />
           </button>
-        </div>
+        </div>}
 
         {reactPickerOpen && (
           <div className="rc-rx-picker-anchor">
@@ -1086,6 +1102,7 @@ export const ChatPanel = memo(function ChatPanel({
     return map;
   }, [members]);
 
+  const inlineActions = useSyncExternalStore(subscribeToolbar, showInlineToolbar);
   const messageRows = useMemo(() => {
     let previousDate = '';
     return visibleMessages.slice(skip).flatMap((message, index) => {
@@ -1100,6 +1117,7 @@ export const ChatPanel = memo(function ChatPanel({
       const row = (
         <ChatMessageRow
           key={message.id}
+          inlineActions={inlineActions}
           message={message}
           same={same}
           showDate={showDate}
@@ -1135,7 +1153,7 @@ export const ChatPanel = memo(function ChatPanel({
       }
       return [row];
     });
-  }, [visibleMessages, skip, firstUnreadId, editingId, selectedMsgId, editText, reactPickerMsg,
+  }, [visibleMessages, skip, inlineActions, firstUnreadId, editingId, selectedMsgId, editText, reactPickerMsg,
     stickerInfoMsg, userId, compact, canModerateMessages, canManageExpressions, currentServerId,
     memberColorMap, cosmeticsByUser, memberCosmeticsMap, roles, mentionCtx, safeExpressions, avatarOf, pinnedIds]);
 

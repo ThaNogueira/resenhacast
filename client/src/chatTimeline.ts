@@ -9,6 +9,18 @@ export function createTimeline(onTrim: () => void) {
   let limit = 120;
   let batchUntil = 0;
   let burst = false;
+  let sampleStart = 0;
+  let sampleSize = 0;
+
+  function batchDelay() {
+    if (performance.now() >= batchUntil) return 16;
+    if (burst && typeof document !== 'undefined') {
+      const root = document.documentElement;
+      if (document.hidden || root.hasAttribute('data-window-occluded')) return 240;
+      if (root.hasAttribute('data-game-background')) return 180;
+    }
+    return 85;
+  }
 
   function publish(next: Message[]) {
     rows = next;
@@ -23,12 +35,29 @@ export function createTimeline(onTrim: () => void) {
 
   function merge() {
     if (!pending.size) return rows;
-    const byId = new Map(rows.map(m => [m.id, m]));
-    for (const [id, row] of pending) byId.set(id, row);
-    burst = pending.size >= 10;
-    if (pending.size >= 4) batchUntil = performance.now() + 400;
+    // A stream of small packets is still a flood. Keep the same short
+    // render window across uneven packets until the chat goes quiet.
+    const now = performance.now();
+    if (now - sampleStart >= 280) {
+      sampleStart = now;
+      sampleSize = 0;
+    }
+    sampleSize += pending.size;
+    burst = sampleSize >= 10 || (burst && now < batchUntil);
+    if (sampleSize >= 10 || pending.size >= 4) batchUntil = now + 400;
+
+    // Normal delivery is strictly increasing. History overlap, replays
+    // and out-of-order packets still need the full merge by id.
+    const incoming = Array.from(pending.values());
+    let next: Message[];
+    if (incoming.every((row, i) => row.id > (i ? incoming[i - 1].id : rows.at(-1)?.id ?? -1))) {
+      next = rows.concat(incoming);
+    } else {
+      const byId = new Map(rows.map(m => [m.id, m]));
+      for (const [id, row] of pending) byId.set(id, row);
+      next = Array.from(byId.values()).sort((a, b) => a.id - b.id);
+    }
     cancel();
-    const next = Array.from(byId.values()).sort((a, b) => a.id - b.id);
     if (next.length <= limit + 15) return next;
     onTrim();
     return next.slice(-limit);
@@ -49,14 +78,14 @@ export function createTimeline(onTrim: () => void) {
       limit = messageLimit;
       pending.set(message.id, message);
       if (immediate || pending.size >= 512) flush();
-      else timer ??= setTimeout(flush, performance.now() < batchUntil ? 85 : 16);
+      else timer ??= setTimeout(flush, batchDelay());
     },
     // A reaction, edit, deletion or history response must observe earlier events.
     set(update: Message[] | ((previous: Message[]) => Message[])) {
       if (typeof update === 'function') publish(update(merge()));
       else {
         cancel();
-        batchUntil = 0;
+        batchUntil = sampleStart = sampleSize = 0;
         burst = false;
         publish(update);
       }

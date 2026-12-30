@@ -1,11 +1,40 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, sharedTexture } = require('electron');
 
 ipcRenderer.on('desktop:pcm-port', event => {
   window.postMessage('resenhacast:pcm-port', window.location.origin, event.ports);
 });
 
+let videoSession;
+if (process.platform === 'win32' && sharedTexture?.setSharedTextureReceiver) {
+  sharedTexture.setSharedTextureReceiver(async ({ importedSharedTexture: texture }, id) => {
+    let frame;
+    try {
+      if (id !== videoSession) return;
+      frame = texture.getVideoFrame();
+      window.postMessage({ type: 'rc:window-frame', id, frame }, window.location.origin, [frame]);
+    } catch {
+      frame?.close();
+      window.postMessage({ type: 'rc:window-ended', id }, window.location.origin);
+    } finally { texture.release(); }
+  });
+}
+
 contextBridge.exposeInMainWorld('resenhaDesktop', {
   isDesktop: true,
+  windowVideo: process.platform === 'win32' && sharedTexture?.setSharedTextureReceiver ? {
+    start: async (sourceId, id) => {
+      videoSession = id;
+      // The invocation completes when the capture ends, including startup failure.
+      void ipcRenderer.invoke('desktop:video-start', sourceId, id).catch(() => false).then(() => {
+        if (videoSession === id) window.postMessage({ type: 'rc:window-ended', id }, window.location.origin);
+      });
+      return true;
+    },
+    stop: id => {
+      if (videoSession === id) videoSession = undefined;
+      ipcRenderer.send('desktop:video-stop', id);
+    },
+  } : undefined,
   reportScreenStats: (encoded, sent, queueMs, level, reason, codec, cpu, gpu, metrics) =>
     ipcRenderer.send('desktop:screen-stats', encoded, sent, queueMs, level, reason, codec, cpu, gpu, metrics),
   reportVoiceClock: (path, percent, reason) => ipcRenderer.send('desktop:voice-clock', path, percent, reason),

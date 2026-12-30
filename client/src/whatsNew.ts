@@ -1,7 +1,7 @@
 import type { StudioTab as CosmeticsTab } from "./CosmeticsStudio";
 import type { UserCosmetics } from "./community";
 
-export const APP_DISPLAY_VERSION = "1.0.53";
+export const APP_DISPLAY_VERSION = "1.0.54";
 export const WHATS_NEW_STORAGE_KEY = "resenhacast:whats-new-seen";
 export const MAX_PATCH_NOTE_VERSIONS = 3;
 
@@ -122,12 +122,27 @@ export const WHATS_NEW_SHOWCASE_PRESETS: WhatsNewShowcasePreset[] = [
 // Mantém estritamente apenas as últimas 3 versões para consulta rápida sem poluir a interface.
 const RAW_PATCH_NOTES: PatchNoteRelease[] = [
   {
-    releaseId: "2026.12.29-small-update-v1.0.53",
-    version: "1.0.53",
+    releaseId: "2026.12.30-small-update-v1.0.54",
+    version: "1.0.54",
     commitShort: "atual",
-    folderTitle: "Página Principal · v1.0.53",
+    folderTitle: "Página Principal · v1.0.54",
     isLatest: true,
     badgeLabel: "Small Update",
+    dateLabel: "30 de dezembro de 2026",
+    headline: "Mais fluidez na transmissão de jogos",
+    summary: "No Windows, compartilhe a janela do jogo em 1080p a 60 FPS com foco em Fluidez.",
+    bullets: [
+      "A captura de janelas compatíveis usa a placa de vídeo para transferir os quadros.",
+      "O chat agrupa mensagens em momentos de pico para aliviar o processador.",
+    ],
+    items: [],
+  },
+  {
+    releaseId: "2026.12.29-small-update-v1.0.53",
+    version: "1.0.53",
+    commitShort: "76636fa",
+    folderTitle: "v1.0.53",
+    badgeLabel: "Versão anterior",
     dateLabel: "29 de dezembro de 2026",
     headline: "Menos trabalho em segundo plano",
     summary: "O ResenhaCast economiza CPU quando você alterna entre a chamada e o jogo.",

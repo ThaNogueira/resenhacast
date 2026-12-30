@@ -17,6 +17,10 @@ export interface DesktopUpdaterState {
 
 export interface ResenhaDesktopBridge {
   isDesktop: boolean;
+  windowVideo?: {
+    start(sourceId: string, id: string): Promise<boolean>;
+    stop(id: string): void;
+  };
   monitorGame?: (callback: (cpu: number, gpu: number) => void) => () => void;
   reportScreenStats?: (encoded: number, sent: number, queueMs: number, level: number, reason: string, codec: string, cpu: number, gpu: number,
     metrics?: { input: number; width: number; height: number; encodeMs: number; hw: number; kbps: number; budget: number; game: number }) => void;

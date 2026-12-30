@@ -1,5 +1,11 @@
 # ResenhaCast Desktop (Windows) e Auto-Updater
 
+## Vídeo de janelas no Windows x64 (1.0.54)
+
+No Electron 45.8.3, selecionar uma janela de 1920 × 1080, 1080p60 e Fluidez (ou Automático com foco em movimento). O processo principal confere a origem, a janela escolhida e a lista de fontes antes de iniciar [Windows Graphics Capture](https://learn.microsoft.com/en-us/windows/uwp/audio-video-camera/screen-capture). O módulo não acessa áudio. Mantém o indicador do Windows e até seis texturas D3D11, liberadas após o último consumidor do [sharedTexture](https://www.electronjs.org/docs/latest/api/shared-texture). O cliente descarta quadros atrasados em vez de acumular a fila. Fechar ou redimensionar a fonte encerra a captura nativa.
+
+Tela inteira, Nitidez, outras dimensões, módulo indisponível ou ausência do primeiro quadro em 2,2 s usam a captura convencional. Para recompilar, usar npm ci em desktop, Windows SDK com C++/WinRT, CRT MSVC x64 e LLVM no ambiente do desenvolvedor e executar desktop/native/build-window.ps1 na raiz. Versionar o fonte e desktop/src/resenha-window.node juntos. Conferir o módulo em resources fora do asar no pacote final.
+
 ## Discord Rich Presence
 
 A contagem inclui o próprio usuário uma vez e exclui o Cinex. A integração omite nomes e IDs de participantes, mensagens e convites.

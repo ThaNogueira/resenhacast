@@ -1,11 +1,17 @@
 // One sender per share. Do not change the user's saved capture preset.
 type ScreenTarget = { width: number; height: number; frameRate: number; maxBitrate: number };
 
-// Request the exact target frameRate (30 or 60 Hz) so Windows Graphics Capture /
-// DXGI stays phase-aligned with 60/120/144 Hz monitors and never wastes GPU->RAM
-// readbacks on 68/34 Hz over-captured frames that WebRTC immediately drops.
+// Chromium fallback uses the selected rate without oversampling.
 export function captureRate(fps: number, _desktop?: boolean, _motion?: boolean) {
   return fps;
+}
+
+export function motionTarget<T extends ScreenTarget>(target: T, fastWindow: boolean, codec: string): T {
+  if (!fastWindow || codec !== 'h264' || target.frameRate !== 60 ||
+      target.width !== 1920 || target.height !== 1080) return target;
+  // Let WebRTC probe up to 8 Mbps. The same ceiling must be used when
+  // recovering from congestion. Never mutate the shared preset.
+  return { ...target, maxBitrate: 8_000_000 };
 }
 
 export async function screenCodec(track: MediaStreamTrack, target: ScreenTarget, desktop = false): Promise<'h264' | 'vp8'> {

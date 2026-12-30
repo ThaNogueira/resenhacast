@@ -1,5 +1,13 @@
 # Histórico
 
+## 30/12/2026 — Small Update 1.0.54 • Web e Windows • live e chat
+
+- O Desktop Windows 1.0.54 usa captura nativa de janelas compatíveis de 1920 × 1080 em 60 FPS com foco em movimento. Mantida a captura padrão para outras fontes. iOS mantido na versão 1.0.39 (40).
+
+- O chat reconhece rajadas em pacotes pequenos, agrupa atualizações em segundo plano e evita reordenar todo o histórico quando as mensagens chegam em ordem.
+- No desktop, as ações da mensagem são criadas ao passar o mouse, navegar pelo teclado ou selecionar a linha. A barra continua montada nas telas pequenas e em dispositivos sem hover.
+- [Comparação local com o Small Update 1.0.53](docs/DESEMPENHO-EVENTO.md#chat-em-segundo-plano).
+
 ## 29/12/2026 — Small Update 1.0.53 • Web e Windows • desempenho da interface e das chamadas
 
 - Molduras animadas e placas usam imagens estáticas compartilhadas em repouso. Interação e prévia reativam as animações. A janela minimizada ou na bandeja libera o vídeo local de visualização e preserva o envio da chamada e o PiP nativo.

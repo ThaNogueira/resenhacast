@@ -183,6 +183,15 @@ async function checkSender() {
     },
   };
   const target = Object.freeze({ width: 1920, height: 1080, frameRate: 60, maxBitrate: 5200000 });
+  const accelerated = api.motionTarget(target, true, 'h264');
+  assert.equal(accelerated.maxBitrate, 8000000);
+  assert.equal(accelerated.frameRate, 60);
+  assert.equal(target.maxBitrate, 5200000);
+  assert.equal(api.motionTarget(target, true, 'vp8'), target);
+  assert.equal(api.motionTarget(target, false, 'h264'), target);
+  for (const other of [{ ...target, frameRate: 30 }, { ...target, width: 1280, height: 720 }]) {
+    assert.equal(api.motionTarget(other, true, 'h264'), other);
+  }
   assert.equal(await api.screenCodec(track, target), 'h264');
   capabilities.encodingInfo = async () => ({ supported: true, smooth: true, powerEfficient: false });
   assert.equal(await api.screenCodec(track, target), 'vp8');

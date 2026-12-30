@@ -102,6 +102,8 @@ const data = {
     }
     await page.goto(base);
     await check('alpha');
+    const dismiss = page.getByRole('button', { name: 'Fechar novidades' });
+    if (await dismiss.isVisible()) await dismiss.click();
     if (process.env.CHAT_LOAD) {
       if (memberCount) assert.equal(await page.locator('.rc-members .rc-member').count(), memberCount + 2);
       // All media is stubbed. Measure the synchronous input + layout cost, not Playwright's transport.
@@ -138,6 +140,14 @@ const data = {
       socket.send(JSON.stringify({ type: 'message:update', message: recent }));
       await list.getByText(recent.content, { exact: true }).waitFor();
       assert.equal(await list.locator('[data-msg-id="1120"]').count(), 1);
+      const lastRow = list.locator('[data-msg-id="1120"] .rc-message');
+      assert.ok(await list.locator('.rc-message-actions').count() < 10, 'no toolbar per idle row');
+      await lastRow.hover();
+      await lastRow.locator('button[title="Responder"]').waitFor();
+      const priorRow = list.locator('[data-msg-id="1119"] .rc-message');
+      await priorRow.focus();
+      await priorRow.locator('button[title="Mais reações"]').waitFor();
+      await input.focus();
       const posted = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/channels/alpha/messages'));
       await input.press('Enter');
       assert.equal((await posted).postDataJSON().content, 'a'.repeat(35));
@@ -187,6 +197,11 @@ const data = {
       await channel('beta');
       await check('beta');
       assert.equal(await list.locator('iframe').count(), 0);
+      await page.setViewportSize({ width: 740, height: 760 });
+      await page.waitForFunction(() => {
+        const rows = document.querySelectorAll('.rc-messages [data-msg-id]');
+        return rows.length > 0 && [...rows].every(row => row.querySelector('.rc-message-actions'));
+      });
       assert.deepEqual(errors, []);
       console.log('PASS: busy channel, input, edits, sends, ordering, returning to media');
       return;

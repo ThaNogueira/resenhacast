@@ -160,15 +160,15 @@ function HighlightPreview({
 
 function LatestReleaseStage() {
   const metrics = [
-    { label: "Janela minimizada", value: "Prévia pausada", note: "A transmissão continua para quem está assistindo.", accent: "#a78bfa" },
-    { label: "Perfis", value: "Animação ao interagir", note: "Passe o mouse sobre uma moldura ou abra o perfil.", accent: "#22d3ee" },
-    { label: "Compartilhamento", value: "H.264", note: "O app verifica mais opções de aceleração por hardware.", accent: "#34d399" },
+    { label: "Windows", value: "1080p · 60 FPS", note: "Escolha uma janela de 1920 × 1080 e o modo Fluidez.", accent: "#a78bfa" },
+    { label: "Captura", value: "Automática", note: "Outras resoluções continuam usando a captura padrão.", accent: "#22d3ee" },
+    { label: "Chat", value: "Menos trabalho", note: "O chat agrupa atualizações durante rajadas de mensagens.", accent: "#34d399" },
   ];
   return (
-    <div className="rc-wn-tech-stage" aria-label="Resumo das novidades v1.0.53">
+    <div className="rc-wn-tech-stage" aria-label="Resumo das novidades v1.0.54">
       <div className="rc-wn-tech-head">
         <span className="rc-live">NOVO</span>
-        <strong>Small Update 1.0.53</strong>
+        <strong>Small Update 1.0.54</strong>
         <span className="rc-wn-tech-chip">
           Desempenho
         </span>

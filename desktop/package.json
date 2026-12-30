@@ -1,6 +1,6 @@
 {
   "name": "resenhacast-desktop",
-  "version": "1.0.53",
+  "version": "1.0.54",
   "description": "ResenhaCast Desktop para Windows — Voz, vídeo, telas e comunidades em baixa latência.",
   "main": "src/main.js",
   "author": "ResenhaCast",
@@ -15,8 +15,9 @@
     "electron-updater": "^6.3.9"
   },
   "devDependencies": {
-    "electron": "^33.2.1",
-    "electron-builder": "^25.1.8"
+    "electron": "45.8.3",
+    "electron-builder": "^25.1.8",
+    "node-api-headers": "1.9.0"
   },
   "build": {
     "appId": "online.resenhacast.desktop",
@@ -29,7 +30,8 @@
     "files": [
       "src/**/*",
       "!src/resenha-audio-capture.exe",
-      "!src/resenha-game-load.exe"
+      "!src/resenha-game-load.exe",
+      "!src/resenha-window.node"
     ],
     "publish": {
       "provider": "generic",
@@ -61,6 +63,10 @@
       "deleteAppDataOnUninstall": false
     },
     "extraResources": [
+      {
+        "from": "src/resenha-window.node",
+        "to": "resenha-window.node"
+      },
       {
         "from": "src/resenha-game-load.exe",
         "to": "resenha-game-load.exe"

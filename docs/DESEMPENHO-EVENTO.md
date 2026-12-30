@@ -36,3 +36,51 @@ Mantivemos 5,2 Mbps pela fila menor e pela resposta ao digitar no pico. A rodada
 ## Verificações
 
 Builds de cliente e servidor, smoke-test, media-unit, desktop-screen, desktop-audio, voice-clock, chat-timeline, stream-state, discord-presence, cinema-metadata e desktop-cosmetics. O teste de cosméticos exercita 48 linhas repetidas, interação por ponteiro e foco, pausa e retorno. O teste de captura em Electron usa uma cena sintética 720p60. Medições anteriores ao deploy.
+
+## Chat em segundo plano
+
+Experimento local posterior ao Small Update 1.0.53. A referência é uma nova execução do código publicado em 76636fa, com o mesmo teste e a mesma instrumentação da variante local. Uma rodada por configuração no segundo monitor, com dois clientes no mesmo PC, live sintética, chat da chamada aberto e digitação automatizada. Não houve mudança no codec, no bitrate ou no preset entre essas duas rodadas.
+
+Cada rodada recebeu 18.000 eventos distintos por WebSocket, em grupos a cada 100 ms. Foram 9.000 textos, 4.500 links de GIF e 4.500 links de vídeo com respostas locais. Só as mídias que ficam próximas à área visível por tempo suficiente iniciam o carregamento. A medição cobre o cliente e exclui o custo de gravação dessas mensagens no servidor.
+
+| Durante as quatro rajadas | 1.0.53 | Local |
+| --- | ---: | ---: |
+| CPU média do Electron | 12,68% | 9,65% |
+| CPU dos renderizadores | 8,03% | 5,28% |
+| Memória privada média | 860,32 MiB | 811,94 MiB |
+| Tempo acumulado de layout | 7,22 s | 2,11 s |
+| Tempo acumulado de recálculo de estilos | 5,24 s | 1,53 s |
+| Ciclos de desenho da interface por segundo | 59,06 | 83,91 |
+| FPS de captura | 42,19 | 41,44 |
+| FPS codificados | 30,81 | 31,18 |
+| FPS exibidos pelo receptor | 30,86 | 31,17 |
+
+Médias ponderadas pelo tempo medido de cada etapa. A CPU do Electron caiu 3,03 pontos percentuais, cerca de 24% em termos relativos. Sem tráfego, com a live e o chat abertos, foi de 6,38% para 6,46%. Minimizado, de 5,19% para 5,28%. Não há evidência de ganho em repouso.
+
+| Eventos/s | Duração alvo | CPU anterior → local | Digitação p95 anterior → local |
+| ---: | ---: | ---: | ---: |
+| 50 | 10 s | 12,90% → 8,16% | 387 → 45 ms |
+| 150 | 10 s | 11,30% → 8,75% | 96 → 51 ms |
+| 500 | 12 s | 12,45% → 10,07% | 135 → 69 ms |
+| 1.000 | 10 s | 14,09% → 11,54% | 213 → 218 ms |
+
+A digitação inclui a automação e a espera pelo próximo quadro. Não houve teclas perdidas, troca do campo de texto, perda de pacotes de voz ou congelamentos registrados nas duas rodadas. O histórico terminou na mensagem 18.000, sem deslocamento do fim. O receptor reconstruiu algumas amostras de áudio fora das rajadas. A qualidade auditiva e o atraso do jogo não foram medidos.
+
+O limite antigo considerava só a quantidade de mensagens em cada lote. Cinco mensagens a cada 100 ms escapavam do modo de rajada. Agora a detecção acumula dez mensagens em uma janela de 280 ms. A entrega visual em rajadas usa um temporizador de 85 ms em foco, 180 ms sem foco ou 240 ms com a janela oculta. Uma mensagem após o repouso volta a 16 ms. A fila continua limitada a 512 itens e eventos imediatos drenam a fila. Para os itens efetivamente montados, a 150 eventos/s o p95 entre chegada e montagem subiu de 140 para 203 ms. O agrupamento troca parte da rapidez de exibição em segundo plano por menos trabalho de renderização.
+
+Retomar pelo pico de 1.000 eventos/s e separar o custo de entrega pelo WebSocket do custo de desenho. A live ainda não sustenta 60 FPS. A carga externa e a variação entre 720p e 1080p no modo Fluidez limitam a comparação. Repetir com receptor em outro computador antes de concluir sobre a captura de jogos. Os relatórios brutos desta máquina estão em `.local/perf52/cpu53-1080-60-1798595851222.json` e `.local/perf52/cpuOpt-1080-60-1798596069873.json`.
+
+## Captura de janela 1.0.54 em 30/12/2026
+
+Teste local no monitor secundário, janela sintética animada de 1920 × 1080 com identificador visual, Electron 45.8.3, LiveKit e receptor Edge no mesmo computador. O chat recebeu 18.000 mensagens distintas em quatro rajadas, incluindo GIFs e embeds simulados. FPS exibido desconta descartes do player. A contagem de quadros distintos usa uma trilha clonada no receptor e o identificador da cena. CPU média do conjunto de processos do Electron.
+
+| Cenário | FPS exibido | Quadros distintos 1080p/s | CPU |
+| --- | ---: | ---: | ---: |
+| Controle | 60,02 | 60,1 | 5,39% |
+| 50 mensagens/s | 59,89 | 59,4 | 6,32% |
+| 150 mensagens/s | 59,36 | 59,1 | 7,38% |
+| 500 mensagens/s | 59,60 | 59,3 | 7,41% |
+| 1.000 mensagens/s | 58,27 | 57,7 | 9,25% |
+| Minimizado | 59,85 | 58,1 | 5,17% |
+
+Sem congelamentos registrados ou pacotes de voz perdidos na rodada. A fonte não era o LoL. Teste sem áudio do jogo, sem rede externa e sem segundo computador. Não mede latência de entrada nem garante a mesma taxa em outro hardware. Relatório local em .local/perf52/livePaced-1080-60-1798635771809.json.

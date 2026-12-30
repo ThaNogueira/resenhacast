@@ -28,10 +28,8 @@ const TRAY_ICON_PATH = path.join(__dirname, 'tray-icon.png');
 
 app.setAppUserModelId('online.resenhacast.desktop');
 app.commandLine.appendSwitch('enable-gpu-rasterization');
-// Windows display capture produces CPU-backed frames. In Electron 33 the
-// native-buffer-only path rejects those on first use and drops to OpenH264.
-// Allow the Media Foundation encoder to import them through shared memory.
-if (process.platform === 'win32') app.commandLine.appendSwitch('disable-video-capture-use-gpu-memory-buffer');
+// Keep frames GPU-backed between D3D11 and the hardware encoder.
+if (process.platform === 'win32') app.commandLine.appendSwitch('enable-video-capture-use-gpu-memory-buffer');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 
@@ -55,7 +53,15 @@ const gameLoad = require('./game-load')(
   },
 );
 
+function trustedCaptureFrame(frame) {
+  return Boolean(frame && mainWindow && !mainWindow.isDestroyed() &&
+    frame === mainWindow.webContents.mainFrame && frame.url.startsWith(new URL(APP_URL).origin + '/'));
+}
+const windowVideo = require('./window-capture')(trustedCaptureFrame, appendUpdaterLog);
+
 function resetStream() {
+  windowVideo.reset();
+  pendingScreenSelection = { sourceId: '', withAudio: false };
   gameLoad.stop();
   stopAudioCaptureProc();
 }
@@ -569,6 +575,31 @@ function setupIpc() {
       withAudio: Boolean(withAudio),
     };
     return true;
+  });
+
+  let enumerating;
+  ipcMain.handle('desktop:video-start', async (event, sourceId, id) => {
+    const frame = event.senderFrame;
+    if (process.platform !== 'win32' || !trustedCaptureFrame(frame) ||
+        typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) ||
+        typeof sourceId !== 'string' || !/^window:\d{1,10}:\d+$/.test(sourceId) ||
+        pendingScreenSelection.sourceId !== sourceId) return false;
+    const hwnd = Number(sourceId.split(':')[1]);
+    if (!hwnd || hwnd > 0xffffffff || sourceId === mainWindow.getMediaSourceId()) return false;
+    const request = enumerating = { frame, id };
+    const sources = await desktopCapturer.getSources({
+      types: ['window'], thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: false,
+    });
+    if (request !== enumerating) return false;
+    enumerating = undefined;
+    if (!trustedCaptureFrame(frame) || pendingScreenSelection.sourceId !== sourceId ||
+        !sources.some(s => s.id === sourceId)) return false;
+    return windowVideo.start(frame, id, hwnd);
+  });
+
+  ipcMain.on('desktop:video-stop', (event, id) => {
+    if (enumerating?.frame === event.senderFrame && enumerating?.id === id) enumerating = undefined;
+    windowVideo.cancel(event.senderFrame, id);
   });
 
   ipcMain.handle('desktop:stop-loopback', () => {

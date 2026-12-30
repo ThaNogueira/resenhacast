@@ -31,7 +31,8 @@ import {
   type NoiseEngine,
 } from "./audioProcessing";
 
-import { captureRate, screenCodec, watchScreen } from './screenPerformance';
+import { openWindowVideo } from './windowVideo';
+import { captureRate, motionTarget, screenCodec, watchScreen } from './screenPerformance';
 import {
   canGenerateScreenAudioFrames,
   canProcessScreenAudioTrack,
@@ -119,6 +120,7 @@ export class MediaRoom {
   private switchingMic = false;
   private screenStarting = false;
   private screenCapture?: MediaStream;
+  private windowVideo?: ReturnType<typeof openWindowVideo>;
   private stopScreenMonitor?: () => void;
   onMicIssue: (message: string) => void = () => {};
   private micTrackLK: LocalAudioTrack | null = null;
@@ -609,6 +611,8 @@ export class MediaRoom {
     const audioOnly = !!options?.audioOnly;
     const isDesktopCapture = Boolean(window.resenhaDesktop?.isDesktop && options?.sourceId);
     const motion = this.screenFocus === 'motion' || (this.screenFocus === 'auto' && (isDesktopCapture || q.frameRate >= 60));
+    const fastWindow = Boolean(isDesktopCapture && window.resenhaDesktop?.windowVideo &&
+      options?.sourceId?.startsWith('window:') && !audioOnly && motion && this.quality === '1080-60');
     const rate = captureRate(q.frameRate, isDesktopCapture, motion);
     const videoConstraints: MediaTrackConstraints = q.width > 0
       ? { width: { ideal: q.width, max: q.width }, height: { ideal: q.height, max: q.height }, frameRate: { ideal: rate, max: rate } }
@@ -639,11 +643,27 @@ export class MediaRoom {
       await window.resenhaDesktop!.selectScreenSource(options.sourceId, withAudio);
     }
 
+    let nativeStream: MediaStream | undefined;
+    if (fastWindow && options?.sourceId && generation === this.generation) {
+      const session = this.windowVideo = openWindowVideo(options.sourceId, () => {
+        if (this.windowVideo !== session || !this.screenOn) return;
+        this.stopScreen();
+        this.onScreenEnded?.();
+      });
+      if (session) {
+        nativeStream = await session.first;
+        if (generation !== this.generation || session !== this.windowVideo) {
+          session.dispose();
+          throw Error('Compartilhamento cancelado.');
+        }
+        if (!nativeStream) this.windowVideo = undefined;
+      }
+    }
     let capture: MediaStream;
     try {
-      capture = isDesktopCapture
+      capture = nativeStream ?? (isDesktopCapture
         ? await navigator.mediaDevices.getDisplayMedia({ video: videoConstraints, audio: false })
-        : await navigator.mediaDevices.getDisplayMedia(primaryOpts);
+        : await navigator.mediaDevices.getDisplayMedia(primaryOpts));
     } catch (firstErr) {
       const errName = (firstErr as { name?: string })?.name || '';
       if (errName === 'NotAllowedError') {
@@ -696,7 +716,7 @@ export class MediaRoom {
     // Browsers can ignore picker hints. Trust an audio track only when the
     // selected surface identifies itself as a browser tab or one application
     // window; discard it before publishing for a monitor or unknown surface.
-    const surface =
+    const surface = nativeStream ? 'window' :
       (rawVideo.getSettings() as (MediaTrackSettings & { displaySurface?: string }) | undefined)
         ?.displaySurface ?? "";
     let rawAudio = withAudio && (surface === 'browser' || surface === 'window') ? capture.getAudioTracks()[0] : undefined;
@@ -905,6 +925,7 @@ export class MediaRoom {
       capture.getTracks().forEach(track => track.stop());
       throw new Error('Para transmitir só o som, escolha uma aba ou janela e habilite o áudio dela.');
     }
+    let target = q;
     const video = audioOnly ? null : new LocalVideoTrack(rawVideo, undefined, false);
     if (video) video.source = Track.Source.ScreenShare;
     if (audioOnly) rawVideo.stop();
@@ -912,12 +933,14 @@ export class MediaRoom {
     if (audio) audio.source = Track.Source.ScreenShareAudio;
     try {
       if (video) {
-        const videoCodec = await screenCodec(rawVideo, q, isDesktopCapture);
+        const accelerated = motionTarget(q, Boolean(nativeStream), 'h264');
+        const videoCodec = await screenCodec(rawVideo, accelerated, isDesktopCapture);
+        if (videoCodec === 'h264') target = accelerated;
         if (generation !== this.generation) throw Error('Compartilhamento cancelado.');
         await room.localParticipant.publishTrack(video, {
           source: Track.Source.ScreenShare, videoCodec, simulcast: false,
           degradationPreference: motion ? 'maintain-framerate' : 'maintain-resolution',
-          screenShareEncoding: { maxBitrate: q.maxBitrate, maxFramerate: q.frameRate, priority: 'medium' },
+          screenShareEncoding: { maxBitrate: target.maxBitrate, maxFramerate: target.frameRate, priority: 'medium' },
         });
       }
       if (generation !== this.generation) throw Error('Compartilhamento cancelado.');
@@ -934,7 +957,14 @@ export class MediaRoom {
       }
       throw error;
     }
-    if (video?.sender) this.stopScreenMonitor = watchScreen(rawVideo, video.sender, q, motion, isDesktopCapture);
+    if (nativeStream && rawVideo.readyState === 'ended') {
+      for (const track of [video, audio]) if (track) {
+        void room.localParticipant.unpublishTrack(track).catch(() => {});
+        track.stop();
+      }
+      throw Error('A janela compartilhada foi fechada ou redimensionada.');
+    }
+    if (video?.sender) this.stopScreenMonitor = watchScreen(rawVideo, video.sender, target, motion, isDesktopCapture);
     this.screenTrackLK = video;
     this.screenAudioTrackLK = audio;
     this.screenOn = true;
@@ -976,6 +1006,8 @@ export class MediaRoom {
   }
 
   private releaseScreenCapture() {
+    this.windowVideo?.dispose();
+    this.windowVideo = undefined;
     this.stopScreenMonitor?.();
     this.stopScreenMonitor = undefined;
     const capture = this.screenCapture;
