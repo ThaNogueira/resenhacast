@@ -1,5 +1,12 @@
 # Estado verificado — 28–30/12/2026
 
+## Produção de 30/12/2026 (13:15 UTC) — Small Update 1.0.54
+
+- Web e Windows no commit `05b87fea27acfff58f7a5829497044d8d37ba8fd`. Imagem `sha256:b8a392211edd07dd4d41fd247cdfe515d64a17311af0504b7617d02440833b82`, build `cb8adfdefb49`. iOS mantido em 1.0.39 (40) a pedido do usuário.
+- Backup em `/opt/resenhacast-backups/20261230T131300Z` com imagem anterior, configuração, manifesto, Compose e SQLite online verificado com quick_check. Servidor testado isoladamente. Sem salas ou participantes na troca.
+- Health local e HTTPS ok, página 200, sessão anônima 401, Caddy e LiveKit ativos, FFmpeg presente. Updater 1.0.54, instalador de 116.767.255 bytes sem assinatura, blockmap e manifesto validados por HTTPS. SHA-256 do instalador `5192ad28737049798d5c4e9d1c69665a4d7213e4401fddbb6b6a296aab782270`.
+- [Medições locais da captura de janela e do chat](DESEMPENHO-EVENTO.md). O teste de encerramento passou em duas rodadas após associar a conclusão da chamada IPC ao fim da captura. Validar o desempenho em partida real de outro computador continua pendente.
+
 ## Produção de 30/12/2026 (01:56 UTC) — Small Update 1.0.53
 
 - Web e Windows no commit `76636fa3125f13a6a32059a55e8a688432f6cea1`. Imagem `sha256:77baa236bb6c12adce404ffce5649a4da33dd97e34567259ba73e15ae1972eb4`, build `5e0bff43c82a`. Sem alteração no iOS por solicitação explícita, mantido em 1.0.39 (40).
