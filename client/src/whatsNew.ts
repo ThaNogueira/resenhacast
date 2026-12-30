@@ -1,7 +1,7 @@
 import type { StudioTab as CosmeticsTab } from "./CosmeticsStudio";
 import type { UserCosmetics } from "./community";
 
-export const APP_DISPLAY_VERSION = "1.0.54";
+export const APP_DISPLAY_VERSION = "1.0.55";
 export const WHATS_NEW_STORAGE_KEY = "resenhacast:whats-new-seen";
 export const MAX_PATCH_NOTE_VERSIONS = 3;
 
@@ -122,12 +122,28 @@ export const WHATS_NEW_SHOWCASE_PRESETS: WhatsNewShowcasePreset[] = [
 // Mantém estritamente apenas as últimas 3 versões para consulta rápida sem poluir a interface.
 const RAW_PATCH_NOTES: PatchNoteRelease[] = [
   {
+    releaseId: "2026.12.30-jogos-v1.0.55",
+    version: "1.0.55",
+    commitShort: "atual",
+    folderTitle: "Página Principal · v1.0.55",
+    isLatest: true,
+    badgeLabel: "Jogos e lives",
+    dateLabel: "30 de dezembro de 2026",
+    headline: "Veja o que a galera está jogando",
+    summary: "O app para Windows mostra o jogo e o tempo de partida no perfil. Seus amigos também podem ver pelo navegador.",
+    bullets: [
+      "Em Configurações → Atividade de Jogos, você pode ocultar a atividade ou adicionar um jogo manualmente.",
+      "No modo Invisível, ninguém vê o seu jogo.",
+      "Corrigimos uma falha que deixava a live sem som ao compartilhar uma janela em 1080p60 no Windows.",
+    ],
+    items: [],
+  },
+  {
     releaseId: "2026.12.30-small-update-v1.0.54",
     version: "1.0.54",
-    commitShort: "atual",
-    folderTitle: "Página Principal · v1.0.54",
-    isLatest: true,
-    badgeLabel: "Small Update",
+    commitShort: "05b87fe",
+    folderTitle: "v1.0.54",
+    badgeLabel: "Versão anterior",
     dateLabel: "30 de dezembro de 2026",
     headline: "Mais fluidez na transmissão de jogos",
     summary: "No Windows, compartilhe a janela do jogo em 1080p a 60 FPS com foco em Fluidez.",

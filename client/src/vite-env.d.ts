@@ -15,6 +15,25 @@ export interface DesktopUpdaterState {
   percent?: number;
 }
 
+export interface DesktopDetectedGame {
+  id: string;
+  exe: string;
+  name: string;
+  details?: string;
+  startedAt: number;
+  steamAppId?: string;
+  extraCount?: number;
+  iconDataUrl?: string;
+}
+
+export interface DesktopGamesState {
+  enabled: boolean;
+  current: DesktopDetectedGame | null;
+  candidates: { exe: string }[];
+  customGames: { id: string; exe: string; name: string; addedAt: number; disabled: boolean }[];
+  disabledIds: string[];
+}
+
 export interface ResenhaDesktopBridge {
   isDesktop: boolean;
   windowVideo?: {
@@ -27,6 +46,15 @@ export interface ResenhaDesktopBridge {
   reportVoiceClock?: (path: string, percent: number, reason: string) => void;
   reportVoiceTransport?: (upstream: number, lost: number, concealed: number, jitter: number) => void;
   setDiscordCall?: (call: { server: string; channel: string; startedAt: number; streaming: boolean; people: number } | null) => void;
+  games?: {
+    getState: () => Promise<DesktopGamesState>;
+    scanNow: () => Promise<DesktopGamesState>;
+    setEnabled: (enabled: boolean) => Promise<DesktopGamesState>;
+    addCustom: (exe: string, name: string) => Promise<DesktopGamesState>;
+    removeCustom: (exe: string) => Promise<DesktopGamesState>;
+    toggleDisabled: (id: string, disabled: boolean) => Promise<DesktopGamesState>;
+    onActivity: (cb: (activity: DesktopDetectedGame | null) => void) => () => void;
+  };
   platform: string;
   getVersion: () => Promise<string>;
   openExternal?: (url: string) => Promise<boolean>;

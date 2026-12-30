@@ -21,6 +21,7 @@ import {
   IcPalette, IcScreen, IcSearch, IcSettings, IcSignal, IcUser, IcVolume,
 } from './icons';
 import { CartinhaConnectionsSettings } from './CartinhaViews';
+import { GameActivitySettingsPanel, IcControllerBlue } from './GamePresenceViews';
 import { QUALITIES, type MediaRoom, type Quality, type ScreenFocus } from './livekit';
 import {
   DEFAULT_PERFORMANCE,
@@ -45,7 +46,7 @@ export type VoicePrefs = AudioPreferences & {
   viewerSoundsEnabled?: boolean;
 };
 
-export type SettingsSection = 'account' | 'profile' | 'connections' | 'cosmetics' | 'voice' | 'appearance' | 'performance' | 'sounds';
+export type SettingsSection = 'account' | 'profile' | 'connections' | 'games' | 'cosmetics' | 'voice' | 'appearance' | 'performance' | 'sounds';
 
 function ProfileRadio({
   active,
@@ -265,6 +266,7 @@ export function SettingsModal({
     account: 'Minha Conta',
     profile: 'Perfil',
     connections: 'Conexões',
+    games: 'Atividade de Jogos',
     cosmetics: 'Cosméticos Nitro',
     voice: 'Voz e vídeo',
     appearance: 'Aparência',
@@ -381,6 +383,16 @@ export function SettingsModal({
                   <em className="rc-settings-pill-count">Novo</em>
                 </button>
               )}
+              {navMatches('atividade jogos rich presence jogando detectar steam lol valorant fortnite minecraft controle') && (
+                <button
+                  type="button"
+                  className={section === 'games' ? 'selected' : ''}
+                  onClick={() => switchSection('games')}
+                >
+                  <IcControllerBlue size={15} /> Atividade de Jogos
+                  <em className="rc-settings-pill-count">Novo</em>
+                </button>
+              )}
               {navMatches('cosmeticos nitro moldura avatar efeito placa nameplate forja nome estilo fonte neon') && (
                 <button
                   type="button"
@@ -479,6 +491,7 @@ export function SettingsModal({
             ['account', 'Conta'],
             ['profile', 'Perfil'],
             ['connections', 'Conexões'],
+            ['games', 'Jogos'],
             ['cosmetics', 'Cosméticos'],
             ['voice', 'Voz e vídeo'],
             ['appearance', 'Aparência'],
@@ -620,6 +633,21 @@ export function SettingsModal({
 
             {section === 'connections' && (
               <CartinhaConnectionsSettings onError={onError} onNotice={onNotice} />
+            )}
+
+            {section === 'games' && (
+              <GameActivitySettingsPanel
+                onNotice={onNotice}
+                onDownloadDesktop={() => {
+                  const a = document.createElement('a');
+                  a.href = '/api/desktop/download';
+                  a.download = 'ResenhaCast-Setup.exe';
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  onNotice?.('Baixando instalador do ResenhaCast para Windows…');
+                }}
+              />
             )}
 
             {section === 'cosmetics' && (

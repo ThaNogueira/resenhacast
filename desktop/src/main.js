@@ -23,6 +23,7 @@ try {
 const APP_URL = process.env.RESENHACAST_URL || 'https://app.resenhacast.online';
 const presence = require('./discord-presence').createPresence();
 const presenceDisabled = path.join(app.getPath('userData'), 'discord-presence-disabled');
+const { createGameDetector } = require('./game-detector');
 const ICON_PATH = path.join(__dirname, 'app-icon.png');
 const TRAY_ICON_PATH = path.join(__dirname, 'tray-icon.png');
 
@@ -52,6 +53,17 @@ const gameLoad = require('./game-load')(
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('desktop:game-load', cpu, gpu);
   },
 );
+const gameDetector = createGameDetector({
+  app,
+  nativeImage,
+  userDataDir: app.getPath('userData'),
+  log: appendUpdaterLog,
+  onChange: (activity) => {
+    if (mainWindow && !mainWindow.isDestroyed() && trustedCaptureFrame(mainWindow.webContents.mainFrame)) {
+      mainWindow.webContents.send('desktop:game-activity', activity);
+    }
+  },
+});
 
 function trustedCaptureFrame(frame) {
   return Boolean(frame && mainWindow && !mainWindow.isDestroyed() &&
@@ -323,11 +335,9 @@ function createMainWindow() {
   mainWindow.loadURL(APP_URL);
 }
 
-function createTray() {
+function createTrayMenuRefresh() {
+  if (!tray) return;
   try {
-    const img = nativeImage.createFromPath(TRAY_ICON_PATH).resize({ width: 16, height: 16 });
-    tray = new Tray(img);
-    tray.setToolTip('ResenhaCast');
     const menu = Menu.buildFromTemplate([
       {
         label: 'Abrir ResenhaCast',
@@ -337,6 +347,14 @@ function createTray() {
             mainWindow.show();
             mainWindow.focus();
           }
+        },
+      },
+      {
+        label: 'Mostrar jogo atual no perfil do ResenhaCast',
+        type: 'checkbox',
+        checked: gameDetector.getState().enabled,
+        click: (item) => {
+          void gameDetector.setEnabled(item.checked);
         },
       },
       {
@@ -367,6 +385,15 @@ function createTray() {
       },
     ]);
     tray.setContextMenu(menu);
+  } catch {}
+}
+
+function createTray() {
+  try {
+    const img = nativeImage.createFromPath(TRAY_ICON_PATH).resize({ width: 16, height: 16 });
+    tray = new Tray(img);
+    tray.setToolTip('ResenhaCast');
+    createTrayMenuRefresh();
     tray.on('click', () => {
       if (mainWindow) {
         if (mainWindow.isVisible()) mainWindow.focus();
@@ -515,6 +542,35 @@ function setupIpc() {
         !event.senderFrame.url.startsWith(new URL(APP_URL).origin + '/')) return;
     presence.update(call);
   });
+  function requireGameSender(event) {
+    if (!trustedCaptureFrame(event.senderFrame)) throw new Error('Origem inválida.');
+  }
+  ipcMain.handle('desktop:games:get-state', (event) => {
+    requireGameSender(event);
+    return gameDetector.getState();
+  });
+  ipcMain.handle('desktop:games:scan', (event) => {
+    requireGameSender(event);
+    return gameDetector.scanNow();
+  });
+  ipcMain.handle('desktop:games:set-enabled', async (event, enabled) => {
+    requireGameSender(event);
+    const state = await gameDetector.setEnabled(Boolean(enabled));
+    createTrayMenuRefresh();
+    return state;
+  });
+  ipcMain.handle('desktop:games:add-custom', (event, payload) => {
+    requireGameSender(event);
+    return gameDetector.addCustomGame(payload?.exe, payload?.name);
+  });
+  ipcMain.handle('desktop:games:remove-custom', (event, exe) => {
+    requireGameSender(event);
+    return gameDetector.removeCustomGame(exe);
+  });
+  ipcMain.handle('desktop:games:toggle-disabled', (event, payload) => {
+    requireGameSender(event);
+    return gameDetector.toggleGameDisabled(payload?.id, Boolean(payload?.disabled));
+  });
   ipcMain.handle('desktop:version', () => app.getVersion());
   ipcMain.handle('desktop:open-external', async (_ev, url) => {
     const raw = String(url || '');
@@ -602,12 +658,27 @@ function setupIpc() {
     windowVideo.cancel(event.senderFrame, id);
   });
 
+  let pcmConnection;
+  ipcMain.on('desktop:pcm-connect', event => {
+    const [port] = event.ports;
+    if (!port) return;
+    if (!trustedCaptureFrame(event.senderFrame)) return port.close();
+    pcmConnection?.port.close();
+    pcmConnection = { frame: event.senderFrame, port };
+  });
   ipcMain.handle('desktop:stop-loopback', () => {
+    pcmConnection?.port.close();
+    pcmConnection = undefined;
     stopAudioCaptureProc();
     return true;
   });
 
   ipcMain.handle('desktop:start-loopback', (_ev, payload) => {
+    if (!trustedCaptureFrame(_ev.senderFrame)) return { ok: false };
+    const connection = pcmConnection;
+    pcmConnection = undefined;
+    const incoming = connection?.frame === _ev.senderFrame && payload?.directPCM ? connection.port : null;
+    if (!incoming) connection?.port.close();
     stopAudioCaptureProc();
     if (process.platform !== 'win32') {
       return { ok: false, reason: 'Captura isolada disponível apenas no Windows.' };
@@ -669,8 +740,8 @@ function setupIpc() {
       let lastReport = 0;
       let counters;
       if (payload?.directPCM === true && mainWindow && !mainWindow.isDestroyed()) {
-        const { port1, port2 } = new MessageChannelMain();
-        port = port1;
+        const channel = incoming ? null : new MessageChannelMain();
+        port = incoming || channel.port1;
         port.on('message', ({ data }) => {
           if (data === 'ready') { direct = true; return; }
           if (!direct || !data || performance.now() - lastReport < 10000) return;
@@ -681,7 +752,7 @@ function setupIpc() {
         });
         port.on('close', () => { direct = false; });
         port.start();
-        mainWindow.webContents.postMessage('desktop:pcm-port', null, [port2]);
+        if (channel) mainWindow.webContents.postMessage('desktop:pcm-port', null, [channel.port2]);
         proc.once('close', () => {
           port.close();
           appendUpdaterLog('INFO', 'Screen PCM ' + JSON.stringify({ maxGapMs, ...counters }));
@@ -965,6 +1036,7 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   resetStream();
+  gameDetector.stop();
   presence.enable(false);
   isQuitting = true;
   if (tray) {
@@ -984,7 +1056,10 @@ app.whenReady().then(async () => {
   }
   setupPermissionsAndScreenCapture();
   setupIpc();
-  if (process.platform === 'win32') presence.enable(!fs.existsSync(presenceDisabled));
+  if (process.platform === 'win32') {
+    presence.enable(!fs.existsSync(presenceDisabled));
+    gameDetector.start();
+  }
   createSplashWindow();
   createTray();
   void runStartupUpdaterThenLaunch();

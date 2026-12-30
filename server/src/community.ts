@@ -40,11 +40,20 @@ type User = {
   cosmetics?: string | UserCosmetics; presence_status?: string; created_at: number; server_tag_id?: string | null;
 };
 type Session = { user: User; hash: string; expires: number };
+type GameActivity = {
+  kind: 'game';
+  name: string;
+  details?: string;
+  startedAt: number;
+  iconUrl?: string;
+  steamAppId?: string;
+  extraCount?: number;
+};
 type Voice = { userId: string; channelId: string; serverId: string; name: string; avatar: string;
   mic: boolean; cam: boolean; screen: boolean; screenLabel?: string; deafened: boolean; speaking: boolean; joinedAt: number };
 type RadioState = { channelId: string; serverId: string; stationName: string; streamUrl: string;
   favicon: string; startedBy: string; startedByName: string; updatedAt: number };
-type Client = { ws: WebSocket; session: Session; alive: boolean; voice?: Voice; queue: Promise<void>; times: number[] };
+type Client = { ws: WebSocket; clientId: string; session: Session; alive: boolean; voice?: Voice; activity?: GameActivity | null; activityUpdatedAt?: number; queue: Promise<void>; times: number[] };
 type LinkEmbed =
   | { provider: 'youtube'; title: string; author: string; thumbnailUrl: string }
   | { provider: 'fxtwitter'; url: string; author: { name: string; handle: string; avatarUrl: string }; text: string; createdAt: string; stats: { replies: number; reposts: number; likes: number; views: number }; media?: { type: 'video' | 'image'; url: string; thumbnailUrl: string; width: number; height: number } }
@@ -198,7 +207,7 @@ function validatePresencePreference(raw: unknown): PresencePreference {
   return raw as PresencePreference;
 }
 
-const selfUser = (u: User) => ({
+const selfFields = (u: User) => ({
   id: u.id, username: u.username, email: u.email, display_name: u.display_name, avatar: u.avatar || '',
   bio: u.bio || '', custom_status: u.custom_status || '', banner: u.banner || '',
   pronouns: u.pronouns || '', profile_color: u.profile_color || '', profile_tag: u.profile_tag || '',
@@ -608,6 +617,29 @@ export function createCommunity(app: Express) {
   const channelRadios = new Map<string, RadioState>();
   const streams = new StreamRegistry();
   const embeds = new Map<string, { until: number; value: LinkEmbed }>();
+  const activityIcons = new Map<string, { mime: string; data: Buffer; updatedAt: number }>();
+
+  function storeActivityIcon(dataUrl: unknown): string {
+    if (typeof dataUrl !== 'string' || !dataUrl) return '';
+    if (dataUrl.length > 68_000) fail(400, 'Ícone do jogo excede o tamanho permitido.');
+    const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl.trim());
+    if (!match) fail(400, 'Formato de ícone inválido.');
+    const bytes = Buffer.from(match[2], 'base64');
+    if (bytes.length < 32 || bytes.length > 48_000) fail(400, 'Dimensão do ícone inválida.');
+    const detected = mediaType(bytes);
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(detected)) fail(400, 'Ícone precisa ser PNG, JPEG ou WebP.');
+    const hash = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 24);
+    activityIcons.set(hash, { mime: detected, data: bytes, updatedAt: Date.now() });
+    if (activityIcons.size > 320) {
+      let oldestKey = '';
+      let oldestTs = Infinity;
+      for (const [k, v] of activityIcons) {
+        if (v.updatedAt < oldestTs) { oldestTs = v.updatedAt; oldestKey = k; }
+      }
+      if (oldestKey) activityIcons.delete(oldestKey);
+    }
+    return `/api/activity-icon/${hash}`;
+  }
   let uploadsInFlight = 0;
   const limits = new Map<string, { count: number; until: number }>();
   function limit(key: string, max: number, windowMs: number) {
@@ -637,7 +669,15 @@ export function createCommunity(app: Express) {
     const ids = Array.from(clients, c => c.session.user.id);
     const members = new Set(onlineMembers.all(serverId, JSON.stringify(ids)).map(row => row.user_id));
     const payload = JSON.stringify({ ...value, serverId });
-    for (const client of clients) if (members.has(client.session.user.id)) sendEncoded(client, payload);
+    let hidden: string | undefined;
+    for (const client of clients) {
+      const viewer = client.session.user.id;
+      if (!members.has(viewer)) continue;
+      if (value.type === 'presence:update' && value.activity && isBlockedEitherWay(viewer, String(value.userId))) {
+        hidden ??= JSON.stringify({ ...value, serverId, activity: null });
+        sendEncoded(client, hidden);
+      } else sendEncoded(client, payload);
+    }
   }
   function relatedPeerIds(userId: string): Set<string> {
     const peers = new Set<string>();
@@ -648,14 +688,36 @@ export function createCommunity(app: Express) {
   function isOnline(userId: string) {
     return [...clients].some(c => c.session.user.id === userId && c.ws.readyState === WebSocket.OPEN);
   }
-  function effectivePresence(userId: string, stored?: string | null): { online: boolean; presence_status: PresenceStatus } {
+  function activeGameOf(userId: string): GameActivity | null {
+    let best: GameActivity | null = null;
+    let bestTs = -1;
+    for (const c of clients) {
+      if (c.session.user.id === userId && c.ws.readyState === WebSocket.OPEN && c.activity) {
+        const ts = c.activityUpdatedAt || 0;
+        if (ts >= bestTs) {
+          best = c.activity;
+          bestTs = ts;
+        }
+      }
+    }
+    return best;
+  }
+  function effectivePresence(userId: string, stored?: string | null): { online: boolean; presence_status: PresenceStatus; activity: GameActivity | null } {
     const raw = stored !== undefined ? stored : one<{ presence_status?: string }>('SELECT presence_status FROM users WHERE id=?', userId)?.presence_status;
     const pref = parsePresencePreference(raw);
     const connected = isOnline(userId);
-    if (!connected || pref === 'invisible') return { online: false, presence_status: 'offline' };
-    return { online: true, presence_status: pref };
+    if (!connected || pref === 'invisible') return { online: false, presence_status: 'offline', activity: null };
+    return { online: true, presence_status: pref, activity: activeGameOf(userId) };
   }
-  const publicUser = (u: User) => {
+  const selfUser = (u: User) => ({ ...selfFields(u), activity: activeGameOf(u.id) });
+  function canSeeGame(viewer: string, player: string) {
+    if (viewer === player) return true;
+    if (isBlockedEitherWay(viewer, player)) return false;
+    return !!one("SELECT 1 FROM friendships WHERE user_id=? AND friend_id=? AND status='accepted'", viewer, player)
+      || !!one('SELECT 1 FROM server_members a JOIN server_members b ON a.server_id=b.server_id WHERE a.user_id=? AND b.user_id=? LIMIT 1', viewer, player);
+  }
+  // Generic profile broadcasts are shared by many viewers. Only attach a game to a scoped response.
+  const publicUser = (u: User, viewer?: string) => {
     const eff = effectivePresence(u.id, u.presence_status);
     return {
       id: u.id, username: u.username, display_name: u.display_name, avatar: u.avatar || '',
@@ -664,18 +726,20 @@ export function createCommunity(app: Express) {
       cosmetics: parseCosmetics(u.cosmetics),
       presence_status: eff.presence_status,
       online: eff.online,
+      ...(viewer ? { activity: eff.activity && canSeeGame(viewer, u.id) ? eff.activity : null } : {}),
       created_at: Number(u.created_at || 0), server_tag: serverTagOf(u.id),
     };
   };
   function notifyPresence(userId: string) {
     const eff = effectivePresence(userId);
+    sendToUser(userId, { type: 'self:activity', activity: activeGameOf(userId) });
     const serverUsers = new Set<string>();
     for (const row of all('SELECT server_id FROM server_members WHERE user_id=?', userId)) {
-      broadcast(row.server_id, { type: 'presence:update', userId, online: eff.online, presence_status: eff.presence_status });
+      broadcast(row.server_id, { type: 'presence:update', userId, online: eff.online, presence_status: eff.presence_status, activity: eff.activity });
       for (const m of all<{ user_id: string }>('SELECT user_id FROM server_members WHERE server_id=?', row.server_id)) serverUsers.add(m.user_id);
     }
     for (const peerId of relatedPeerIds(userId)) {
-      if (!serverUsers.has(peerId)) sendToUser(peerId, { type: 'presence:update', userId, online: eff.online, presence_status: eff.presence_status });
+      if (!serverUsers.has(peerId)) sendToUser(peerId, { type: 'presence:update', userId, online: eff.online, presence_status: eff.presence_status, activity: eff.activity && canSeeGame(peerId, userId) ? eff.activity : null });
     }
   }
   function broadcastStreamViewers(serverId: string, channelId: string, streamKey: string) {
@@ -1100,7 +1164,78 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
       error => { if (error && !res.headersSent) res.status(404).end(); });
   }));
   api.use('/cinema', cinema.router);
-  api.get('/auth/me', route((_req, res) => { const u = me(res).user; res.json({ user: selfUser(u) }); }));
+  api.get('/auth/me', route((_req, res) => {
+    const u = me(res).user;
+    res.json({ user: selfUser(u) });
+  }));
+  api.get('/activity-icon/:hash', route((req, res) => {
+    const hash = String(req.params.hash || '');
+    if (!/^[a-f0-9]{24}$/.test(hash)) fail(404, 'Ícone não encontrado.');
+    const entry = activityIcons.get(hash);
+    const viewer = me(res).user.id;
+    const visible = entry && [...clients].some(c => {
+      const player = c.session.user.id;
+      if (c.ws.readyState !== WebSocket.OPEN || c.activity?.iconUrl !== `/api/activity-icon/${hash}`) return false;
+      return player === viewer || (effectivePresence(player).activity === c.activity && canSeeGame(viewer, player));
+    });
+    if (!entry || !visible) fail(404, 'Ícone não encontrado.');
+    entry.updatedAt = Date.now();
+    res.set({
+      'Content-Type': entry.mime,
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'Cache-Control': 'private, no-store',
+      'Content-Length': String(entry.data.length),
+    });
+    res.end(entry.data);
+  }));
+  api.put('/auth/me/activity', route((req, res) => {
+    const user = me(res).user;
+    limit(`activity:${user.id}`, 35, 60_000);
+    const clientId = typeof req.body?.clientId === 'string' ? req.body.clientId.trim() : '';
+    const targetSocket = [...clients].find(c => c.clientId === clientId && c.session.hash === me(res).hash
+      && c.session.user.id === user.id && c.ws.readyState === WebSocket.OPEN);
+    if (!targetSocket) fail(409, 'Conexão de atividade encerrada.');
+    const rawAct = req.body?.activity;
+    let nextActivity: GameActivity | null = null;
+    if (rawAct !== null && rawAct !== undefined) {
+      if (typeof rawAct !== 'object' || Array.isArray(rawAct)) fail(400, 'Atividade inválida.');
+      const name = singleLineText(rawAct.name, 1, 80, 'Nome do jogo');
+      const details = rawAct.details ? singleLineText(rawAct.details, 0, 80, 'Detalhes') : '';
+      const now = Date.now();
+      const rawStart = Number(rawAct.startedAt);
+      const startedAt = Number.isFinite(rawStart) && rawStart > 0
+        ? Math.max(now - 14 * 86400_000, Math.min(now, Math.floor(rawStart)))
+        : now;
+      const steamAppId = typeof rawAct.steamAppId === 'string' && /^\d{1,10}$/.test(rawAct.steamAppId.trim())
+        ? rawAct.steamAppId.trim()
+        : '';
+      const extraRaw = Number(rawAct.extraCount || 0);
+      const extraCount = Number.isInteger(extraRaw) && extraRaw > 0 && extraRaw <= 20 ? extraRaw : 0;
+      let iconUrl = '';
+      if (req.body?.iconDataUrl) {
+        iconUrl = storeActivityIcon(req.body.iconDataUrl);
+      } else if (typeof rawAct.iconUrl === 'string') {
+        const m = /^\/api\/activity-icon\/([a-f0-9]{24})$/.exec(rawAct.iconUrl.trim());
+        if (m && targetSocket.activity?.iconUrl === rawAct.iconUrl.trim() && activityIcons.has(m[1])) iconUrl = rawAct.iconUrl.trim();
+      }
+      nextActivity = {
+        kind: 'game',
+        name,
+        ...(details ? { details } : {}),
+        startedAt,
+        ...(iconUrl ? { iconUrl } : {}),
+        ...(steamAppId ? { steamAppId } : {}),
+        ...(extraCount > 0 ? { extraCount } : {}),
+      };
+    }
+
+    targetSocket.activity = nextActivity;
+    targetSocket.activityUpdatedAt = nextActivity ? Date.now() : 0;
+    notifyPresence(user.id);
+    res.json({ ok: true, activity: activeGameOf(user.id) });
+  }));
   api.put('/auth/me/presence', route((req, res) => {
     const user = me(res).user;
     const status = validatePresencePreference(req.body?.status ?? req.body?.presence_status);
@@ -1292,7 +1427,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
       members: all('SELECT u.id,u.username,u.display_name,u.avatar,u.bio,u.custom_status,u.banner,u.pronouns,u.profile_color,u.profile_tag,u.cosmetics,u.presence_status,u.created_at,m.role,m.joined_at FROM server_members m JOIN users u ON u.id=m.user_id WHERE m.server_id=? ORDER BY m.role DESC,u.display_name', serverId)
         .map(u => {
           const eff = effectivePresence(u.id, u.presence_status);
-          return { ...u, cosmetics: parseCosmetics(u.cosmetics), server_tag: serverTagOf(u.id), joined_at: Number(u.joined_at || 0), role_ids: roleMap.get(u.id) || [], online: eff.online, presence_status: eff.presence_status };
+          return { ...u, cosmetics: parseCosmetics(u.cosmetics), server_tag: serverTagOf(u.id), joined_at: Number(u.joined_at || 0), role_ids: roleMap.get(u.id) || [], online: eff.online, presence_status: eff.presence_status, activity: eff.activity && canSeeGame(myId, u.id) ? eff.activity : null };
         }),
       voices: [...clients].flatMap(c => c.voice?.serverId === serverId ? [c.voice] : []),
       cinemaChannels: cinema.activeChannels().filter(id => one('SELECT 1 FROM channels WHERE id=? AND server_id=?', id, serverId)),
@@ -1901,7 +2036,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
       myId, targetId
     ).map(u => {
       const eff = effectivePresence(u.id, u.presence_status);
-      return { ...u, cosmetics: parseCosmetics(u.cosmetics), online: eff.online, presence_status: eff.presence_status };
+      return { ...u, cosmetics: parseCosmetics(u.cosmetics), online: eff.online, presence_status: eff.presence_status, activity: eff.activity && canSeeGame(myId, u.id) ? eff.activity : null };
     });
     const mutualServers = myId === targetId ? [] : all(
       `SELECT s.id,s.name,s.icon,m2.role AS role
@@ -1915,7 +2050,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     const ownedCount = Number(one('SELECT count(*) AS n FROM servers WHERE owner_id=?', targetId)?.n || 0);
     const noteRow = one('SELECT note FROM user_notes WHERE owner_id=? AND target_id=?', myId, targetId);
     res.json({
-      user: publicUser(target),
+      user: publicUser({ ...target, presence_status: undefined }, myId),
       relationship: relationshipBetween(myId, targetId),
       mutual_friends: mutualFriends,
       mutual_servers: mutualServers,
@@ -1949,7 +2084,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
       myId
     ).map(u => {
       const eff = effectivePresence(u.id, u.presence_status);
-      return { ...u, cosmetics: parseCosmetics(u.cosmetics), online: eff.online, presence_status: eff.presence_status };
+      return { ...u, cosmetics: parseCosmetics(u.cosmetics), online: eff.online, presence_status: eff.presence_status, activity: eff.activity && canSeeGame(myId, u.id) ? eff.activity : null };
     });
     const incoming = all(
       `SELECT u.id,u.username,u.display_name,u.avatar,u.custom_status,u.profile_tag,u.cosmetics,u.presence_status,f.created_at
@@ -1959,7 +2094,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
       myId
     ).map(u => {
       const eff = effectivePresence(u.id, u.presence_status);
-      return { ...u, cosmetics: parseCosmetics(u.cosmetics), online: eff.online, presence_status: eff.presence_status };
+      return { ...u, cosmetics: parseCosmetics(u.cosmetics), online: eff.online, presence_status: eff.presence_status, activity: eff.activity && canSeeGame(myId, u.id) ? eff.activity : null };
     });
     const outgoing = all(
       `SELECT u.id,u.username,u.display_name,u.avatar,u.custom_status,u.profile_tag,u.cosmetics,u.presence_status,f.created_at
@@ -1969,7 +2104,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
       myId
     ).map(u => {
       const eff = effectivePresence(u.id, u.presence_status);
-      return { ...u, cosmetics: parseCosmetics(u.cosmetics), online: eff.online, presence_status: eff.presence_status };
+      return { ...u, cosmetics: parseCosmetics(u.cosmetics), online: eff.online, presence_status: eff.presence_status, activity: eff.activity && canSeeGame(myId, u.id) ? eff.activity : null };
     });
     const blocked = all(
       `SELECT u.id,u.username,u.display_name,u.avatar,f.created_at
@@ -2023,6 +2158,8 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     });
     sendToUser(myId, { type: 'friend:update' });
     sendToUser(targetId, { type: 'friend:update' });
+    if (activeGameOf(myId)) notifyPresence(myId);
+    if (activeGameOf(targetId)) notifyPresence(targetId);
     res.json({ ok: true });
   }));
 
@@ -2032,6 +2169,8 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     run("DELETE FROM friendships WHERE ((user_id=? AND friend_id=?) OR (user_id=? AND friend_id=?)) AND status!='blocked'", myId, targetId, targetId, myId);
     sendToUser(myId, { type: 'friend:update' });
     sendToUser(targetId, { type: 'friend:update' });
+    if (activeGameOf(myId)) notifyPresence(myId);
+    if (activeGameOf(targetId)) notifyPresence(targetId);
     res.json({ ok: true });
   }));
 
@@ -2046,6 +2185,8 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     });
     sendToUser(myId, { type: 'friend:update' });
     sendToUser(targetId, { type: 'friend:update' });
+    if (activeGameOf(myId)) notifyPresence(myId);
+    if (activeGameOf(targetId)) notifyPresence(targetId);
     res.json({ ok: true });
   }));
 
@@ -2055,6 +2196,8 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     run("DELETE FROM friendships WHERE user_id=? AND friend_id=? AND status='blocked'", myId, targetId);
     sendToUser(myId, { type: 'friend:update' });
     sendToUser(targetId, { type: 'friend:update' });
+    if (activeGameOf(myId)) notifyPresence(myId);
+    if (activeGameOf(targetId)) notifyPresence(targetId);
     res.json({ ok: true });
   }));
 
@@ -2071,7 +2214,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     return {
       id: row.id,
       last_message_at: Number(row.last_message_at),
-      peer: publicUser(peer),
+      peer: publicUser(peer, myId),
       relationship: relationshipBetween(myId, peerId),
       last_message: lastMsg ? {
         id: lastMsg.id,
@@ -2472,9 +2615,9 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
       wss.on('connection', (ws, req) => {
         const session = sessionOf(req);
         if (!session) { ws.close(4001); return; }
-        const client: Client = { ws, session, alive: true, queue: Promise.resolve(), times: [] };
+        const client: Client = { ws, clientId: id(), session, alive: true, queue: Promise.resolve(), times: [] };
         clients.add(client);
-        send(client, { type: 'ready', userId: session.user.id }); notifyPresence(session.user.id);
+        send(client, { type: 'ready', userId: session.user.id, clientId: client.clientId }); notifyPresence(session.user.id);
         ws.on('pong', () => { client.alive = true; });
         ws.on('error', () => {});
         ws.on('close', () => {

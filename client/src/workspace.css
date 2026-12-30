@@ -7618,3 +7618,369 @@ span.rc-radex-badge.is-listening,
   background: transparent;
 }
 
+
+/* ======================== GAME RICH PRESENCE (DISCORD-STYLE + RESENHACAST BLUE) ======================== */
+:root {
+  --rc-game-blue: #39B9EB;
+}
+
+.rc-game-ctrl-blue {
+  color: var(--rc-game-blue, #39B9EB) !important;
+  flex-shrink: 0;
+  filter: drop-shadow(0 0 5px rgba(57, 185, 235, 0.22));
+}
+
+.rc-sub-has-game {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.rc-inline-game {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  line-height: 1.25;
+  vertical-align: middle;
+}
+
+.rc-inline-game-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+.rc-member:hover .rc-inline-game-name,
+.rc-dm-row:hover .rc-inline-game-name,
+.rc-friend-row:hover .rc-inline-game-name,
+.rc-self-profile:hover .rc-inline-game-name {
+  color: var(--text);
+}
+
+.rc-inline-game-plus {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  height: 14px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.10);
+  color: var(--text) !important;
+  font-family: var(--font-mono);
+  font-size: 9.5px !important;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* Profile "Jogando" Card */
+.rc-game-presence-card {
+  width: 100%;
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: var(--rc-p-surface, rgba(0, 0, 0, 0.30));
+  border: 1px solid var(--rc-p-surface-border, rgba(255, 255, 255, 0.10));
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.rc-game-presence-card.is-large {
+  padding: 14px 16px;
+  gap: 11px;
+}
+
+.rc-game-presence-card.is-compact {
+  padding: 9px 10px;
+  gap: 7px;
+}
+
+.rc-game-presence-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--rc-p-ink-2, var(--text-dim));
+  letter-spacing: 0.01em;
+}
+
+.rc-game-presence-extra {
+  font-style: normal;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(57, 185, 235, 0.14);
+  color: var(--rc-game-blue, #39B9EB);
+  border: 1px solid rgba(57, 185, 235, 0.32);
+}
+
+.rc-game-presence-body {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.rc-game-presence-art {
+  width: 58px;
+  height: 58px;
+  border-radius: 10px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: radial-gradient(circle at 30% 25%, rgba(57, 185, 235, 0.22), rgba(13, 17, 26, 0.92));
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
+}
+
+.rc-game-presence-card.is-large .rc-game-presence-art {
+  width: 66px;
+  height: 66px;
+  border-radius: 12px;
+}
+
+.rc-game-presence-card.is-compact .rc-game-presence-art {
+  width: 46px;
+  height: 46px;
+  border-radius: 8px;
+}
+
+.rc-game-presence-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.rc-game-presence-fallback {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+}
+
+.rc-game-presence-meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rc-game-presence-title {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--rc-p-ink, var(--text));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rc-game-presence-card.is-large .rc-game-presence-title {
+  font-size: 15px;
+}
+
+.rc-game-presence-details {
+  display: block;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--rc-p-ink-2, var(--text-dim));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rc-game-presence-elapsed {
+  margin-top: 2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--rc-game-blue, #39B9EB);
+}
+
+.rc-game-steam-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: var(--rc-p-ink, var(--text)) !important;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.rc-game-steam-btn:hover {
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(57, 185, 235, 0.45);
+}
+
+/* Settings -> Atividade de Jogos */
+.rc-game-settings-banner,
+.rc-game-settings-toggle-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--border-strong);
+}
+
+.rc-game-settings-banner {
+  align-items: flex-start;
+}
+
+.rc-game-settings-banner-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(57, 185, 235, 0.12);
+  border: 1px solid rgba(57, 185, 235, 0.35);
+}
+
+.rc-game-settings-banner h4 {
+  font-family: var(--font-display);
+  font-size: 15px;
+  margin-bottom: 4px;
+}
+
+.rc-game-settings-banner p,
+.rc-game-settings-toggle-card small {
+  display: block;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-dim);
+  margin-top: 3px;
+}
+
+.rc-game-settings-now,
+.rc-game-settings-add-box,
+.rc-game-settings-custom-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.20);
+  border: 1px solid var(--border);
+}
+
+.rc-game-settings-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+}
+
+.rc-game-settings-empty {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed var(--border-strong);
+}
+
+.rc-game-settings-empty strong {
+  display: block;
+  font-size: 13px;
+}
+
+.rc-game-settings-empty small {
+  display: block;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  margin-top: 2px;
+}
+
+.rc-game-settings-add-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.rc-game-settings-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 6px;
+}
+
+.rc-game-settings-add-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rc-game-custom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--hairline);
+}
+
+.rc-game-custom-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.rc-game-custom-info strong {
+  display: block;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rc-game-custom-info small {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.rc-game-custom-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}

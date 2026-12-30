@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
+import { useContext, useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import { ServerTagBadge, UserPopup, VolumeDuo, type PeerAudioPrefs } from './components';
 import { api, type Community, type RelationshipStatus, type User, type UserProfileData, type Voice } from './community';
 import { animatedById } from './animatedProfiles';
@@ -13,6 +13,7 @@ import {
 import { GifBrowserPanel } from './ExpressionPicker';
 import { RezenhexLogo } from './Rezenhex';
 import { CartinhaBrandIcon, CartinhaMiniCard, CartinhaProfilePanel } from './CartinhaViews';
+import { GameActivityCard, InlineGameStatus, LiveGames } from './GamePresenceViews';
 
 function ProfileBadges({
   profileTag,
@@ -133,6 +134,7 @@ export function MiniProfilePopover({
     return () => { cancelled = true; };
   }, [targetUserId]);
 
+  const activity = useContext(LiveGames).get(targetUserId);
   const u = profile?.user || seedUser;
   const displayName = u?.display_name || 'Usuário';
   const username = u?.username || '';
@@ -260,6 +262,10 @@ export function MiniProfilePopover({
 
           {u?.bio && <p className="rc-mini-bio">{u.bio}</p>}
 
+          {activity && (
+            <GameActivityCard activity={activity} />
+          )}
+
           {profile?.cartinhaError && <p className="rc-muted">{profile.cartinhaError}</p>}
             {profile?.cartinha && (
             <CartinhaMiniCard profile={profile.cartinha} />
@@ -353,6 +359,7 @@ export function DmProfileSidebar({
     return () => { cancelled = true; };
   }, [userId]);
 
+  const activity = useContext(LiveGames).get(userId);
   const u = profile?.user || peerSeed;
   const rel = profile?.relationship.status || 'none';
   const styleVars = profileThemeStyle(u.profile_color, u.cosmetics?.profile_color_b, u.cosmetics?.profile_surface) as CSSProperties | undefined;
@@ -437,6 +444,7 @@ export function DmProfileSidebar({
 
           <div className="rc-dm-p-section">
             {u.custom_status && <p className="rc-mini-status">{u.custom_status}</p>}
+            {activity && <GameActivityCard activity={activity} />}
             <p className="rc-mini-bio">{u.bio || 'Sem descrição configurada.'}</p>
             {profile?.cartinhaError && <p className="rc-muted">{profile.cartinhaError}</p>}
             {profile?.cartinha && (
@@ -558,6 +566,8 @@ export function FullProfileModal({
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  const games = useContext(LiveGames);
+  const activity = games.get(userId);
   const u = profile?.user;
   const isSelf = userId === meId;
   const rel = profile?.relationship.status || (isSelf ? 'self' : 'none');
@@ -747,6 +757,9 @@ export function FullProfileModal({
               <div className="rc-full-tab-body">
                 {tab === 'activity' && (
                   <div className="rc-full-activity">
+                    {activity && (
+                      <GameActivityCard activity={activity} large />
+                    )}
                     {activeVoice ? (
                       <div className="rc-activity-card live">
                         <span className="rc-activity-kicker">● EM CHAMADA AGORA</span>
@@ -765,10 +778,10 @@ export function FullProfileModal({
                         <strong>{u.custom_status}</strong>
                         <small>Status definido por {u.display_name}</small>
                       </div>
-                    ) : !profile.cartinha ? (
+                    ) : !profile.cartinha && !activity ? (
                       <div className="rc-activity-empty">
                         <strong>{u.display_name} não tem nenhuma atividade para compartilhar aqui</strong>
-                        <p>Quando entrar em call ou definir um status rápido, ele aparece aqui.</p>
+                        <p>Quando abrir um jogo, entrar em call ou definir um status rápido, aparece aqui.</p>
                       </div>
                     ) : null}
                     {profile.cartinhaError && <p className="rc-muted">{profile.cartinhaError}</p>}
@@ -805,7 +818,11 @@ export function FullProfileModal({
                         />
                         <span>
                           <strong><StyledDisplayName name={mf.display_name} cosmetics={mf.cosmetics} /> {mf.profile_tag && <span className="rc-msg-user-tag">{mf.profile_tag}</span>}</strong>
-                          <small>@{mf.username}{mf.custom_status ? ` · ${mf.custom_status}` : ''}</small>
+                          {games.has(mf.id) ? (
+                            <small className="rc-sub-has-game"><InlineGameStatus activity={games.get(mf.id)!} hasExtraStatus={Boolean(mf.custom_status)} /></small>
+                          ) : (
+                            <small>@{mf.username}{mf.custom_status ? ` · ${mf.custom_status}` : ''}</small>
+                          )}
                         </span>
                       </button>
                     )) : <p className="rc-muted">Vocês ainda não têm amigos em comum.</p>}

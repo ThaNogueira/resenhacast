@@ -10,6 +10,7 @@ const sources = process.env.RC_TEST_ASAR
   : path.resolve(__dirname, '../desktop/src');
 app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'rc-pcm-')));
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+const nativeWindow = process.argv.includes('--window-video');
 const legacy = process.argv.includes('--legacy');
 const server = http.createServer((req, res) => {
   if (req.url === '/audio.js') {
@@ -84,8 +85,24 @@ app.whenReady().then(async () => {
   const load = wc.executeJavaScript('new Promise(r => { const timer = setInterval(() => { if(window.load){ clearInterval(timer); r(window.load); } }, 100); })');
   const missing = wc.executeJavaScript('(' + measure.toString() + ')()');
   while (!(await wc.executeJavaScript('!!window.ready'))) await new Promise(r => setTimeout(r, 30));
-  const {port1,port2} = new MessageChannelMain();
-  if (!legacy) {
+  let port1;
+  if (nativeWindow) {
+    // Simulate a live shared-texture session without opening any real source.
+    ipcMain.handle('desktop:video-start', () => new Promise(() => {}));
+    ipcMain.handle('desktop:start-loopback', () => ({ ok: true }));
+    const incoming = new Promise(resolve => ipcMain.once('desktop:pcm-connect', e => resolve(e.ports[0])));
+    await wc.executeJavaScript(`(async () => {
+      await window.resenhaDesktop.windowVideo.start('window:1:0', 'test');
+      await window.resenhaDesktop.loopback.start('window:1:0', { directPCM: true });
+    })()`);
+    port1 = await incoming;
+    const ready = new Promise(resolve => port1.once('message', resolve));
+    port1.start();
+    assert.equal((await ready).data, 'ready');
+  } else if (!legacy) {
+    const channel = new MessageChannelMain();
+    port1 = channel.port1;
+    const port2 = channel.port2;
     const ready = new Promise(r => port1.once('message', r));
     port1.start();
     wc.postMessage('desktop:pcm-port', null, [port2]);

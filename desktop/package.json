@@ -1,6 +1,6 @@
 {
   "name": "resenhacast-desktop",
-  "version": "1.0.54",
+  "version": "1.0.55",
   "description": "ResenhaCast Desktop para Windows — Voz, vídeo, telas e comunidades em baixa latência.",
   "main": "src/main.js",
   "author": "ResenhaCast",
@@ -31,7 +31,8 @@
       "src/**/*",
       "!src/resenha-audio-capture.exe",
       "!src/resenha-game-load.exe",
-      "!src/resenha-window.node"
+      "!src/resenha-window.node",
+      "!src/resenha-games.node"
     ],
     "publish": {
       "provider": "generic",
@@ -66,6 +67,10 @@
       {
         "from": "src/resenha-window.node",
         "to": "resenha-window.node"
+      },
+      {
+        "from": "src/resenha-games.node",
+        "to": "resenha-games.node"
       },
       {
         "from": "src/resenha-game-load.exe",

@@ -1,10 +1,20 @@
 # ResenhaCast Desktop (Windows) e Auto-Updater
 
+## Áudio com vídeo nativo
+
+Com a captura nativa ativa, o preload abre um MessageChannel antes de iniciar o auxiliar e envia uma ponta ao processo principal e outra ao processador PCM. No Electron 45.8.3 a entrega no sentido anterior falhou com vídeo nativo. A faixa era publicada com zero bytes mesmo com READY do WASAPI. Executar `node scripts/media-unit-test.cjs` para testar com IPC simulado, depois `desktop/node_modules/.bin/electron scripts/desktop-audio-test.cjs --window-video` e validar duas faixas com energia na transmissão em um segundo cliente. O teste de vídeo sem som não cobre essa regressão.
+
 ## Vídeo de janelas no Windows x64 (1.0.54)
 
 No Electron 45.8.3, selecionar uma janela de 1920 × 1080, 1080p60 e Fluidez (ou Automático com foco em movimento). O processo principal confere a origem, a janela escolhida e a lista de fontes antes de iniciar [Windows Graphics Capture](https://learn.microsoft.com/en-us/windows/uwp/audio-video-camera/screen-capture). O módulo não acessa áudio. Mantém o indicador do Windows e até seis texturas D3D11, liberadas após o último consumidor do [sharedTexture](https://www.electronjs.org/docs/latest/api/shared-texture). O cliente descarta quadros atrasados em vez de acumular a fila. Fechar ou redimensionar a fonte encerra a captura nativa.
 
 Tela inteira, Nitidez, outras dimensões, módulo indisponível ou ausência do primeiro quadro em 2,2 s usam a captura convencional. Para recompilar, usar npm ci em desktop, Windows SDK com C++/WinRT, CRT MSVC x64 e LLVM no ambiente do desenvolvedor e executar desktop/native/build-window.ps1 na raiz. Versionar o fonte e desktop/src/resenha-window.node juntos. Conferir o módulo em resources fora do asar no pacote final.
+
+## Rich Presence de Jogos no ResenhaCast
+
+`desktop/native/resenha-games.cpp` gera `desktop/src/resenha-games.node` (compilado via `desktop/native/build-games.ps1` e empacotado em `resources/` fora do `asar`). Com a detecção habilitada, a cada 5 s `desktop/src/game-detector.js` enumera processos de usuário com `PROCESS_QUERY_LIMITED_INFORMATION` (sem leitura de memória, hooks ou consultas de GPU) e cruza com `desktop/src/game-catalog.js`, manifestos locais `steamapps/appmanifest_*.acf` e bibliotecas de jogos (Steam, Epic, XboxGames, GOG, EA e Ubisoft), excluindo navegadores, launchers e utilitários de desktop.
+
+Quando um jogo é detectado, o processo principal extrai o ícone 32-bit em `96×96` do executável (`SHDefExtractIconW`, com fallback para o cache local da Steam ou ícone nativo), preserva o `startedAt` da sessão e sincroniza via `PUT /api/auth/me/activity`. O usuário pode ativar/desativar na bandeja (**Mostrar jogo atual no perfil do ResenhaCast**) ou gerenciar/adicionar executáveis personalizados em **Configurações → Atividade de Jogos** (`userData/game-presence.json`). Os caminhos e títulos de janelas ficam no processo principal. O cadastro manual oferece nomes de executáveis. Quando a detecção está desligada, a varredura periódica fica suspensa. Execute `node scripts/game-presence-test.cjs` para validar catálogo, exclusões, Steam, cronômetro, troca de foco e preferências.
 
 ## Discord Rich Presence
 

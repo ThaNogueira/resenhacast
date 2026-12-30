@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Avatar } from './components';
 import { AvatarWithCosmetics, NameplateBackdrop, StyledDisplayName } from './cosmetics';
+import { InlineGameStatus } from './GamePresenceViews';
 import { RezenhexLogo } from './Rezenhex';
 import type { FriendsState } from './community';
 import { IcBan, IcChat, IcClose, IcSearch, IcUser, IcUserCheck, IcUserPlus } from './icons';
@@ -147,7 +148,13 @@ export function FriendsView({
                         {friend.profile_tag && <span className="rc-msg-user-tag">{friend.profile_tag}</span>}
                         <small className="rc-friend-handle">@{friend.username}</small>
                       </strong>
-                      <small>{friend.custom_status || (friend.online ? 'Disponível' : 'Offline')}</small>
+                      {friend.activity ? (
+                        <small className="rc-sub-has-game">
+                          <InlineGameStatus activity={friend.activity} hasExtraStatus={Boolean(friend.custom_status)} />
+                        </small>
+                      ) : (
+                        <small>{friend.custom_status || (friend.online ? 'Disponível' : 'Offline')}</small>
+                      )}
                     </span>
                   </button>
                   <div className="rc-friend-actions">

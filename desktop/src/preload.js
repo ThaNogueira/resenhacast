@@ -49,6 +49,19 @@ contextBridge.exposeInMainWorld('resenhaDesktop', {
     };
   },
   setDiscordCall: call => ipcRenderer.send('desktop:discord-call', call),
+  games: {
+    getState: () => ipcRenderer.invoke('desktop:games:get-state'),
+    scanNow: () => ipcRenderer.invoke('desktop:games:scan'),
+    setEnabled: (enabled) => ipcRenderer.invoke('desktop:games:set-enabled', Boolean(enabled)),
+    addCustom: (exe, name) => ipcRenderer.invoke('desktop:games:add-custom', { exe, name }),
+    removeCustom: (exe) => ipcRenderer.invoke('desktop:games:remove-custom', exe),
+    toggleDisabled: (id, disabled) => ipcRenderer.invoke('desktop:games:toggle-disabled', { id, disabled: Boolean(disabled) }),
+    onActivity: (cb) => {
+      const handler = (_ev, activity) => cb(activity || null);
+      ipcRenderer.on('desktop:game-activity', handler);
+      return () => ipcRenderer.removeListener('desktop:game-activity', handler);
+    },
+  },
   platform: process.platform,
   getVersion: () => ipcRenderer.invoke('desktop:version'),
   openExternal: (url) => ipcRenderer.invoke('desktop:open-external', url),
@@ -59,13 +72,21 @@ contextBridge.exposeInMainWorld('resenhaDesktop', {
   selectScreenSource: (sourceId, withAudio) =>
     ipcRenderer.invoke('desktop:select-source', { sourceId, withAudio }),
   loopback: {
-    start: (sourceId, opts) =>
-      ipcRenderer.invoke('desktop:start-loopback', {
+    start: (sourceId, opts) => {
+      // Open the port from the renderer before the helper starts. Shared
+      // texture delivery can stall main-to-renderer IPC during native video.
+      if (opts?.directPCM && videoSession) {
+        const { port1, port2 } = new MessageChannel();
+        ipcRenderer.postMessage('desktop:pcm-connect', null, [port1]);
+        window.postMessage('resenhacast:pcm-port', window.location.origin, [port2]);
+      }
+      return ipcRenderer.invoke('desktop:start-loopback', {
         sourceId,
         audioMode: opts?.audioMode,
         audioTargetSourceId: opts?.audioTargetSourceId,
         directPCM: opts?.directPCM === true,
-      }),
+      });
+    },
     stop: () => ipcRenderer.invoke('desktop:stop-loopback'),
     onData: (cb) => {
       const handler = (_ev, chunk) => cb(chunk);

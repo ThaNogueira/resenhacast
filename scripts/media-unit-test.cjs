@@ -457,3 +457,62 @@ checkSender().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });
+
+// The native-window path must hand the PCM port to the worklet before starting capture.
+async function testWindowAudioBridge() {
+  const { MessageChannel } = require('node:worker_threads');
+  const { once } = require('node:events');
+  const events = [];
+  const sink = new Processor();
+  let api, sender;
+  const electron = {
+    contextBridge: { exposeInMainWorld: (_, bridge) => { api = bridge; } },
+    sharedTexture: { setSharedTextureReceiver() {} },
+    ipcRenderer: {
+      on() {}, send() {},
+      postMessage(name, _, [port]) { events.push(name); sender = port; },
+      invoke(name) {
+        events.push(name);
+        return name === 'desktop:video-start' ? new Promise(() => {}) : Promise.resolve({ ok: true });
+      },
+    },
+  };
+  vm.runInNewContext(fs.readFileSync('desktop/src/preload.js', 'utf8'), {
+    require: name => { assert.equal(name, 'electron'); return electron; },
+    process: { platform: 'win32' }, MessageChannel,
+    window: {
+      location: { origin: 'http://localhost' },
+      postMessage(name, origin, [port]) {
+        assert.equal(origin, 'http://localhost');
+        events.push(name);
+        sink.port.onmessage({ data: { port } });
+      },
+    },
+  });
+  try {
+    await api.windowVideo.start('window:1:0', 'fixture');
+    await api.loopback.start('window:1:0', { directPCM: true });
+    assert.deepEqual(events, ['desktop:video-start', 'desktop:pcm-connect', 'resenhacast:pcm-port', 'desktop:start-loopback']);
+    assert.deepEqual(await once(sender, 'message', { signal: AbortSignal.timeout(2000) }), ['ready']);
+    const samples = new Float32Array(1920 * 2);
+    for (let i = 0; i < samples.length; i += 2) {
+      samples[i] = 0.25;
+      samples[i + 1] = -0.125;
+    }
+    const delivered = once(sink.direct, 'message', { signal: AbortSignal.timeout(2000) });
+    sender.postMessage(new Uint8Array(samples.buffer));
+    await delivered;
+    const output = [new Float32Array(128), new Float32Array(128)];
+    sink.process([], [output]);
+    assert(output[0].every(n => n === 0.25) && output[1].every(n => n === -0.125));
+    api.windowVideo.stop('fixture');
+    events.length = 0;
+    await api.loopback.start('window:1:0', { directPCM: true });
+    assert.deepEqual(events, ['desktop:start-loopback']);
+    console.log('PASS: simulated Electron IPC, real MessageChannel, stereo samples in the PCM worklet');
+  } finally {
+    sender?.close();
+    sink.port.onmessage({ data: 'stop' });
+  }
+}
+testWindowAudioBridge().catch(error => { console.error(error); process.exitCode = 1; });

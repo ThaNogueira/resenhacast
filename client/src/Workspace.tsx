@@ -12,6 +12,7 @@ import {
 import { RezenhexLogo, RezenhexMascot } from './Rezenhex';
 import { BRAND_ASSETS } from './brand';
 import { formatResenxSnippet, RESENX_AVATAR, RESENX_BOT_ID } from './ResenXViews';
+import { GameActivityCard, LiveGames, IcControllerBlue, InlineGameStatus } from './GamePresenceViews';
 import {
   DEFAULT_AUDIO_PREFERENCES,
   effectiveNoiseEngine,
@@ -29,11 +30,11 @@ import { Signaling } from './signaling';
 import {
   api, ApiError, hasPermMask, PERM, type User, type Community, type Detail, type Category, type Channel, type Member,
   type ServerRole, type Voice, type Message, type Event, type RadioState, type StreamViewer, type FriendsState, type DmThread,
-  type ExpressionsState, type PresencePreference, type PresenceStatus, type UserCosmetics,
+  type ExpressionsState, type PresencePreference, type PresenceStatus, type UserCosmetics, type GameActivity,
 } from './community';
 import './workspace.css';
 import { FilePreview } from './ChatExtras';
-import type { DesktopUpdaterState } from './vite-env';
+import type { DesktopDetectedGame, DesktopUpdaterState } from './vite-env';
 import type { CallLayout } from './CallStage';
 import { ChatPanel, createChatDraft } from './ChatPanel';
 import { ConversationTabs, targetKey, type ConversationTab, type TabTarget } from './ConversationTabs';
@@ -657,7 +658,13 @@ const MemberRow = memo(function MemberRow({
             <ServerTagBadge tag={member.server_tag} />
             {member.role === 'owner' && <b title="Owner"> ♛</b>}
           </strong>
-          <small>{inVoice ? 'Em voz' : (member.custom_status || (pStatus === 'dnd' ? 'Não perturbar' : pStatus === 'idle' ? 'Ausente' : online ? 'Disponível' : 'Offline'))}</small>
+          {online && member.activity ? (
+            <small className="rc-sub-has-game">
+              <InlineGameStatus activity={member.activity} hasExtraStatus={Boolean(inVoice || member.custom_status)} />
+            </small>
+          ) : (
+            <small>{inVoice ? 'Em voz' : (member.custom_status || (pStatus === 'dnd' ? 'Não perturbar' : pStatus === 'idle' ? 'Ausente' : online ? 'Disponível' : 'Offline'))}</small>
+          )}
         </span>
       </button>
       {screenVoice && (actions.current.renderLive ? actions.current.renderLive(screenVoice) : (
@@ -1088,6 +1095,60 @@ export default function Workspace() {
   }, [discordCall, discordServer, discordChannel, discordStreaming, discordPeople]);
   useEffect(() => () => window.resenhaDesktop?.setDiscordCall?.(null), []);
   const socket = useRef<Signaling<Event> | null>(null);
+  const [gameClientId, setGameClientId] = useState('');
+  useEffect(() => {
+    const games = window.resenhaDesktop?.games;
+    if (!games || !user?.id || !gameClientId) return;
+    // One request at a time per socket. A late scan cannot restore a game after a clear.
+    let disposed = false, busy = false, changed = false;
+    let pending: DesktopDetectedGame | null | undefined;
+    let retry: number | undefined;
+    async function sendLatest() {
+      if (busy || disposed || pending === undefined) return;
+      busy = true;
+      const game = pending;
+      pending = undefined;
+      try {
+        await api('/auth/me/activity', 'PUT', {
+          clientId: gameClientId,
+          activity: game ? {
+            name: game.name, details: game.details, startedAt: game.startedAt,
+            steamAppId: game.steamAppId, extraCount: game.extraCount,
+          } : null,
+          iconDataUrl: game?.iconDataUrl,
+        });
+      } catch (error) {
+        if (!disposed && pending === undefined) {
+          if (error instanceof ApiError && error.status === 400 && game) {
+            pending = null;
+          } else if (!(error instanceof ApiError) || error.status === 429 || error.status >= 500) {
+            pending = game;
+            retry = window.setTimeout(() => {
+              retry = undefined;
+              void sendLatest();
+            }, error instanceof ApiError && error.status === 429 ? 60_000 : 5000);
+          }
+        }
+      } finally {
+        busy = false;
+        if (!disposed && pending !== undefined && retry === undefined) void sendLatest();
+      }
+    }
+    const unsubscribe = games.onActivity(game => {
+      changed = true;
+      pending = game;
+      window.clearTimeout(retry);
+      retry = undefined;
+      void sendLatest();
+    });
+    void games.getState().then(state => {
+      if (!disposed && !changed && state.enabled && state.current) {
+        pending = state.current;
+        void sendLatest();
+      }
+    }).catch(() => {});
+    return () => { disposed = true; window.clearTimeout(retry); unsubscribe(); };
+  }, [user?.id, gameClientId]);
   const userDockRef = useRef<HTMLDivElement>(null);
   const pendingChannelRef = useRef<{ serverId: string; channelId: string } | null>(null);
   const current = useRef({ user, serverId, selected, activeDmId, call, callView, prefs, deafened, micMuted, activeTabId });
@@ -1662,6 +1723,7 @@ export default function Workspace() {
   // Granular real-time WebSocket event handler (no full-page reload flicker)
   eventHandler.current = event => {
     if (event.type === 'ready') {
+      setGameClientId(typeof event.clientId === 'string' ? event.clientId : '');
       setRealtime(true);
       safe(loadServers);
       safe(loadFriends);
@@ -1801,6 +1863,9 @@ export default function Workspace() {
     else if (event.type === 'self:presence') {
       setUser(prev => prev ? { ...prev, presence_status: event.presence_status as PresencePreference } : prev);
     }
+    else if (event.type === 'self:activity') {
+      setUser(prev => prev ? { ...prev, activity: (event.activity as GameActivity | null) ?? null } : prev);
+    }
     else if (event.type === 'user:update' && event.user) {
       const u = event.user as User;
       setDmThreads(prev => prev.map(t => t.peer.id === u.id ? { ...t, peer: { ...t.peer, ...u } } : t));
@@ -1830,13 +1895,21 @@ export default function Workspace() {
         });
       } else if (event.type === 'presence:update') {
         const nextStatus = (event.presence_status as PresenceStatus | undefined) ?? (event.online ? 'online' : 'offline');
-        if (event.serverId) updateDetail(d => ({ ...d, members: d.members.map(m => m.id === event.userId ? { ...m, online: event.online, presence_status: nextStatus } : m) }));
-        setDmThreads(prev => prev.map(t => t.peer.id === event.userId ? { ...t, peer: { ...t.peer, online: event.online, presence_status: nextStatus } } : t));
+        const hasActField = 'activity' in event;
+        const nextAct = hasActField ? ((event.activity as GameActivity | null) ?? null) : undefined;
+        const patchAct = <T extends { online: boolean; presence_status?: PresenceStatus | PresencePreference; activity?: GameActivity | null }>(row: T): T => ({
+          ...row,
+          online: Boolean(event.online),
+          presence_status: nextStatus,
+          ...(hasActField ? { activity: event.online ? nextAct : null } : (!event.online ? { activity: null } : {})),
+        });
+        if (event.serverId) updateDetail(d => ({ ...d, members: d.members.map(m => m.id === event.userId ? patchAct(m) : m) }));
+        setDmThreads(prev => prev.map(t => t.peer.id === event.userId ? { ...t, peer: patchAct(t.peer) } : t));
         setFriendsState(prev => ({
           ...prev,
-          friends: prev.friends.map(f => f.id === event.userId ? { ...f, online: event.online, presence_status: nextStatus } : f),
-          incoming: prev.incoming.map(f => f.id === event.userId ? { ...f, online: event.online, presence_status: nextStatus } : f),
-          outgoing: prev.outgoing.map(f => f.id === event.userId ? { ...f, online: event.online, presence_status: nextStatus } : f),
+          friends: prev.friends.map(f => f.id === event.userId ? patchAct(f) : f),
+          incoming: prev.incoming.map(f => f.id === event.userId ? patchAct(f) : f),
+          outgoing: prev.outgoing.map(f => f.id === event.userId ? patchAct(f) : f),
         }));
       } else if (event.type === 'server:update') {
         if (event.serverId && event.serverId === current.current.call?.serverId) setCinemaRevision(n => n + 1);
@@ -2279,7 +2352,7 @@ export default function Workspace() {
       sig.onmessage = event => { if (!closed) eventHandler.current(event); };
       const reconnect = () => {
         if (closed) return;
-        setRealtime(false); endLocalCall();
+        setGameClientId(''); setRealtime(false); endLocalCall();
         window.clearTimeout(retry);
         retry = window.setTimeout(() => {
           api<{ user: User }>('/auth/me').then(() => connect()).catch(e => { if (e instanceof ApiError && e.status === 401) setUser(null); else reconnect(); });
@@ -2675,7 +2748,7 @@ export default function Workspace() {
   }
   async function logout() {
     await api('/auth/logout', 'POST', {});
-    endLocalCall(); socket.current?.close(); setUser(null); setServers([]); setDetail(null);
+    endLocalCall(); socket.current?.close(); setGameClientId(''); setServerDetails({}); setUser(null); setServers([]); setDetail(null);
     setFriendsState(EMPTY_FRIENDS); setDmThreads([]); setActiveDmId(''); setTabs(DEFAULT_TABS);
     setMiniProfile(null); setFullProfile(null); setSettings(false); setVoices([]);
     setUnreadChannels({}); setMentionChannels({}); setMentionToast(null);
@@ -2705,6 +2778,21 @@ export default function Workspace() {
 
   const activeDmThread = activeDmId ? dmThreads.find(t => t.id === activeDmId) || null : null;
   const dmPeer = activeDmThread?.peer;
+  const liveGames = useMemo(() => {
+    const games = new Map<string, GameActivity>();
+    if (!realtime) return games;
+    const update = (person: User) => {
+      if (person.activity && person.presence_status !== 'invisible' && person.presence_status !== 'offline') {
+        games.set(person.id, person.activity);
+      } else games.delete(person.id);
+    };
+    for (const server of Object.values(serverDetails)) server.members.forEach(update);
+    friendsState.friends.forEach(update);
+    dmThreads.forEach(thread => update(thread.peer));
+    detail?.members.forEach(update);
+    if (user) update(user);
+    return games;
+  }, [realtime, serverDetails, detail?.members, friendsState.friends, dmThreads, user]);
   const chatMembers = useMemo<Member[] | undefined>(() => dmPeer && user
     ? [
         { ...dmPeer, role: 'member', online: Boolean(dmPeer.online) },
@@ -2726,11 +2814,11 @@ export default function Workspace() {
   }, [detail?.members, detail?.roles]);
 
   const onlineFriends = useMemo(() => {
-    const onlinePeersMap = new Map<string, { id: string; display_name: string; avatar: string; username: string; serverId: string; serverName: string }>();
+    const onlinePeersMap = new Map<string, { id: string; display_name: string; avatar: string; username: string; serverId: string; serverName: string; activity?: GameActivity | null }>();
     Object.values(serverDetails).forEach(d => {
       d.members.forEach(m => {
         if (m.online && m.id !== user?.id && !onlinePeersMap.has(m.id)) {
-          onlinePeersMap.set(m.id, { id: m.id, display_name: m.display_name, avatar: m.avatar, username: m.username, serverId: d.server.id, serverName: d.server.name });
+          onlinePeersMap.set(m.id, { id: m.id, display_name: m.display_name, avatar: m.avatar, username: m.username, serverId: d.server.id, serverName: d.server.name, activity: m.activity });
         }
       });
     });
@@ -3096,7 +3184,7 @@ export default function Workspace() {
     || (!!activeDmThread && dmProfileOpen && !showCall)
     || (!activeDmThread && membersOpen);
 
-  return <div className={`rc-app-shell ${isDesktopApp ? 'is-desktop' : ''}`}>
+  return <LiveGames.Provider value={liveGames}><div className={`rc-app-shell ${isDesktopApp ? 'is-desktop' : ''}`}>
     {isDesktopApp && (
       <header className="rc-desktop-titlebar">
         <div className="rc-dt-brand">
@@ -3500,16 +3588,18 @@ export default function Workspace() {
                           onFocus={() => { setPipStreamKey(prev => prev === `screen:${v.userId}` ? null : prev); setCallView(true); }}
                           onStopWatch={() => unwatchStream(`screen:${v.userId}`)}
                         >
-                          <button onClick={e => { e.stopPropagation(); openInspect(v.userId, { x: e.clientX, y: e.clientY }); }} title={v.name}>
+                          <button onClick={e => { e.stopPropagation(); openInspect(v.userId, { x: e.clientX, y: e.clientY }); }} title={vMember?.activity ? `${v.name} · Jogando ${vMember.activity.name}` : v.name}>
                             <Avatar avatar={avatar(v.avatar, v.name)} size={24} speaking={v.speaking} />
                             <span><StyledDisplayName name={v.name} cosmetics={vMember?.cosmetics} />{v.userId === user.id ? ' (você)' : ''}</span>
+                            {vMember?.activity && <IcControllerBlue size={13} />}
                             {(!v.mic || v.deafened) && <IcMicOff size={17} />}{v.deafened && <IcHeadphonesOff size={17} />}{v.cam && <IcCam size={16} />}
                           </button>
                         </LiveBadge>
                       ) : (
-                        <button onClick={e => { e.stopPropagation(); openInspect(v.userId, { x: e.clientX, y: e.clientY }); }} title={v.name}>
+                        <button onClick={e => { e.stopPropagation(); openInspect(v.userId, { x: e.clientX, y: e.clientY }); }} title={vMember?.activity ? `${v.name} · Jogando ${vMember.activity.name}` : v.name}>
                           <Avatar avatar={avatar(v.avatar, v.name)} size={24} speaking={v.speaking} />
                           <span><StyledDisplayName name={v.name} cosmetics={vMember?.cosmetics} />{v.userId === user.id ? ' (você)' : ''}</span>
+                          {vMember?.activity && <IcControllerBlue size={13} />}
                           {(!v.mic || v.deafened) && <IcMicOff size={17} />}{v.deafened && <IcHeadphonesOff size={17} />}{v.cam && <IcCam size={16} />}
                         </button>
                       )}
@@ -3576,7 +3666,13 @@ export default function Workspace() {
                     />
                     <span className="rc-dm-link-copy">
                       <strong><StyledDisplayName name={thread.peer.display_name} cosmetics={thread.peer.cosmetics} /></strong>
-                      <small>{thread.peer.custom_status || (peerStatus === 'dnd' ? 'Não perturbar' : peerStatus === 'idle' ? 'Ausente' : thread.peer.online ? 'Disponível' : `@${thread.peer.username}`)}</small>
+                      {thread.peer.online && thread.peer.activity ? (
+                        <small className="rc-sub-has-game">
+                          <InlineGameStatus activity={thread.peer.activity} hasExtraStatus={Boolean(thread.peer.custom_status)} />
+                        </small>
+                      ) : (
+                        <small>{thread.peer.custom_status || (peerStatus === 'dnd' ? 'Não perturbar' : peerStatus === 'idle' ? 'Ausente' : thread.peer.online ? 'Disponível' : `@${thread.peer.username}`)}</small>
+                      )}
                     </span>
                     {unread > 0 && <span className="rc-unread-badge">{unread > 99 ? '99+' : unread}</span>}
                   </button>
@@ -3922,9 +4018,17 @@ export default function Workspace() {
                 </div>
               </form>
               <div className="rc-context-separator" />
+              {user.activity && user.presence_status !== 'invisible' && (
+                <div style={{ padding: '4px 12px 6px' }}>
+                  <GameActivityCard activity={user.activity} compact />
+                </div>
+              )}
               <div className="rc-self-pop-links">
                 <button type="button" onClick={() => { setSelfPopOpen(false); openInspect(user.id); }}>
                   <IcUser size={14} /> Meu perfil
+                </button>
+                <button type="button" onClick={() => { setSelfPopOpen(false); setSidebarOpen(false); setSettingsTab('games'); setSettings(true); }}>
+                  <IcControllerBlue size={14} /> Atividade de Jogos
                 </button>
                 <button type="button" onClick={() => { setSelfPopOpen(false); setSidebarOpen(false); setSettingsTab('cosmetics'); setSettings(true); }}>
                   <IcSparkles size={14} /> Cosméticos Nitro
@@ -3964,7 +4068,13 @@ export default function Workspace() {
               />
               <span>
                 <strong><StyledDisplayName name={user.display_name} cosmetics={user.cosmetics} /></strong>
-                <small>{call ? 'Em voz' : (user.custom_status || (user.presence_status === 'invisible' ? 'Invisível' : user.presence_status === 'dnd' ? 'Não perturbar' : user.presence_status === 'idle' ? 'Ausente' : 'Disponível'))}</small>
+                {user.activity && user.presence_status !== 'invisible' ? (
+                  <small className="rc-sub-has-game">
+                    <InlineGameStatus activity={user.activity} hasExtraStatus={Boolean(call || user.custom_status)} />
+                  </small>
+                ) : (
+                  <small>{call ? 'Em voz' : (user.custom_status || (user.presence_status === 'invisible' ? 'Invisível' : user.presence_status === 'dnd' ? 'Não perturbar' : user.presence_status === 'idle' ? 'Ausente' : 'Disponível'))}</small>
+                )}
               </span>
             </button>
             <div className="rc-self-controls">
@@ -4319,7 +4429,14 @@ export default function Workspace() {
                   {onlineFriends.map(f => (
                     <button key={f.id} type="button" className="rc-online-chip" onClick={e => openInspect(f.id, { x: e.clientX, y: e.clientY })}>
                       <Avatar avatar={avatar(f.avatar, f.display_name)} size={28} />
-                      <span><strong>{f.display_name}</strong><small>{f.serverName}</small></span>
+                      <span>
+                        <strong>{f.display_name}</strong>
+                        {f.activity ? (
+                          <small className="rc-sub-has-game"><InlineGameStatus activity={f.activity} /></small>
+                        ) : (
+                          <small>{f.serverName}</small>
+                        )}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -5105,5 +5222,5 @@ export default function Workspace() {
         />
       </Suspense>
     )}
-  </div>;
+  </div></LiveGames.Provider>;
 }

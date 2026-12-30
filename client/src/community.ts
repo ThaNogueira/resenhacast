@@ -16,6 +16,16 @@ export interface UserCosmetics {
   profile_surface?: ProfileSurface;
 }
 
+export interface GameActivity {
+  kind: 'game';
+  name: string;
+  details?: string;
+  startedAt: number;
+  iconUrl?: string;
+  steamAppId?: string;
+  extraCount?: number;
+}
+
 export interface User {
   id: string;
   username: string;
@@ -30,6 +40,7 @@ export interface User {
   profile_tag?: string;
   cosmetics?: UserCosmetics;
   presence_status?: PresenceStatus | PresencePreference;
+  activity?: GameActivity | null;
   created_at?: number;
   server_tag_id?: string | null;
   server_tag?: ServerTag | null;
@@ -356,7 +367,7 @@ export interface CartinhaConnectionState {
 export interface UserProfileData {
   user: User & { online: boolean };
   relationship: { status: RelationshipStatus; friends_since: number | null };
-  mutual_friends: { id: string; username: string; display_name: string; avatar: string; custom_status: string; profile_tag: string; cosmetics?: UserCosmetics; presence_status?: PresenceStatus; online: boolean }[];
+  mutual_friends: { id: string; username: string; display_name: string; avatar: string; custom_status: string; profile_tag: string; cosmetics?: UserCosmetics; presence_status?: PresenceStatus; activity?: GameActivity | null; online: boolean }[];
   mutual_servers: { id: string; name: string; icon: string; role: 'owner' | 'member' }[];
   owned_server_count: number;
   note: string;

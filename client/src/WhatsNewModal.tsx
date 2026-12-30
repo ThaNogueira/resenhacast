@@ -160,18 +160,16 @@ function HighlightPreview({
 
 function LatestReleaseStage() {
   const metrics = [
-    { label: "Windows", value: "1080p · 60 FPS", note: "Escolha uma janela de 1920 × 1080 e o modo Fluidez.", accent: "#a78bfa" },
-    { label: "Captura", value: "Automática", note: "Outras resoluções continuam usando a captura padrão.", accent: "#22d3ee" },
-    { label: "Chat", value: "Menos trabalho", note: "O chat agrupa atualizações durante rajadas de mensagens.", accent: "#34d399" },
+    { label: "Perfil", value: "Jogando", note: "Abra o perfil de um amigo para ver o jogo e há quanto tempo ele está jogando.", accent: "#39b9eb" },
+    { label: "Privacidade", value: "Você escolhe", note: "Desative a exibição nas configurações ou na bandeja do Windows.", accent: "#a78bfa" },
+    { label: "Lives", value: "Áudio da janela", note: "A correção de som da captura nativa requer o app atualizado.", accent: "#34d399" },
   ];
   return (
-    <div className="rc-wn-tech-stage" aria-label="Resumo das novidades v1.0.54">
+    <div className="rc-wn-tech-stage" aria-label="Resumo das novidades v1.0.55">
       <div className="rc-wn-tech-head">
         <span className="rc-live">NOVO</span>
-        <strong>Small Update 1.0.54</strong>
-        <span className="rc-wn-tech-chip">
-          Desempenho
-        </span>
+        <strong>ResenhaCast 1.0.55</strong>
+        <span className="rc-wn-tech-chip">Jogos e lives</span>
       </div>
       <div className="rc-wn-tech-list">
         {metrics.map((m) => (

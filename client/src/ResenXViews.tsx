@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type CSSProperties } from 'react';
+import { useContext, useEffect, useId, useState, type CSSProperties } from 'react';
 import { BRAND_ASSETS } from './brand';
 import { ServerTagBadge } from './components';
 import {
@@ -14,6 +14,7 @@ import {
   type UserCosmetics,
   type UserProfileData,
 } from './community';
+import { GameActivityCard, LiveGames } from './GamePresenceViews';
 import { AvatarWithCosmetics, ProfileEffectLayer, StyledDisplayName } from './cosmetics';
 import {
   CartinhaAvatar,
@@ -286,6 +287,7 @@ function ResenXProfileChatCard({
   avatarOf: (value: string, name: string) => string;
   onInspect: (userId: string, rect?: { x: number; y: number }) => void;
 }) {
+  const activity = useContext(LiveGames).get(target.id);
   const liveMember = members?.find(m => m.id === target.id);
   const [fetched, setFetched] = useState<UserProfileData | null>(() => profileMediaCache.get(target.id) || null);
 
@@ -385,6 +387,10 @@ function ResenXProfileChatCard({
             </div>
 
             {(u.bio || target.bio) && <p className="rc-mini-bio">{u.bio || target.bio}</p>}
+
+            {activity && (
+              <GameActivityCard activity={activity} />
+            )}
 
             {(u.created_at || target.created_at) ? (
               <div className="rc-mini-dates">

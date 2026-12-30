@@ -38,6 +38,8 @@ Fonte: `server/src/community.ts`. API JSON em `/api`, autenticação por cookie 
 | `POST /auth/login` | Público: login (username/email), password |
 | `POST /auth/reset-password` | Recebe `token` e `password` (8–128 caracteres). Uso único, sem login automático. Retorna 400 para link expirado, inválido ou usado. |
 | `GET /auth/me`, `POST /auth/logout` | Usuário autenticado; lê conta/revoga sessão |
+| `PUT /auth/me/presence` | Define preferência de presença (`online`, `idle`, `dnd`, `invisible`) e propaga `presence:update` |
+| `PUT /auth/me/activity`, `GET /activity-icon/:hash` | Atualiza ou limpa a atividade de jogo em memória (`name`, `details?`, `startedAt`, `steamAppId?`, `extraCount?` e `iconDataUrl?` PNG/JPEG/WebP <= 48 KB) vinculada ao WebSocket ativo. O corpo inclui o `clientId` de `ready`, `activity` (objeto ou `null`) e `iconDataUrl` opcional. Uma conexão inválida ou de outra sessão retorna 409. Somente amigos e membros em comum, sem bloqueio e fora do modo Invisível, veem o jogo e o ícone de outra pessoa |
 | `PATCH /auth/me` | `display_name`, avatar/banner dataURL JPG/PNG/WebP ou preset de banner (payload JSON até 350 KB), `bio` (300), `custom_status` (60), `pronouns`, `profile_color` e `profile_tag` |
 | `GET /users/:id/profile` | Autenticado (exige vínculo prévio: próprio usuário, amigo ou servidor em comum); perfil completo, relação/datas, amigos e servidores mútuos, nota privada do leitor e `cartinha` (quando conectado e visível) |
 | `GET /connections/cartinha`, `PATCH /connections/cartinha`, `DELETE /connections/cartinha` | Estado do vínculo, exibição no perfil e desvinculação. Ocultar a associação não altera a visibilidade de um álbum público no Cartinha. |
@@ -88,7 +90,7 @@ Embeds são leitura autenticada e não aceitam URL arbitrária: somente o proved
 
 ## WebSocket `/ws`
 
-Upgrade autenticado por sessão e origem. Reutiliza a biblioteca `ws`; não há polling. `ready {userId}` indica conexão pronta, após a qual o cliente sincroniza a estrutura uma vez. Após perda de conexão, reconecta e sincroniza novamente; chamada interrompida precisa ser reaberta explicitamente.
+Upgrade autenticado por sessão e origem. Reutiliza a biblioteca `ws`; não há polling. `ready {userId,clientId}` indica conexão pronta, após a qual o cliente sincroniza a estrutura uma vez. Após perda de conexão, reconecta e sincroniza novamente; chamada interrompida precisa ser reaberta explicitamente.
 
 Cliente → servidor: `voice:join {channelId}`, `voice:leave`, `voice:update {mic?,cam?,screen?,deafened?,speaking?}`, `typing:start {channelId?, dmThreadId?}`, `radio:set {stationName,streamUrl,favicon?}`, `reaction {emoji}`, `soundboard:play {soundId}`. Campos booleanos são validados; `radio:set` aceita apenas URLs `https://` (ou string vazia para parar) e mensagens JSON inválidas retornam erro e não derrubam o processo. Payload máximo 16 KiB, máximo 20 mensagens/segundo por socket.
 
@@ -98,7 +100,7 @@ Servidor → cliente:
 - `typing {serverId,channelId,userId,displayName}`.
 - `dm:new {threadId,message}`, `dm:update {threadId,message}`, `dm:delete {id,threadId}`, `dm:react {threadId,messageId,reactions}`, `dm:typing {threadId,userId,displayName}`.
 - `friend:update`, `user:update {user}`.
-- `server:update`, `expressions:update {serverId}`, `member:join`, `member:leave`, `member:update`, `presence:update {userId,online}`.
+- `server:update`, `expressions:update {serverId}`, `member:join`, `member:leave`, `member:update`, `presence:update {userId,online,presence_status,activity}`. A própria conta recebe `self:activity {activity}` mesmo quando está invisível.
 - `category:create`, `category:update`, `category:delete {categoryId}`.
 - `channel:create`, `channel:update`, `channel:delete {channelId}`.
 - `voice:joined {channelId,serverId,channelName,userId,lkUrl,lkToken}` somente para quem entrou.

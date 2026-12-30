@@ -198,7 +198,7 @@ try {
   await owner.request('/embeds/fxtwitter/not-a-status','GET',undefined,400);
   await owner.request('/embeds/instagram/not-a-reel!','GET',undefined,400);
   await owner.request('/embeds/unknown/2133370222585225415','GET',undefined,400);
-  const a=await wsClient(owner),b=await wsClient(member);await a.next('ready');await b.next('ready');
+  const a=await wsClient(owner),b=await wsClient(member);const {clientId}=await a.next('ready');await b.next('ready');
   const server=(await owner.request('/servers','POST',{name:"Big Pelota's Club"},201)).server;
   assert.equal((await outsider.request('/servers')).servers.length,0);
   await outsider.request(`/servers/${server.id}`,'GET',undefined,403);
@@ -358,12 +358,66 @@ try {
   await owner.request('/auth/me/presence','PUT',{status:'online'});
   const pOn=await b.next('presence:update');
   assert.equal(pOn.online,true);assert.equal(pOn.presence_status,'online');
+  // Game Rich Presence verification (icon cache, realtime WS broadcast, invisible privacy, clear)
+  const miniPng='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAALElEQVR42u3OMQEAAAgDoJfc6Bpjg4M0kS6BAAAAAAAAAAAAAAAAAAAA4G8BD6AAAZ7b7Y0AAAAASUVORK5CYII=';
+  const startedGameAt=Date.now()-29*60_000-43_000;
+  assert.ok(clientId);
+  await owner.request('/auth/me/activity','PUT',{activity:{name:'Sem conexão'}},409);
+  await member.request('/auth/me/activity','PUT',{clientId,activity:{name:'Outra conta'}},409);
+  const setActRes=await owner.request('/auth/me/activity','PUT',{clientId,
+    activity:{name:'Call of Duty®: Modern Warfare III',details:'Kill Confirmed',startedAt:startedGameAt,steamAppId:'1938090',extraCount:1},
+    iconDataUrl:miniPng,
+  });
+  assert.equal(setActRes.activity.name,'Call of Duty®: Modern Warfare III');
+  assert.equal(setActRes.activity.steamAppId,'1938090');
+  assert.equal(setActRes.activity.extraCount,1);
+  assert.match(setActRes.activity.iconUrl,/^\/api\/activity-icon\/[a-f0-9]{24}$/);
+  const pGame=await b.next('presence:update');
+  assert.equal(pGame.activity.name,'Call of Duty®: Modern Warfare III');
+  await anon.request(setActRes.activity.iconUrl.replace(/^\/api/,''),'GET',undefined,401);
+  const iconStatus=async account=>(await fetch(base+setActRes.activity.iconUrl,{headers:{Cookie:account.cookie}})).status;
+  assert.equal(await iconStatus(outsider),404);
+  const iconFetch=await fetch(`${base}${setActRes.activity.iconUrl}`,{headers:{Cookie:member.cookie}});
+  assert.equal(iconFetch.status,200);
+  assert.equal(iconFetch.headers.get('content-type'),'image/png');
+  assert.equal((await member.request(`/users/${ownerUser.id}/profile`)).user.activity.name,'Call of Duty®: Modern Warfare III');
+  assert.equal((await member.request(`/servers/${server.id}`)).members.find(m=>m.id===ownerUser.id).activity.name,'Call of Duty®: Modern Warfare III');
+  // Invisible mode must hide game activity publicly while keeping self state recoverable
+  await owner.request('/auth/me/presence','PUT',{status:'invisible'});
+  const pGameInv=await b.next('presence:update');
+  assert.equal(pGameInv.online,false);
+  assert.equal(pGameInv.activity,null);
+  assert.equal(await iconStatus(member),404);
+  assert.equal((await owner.request('/auth/me')).user.activity.startedAt,startedGameAt);
+  assert.equal((await member.request(`/users/${ownerUser.id}/profile`)).user.activity,null);
+  await owner.request('/auth/me/presence','PUT',{status:'online'});
+  const pGameBack=await b.next('presence:update');
+  assert.equal(pGameBack.online,true);
+  assert.equal(pGameBack.activity.name,'Call of Duty®: Modern Warfare III');
+  const gameProfile=(await member.request('/channels/'+textChannel.id+'/messages','POST',{content:'/perfil owner'},201)).message;
+  assert.equal('activity' in JSON.parse(gameProfile.content).target,false);
+  assert.equal((await b.next('message:new')).message.id,gameProfile.id);
+  await member.request('/messages/'+gameProfile.id,'DELETE');
+  assert.equal((await b.next('message:delete')).id,gameProfile.id);
+  const otherWindow=await wsClient(owner);
+  const otherId=(await otherWindow.next('ready')).clientId;
+  assert.equal((await b.next('presence:update')).activity.startedAt,startedGameAt);
+  await owner.request('/auth/me/activity','PUT',{clientId:otherId,activity:{name:'Segundo jogo'}});
+  assert.equal((await b.next('presence:update')).activity.name,'Segundo jogo');
+  otherWindow.ws.close();
+  assert.equal((await b.next('presence:update')).activity.startedAt,startedGameAt);
+  await owner.request('/auth/me/activity','PUT',{clientId:otherId,activity:null},409);
+  await owner.request('/auth/me/activity','PUT',{clientId,activity:null});
+  const pGameCleared=await b.next('presence:update');
+  assert.equal(pGameCleared.activity,null);
+  assert.equal(await iconStatus(member),404);
+  console.log('PASS: game activity, privacy, icon access, transient ResenX and multi-window reconnect');
   const snapshot=path.join(directory,'snapshot.sqlite');
   execFileSync(process.execPath,['dist/backup.js',snapshot],{cwd:fileURLToPath(new URL('../server/',import.meta.url)),env:{...process.env,DATABASE_PATH:dbPath},windowsHide:true,stdio:'pipe'});
   const restored=new DatabaseSync(snapshot,{readOnly:true});
   assert.equal(restored.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
   assert.equal(restored.prepare('SELECT count(*) AS n FROM messages').get().n,61);
-  assert.equal(restored.prepare('SELECT count(*) AS n FROM users').get().n,3);
+  assert.equal(restored.prepare("SELECT count(*) AS n FROM users WHERE id NOT LIKE 'bot:%'").get().n,3);
   restored.close();
   await owner.request(`/messages/${message.id}`,'DELETE');assert.equal((await b.next('message:delete')).id,message.id);
   const gif=Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64');

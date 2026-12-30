@@ -1,5 +1,12 @@
 # Histórico
 
+## 30/12/2026 — Web e Windows 1.0.55 em preparação
+
+- O app para Windows detecta jogos pelo executável, pelo catálogo e pelas bibliotecas locais. Em Configurações → Atividade de Jogos é possível desligar a detecção e cadastrar jogos. A bandeja do Windows também permite desativar o recurso.
+- Amigos e membros do mesmo servidor veem o jogo e o tempo de sessão no perfil, nas listas e no cartão do ResenX. O modo Invisível e o bloqueio ocultam a atividade. O comando `/perfil` não grava o jogo no histórico. O servidor recebe só os dados de exibição e o ícone, sem caminhos locais ou títulos das janelas.
+- Corrigida a abertura do canal de áudio no Windows para evitar lives sem som com a captura nativa de janela em 1080p60. O preload entrega a porta de áudio antes de iniciar o auxiliar de captura.
+- iOS preservado em 1.0.39 (40). Não há migração de banco.
+
 ## 30/12/2026 — Small Update 1.0.54 • Web e Windows • live e chat
 
 - O Desktop Windows 1.0.54 usa captura nativa de janelas compatíveis de 1920 × 1080 em 60 FPS com foco em movimento. Mantida a captura padrão para outras fontes. iOS mantido na versão 1.0.39 (40).
