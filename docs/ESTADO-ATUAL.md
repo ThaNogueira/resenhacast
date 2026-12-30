@@ -1,4 +1,10 @@
-# Estado verificado — 28–29/12/2026
+# Estado verificado — 28–30/12/2026
+
+## Produção de 30/12/2026 (01:56 UTC) — Small Update 1.0.53
+
+- Web e Windows no commit `76636fa3125f13a6a32059a55e8a688432f6cea1`. Imagem `sha256:77baa236bb6c12adce404ffce5649a4da33dd97e34567259ba73e15ae1972eb4`, build `5e0bff43c82a`. Sem alteração no iOS por solicitação explícita, mantido em 1.0.39 (40).
+- Backup em `/opt/resenhacast-backups/20261230T015403Z` com imagem, configuração sem data, manifesto anterior, Compose e SQLite online v15 verificado por quick_check. Teste isolado com health, FFmpeg e marcador de versão no cliente. Na troca não havia chamadas.
+- Servidor saudável, health local e HTTPS ok, página 200, sessão anônima 401, Caddy e LiveKit ativos. Updater 1.0.53 com instalador sem assinatura de 82.913.134 bytes, manifesto e blockmap conferidos por HTTPS. [Testes locais da atualização](DESEMPENHO-EVENTO.md).
 
 ## Produção de 29/12/2026 (21:04 UTC) — Cartinha e ResenX
 

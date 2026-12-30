@@ -1,6 +1,6 @@
 # Desempenho do chat e do compartilhamento no Windows
 
-Teste local de 29/12/2026. Base `50939ce` (aplicação publicada em `ccd0624`, Desktop 1.0.52). Alterações em desenvolvimento. [Dados por etapa](desempenho-evento.csv).
+Teste local de 29/12/2026. Base `50939ce` (aplicação publicada em `ccd0624`, Desktop 1.0.52). A variante de 5,2 Mbps foi publicada no Small Update 1.0.53. [Dados por etapa](desempenho-evento.csv).
 
 ## Resultado
 
@@ -35,4 +35,4 @@ Mantivemos 5,2 Mbps pela fila menor e pela resposta ao digitar no pico. A rodada
 
 ## Verificações
 
-Builds de cliente e servidor, smoke-test, media-unit, desktop-screen, desktop-audio, voice-clock, chat-timeline, stream-state, discord-presence, cinema-metadata e desktop-cosmetics. O teste de cosméticos exercita 48 linhas repetidas, interação por ponteiro e foco, pausa e retorno. O teste de captura em Electron usa uma cena sintética 720p60. Nenhum deploy integra esta medição.
+Builds de cliente e servidor, smoke-test, media-unit, desktop-screen, desktop-audio, voice-clock, chat-timeline, stream-state, discord-presence, cinema-metadata e desktop-cosmetics. O teste de cosméticos exercita 48 linhas repetidas, interação por ponteiro e foco, pausa e retorno. O teste de captura em Electron usa uma cena sintética 720p60. Medições anteriores ao deploy.
