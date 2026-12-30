@@ -1,6 +1,6 @@
 # Histórico
 
-## 30/12/2026 — Web e Windows 1.0.55 em preparação
+## 30/12/2026 — Web e Windows 1.0.55 em produção
 
 - O app para Windows detecta jogos pelo executável, pelo catálogo e pelas bibliotecas locais. Em Configurações → Atividade de Jogos é possível desligar a detecção e cadastrar jogos. A bandeja do Windows também permite desativar o recurso.
 - Amigos e membros do mesmo servidor veem o jogo e o tempo de sessão no perfil, nas listas e no cartão do ResenX. O modo Invisível e o bloqueio ocultam a atividade. O comando `/perfil` não grava o jogo no histórico. O servidor recebe só os dados de exibição e o ícone, sem caminhos locais ou títulos das janelas.

@@ -1,5 +1,12 @@
 # Estado verificado — 28–30/12/2026
 
+## Produção de 30/12/2026 (18:16 UTC) — Web e Windows 1.0.55
+
+- Commit `d8d5a77adf9d4c435edc9c016bcb1517976fb983`, imagem `sha256:509d0dcd8caf2ff5004f25a2a964b64b185b60b2b4c36ed4e39b0233d41175e0`, build `84f2b1155827`. iOS mantido em 1.0.39 (40), sem tag.
+- Backup `/opt/resenhacast-backups/20261230T181200Z` com imagem, configuração, manifesto anterior, Compose e SQLite online verificado com quick_check. Teste isolado aprovado. A troca interrompeu uma sala com cinco participantes. Volume e serviços Caddy e LiveKit preservados. Saúde local e HTTPS ok, página 200, sessão anônima 401.
+- Updater 1.0.55, instalador sem assinatura de 116.842.499 bytes, blockmap e manifesto conferidos por HTTPS. SHA-256 do instalador `685c000a1b29a053836b21b7e5af4fb31e7d7b5385725773026b99e5d7c9e964`.
+- Dois clientes locais com jogo simulado confirmaram perfil, relógio, invisibilidade, retorno e encerramento. Electron e Edge com vídeo de janela 1080p60 e fontes sintéticas receberam duas faixas com energia após ativação da reprodução pelo teste. Sem validação em partida real ou dois computadores.
+
 ## Produção de 30/12/2026 (13:15 UTC) — Small Update 1.0.54
 
 - Web e Windows no commit `05b87fea27acfff58f7a5829497044d8d37ba8fd`. Imagem `sha256:b8a392211edd07dd4d41fd247cdfe515d64a17311af0504b7617d02440833b82`, build `cb8adfdefb49`. iOS mantido em 1.0.39 (40) a pedido do usuário.
