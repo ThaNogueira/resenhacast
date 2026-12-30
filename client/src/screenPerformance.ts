@@ -11,31 +11,48 @@ export function captureRate(fps: number, _desktop?: boolean, _motion?: boolean) 
 export async function screenCodec(track: MediaStreamTrack, target: ScreenTarget, desktop = false): Promise<'h264' | 'vp8'> {
   try {
     const { width, height } = track.getSettings();
-    let contentType = 'video/H264';
+    const candidates: string[] = [];
     if (typeof RTCRtpSender !== 'undefined' && RTCRtpSender.getCapabilities) {
-      // LiveKit negotiates packetized baseline H.264 (42xxxx, packetization-mode=1).
-      // Querying bare 'video/H264' without profile-level-id hits software OpenH264
-      // in Chromium on Windows (forcing Web shares onto CPU VP8 instead of NVENC/AMF/QSV).
-      const baseline = RTCRtpSender.getCapabilities('video')?.codecs.find(codec =>
-        codec.mimeType.toLowerCase() === 'video/h264' &&
-        /(?:^|;)\s*packetization-mode=1(?:;|$)/i.test(codec.sdpFmtpLine ?? '') &&
-        /(?:^|;)\s*profile-level-id=42[0-9a-f]{4}(?:;|$)/i.test(codec.sdpFmtpLine ?? ''),
-      );
-      if (baseline?.sdpFmtpLine) {
-        const profile = baseline.sdpFmtpLine.match(/profile-level-id=([0-9a-f]{6})/i)?.[1];
-        if (profile) contentType += ';profile-level-id=' + profile + ';packetization-mode=1';
-      } else if (desktop) {
-        return 'vp8';
+      // LiveKit negotiates packetized H.264 (packetization-mode=1).
+      // Querying bare 'video/H264' without profile-level-id hits software OpenH264 in Chromium,
+      // and some Windows drivers list 42e01f (OpenH264, powerEfficient: false) ahead of 42001f /
+      // 4d001f / 640032 (MediaFoundation NVENC/AMF/QSV, powerEfficient: true). Probe hardware-backed
+      // profiles in priority order before falling back to VP8.
+      const profiles = new Set<string>();
+      for (const codec of RTCRtpSender.getCapabilities('video')?.codecs ?? []) {
+        if (codec.mimeType.toLowerCase() !== 'video/h264') continue;
+        const fmtp = codec.sdpFmtpLine ?? '';
+        if (!/(?:^|;)\s*packetization-mode=1(?:;|$)/i.test(fmtp)) continue;
+        const profile = fmtp.match(/profile-level-id=([0-9a-f]{6})/i)?.[1]?.toLowerCase();
+        if (profile && /^(?:42|4d|64)/.test(profile)) profiles.add(profile);
       }
+      const rank = (p: string) =>
+        p.startsWith('4200') ? 0 : p.startsWith('64') ? 1 : p.startsWith('4d') ? 2 : 3;
+      for (const profile of [...profiles].sort((a, b) => rank(a) - rank(b))) {
+        candidates.push(`video/H264;profile-level-id=${profile};packetization-mode=1`);
+      }
+      if (!candidates.length) {
+        if (desktop) return 'vp8';
+        candidates.push('video/H264');
+      }
+    } else {
+      candidates.push('video/H264');
     }
-    const result = await navigator.mediaCapabilities.encodingInfo({
-      type: 'webrtc',
-      video: {
-        contentType, width: width || target.width, height: height || target.height,
-        framerate: target.frameRate, bitrate: target.maxBitrate,
-      },
-    });
-    if (result.supported && result.powerEfficient && result.smooth) return 'h264';
+
+    for (const contentType of candidates) {
+      // Some drivers reject a single profile while supporting another.
+      const result = await navigator.mediaCapabilities.encodingInfo({
+        type: 'webrtc',
+        video: {
+          contentType,
+          width: width || target.width,
+          height: height || target.height,
+          framerate: target.frameRate,
+          bitrate: target.maxBitrate,
+        },
+      }).catch(() => null);
+      if (result?.supported && result.powerEfficient && result.smooth) return 'h264';
+    }
   } catch { /* Keep VP8 on unsupported platforms. */ }
   return 'vp8';
 }
@@ -94,13 +111,16 @@ export class UploadBudget {
 
   async observe(sender: RTCRtpSender, max: number, queueMs: number, sentBps: number, sourceFps?: number) {
     if (!Number.isFinite(sentBps) || sentBps <= 0 || queueMs < 0) return;
-    // Don't lock in the low throughput of the first keyframe / bandwidth probe.
-    if (++this.samples <= 2) return;
+    // Don't lock in the low throughput of the first keyframe / bandwidth probe,
+    // unless an extreme bufferbloat spike (>= 350 ms) is already stalling the pacer on sample 2.
+    ++this.samples;
+    if (this.samples === 1 || (this.samples === 2 && queueMs < 350)) return;
     // A draining queue needs no further cut. Avoid compounding a WebRTC
     // reduction or applying a new limit on each low-bandwidth probe.
     const draining = this.lastQueue > 0 && queueMs < this.lastQueue * 0.85;
     this.lastQueue = queueMs;
-    this.high = queueMs >= 65 && !draining ? this.high + 1 : 0;
+    const severeQueue = queueMs >= 350 && !draining;
+    this.high = severeQueue ? 2 : queueMs >= 65 && !draining ? this.high + 1 : 0;
     this.clear = queueMs < 25 ? this.clear + 1 : 0;
     // After a static/slow scene WebRTC's pacer may have learned a much lower
     // rate. Bound the first burst and ramp back quickly while the queue is empty.
@@ -294,7 +314,7 @@ export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, targe
       const dropped = expected >= 12 && frames < expected * 0.6;
       // WebRTC may report bandwidth while it is already maintaining frame cadence
       // by scaling down internally. Avoid a second reduction at the capture source.
-      if (desktop && packets >= 20 && current.totalPacketSendDelay != null &&
+      if ((desktop || useSender) && packets >= 20 && current.totalPacketSendDelay != null &&
           last.totalPacketSendDelay != null && current.bytesSent != null && last.bytesSent != null) {
         await upload.observe(sender, target.maxBitrate, 1000 * delay / packets,
           8 * (current.bytesSent - last.bytesSent) / seconds, motion ? input / seconds : undefined);

@@ -603,9 +603,69 @@ function Auth({ onLogin }: { onLogin: (user: User) => void }) {
 type MemberActions = {
   inspect: (id: string, point: { x: number; y: number }) => void;
   watch: (voice: Voice) => void;
+  getVoice?: (id: string) => Voice | undefined;
   contextMenu?: (member: Member, voice: Voice | undefined, point: { x: number; y: number }) => void;
   renderLive?: (voice: Voice) => ReactNode;
 };
+
+const EMPTY_TYPING_USERS: string[] = [];
+
+const MemberRow = memo(function MemberRow({
+  member,
+  online,
+  roleColor,
+  inVoice,
+  isSpeaking,
+  screenVoice,
+  actions,
+}: {
+  member: Member;
+  online: boolean;
+  roleColor?: string;
+  inVoice: boolean;
+  isSpeaking: boolean;
+  screenVoice?: Voice;
+  actions: { current: MemberActions };
+}) {
+  const np = member.cosmetics?.nameplate;
+  const pStatus = member.presence_status ?? (online ? 'online' : 'offline');
+  return (
+    <div
+      className={`rc-member ${online ? '' : 'offline'} ${np ? 'rc-has-nameplate' : ''}`}
+      onContextMenu={event => {
+        if (!actions.current.contextMenu) return;
+        event.preventDefault();
+        actions.current.contextMenu(member, actions.current.getVoice?.(member.id), { x: event.clientX, y: event.clientY });
+      }}
+    >
+      <NameplateBackdrop nameplate={np} />
+      <button onClick={e => actions.current.inspect(member.id, { x: e.clientX, y: e.clientY })}>
+        <AvatarWithCosmetics
+          avatar={avatar(member.avatar, member.display_name)}
+          name={member.display_name}
+          size={32}
+          speaking={isSpeaking}
+          cosmetics={member.cosmetics}
+          presenceStatus={pStatus}
+          showPresence
+          dotCutout="var(--bg-deep)"
+        />
+        <span>
+          <strong style={roleColor ? { color: roleColor } : undefined}>
+            <StyledDisplayName name={member.display_name} cosmetics={member.cosmetics} fallbackColor={roleColor} />
+            {member.profile_tag && <span className="rc-msg-user-tag">{member.profile_tag}</span>}
+            <ServerTagBadge tag={member.server_tag} />
+            {member.role === 'owner' && <b title="Owner"> ♛</b>}
+          </strong>
+          <small>{inVoice ? 'Em voz' : (member.custom_status || (pStatus === 'dnd' ? 'Não perturbar' : pStatus === 'idle' ? 'Ausente' : online ? 'Disponível' : 'Offline'))}</small>
+        </span>
+      </button>
+      {screenVoice && (actions.current.renderLive ? actions.current.renderLive(screenVoice) : (
+        <button type="button" className="rc-live" onClick={e => { e.stopPropagation(); actions.current.inspect(screenVoice.userId, { x: e.clientX, y: e.clientY }); }}>AO VIVO</button>
+      ))}
+    </div>
+  );
+});
 
 const MemberSections = memo(function MemberSections({ members, roles, voices, memberColorMap, actions }: {
   members: Member[];
@@ -637,45 +697,17 @@ const MemberSections = memo(function MemberSections({ members, roles, voices, me
       <h3 style={sec.color ? { color: sec.color } : undefined}>{sec.label} — {sec.members.length}</h3>
       {sec.members.map(member => {
         const v = byUser.get(member.id);
-        const roleColor = memberColorMap.get(member.id);
-        const np = member.cosmetics?.nameplate;
-        const pStatus = member.presence_status ?? (sec.online ? 'online' : 'offline');
         return (
-          <div
-            className={`rc-member ${sec.online ? '' : 'offline'} ${np ? 'rc-has-nameplate' : ''}`}
+          <MemberRow
             key={member.id}
-            onContextMenu={event => {
-              if (!actions.current.contextMenu) return;
-              event.preventDefault();
-              actions.current.contextMenu(member, v, { x: event.clientX, y: event.clientY });
-            }}
-          >
-            <NameplateBackdrop nameplate={np} />
-            <button onClick={e => actions.current.inspect(member.id, { x: e.clientX, y: e.clientY })}>
-              <AvatarWithCosmetics
-                avatar={avatar(member.avatar, member.display_name)}
-                name={member.display_name}
-                size={32}
-                speaking={!!v?.speaking}
-                cosmetics={member.cosmetics}
-                presenceStatus={pStatus}
-                showPresence
-                dotCutout="var(--bg-deep)"
-              />
-              <span>
-                <strong style={roleColor ? { color: roleColor } : undefined}>
-                  <StyledDisplayName name={member.display_name} cosmetics={member.cosmetics} fallbackColor={roleColor} />
-                  {member.profile_tag && <span className="rc-msg-user-tag">{member.profile_tag}</span>}
-                  <ServerTagBadge tag={member.server_tag} />
-                  {member.role === 'owner' && <b title="Owner"> ♛</b>}
-                </strong>
-                <small>{v ? 'Em voz' : (member.custom_status || (pStatus === 'dnd' ? 'Não perturbar' : pStatus === 'idle' ? 'Ausente' : sec.online ? 'Disponível' : 'Offline'))}</small>
-              </span>
-            </button>
-            {v?.screen && (actions.current.renderLive ? actions.current.renderLive(v) : (
-              <button type="button" className="rc-live" onClick={e => { e.stopPropagation(); actions.current.inspect(v.userId, { x: e.clientX, y: e.clientY }); }}>AO VIVO</button>
-            ))}
-          </div>
+            member={member}
+            online={sec.online}
+            roleColor={memberColorMap.get(member.id)}
+            inVoice={Boolean(v)}
+            isSpeaking={Boolean(v?.speaking)}
+            screenVoice={v?.screen ? v : undefined}
+            actions={actions}
+          />
         );
       })}
     </section>
@@ -996,26 +1028,59 @@ export default function Workspace() {
     ? new Set([user.id, ...voices.filter(v => v.channelId === discordCall.channelId).map(v => v.userId)]).size
     : 0;
   const discordStreaming = local.screenOn && !local.screenAudioOnly;
-  const activeScreenShare = local.screenOn;
   useEffect(() => {
-    if (!activeScreenShare) return;
-    // Freeze decorative UI animations, canvases and APNG decoders whenever the streamer is
-    // focused inside their game/app (Desktop & Web) so Chromium's GPU compositor drops to ~0 FPS.
-    const syncFocus = () => {
-      const inBackground = document.hidden || !document.hasFocus();
-      document.documentElement.toggleAttribute('data-game-background', inBackground);
+    // Keep media publishing independent from decorative motion and preview visibility.
+    const root = document.documentElement;
+    let acceptInitialState = true;
+    let desktopOccluded = false;
+    let desktopFocused: boolean | null = null;
+
+    const applyAttrs = () => {
+      const occluded = desktopOccluded || document.hidden;
+      const focused = desktopFocused !== null ? (!occluded && desktopFocused) : (!occluded && document.hasFocus());
+      const prevOccluded = root.hasAttribute('data-window-occluded');
+      root.toggleAttribute('data-window-occluded', occluded);
+      root.toggleAttribute('data-game-background', occluded || !focused);
+      if (prevOccluded !== occluded) {
+        window.dispatchEvent(new Event('rc:occlusionchange'));
+      }
     };
-    syncFocus();
-    window.addEventListener('blur', syncFocus);
-    window.addEventListener('focus', syncFocus);
-    document.addEventListener('visibilitychange', syncFocus);
+
+    const onDomFocusChange = () => {
+      acceptInitialState = false;
+      desktopFocused = null;
+      applyAttrs();
+    };
+
+    applyAttrs();
+    window.addEventListener('blur', onDomFocusChange);
+    window.addEventListener('focus', onDomFocusChange);
+    document.addEventListener('visibilitychange', applyAttrs);
+
+    const wc = window.resenhaDesktop?.windowControls;
+    const unsubVis = wc?.onVisibilityChange?.(({ occluded, focused }) => {
+      acceptInitialState = false;
+      desktopOccluded = occluded;
+      desktopFocused = focused;
+      applyAttrs();
+    });
+    void wc?.getVisibility?.().then(({ occluded, focused }) => {
+      if (!acceptInitialState) return;
+      desktopOccluded = occluded;
+      desktopFocused = focused;
+      applyAttrs();
+    }).catch(() => {});
+
     return () => {
-      document.documentElement.removeAttribute('data-game-background');
-      window.removeEventListener('blur', syncFocus);
-      window.removeEventListener('focus', syncFocus);
-      document.removeEventListener('visibilitychange', syncFocus);
+      acceptInitialState = false;
+      unsubVis?.();
+      root.removeAttribute('data-game-background');
+      root.removeAttribute('data-window-occluded');
+      window.removeEventListener('blur', onDomFocusChange);
+      window.removeEventListener('focus', onDomFocusChange);
+      document.removeEventListener('visibilitychange', applyAttrs);
     };
-  }, [activeScreenShare]);
+  }, []);
   useEffect(() => {
     window.resenhaDesktop?.setDiscordCall?.(discordCall && discordServer && discordChannel
       ? { server: discordServer, channel: discordChannel, streaming: discordStreaming, people: discordPeople, startedAt: discordCall.startedAt }
@@ -2681,6 +2746,55 @@ export default function Workspace() {
     return map;
   }, [user?.id, user?.cosmetics, detail?.members, dmPeer?.id, dmPeer?.cosmetics]);
 
+  const activeTypingUsers = useMemo(() => {
+    const map = activeDmId ? dmTypingMap[activeDmId] : selected ? typingMap[selected.id] : undefined;
+    if (!map) return EMPTY_TYPING_USERS;
+    const names = Object.values(map).map(x => x.name);
+    return names.length ? names : EMPTY_TYPING_USERS;
+  }, [activeDmId, dmTypingMap, selected, typingMap]);
+
+  const activeChatTarget = useMemo(
+    () => (activeDmThread ? { id: activeDmThread.id, name: activeDmThread.peer.display_name, type: 'text' as const } : selected),
+    [activeDmThread?.id, activeDmThread?.peer.display_name, selected],
+  );
+
+  const chatDispatchRef = useRef<{
+    onJumpedToMsg: () => void;
+    onTogglePin: (m: Message, pinned: boolean) => void;
+    onMarkRead: (maxId: number) => void;
+    onOlder: () => void;
+    onSend: (e: FormEvent, replyId?: number | null) => void;
+    onSendDirect: (content: string, replyId?: number | null) => Promise<void>;
+    onEdit: (id: number, content: string) => Promise<void>;
+    onRequestDelete: (m: Message) => void;
+    onToggleReaction: (id: number, emoji: string) => void;
+    onOpenEmoji: () => void;
+    onOpenServerExpressions: (tab: 'emojis' | 'stickers') => void;
+    onTyping: () => void;
+    onInspectAuthor: (uid: string, rect?: { x: number; y: number }) => void;
+    onOpenNewTab: (picked: TabTarget | { kind: 'dm-user'; userId: string; label: string; avatar?: string }) => void;
+    onOpenWhatsNew: () => void;
+  }>(null!);
+
+  const stableOnJumpedToMsg = useCallback(() => chatDispatchRef.current.onJumpedToMsg(), []);
+  const stableOnTogglePin = useCallback((m: Message, pinned: boolean) => chatDispatchRef.current.onTogglePin(m, pinned), []);
+  const stableOnMarkRead = useCallback((maxId: number) => chatDispatchRef.current.onMarkRead(maxId), []);
+  const stableOnOlder = useCallback(() => chatDispatchRef.current.onOlder(), []);
+  const stableOnSend = useCallback((e: FormEvent, replyId?: number | null) => chatDispatchRef.current.onSend(e, replyId), []);
+  const stableOnSendDirect = useCallback((content: string, replyId?: number | null) => chatDispatchRef.current.onSendDirect(content, replyId), []);
+  const stableOnEdit = useCallback((id: number, content: string) => chatDispatchRef.current.onEdit(id, content), []);
+  const stableOnRequestDelete = useCallback((m: Message) => chatDispatchRef.current.onRequestDelete(m), []);
+  const stableOnToggleReaction = useCallback((id: number, emoji: string) => chatDispatchRef.current.onToggleReaction(id, emoji), []);
+  const stableOnOpenEmoji = useCallback(() => chatDispatchRef.current.onOpenEmoji(), []);
+  const stableOnOpenServerExpressions = useCallback((tab: 'emojis' | 'stickers') => chatDispatchRef.current.onOpenServerExpressions(tab), []);
+  const stableOnTyping = useCallback(() => chatDispatchRef.current.onTyping(), []);
+  const stableOnInspectAuthor = useCallback((uid: string, rect?: { x: number; y: number }) => chatDispatchRef.current.onInspectAuthor(uid, rect), []);
+  const stableOnOpenNewTab = useCallback(
+    (picked: TabTarget | { kind: 'dm-user'; userId: string; label: string; avatar?: string }) => chatDispatchRef.current.onOpenNewTab(picked),
+    [],
+  );
+  const stableOnOpenWhatsNew = useCallback(() => chatDispatchRef.current.onOpenWhatsNew(), []);
+
   if (loading) return <div className="rc-loading"><RezenhexLogo size={76} variant="mascot" alt="Resenha Cast" /><p>Abrindo sua resenha…</p></div>;
   if (!user) return <Auth onLogin={setUser} />;
 
@@ -2755,10 +2869,6 @@ export default function Workspace() {
   const pendingFriendsCount = friendsState.incoming.length;
 
 
-  const activeTypingUsers = activeDmId
-    ? Object.values(dmTypingMap[activeDmId] || {}).map(x => x.name)
-    : selected ? Object.values(typingMap[selected.id] || {}).map(x => x.name) : [];
-
   const openInspect = (uid: string, rect?: { x: number; y: number }) => {
     if (uid === RESENX_BOT_ID) {
       setResenxProfile(true);
@@ -2787,6 +2897,7 @@ export default function Workspace() {
       const channel = detail?.channels.find(c => c.id === voice.channelId);
       if (channel) safe(() => joinVoice(channel, `screen:${voice.userId}`));
     },
+    getVoice: id => voices.find(v => v.userId === id),
     contextMenu: (member, v, point) => {
       const targetVoice: Voice = v || {
         userId: member.id,
@@ -2875,10 +2986,6 @@ export default function Workspace() {
     </div>
   ) : undefined;
 
-  const activeChatTarget = activeDmThread
-    ? { id: activeDmThread.id, name: activeDmThread.peer.display_name, type: 'text' as const }
-    : selected;
-
   const myPerms = detail?.server.my_permissions ?? (owner ? 255 : 0);
   const canManageServer = Boolean(detail && hasPermMask(myPerms, PERM.MANAGE_SERVER));
   const canManageChannels = Boolean(detail && hasPermMask(myPerms, PERM.MANAGE_CHANNELS));
@@ -2888,6 +2995,50 @@ export default function Workspace() {
   const myServerRoleIds = activeDmThread ? undefined : detail?.members.find(m => m.id === user.id)?.role_ids;
   // Never let a newly mounted panel measure or mark another conversation's rows.
   const historyReady = loadedConvoKey === activeConvoKey;
+
+  chatDispatchRef.current = {
+    onJumpedToMsg: () => setJumpToMsgId(null),
+    onTogglePin: (message, currentlyPinned) => safe(async () => {
+      const baseEp = activeDmThread ? `/dms/${activeDmThread.id}/pins/${message.id}` : `/channels/${selected!.id}/pins/${message.id}`;
+      await api(baseEp, currentlyPinned ? 'DELETE' : 'POST', {});
+      setNotice(currentlyPinned ? 'Mensagem desafixada.' : 'Mensagem fixada no canal!');
+    }),
+    onMarkRead: (maxId) => {
+      if (!historyReady) return;
+      activeLastReadId.current = Math.max(maxId, activeLastReadId.current);
+      if (activeDmThread) markDmRead(activeDmThread.id, maxId);
+      else if (selected) markChannelRead(selected.id, maxId);
+    },
+    onOlder: () => safe(older),
+    onSend: (e, replyId) => safe(() => sendMessage(e, replyId)),
+    onSendDirect: (content, replyId) => sendDirectMessage(content, replyId),
+    onEdit: async (id, content) => {
+      const editEndpoint = activeDmThread ? `/dm/messages/${id}` : `/messages/${id}`;
+      await api(editEndpoint, 'PATCH', { content });
+      setMessages(previous => previous.map(m => m.id === id ? { ...m, content, edited_at: Date.now() } : m));
+    },
+    onRequestDelete: (message) => openModal({ kind: 'delete-message', message }),
+    onToggleReaction: (id, emoji) => safe(() => api(activeDmThread ? `/dm/messages/${id}/reactions` : `/messages/${id}/reactions`, 'POST', { emoji })),
+    onOpenEmoji: () => setEmojiOpen(true),
+    onOpenServerExpressions: (tab) => setServerSettingsTab(tab),
+    onTyping: () => {
+      const now = Date.now();
+      if (now - lastTypingSent.current <= 2400) return;
+      lastTypingSent.current = now;
+      if (activeDmThread) socket.current?.send({ type: 'typing:start', dmThreadId: activeDmThread.id });
+      else if (selected) socket.current?.send({ type: 'typing:start', channelId: selected.id });
+    },
+    onInspectAuthor: (uid, rect) => openInspect(uid, rect),
+    onOpenNewTab: (picked) => {
+      if (picked.kind === 'dm-user') {
+        safe(() => openDmWithUser(picked.userId, { newTab: true }));
+      } else {
+        openTabForTarget(picked);
+      }
+    },
+    onOpenWhatsNew: () => setWhatsNewOpen(true),
+  };
+
   const renderChat = (compact = false) => (
     <ChatPanel
       key={activeConvoKey}
@@ -2921,40 +3072,21 @@ export default function Workspace() {
       lastReadId={historyReady ? activeLastReadId.current : 0}
       pinnedIds={pinnedIdSet}
       jumpToMsgId={jumpToMsgId}
-      onJumpedToMsg={() => setJumpToMsgId(null)}
+      onJumpedToMsg={stableOnJumpedToMsg}
       onNotice={setNotice}
-      onTogglePin={(message, currentlyPinned) => safe(async () => {
-        const baseEp = activeDmThread ? `/dms/${activeDmThread.id}/pins/${message.id}` : `/channels/${selected!.id}/pins/${message.id}`;
-        await api(baseEp, currentlyPinned ? 'DELETE' : 'POST', {});
-        setNotice(currentlyPinned ? 'Mensagem desafixada.' : 'Mensagem fixada no canal!');
-      })}
-      onMarkRead={(maxId) => {
-        if (!historyReady) return;
-        activeLastReadId.current = Math.max(maxId, activeLastReadId.current);
-        if (activeDmThread) markDmRead(activeDmThread.id, maxId);
-        else if (selected) markChannelRead(selected.id, maxId);
-      }}
-      onOlder={() => safe(older)}
-      onSend={(e, replyId) => safe(() => sendMessage(e, replyId))}
-      onSendDirect={(content, replyId) => sendDirectMessage(content, replyId)}
-      onEdit={async (id, content) => {
-        const editEndpoint = activeDmThread ? `/dm/messages/${id}` : `/messages/${id}`;
-        await api(editEndpoint, 'PATCH', { content });
-        setMessages(previous => previous.map(m => m.id === id ? { ...m, content, edited_at: Date.now() } : m));
-      }}
-      onRequestDelete={(message) => openModal({ kind: 'delete-message', message })}
-      onToggleReaction={(id, emoji) => safe(() => api(activeDmThread ? `/dm/messages/${id}/reactions` : `/messages/${id}/reactions`, 'POST', { emoji }))}
+      onTogglePin={stableOnTogglePin}
+      onMarkRead={stableOnMarkRead}
+      onOlder={stableOnOlder}
+      onSend={stableOnSend}
+      onSendDirect={stableOnSendDirect}
+      onEdit={stableOnEdit}
+      onRequestDelete={stableOnRequestDelete}
+      onToggleReaction={stableOnToggleReaction}
       onChooseFile={chooseFile}
-      onOpenEmoji={() => setEmojiOpen(true)}
-      onOpenServerExpressions={detail ? (tab) => setServerSettingsTab(tab) : undefined}
-      onTyping={() => {
-        const now = Date.now();
-        if (now - lastTypingSent.current <= 2400) return;
-        lastTypingSent.current = now;
-        if (activeDmThread) socket.current?.send({ type: 'typing:start', dmThreadId: activeDmThread.id });
-        else if (selected) socket.current?.send({ type: 'typing:start', channelId: selected.id });
-      }}
-      onInspectAuthor={(uid, rect) => openInspect(uid, rect)}
+      onOpenEmoji={stableOnOpenEmoji}
+      onOpenServerExpressions={detail ? stableOnOpenServerExpressions : undefined}
+      onTyping={stableOnTyping}
+      onInspectAuthor={stableOnInspectAuthor}
       composerRef={composerInput}
       selectionRef={selection}
     />
@@ -3050,18 +3182,12 @@ export default function Workspace() {
       onSetSwitcherOpen={setTabSwitcherOpen}
       onActivateTab={activateTab}
       onCloseTab={closeTab}
-      onOpenNewTab={(picked) => {
-        if (picked.kind === 'dm-user') {
-          safe(() => openDmWithUser(picked.userId, { newTab: true }));
-        } else {
-          openTabForTarget(picked);
-        }
-      }}
+      onOpenNewTab={stableOnOpenNewTab}
       avatarOf={avatar}
       initials={initials}
       showBrandTrigger={!isDesktopApp}
       versionLabel={desktopUpdater.version || APP_DISPLAY_VERSION}
-      onOpenWhatsNew={() => setWhatsNewOpen(true)}
+      onOpenWhatsNew={stableOnOpenWhatsNew}
     />
 
     <div className={`rc-workspace ${rightPanelVisible ? '' : 'without-members'} ${sidebarOpen ? 'sidebar-open' : ''} ${rightPanelVisible ? 'right-drawer-open' : ''}`}>

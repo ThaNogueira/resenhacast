@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import type {
   NameStyleEffect,
   NameStyleFont,
@@ -925,22 +925,269 @@ function readDomAvatarShape(): AvatarDecoShape {
   if (typeof document === "undefined") return "circle";
   const attr = document.documentElement.dataset.uiAvatarShape;
   if (attr === "rounded" || attr === "square") return attr;
-  const radius = getComputedStyle(document.documentElement).getPropertyValue("--ui-avatar-radius").trim();
+  const radius = document.documentElement.style.getPropertyValue("--ui-avatar-radius").trim()
+    || getComputedStyle(document.documentElement).getPropertyValue("--ui-avatar-radius").trim();
   if (radius.startsWith("2")) return "rounded";
   if (radius === "3px" || radius === "4px" || radius === "6px") return "square";
   return "circle";
 }
 
+let cachedAvatarShape: AvatarDecoShape = readDomAvatarShape();
+const avatarShapeListeners = new Set<() => void>();
+let avatarShapeObserver: MutationObserver | null = null;
+
+function subscribeAvatarShape(listener: () => void): () => void {
+  avatarShapeListeners.add(listener);
+  if (!avatarShapeObserver && typeof document !== "undefined" && typeof MutationObserver !== "undefined") {
+    cachedAvatarShape = readDomAvatarShape();
+    avatarShapeObserver = new MutationObserver(() => {
+      const next = readDomAvatarShape();
+      if (next !== cachedAvatarShape) {
+        cachedAvatarShape = next;
+        avatarShapeListeners.forEach((fn) => fn());
+      }
+    });
+    avatarShapeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-ui-avatar-shape", "style"],
+    });
+  }
+  return () => {
+    avatarShapeListeners.delete(listener);
+    if (avatarShapeListeners.size === 0 && avatarShapeObserver) {
+      avatarShapeObserver.disconnect();
+      avatarShapeObserver = null;
+    }
+  };
+}
+
+function getAvatarShapeSnapshot(): AvatarDecoShape {
+  return cachedAvatarShape;
+}
+
 function useAvatarShape(): AvatarDecoShape {
-  const [shape, setShape] = useState<AvatarDecoShape>(readDomAvatarShape);
+  return useSyncExternalStore(subscribeAvatarShape, getAvatarShapeSnapshot, () => "circle");
+}
+
+/* ---------- Shared UI Motion Pause Store & First-Frame Static Poster LRU Cache ---------- */
+function computeUiMotionPaused(): boolean {
+  if (typeof document === "undefined") return false;
+  const root = document.documentElement;
+  return (
+    document.hidden ||
+    root.hasAttribute("data-game-background") ||
+    root.hasAttribute("data-window-occluded") ||
+    root.dataset.perfAnimations === "off" ||
+    root.dataset.uiMotion === "reduced" ||
+    root.classList.contains("rc-perf-reduced") ||
+    root.classList.contains("rc-perf-off") ||
+    (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true)
+  );
+}
+
+let cachedMotionPaused = computeUiMotionPaused();
+const motionPausedListeners = new Set<() => void>();
+let motionPausedCleanup: (() => void) | null = null;
+
+function subscribeUiMotionPaused(listener: () => void): () => void {
+  motionPausedListeners.add(listener);
+  if (!motionPausedCleanup && typeof document !== "undefined") {
+    const sync = () => {
+      const next = computeUiMotionPaused();
+      if (next !== cachedMotionPaused) {
+        cachedMotionPaused = next;
+        motionPausedListeners.forEach((fn) => fn());
+      }
+    };
+    cachedMotionPaused = computeUiMotionPaused();
+    const obs = typeof MutationObserver !== "undefined" ? new MutationObserver(sync) : null;
+    obs?.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: [
+        "data-game-background",
+        "data-window-occluded",
+        "data-perf-animations",
+        "data-ui-motion",
+        "class",
+      ],
+    });
+    const mq = typeof window !== "undefined" ? window.matchMedia?.("(prefers-reduced-motion: reduce)") : null;
+    document.addEventListener("visibilitychange", sync);
+    mq?.addEventListener?.("change", sync);
+    motionPausedCleanup = () => {
+      obs?.disconnect();
+      document.removeEventListener("visibilitychange", sync);
+      mq?.removeEventListener?.("change", sync);
+    };
+  }
+  return () => {
+    motionPausedListeners.delete(listener);
+    if (motionPausedListeners.size === 0 && motionPausedCleanup) {
+      motionPausedCleanup();
+      motionPausedCleanup = null;
+    }
+  };
+}
+
+function useUiMotionPaused(): boolean {
+  return useSyncExternalStore(subscribeUiMotionPaused, () => cachedMotionPaused, () => false);
+}
+
+const MAX_POSTER_CACHE = 180;
+const posterCache = new Map<string, string>();
+const posterInflight = new Map<string, Promise<string>>();
+const retiredPosterBlobs: string[] = [];
+
+function rememberPoster(key: string, url: string) {
+  if (posterCache.has(key)) posterCache.delete(key);
+  posterCache.set(key, url);
+  while (posterCache.size > MAX_POSTER_CACHE) {
+    const oldestKey = posterCache.keys().next().value;
+    if (!oldestKey) break;
+    const evicted = posterCache.get(oldestKey);
+    posterCache.delete(oldestKey);
+    if (evicted && evicted.startsWith("blob:")) {
+      retiredPosterBlobs.push(evicted);
+      if (retiredPosterBlobs.length > 48) {
+        const oldBlob = retiredPosterBlobs.shift();
+        if (oldBlob) URL.revokeObjectURL(oldBlob);
+      }
+    }
+  }
+}
+
+function buildStaticPoster(src: string, maxW: number, maxH: number): Promise<string> {
+  const key = `${src}|${maxW}x${maxH}`;
+  const hit = posterCache.get(key);
+  if (hit) return Promise.resolve(hit);
+  const pending = posterInflight.get(key);
+  if (pending) return pending;
+  if (typeof document === "undefined" || typeof Image === "undefined") return Promise.resolve(src);
+
+  const task = new Promise<string>((resolve) => {
+    const img = new Image();
+    img.decoding = "async";
+    if (/^https?:\/\//i.test(src) && typeof location !== "undefined" && !src.startsWith(location.origin)) {
+      img.crossOrigin = "anonymous";
+    }
+    const finish = (resultUrl: string) => {
+      img.onload = null;
+      img.onerror = null;
+      try { img.src = ""; } catch {}
+      posterInflight.delete(key);
+      rememberPoster(key, resultUrl);
+      resolve(resultUrl);
+    };
+    img.onload = () => {
+      try {
+        const nw = img.naturalWidth || maxW;
+        const nh = img.naturalHeight || maxH;
+        const scale = Math.min(1, maxW / Math.max(1, nw), maxH / Math.max(1, nh));
+        const tw = Math.max(1, Math.round(nw * scale));
+        const th = Math.max(1, Math.round(nh * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = tw;
+        canvas.height = th;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          finish(src);
+          return;
+        }
+        ctx.clearRect(0, 0, tw, th);
+        ctx.drawImage(img, 0, 0, tw, th);
+        canvas.toBlob(
+          (blob) => {
+            if (blob) finish(URL.createObjectURL(blob));
+            else {
+              try { finish(canvas.toDataURL("image/png")); } catch { finish(src); }
+            }
+          },
+          "image/webp",
+          0.9,
+        );
+      } catch {
+        finish(src);
+      }
+    };
+    img.onerror = () => finish(src);
+    img.src = src;
+  });
+
+  posterInflight.set(key, task);
+  return task;
+}
+
+function useStaticPoster(src: string | undefined, enabled: boolean, maxW: number, maxH: number): string | undefined {
+  const key = src && enabled ? `${src}|${maxW}x${maxH}` : "";
+  const [poster, setPoster] = useState<{ key: string; url: string }>();
+
   useEffect(() => {
-    const sync = () => setShape(readDomAvatarShape());
-    sync();
-    const obs = new MutationObserver(sync);
-    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-ui-avatar-shape", "style"] });
-    return () => obs.disconnect();
-  }, []);
-  return shape;
+    if (!src || !enabled || !key) {
+      setPoster(undefined);
+      return;
+    }
+    const cached = posterCache.get(key);
+    if (cached) {
+      setPoster({ key, url: cached });
+      return;
+    }
+    let cancelled = false;
+    void buildStaticPoster(src, maxW, maxH).then((url) => {
+      if (!cancelled) setPoster({ key, url });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [src, enabled, key, maxW, maxH]);
+
+  return key ? (posterCache.get(key) ?? (poster?.key === key ? poster.url : undefined)) : undefined;
+}
+
+const ALWAYS_ANIMATE_SELECTOR =
+  ".rc-mini-card, .rc-full-profile, .rc-dm-profile-panel, .rc-self-pop, .rc-cosm-preview-card, .rc-forge-stage, .rc-rx-card";
+const HOVER_HOST_SELECTOR =
+  ".rc-message, .rc-member, .rc-dm-row, .rc-video-tile, .rc-self, .rc-cosm-tile, .rc-cosm-np-tile, .rc-cosm-bundle";
+
+function useInteractiveAnimation(
+  ref: { current: HTMLElement | null },
+  hasAnimatedAsset: boolean,
+  forceAnimated = false,
+): boolean {
+  const paused = useUiMotionPaused();
+  const [active, setActive] = useState(forceAnimated);
+
+  useEffect(() => {
+    if (!hasAnimatedAsset) {
+      setActive(false);
+      return;
+    }
+    if (forceAnimated) {
+      setActive(true);
+      return;
+    }
+    const el = ref.current;
+    if (!el) return;
+    if (el.closest(ALWAYS_ANIMATE_SELECTOR)) {
+      setActive(true);
+      return;
+    }
+    setActive(false);
+    const host = (el.closest(HOVER_HOST_SELECTOR) as HTMLElement | null) || el;
+    const onEnter = () => setActive(true);
+    const onLeave = () => setActive(false);
+    host.addEventListener("pointerenter", onEnter, { passive: true });
+    host.addEventListener("pointerleave", onLeave, { passive: true });
+    host.addEventListener("focusin", onEnter);
+    host.addEventListener("focusout", onLeave);
+    return () => {
+      host.removeEventListener("pointerenter", onEnter);
+      host.removeEventListener("pointerleave", onLeave);
+      host.removeEventListener("focusin", onEnter);
+      host.removeEventListener("focusout", onLeave);
+    };
+  }, [ref, hasAnimatedAsset, forceAnimated]);
+
+  return !paused && (forceAnimated || active);
 }
 
 function resolveShapedArtUrl(artUrl: string, shape: AvatarDecoShape): string {
@@ -1087,10 +1334,16 @@ function renderForgeSvg(motif: string, c1: string, c2: string, shape: AvatarDeco
   );
 }
 
-export function renderAvatarDecorationLayer(value?: string, shape: AvatarDecoShape = "circle"): ReactNode {
+export function renderAvatarDecorationLayer(
+  value?: string,
+  shape: AvatarDecoShape = "circle",
+  animated = false,
+  framePosterSrc?: string,
+): ReactNode {
   const frame = value && discordFrameById.get(value);
   if (frame) {
-    return <img src={frame.src} className="rc-discord-frame" alt="" aria-hidden="true" draggable={false} decoding="async" />;
+    const effectiveSrc = !animated && frame.animated && framePosterSrc ? framePosterSrc : frame.src;
+    return <img src={effectiveSrc} className="rc-discord-frame" alt="" aria-hidden="true" draggable={false} decoding="async" />;
   }
   const resolved = resolveForgeOrCatalog(value, AVATAR_DECOS, "orbital");
   if (!resolved) return null;
@@ -1104,8 +1357,9 @@ export function renderAvatarDecorationLayer(value?: string, shape: AvatarDecoSha
           alt=""
           aria-hidden="true"
           draggable={false}
+          decoding="async"
         />
-        {shape === "circle" && (
+        {shape === "circle" && animated && (
           <svg className="rc-avatar-deco is-circle" viewBox="0 0 100 100" aria-hidden="true">
             <g className="rc-deco-spin" opacity="0.65">
               <circle cx="14" cy="18" r="1.4" fill="#fff" />
@@ -1118,7 +1372,7 @@ export function renderAvatarDecorationLayer(value?: string, shape: AvatarDecoSha
       </>
     );
   }
-  return renderForgeSvg(resolved.motif, resolved.c1, resolved.c2, shape, true);
+  return renderForgeSvg(resolved.motif, resolved.c1, resolved.c2, shape, animated);
 }
 
 /* ---------- Live Miniature Icons for Visual Forge Studio ---------- */
@@ -1229,7 +1483,7 @@ export function ForgePlateThumb({ motif, c1, c2 }: { motif: string; c1: string; 
 }
 
 /* ---------- Avatar + Moldura Adaptativa + Proteção + Presença ---------- */
-export function AvatarWithCosmetics({
+export const AvatarWithCosmetics = memo(function AvatarWithCosmetics({
   avatar,
   name,
   size = 36,
@@ -1239,6 +1493,7 @@ export function AvatarWithCosmetics({
   dotCutout,
   className = "",
   speaking = false,
+  animated = false,
 }: {
   avatar: string;
   name: string;
@@ -1249,9 +1504,31 @@ export function AvatarWithCosmetics({
   dotCutout?: string;
   className?: string;
   speaking?: boolean;
+  animated?: boolean;
 }) {
+  const wrapRef = useRef<HTMLSpanElement>(null);
   const shape = useAvatarShape();
   const deco = cosmetics?.avatar_deco;
+  const discordFrame = deco ? discordFrameById.get(deco) : undefined;
+  const isImageSrc = Boolean(
+    avatar && (avatar.startsWith("data:") || avatar.startsWith("https://") || avatar.startsWith("http://") || /^\/[^/]/.test(avatar)),
+  );
+  const isAnimatedAvatarSrc = isImageSrc && /^(?:data:image\/(?:gif|apng);)|\.(?:gif|apng)(?:$|[?#])/i.test(avatar);
+  const hasAnimatedAsset = Boolean(discordFrame?.animated || isAnimatedAvatarSrc || (deco && !discordFrame));
+  const liveAnim = useInteractiveAnimation(wrapRef, hasAnimatedAsset, animated);
+  const framePoster = useStaticPoster(
+    discordFrame?.animated ? discordFrame.src : undefined,
+    Boolean(discordFrame?.animated) && !liveAnim,
+    160,
+    160,
+  );
+  const avatarPoster = useStaticPoster(
+    isAnimatedAvatarSrc ? avatar : undefined,
+    isAnimatedAvatarSrc && !liveAnim,
+    128,
+    128,
+  );
+
   const normalizedPresence: PresenceStatus =
     presenceStatus === "idle" || presenceStatus === "dnd"
       ? presenceStatus
@@ -1260,23 +1537,23 @@ export function AvatarWithCosmetics({
         : "offline";
 
   const dotSize = Math.max(8, Math.round(size * 0.3));
-  const isImageSrc = Boolean(
-    avatar && (avatar.startsWith("data:") || avatar.startsWith("https://") || avatar.startsWith("http://") || /^\/[^/]/.test(avatar)),
-  );
   const initial = (!isImageSrc && avatar ? avatar : (name || "?").trim().charAt(0).toUpperCase()) || "?";
+  const effectiveAvatarSrc = !liveAnim && isAnimatedAvatarSrc && avatarPoster ? avatarPoster : avatar;
 
   return (
     <span
+      ref={wrapRef}
       className={`rc-avatar-wrap ${speaking ? "speak-ring" : ""} ${className}`}
       style={{ width: size, height: size, ...(dotCutout ? { "--rc-dot-cutout": dotCutout } as CSSProperties : {}) }}
     >
       {isImageSrc ? (
         <img
-          src={avatar}
+          src={effectiveAvatarSrc}
           alt=""
           className="av-img"
           style={{ width: size, height: size }}
           loading="lazy"
+          decoding="async"
         />
       ) : (
         <span
@@ -1287,7 +1564,7 @@ export function AvatarWithCosmetics({
           {initial}
         </span>
       )}
-      {deco && renderAvatarDecorationLayer(deco, shape)}
+      {deco && renderAvatarDecorationLayer(deco, shape, liveAnim, framePoster)}
       {showPresence && (
         <span className="rc-avatar-presence-pin">
           <PresenceDot status={normalizedPresence} size={dotSize} />
@@ -1295,10 +1572,10 @@ export function AvatarWithCosmetics({
       )}
     </span>
   );
-}
+});
 
 /* ---------- Discord-Accurate 4-State Presence Dot ---------- */
-export function PresenceDot({
+export const PresenceDot = memo(function PresenceDot({
   status = "offline",
   size = 10,
   title,
@@ -1344,7 +1621,7 @@ export function PresenceDot({
       )}
     </span>
   );
-}
+});
 
 /* ---------- Styled Display Name with High Contrast Protection ---------- */
 function boostHexIfTooDark(hex?: string): string | undefined {
@@ -1358,7 +1635,7 @@ function boostHexIfTooDark(hex?: string): string | undefined {
   return `rgb(${lift(r)}, ${lift(g)}, ${lift(b)})`;
 }
 
-export function StyledDisplayName({
+export const StyledDisplayName = memo(function StyledDisplayName({
   name,
   cosmetics,
   fallbackColor,
@@ -1386,20 +1663,32 @@ export function StyledDisplayName({
       {name}
     </span>
   );
-}
+});
 
 /* ---------- Member Row / Dock Animated Nameplates ---------- */
-export function NameplateBackdrop({ nameplate }: { nameplate?: string }) {
+export const NameplateBackdrop = memo(function NameplateBackdrop({
+  nameplate,
+  animated = false,
+}: {
+  nameplate?: string;
+  animated?: boolean;
+}) {
+  const layerRef = useRef<HTMLSpanElement>(null);
   const resolved = resolveForgeOrCatalog(nameplate, NAMEPLATES, "waves");
+  const artUrl = resolved?.artUrl;
+  const liveAnim = useInteractiveAnimation(layerRef, Boolean(artUrl), animated);
+  const platePoster = useStaticPoster(artUrl, Boolean(artUrl) && !liveAnim, 320, 80);
+
   if (!resolved) return null;
-  const { motif, c1, c2, artUrl } = resolved;
+  const { motif, c1, c2 } = resolved;
   const style = { "--rc-np1": c1, "--rc-np2": c2 } as CSSProperties;
+  const effectiveArtUrl = !liveAnim && artUrl && platePoster ? platePoster : artUrl;
 
   return (
-    <span className="rc-nameplate-layer" style={style} aria-hidden="true">
-      {artUrl ? (
+    <span ref={layerRef} className="rc-nameplate-layer" style={style} aria-hidden="true">
+      {effectiveArtUrl ? (
         <>
-          <span className="rc-nameplate-photo" style={{ backgroundImage: `url("${artUrl}")` }} />
+          <span className="rc-nameplate-photo" style={{ backgroundImage: `url("${effectiveArtUrl}")` }} />
           <span className="rc-nameplate-ambient" />
         </>
       ) : (
@@ -1440,7 +1729,7 @@ export function NameplateBackdrop({ nameplate }: { nameplate?: string }) {
       <span className="rc-nameplate-shimmer" />
     </span>
   );
-}
+});
 
 /* ---------- Smooth Outer-Border & Corner Particle VFX Canvas ---------- */
 function ProfileEffectCanvas({ motif, c1, c2, hasArt }: { motif: string; c1: string; c2: string; hasArt?: boolean }) {
@@ -1655,6 +1944,7 @@ function ProfileEffectCanvas({ motif, c1, c2, hasArt }: { motif: string; c1: str
     const isPausedByFocus = () =>
       document.hidden ||
       root.hasAttribute("data-game-background") ||
+      root.hasAttribute("data-window-occluded") ||
       root.dataset.perfAnimations === "off" ||
       root.dataset.uiMotion === "reduced";
 
@@ -1685,7 +1975,7 @@ function ProfileEffectCanvas({ motif, c1, c2, hasArt }: { motif: string; c1: str
       mo = new MutationObserver(syncLoop);
       mo.observe(root, {
         attributes: true,
-        attributeFilter: ["data-game-background", "data-perf-animations", "data-ui-motion", "class"],
+        attributeFilter: ["data-game-background", "data-window-occluded", "data-perf-animations", "data-ui-motion", "class"],
       });
       document.addEventListener("visibilitychange", syncLoop);
     }
@@ -1811,7 +2101,9 @@ function AnimatedProfile({ id, duration, still }: { id: string; duration: number
       }
     };
     const update = () => {
-      const next = visible && !document.hidden && !motion.matches && !root.hasAttribute("data-game-background")
+      const next = visible && !document.hidden && !motion.matches
+        && !root.hasAttribute("data-game-background")
+        && !root.hasAttribute("data-window-occluded")
         && root.dataset.uiMotion !== "reduced"
         && root.dataset.perfAnimations !== "off" && !root.matches(".rc-perf-reduced,.rc-perf-off");
       if (enabled === next) return;
@@ -1825,7 +2117,7 @@ function AnimatedProfile({ id, duration, still }: { id: string; duration: number
     });
     observer.observe(layer);
     const preferences = new MutationObserver(update);
-    preferences.observe(root, { attributes: true, attributeFilter: ["data-game-background", "data-perf-animations", "data-ui-motion", "class"] });
+    preferences.observe(root, { attributes: true, attributeFilter: ["data-game-background", "data-window-occluded", "data-perf-animations", "data-ui-motion", "class"] });
     const onLoad = () => {
       clearTimeout(timer);
       timer = window.setTimeout(stop, duration + 100);

@@ -170,3 +170,7 @@ O Ateliê, editor de perfil, cartão rápido e menu pessoal usam a mesma reserva
 Ao abrir, AnimatedProfile em client/src/cosmetics.tsx lê o APNG com a sessão e o cache privado. Cada reprodução recebe uma URL de objeto própria para começar no primeiro quadro mesmo com outra instância aberta. O componente revoga a URL ao terminar, ocultar ou fechar. A preferência de movimento reduzido e a desativação de animações têm prioridade. Atualizações comuns do perfil não devem reiniciar a animação.
 
 Para conferir, usar uma conta de teste, salvar um efeito, fechar e reabrir rapidamente o mesmo perfil e passar ao modal completo. Verificar também uma janela baixa, texto longo e movimento reduzido. Em ambiente local, colocar a pasta profile-effects com os pares PNG/WebP do Git privado ao lado do SQLite de teste antes de iniciar o servidor. Manter os IDs de client/src/animatedProfiles.ts e o catálogo privado em sincronia.
+
+## Verificação de desempenho no Windows
+
+Rode `desktop\node_modules\.bin\electron.cmd scripts/desktop-cosmetics-test.cjs` para validar no Electron os cartazes estáticos compartilhados por 48 membros, interação, pausa e retomada. O teste usa arquivos locais e uma janela invisível. Veja também [a medição de estresse](DESEMPENHO-EVENTO.md).

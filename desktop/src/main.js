@@ -136,8 +136,21 @@ function createMainWindow() {
     },
   });
 
+  const sendWindowVisibility = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const occluded = mainWindow.isMinimized() || !mainWindow.isVisible();
+    const focused = !occluded && mainWindow.isFocused();
+    mainWindow.webContents.send('window:visibility', { occluded, focused });
+  };
+
   mainWindow.on('maximize', () => mainWindow?.webContents.send('window:maximized', true));
   mainWindow.on('unmaximize', () => mainWindow?.webContents.send('window:maximized', false));
+  mainWindow.on('minimize', sendWindowVisibility);
+  mainWindow.on('restore', sendWindowVisibility);
+  mainWindow.on('hide', sendWindowVisibility);
+  mainWindow.on('show', sendWindowVisibility);
+  mainWindow.on('focus', sendWindowVisibility);
+  mainWindow.on('blur', sendWindowVisibility);
 
   mainWindow.on('close', (e) => {
     if (!isQuitting && tray) {
@@ -151,7 +164,10 @@ function createMainWindow() {
     return { action: 'deny' };
   });
 
-  mainWindow.webContents.on('did-finish-load', () => sendUpdaterState({}));
+  mainWindow.webContents.on('did-finish-load', () => {
+    sendUpdaterState({});
+    sendWindowVisibility();
+  });
 
   mainWindow.once('ready-to-show', () => {
     if (splashWindow && !splashWindow.isDestroyed()) {
@@ -743,6 +759,10 @@ function setupIpc() {
     }
   });
   ipcMain.handle('window:is-maximized', () => Boolean(mainWindow?.isMaximized()));
+  ipcMain.handle('window:get-visibility', () => ({
+    occluded: Boolean(mainWindow && !mainWindow.isDestroyed() && (mainWindow.isMinimized() || !mainWindow.isVisible())),
+    focused: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized() && mainWindow.isFocused()),
+  }));
 
   ipcMain.handle('updater:state', () => updaterState);
   ipcMain.handle('updater:check', async () => {

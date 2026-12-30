@@ -1,5 +1,11 @@
 # Histórico
 
+## 29/12/2026 — Small Update 1.0.53 • Web e Windows • desempenho da interface e das chamadas
+
+- Molduras animadas e placas usam imagens estáticas compartilhadas em repouso. Interação e prévia reativam as animações. A janela minimizada ou na bandeja libera o vídeo local de visualização e preserva o envio da chamada e o PiP nativo.
+- Menos atualizações de componentes do chat e dos membros durante falas. Consulta de vários perfis H.264, alívio antecipado da fila RTP e teto de 5,2 Mbps no preset 1080p60.
+- [Comparação local com 18 mil mensagens por rodada](docs/DESEMPENHO-EVENTO.md). A carga de CPU caiu, mas o receptor ainda ficou abaixo de 60 FPS.
+
 ## 29/12/2026 — Integração Cartinha (cartinha.net) + Bot Geral ResenX (`/perfil` e `/cartinha`) • Web e Desktop 1.0.52 • iOS 1.0.39 (40)
 
 - Web e Desktop recebem o cartão horizontal com Cartinha+ junto ao nome, música sob demanda e atualização manual. O histórico lê apenas a cópia local. O iOS acompanha o build sem alteração de interface nativa.

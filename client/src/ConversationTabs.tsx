@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Avatar } from './components';
 import type { Community, Detail, DmThread, FriendEntry } from './community';
 import { IcClose, IcPin, IcPlus, IcSearch, IcUsers, IcVolume } from './icons';
@@ -30,7 +30,7 @@ export function targetKey(target: TabTarget): string {
   return target.kind;
 }
 
-export function ConversationTabs({
+export const ConversationTabs = memo(function ConversationTabs({
   tabs,
   activeTabId,
   unreadChannels,
@@ -386,4 +386,4 @@ export function ConversationTabs({
       )}
     </>
   );
-}
+});

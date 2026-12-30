@@ -163,6 +163,13 @@ async function checkSender() {
   assert.equal(maxBitrate, 3000000);
   for (let i = 0; i < 3; i++) await resume.observe(wire, 8000000, 2, maxBitrate, 48);
   assert.equal(maxBitrate, 8000000);
+  // Extreme startup bufferbloat (>= 350 ms, e.g. 714 ms pacer spike) must cut on sample 2 without waiting 10s
+  const spike = new api.UploadBudget();
+  maxBitrate = 5200000;
+  await spike.observe(wire, 5200000, 714, 5800000);
+  assert.equal(maxBitrate, 5200000, 'sample 1 still ignores initial keyframe burst');
+  await spike.observe(wire, 5200000, 714, 5800000);
+  assert(maxBitrate < 5200000, 'sample 2 immediately relieves >= 350ms bufferbloat spike');
   const applied = [];
   const widths = [];
   const track = {
@@ -175,7 +182,7 @@ async function checkSender() {
       applied.push(frameRate.max);
     },
   };
-  const target = Object.freeze({ width: 1920, height: 1080, frameRate: 60, maxBitrate: 6000000 });
+  const target = Object.freeze({ width: 1920, height: 1080, frameRate: 60, maxBitrate: 5200000 });
   assert.equal(await api.screenCodec(track, target), 'h264');
   capabilities.encodingInfo = async () => ({ supported: true, smooth: true, powerEfficient: false });
   assert.equal(await api.screenCodec(track, target), 'vp8');
@@ -185,6 +192,17 @@ async function checkSender() {
   });
   assert.equal(await api.screenCodec(track, target, true), 'h264');
   assert.equal(await api.screenCodec(track, target, false), 'h264');
+  // Even if only High Profile (640032) is marked powerEfficient by a driver, hardware H.264 is still detected
+  capabilities.encodingInfo = async ({video}) => ({
+    supported: true, smooth: true,
+    powerEfficient: video.contentType === 'video/H264;profile-level-id=640032;packetization-mode=1',
+  });
+  assert.equal(await api.screenCodec(track, target, true), 'h264');
+  capabilities.encodingInfo = async ({video}) => {
+    if (/42001f/.test(video.contentType)) throw Error('rejected baseline');
+    return { supported: true, smooth: true, powerEfficient: /640032/.test(video.contentType) };
+  };
+  assert.equal(await api.screenCodec(track, target, true), 'h264', 'one rejected profile must not cancel the remaining probes');
   capabilities.encodingInfo = async () => { throw Error('no WebRTC capabilities'); };
   assert.equal(await api.screenCodec(track, target, true), 'vp8');
   let samples = 0;

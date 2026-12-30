@@ -45,6 +45,8 @@ export interface ResenhaDesktopBridge {
     close: () => void;
     isMaximized: () => Promise<boolean>;
     onMaximizeChange: (cb: (maximized: boolean) => void) => () => void;
+    getVisibility?: () => Promise<{ occluded: boolean; focused: boolean }>;
+    onVisibilityChange?: (cb: (state: { occluded: boolean; focused: boolean }) => void) => () => void;
   };
   updater: {
     getState: () => Promise<DesktopUpdaterState>;

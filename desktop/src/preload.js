@@ -54,6 +54,15 @@ contextBridge.exposeInMainWorld('resenhaDesktop', {
       ipcRenderer.on('window:maximized', handler);
       return () => ipcRenderer.removeListener('window:maximized', handler);
     },
+    getVisibility: () => ipcRenderer.invoke('window:get-visibility'),
+    onVisibilityChange: (cb) => {
+      const handler = (_ev, payload) => cb({
+        occluded: Boolean(payload?.occluded),
+        focused: Boolean(payload?.focused),
+      });
+      ipcRenderer.on('window:visibility', handler);
+      return () => ipcRenderer.removeListener('window:visibility', handler);
+    },
   },
   updater: {
     getState: () => ipcRenderer.invoke('updater:state'),

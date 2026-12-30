@@ -160,17 +160,17 @@ function HighlightPreview({
 
 function LatestReleaseStage() {
   const metrics = [
-    { label: "Conexão Cartinha", value: "Perfil & Chaveiro", note: "Moldura, banner, níveis, obras hexagonais e cartas 3D", accent: "#a78bfa" },
-    { label: "Bot ResenX", value: "/perfil · /cartinha", note: "Autocomplete com / em canais e mensagens diretas", accent: "#22d3ee" },
-    { label: "Verificação", value: "Código na bio", note: "Vincule seu @ em Configurações → Conexões", accent: "#34d399" },
+    { label: "Janela minimizada", value: "Prévia pausada", note: "A transmissão continua para quem está assistindo.", accent: "#a78bfa" },
+    { label: "Perfis", value: "Animação ao interagir", note: "Passe o mouse sobre uma moldura ou abra o perfil.", accent: "#22d3ee" },
+    { label: "Compartilhamento", value: "H.264", note: "O app verifica mais opções de aceleração por hardware.", accent: "#34d399" },
   ];
   return (
-    <div className="rc-wn-tech-stage" aria-label="Resumo das novidades v1.0.52">
+    <div className="rc-wn-tech-stage" aria-label="Resumo das novidades v1.0.53">
       <div className="rc-wn-tech-head">
         <span className="rc-live">NOVO</span>
-        <strong>Cartinha + Bot ResenX v1.0.52</strong>
+        <strong>Small Update 1.0.53</strong>
         <span className="rc-wn-tech-chip">
-          Comandos /
+          Desempenho
         </span>
       </div>
       <div className="rc-wn-tech-list">

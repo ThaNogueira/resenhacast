@@ -1,7 +1,7 @@
 import type { StudioTab as CosmeticsTab } from "./CosmeticsStudio";
 import type { UserCosmetics } from "./community";
 
-export const APP_DISPLAY_VERSION = "1.0.52";
+export const APP_DISPLAY_VERSION = "1.0.53";
 export const WHATS_NEW_STORAGE_KEY = "resenhacast:whats-new-seen";
 export const MAX_PATCH_NOTE_VERSIONS = 3;
 
@@ -122,12 +122,28 @@ export const WHATS_NEW_SHOWCASE_PRESETS: WhatsNewShowcasePreset[] = [
 // Mantém estritamente apenas as últimas 3 versões para consulta rápida sem poluir a interface.
 const RAW_PATCH_NOTES: PatchNoteRelease[] = [
   {
+    releaseId: "2026.12.29-small-update-v1.0.53",
+    version: "1.0.53",
+    commitShort: "atual",
+    folderTitle: "Página Principal · v1.0.53",
+    isLatest: true,
+    badgeLabel: "Small Update",
+    dateLabel: "29 de dezembro de 2026",
+    headline: "Menos trabalho em segundo plano",
+    summary: "O ResenhaCast economiza CPU quando você alterna entre a chamada e o jogo.",
+    bullets: [
+      "Molduras e placas ficam paradas em repouso e voltam a animar ao interagir com o perfil.",
+      "O chat e a lista de membros atualizam menos elementos quando alguém fala.",
+      "A transmissão reage mais cedo quando os pacotes de vídeo se acumulam.",
+    ],
+    items: [],
+  },
+  {
     releaseId: "2026.12.29-cartinha-resenx-v1.0.52",
     version: "1.0.52",
-    commitShort: "atual",
-    folderTitle: "Página Principal · v1.0.52",
-    isLatest: true,
-    badgeLabel: "Última versão",
+    commitShort: "ccd0624",
+    folderTitle: "v1.0.52",
+    badgeLabel: "Versão anterior",
     dateLabel: "29 de Dezembro de 2026",
     headline: "Integração com o Cartinha & Bot Geral ResenX (/perfil e /cartinha)",
     summary:

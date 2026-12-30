@@ -117,16 +117,24 @@ export function StreamPip({
 
   // Measure real video dimensions so the PiP scales proportionally with zero black bars.
   useEffect(() => {
+    if (hidden) return;
+    const video = bodyRef.current?.querySelector('video') as HTMLVideoElement | null;
     const measure = () => {
-      const video = bodyRef.current?.querySelector('video') as HTMLVideoElement | null;
-      if (video && video.videoWidth > 0 && video.videoHeight > 0) {
-        const next = video.videoWidth / video.videoHeight;
+      const v = video || (bodyRef.current?.querySelector('video') as HTMLVideoElement | null);
+      if (v && v.videoWidth > 0 && v.videoHeight > 0) {
+        const next = v.videoWidth / v.videoHeight;
         setAspect((prev) => (Math.abs(prev - next) > 0.01 ? next : prev));
       }
     };
     measure();
-    const timer = window.setInterval(measure, 750);
-    return () => window.clearInterval(timer);
+    video?.addEventListener('loadedmetadata', measure);
+    video?.addEventListener('resize', measure);
+    const timer = window.setInterval(measure, 2000);
+    return () => {
+      video?.removeEventListener('loadedmetadata', measure);
+      video?.removeEventListener('resize', measure);
+      window.clearInterval(timer);
+    };
   }, [stream, kind, hidden]);
 
   useEffect(() => {

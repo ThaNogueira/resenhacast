@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { MediaVideo, DEFAULT_PREFS, type PeerAudioPrefs } from './components';
 import { AvatarWithCosmetics, StyledDisplayName } from './cosmetics';
 import type { RadioState, StreamViewer, UserCosmetics, Voice } from './community';
@@ -56,7 +56,7 @@ function StageIcon({
   );
 }
 
-export function CallStage({
+export const CallStage = memo(function CallStage({
   channelId,
   callPeers,
   cosmeticsByUser,
@@ -694,4 +694,4 @@ export function CallStage({
       </div>
     </div>
   );
-}
+});

@@ -66,16 +66,16 @@ export const QUALITIES: Record<
   Quality,
   { width: number; height: number; frameRate: number; maxBitrate: number; label: string }
 > = {
-  "480-30": { width: 854, height: 480, frameRate: 30, maxBitrate: 1_500_000, label: "480p · 30 fps" },
-  "480-60": { width: 854, height: 480, frameRate: 60, maxBitrate: 2_200_000, label: "480p · 60 fps" },
-  "720-30": { width: 1280, height: 720, frameRate: 30, maxBitrate: 3_000_000, label: "720p · 30 fps" },
-  "720-60": { width: 1280, height: 720, frameRate: 60, maxBitrate: 5_000_000, label: "720p · 60 fps" },
-  "1080-30": { width: 1920, height: 1080, frameRate: 30, maxBitrate: 5_500_000, label: "1080p · 30 fps" },
-  "1080-60": { width: 1920, height: 1080, frameRate: 60, maxBitrate: 9_000_000, label: "1080p · 60 fps" },
-  "1440-30": { width: 2560, height: 1440, frameRate: 30, maxBitrate: 8_000_000, label: "1440p · 30 fps" },
-  "1440-60": { width: 2560, height: 1440, frameRate: 60, maxBitrate: 12_000_000, label: "1440p · 60 fps" },
-  "native-30": { width: 0, height: 0, frameRate: 30, maxBitrate: 8_000_000, label: "Nativa · 30 fps" },
-  "native-60": { width: 0, height: 0, frameRate: 60, maxBitrate: 12_000_000, label: "Nativa · 60 fps" },
+  "480-30": { width: 854, height: 480, frameRate: 30, maxBitrate: 1_400_000, label: "480p · 30 fps" },
+  "480-60": { width: 854, height: 480, frameRate: 60, maxBitrate: 2_000_000, label: "480p · 60 fps" },
+  "720-30": { width: 1280, height: 720, frameRate: 30, maxBitrate: 2_500_000, label: "720p · 30 fps" },
+  "720-60": { width: 1280, height: 720, frameRate: 60, maxBitrate: 3_800_000, label: "720p · 60 fps" },
+  "1080-30": { width: 1920, height: 1080, frameRate: 30, maxBitrate: 3_800_000, label: "1080p · 30 fps" },
+  "1080-60": { width: 1920, height: 1080, frameRate: 60, maxBitrate: 5_200_000, label: "1080p · 60 fps" },
+  "1440-30": { width: 2560, height: 1440, frameRate: 30, maxBitrate: 6_000_000, label: "1440p · 30 fps" },
+  "1440-60": { width: 2560, height: 1440, frameRate: 60, maxBitrate: 8_000_000, label: "1440p · 60 fps" },
+  "native-30": { width: 0, height: 0, frameRate: 30, maxBitrate: 6_000_000, label: "Nativa · 30 fps" },
+  "native-60": { width: 0, height: 0, frameRate: 60, maxBitrate: 8_000_000, label: "Nativa · 60 fps" },
 };
 
 export function loadQuality(): Quality {
@@ -245,6 +245,7 @@ export class MediaRoom {
       this.onspeakers(new Set(speakers.map((s) => s.identity)));
     });
     room.on(RoomEvent.ConnectionQualityChanged, (q, participant) => {
+      if (this.qualityMap.get(participant.identity) === q) return;
       this.qualityMap.set(participant.identity, q);
       bump();
     });

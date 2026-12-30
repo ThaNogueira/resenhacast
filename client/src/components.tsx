@@ -95,8 +95,10 @@ export const MediaVideo = memo(function MediaVideo({
     };
     const update = () => {
       clearTimeout(release);
-      if (!visible && document.pictureInPictureElement !== el) {
-        // Avoid restarting the decoder on transient layout changes / fullscreen.
+      const occluded = document.hidden || document.documentElement.hasAttribute('data-window-occluded');
+      if ((!visible || occluded) && document.pictureInPictureElement !== el) {
+        // Avoid restarting the decoder on transient layout changes / fullscreen,
+        // while releasing video decode/compositor load when minimized or hidden to tray.
         if (attached) release = window.setTimeout(detach, 400);
         return;
       }
@@ -112,11 +114,15 @@ export const MediaVideo = memo(function MediaVideo({
     });
     el.addEventListener('enterpictureinpicture', update);
     el.addEventListener('leavepictureinpicture', update);
+    document.addEventListener('visibilitychange', update);
+    window.addEventListener('rc:occlusionchange', update);
     observer.observe(el);
     return () => {
       observer.disconnect();
       el.removeEventListener('enterpictureinpicture', update);
       el.removeEventListener('leavepictureinpicture', update);
+      document.removeEventListener('visibilitychange', update);
+      window.removeEventListener('rc:occlusionchange', update);
       clearTimeout(release);
       detach();
     };
