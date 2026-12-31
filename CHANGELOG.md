@@ -1,6 +1,6 @@
 # Histórico
 
-## 30/12/2026 — Web e Windows 1.0.56 • Layouts de chamadas (preparado para publicação)
+## 31/12/2026 — Web e Windows 1.0.56 • Layouts de chamadas em produção
 
 - Organize lives e câmeras com encaixe nas bordas, troca pelo centro, divisórias ajustáveis, janelas flutuantes e modelos salvos por conta e canal.
 - Clique no nome em **Ocultos** para recuperar uma live, câmera ou participante. Também dá para desfazer a ocultação, mostrar todos e restaurar o padrão pela barra superior.

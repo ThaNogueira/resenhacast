@@ -1,4 +1,11 @@
-# Estado verificado — 28–30/12/2026
+# Estado verificado — 28–31/12/2026
+
+## Produção de 31/12/2026 (04:17 UTC) — Web e Windows 1.0.56
+
+- Código `c17f7426765d4cd5df2b803f94ad7704f7c52e37`, imagem `sha256:5ab5514adf487cf67291fcf6b7884b5535be04d14ca80aac31741085c332b421`, build `3e67200f4bca`. iOS inalterado em 1.0.39 (40). Sem migração, sem as alterações de música.
+- Backup `/opt/resenhacast-backups/20261231T041445Z` com imagem, configuração, manifesto anterior, Compose e SQLite online verificado com quick_check. Inicialização isolada aprovada. A troca interrompeu uma sala com cinco pessoas. Volume preservado, health local e HTTPS ok, página 200, sessão anônima 401, LiveKit e Caddy ativos.
+- Instalador sem assinatura de 116.842.560 bytes. SHA-256 `e0a0e409019719a6180d500731b52351f53889725c30e6d78e4f1074f17f1dd9`. EXE, blockmap e manifesto validados por HTTPS.
+- Builds, smoke, 2.058 layouts, 8.820 encaixes e 7.308 ajustes aprovados. Electron e Edge locais com LiveKit e mídia simulada verificaram ocultar e recuperar uma live com som, Ctrl+Z, restaurar padrão, layout anterior, janela estreita e parar de assistir. Sem teste completo de duas lives e câmera, Cinex, PiP, reações ou tela cheia em dispositivos físicos.
 
 ## Produção de 30/12/2026 (18:16 UTC) — Web e Windows 1.0.55
 
