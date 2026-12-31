@@ -1,7 +1,7 @@
 import type { StudioTab as CosmeticsTab } from "./CosmeticsStudio";
 import type { UserCosmetics } from "./community";
 
-export const APP_DISPLAY_VERSION = "1.0.55";
+export const APP_DISPLAY_VERSION = "1.0.56";
 export const WHATS_NEW_STORAGE_KEY = "resenhacast:whats-new-seen";
 export const MAX_PATCH_NOTE_VERSIONS = 3;
 
@@ -122,11 +122,27 @@ export const WHATS_NEW_SHOWCASE_PRESETS: WhatsNewShowcasePreset[] = [
 // Mantém estritamente apenas as últimas 3 versões para consulta rápida sem poluir a interface.
 const RAW_PATCH_NOTES: PatchNoteRelease[] = [
   {
+    releaseId: "2026.12.30-layouts-v1.0.56",
+    version: "1.0.56",
+    commitShort: "atual",
+    folderTitle: "Página Principal · v1.0.56",
+    isLatest: true,
+    badgeLabel: "Lives e câmeras",
+    dateLabel: "30 de dezembro de 2026",
+    headline: "Monte sua própria tela de chamada",
+    summary: "Arraste uma live sobre outra para trocar de lugar. Solte na borda para dividir o espaço ou no canto para criar uma janela flutuante.",
+    bullets: [
+      "Abra Lives para escolher o que assistir. Cada transmissão tem seu próprio controle de som.",
+      "Para recuperar uma live ou câmera, clique no nome na faixa Ocultos.",
+      "Use Restaurar padrão na barra da chamada para voltar à organização automática. Seus layouts salvos continuam disponíveis.",
+    ],
+    items: [],
+  },
+  {
     releaseId: "2026.12.30-jogos-v1.0.55",
     version: "1.0.55",
-    commitShort: "atual",
-    folderTitle: "Página Principal · v1.0.55",
-    isLatest: true,
+    commitShort: "d8d5a77",
+    folderTitle: "v1.0.55",
     badgeLabel: "Jogos e lives",
     dateLabel: "30 de dezembro de 2026",
     headline: "Veja o que a galera está jogando",

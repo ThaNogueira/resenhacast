@@ -1,5 +1,12 @@
 # Histórico
 
+## 30/12/2026 — Web e Windows 1.0.56 • Layouts de chamadas (preparado para publicação)
+
+- Organize lives e câmeras com encaixe nas bordas, troca pelo centro, divisórias ajustáveis, janelas flutuantes e modelos salvos por conta e canal.
+- Clique no nome em **Ocultos** para recuperar uma live, câmera ou participante. Também dá para desfazer a ocultação, mostrar todos e restaurar o padrão pela barra superior.
+- Ocultar uma live remota suspende a assinatura de vídeo e mantém o áudio conforme o volume escolhido. Parar de assistir desliga ambos.
+- Sem mudança de banco, servidor ou iOS.
+
 ## 30/12/2026 — Web e Windows 1.0.55 em produção
 
 - O app para Windows detecta jogos pelo executável, pelo catálogo e pelas bibliotecas locais. Em Configurações → Atividade de Jogos é possível desligar a detecção e cadastrar jogos. A bandeja do Windows também permite desativar o recurso.

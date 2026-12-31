@@ -4354,6 +4354,7 @@ export default function Workspace() {
               watchedStreams={watchedStreams}
               primaryStream={primaryStream}
               pipStreamKey={pipStreamKey}
+              onRestorePip={() => { setPipStreamKey(null); setPipHidden(false); }}
               streamViewers={streamViewers[call.channelId] || {}}
               focusedCamera={focusedCamera}
               audioPrefs={audioPrefs}

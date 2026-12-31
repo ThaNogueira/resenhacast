@@ -2,6 +2,14 @@
 
 Atualizada em 17/12/2026. A implementação evolui a v7 sem trocar React/Vite, Express, WebSocket ou LiveKit. Reestruturação inicial em comunidades publicada em 20/09/2026 (`47ec310`); produção atual no commit `237d3a4` (17/12/2026 14:38 BRT) com prévias de convites e Reels, estúdio de **Aparência** e prévias em mockup, correção do desbloqueio de áudio remoto, dock de voz persistente, supressão gratuita `RNNoise` WASM, modal completo de Configurações, tema grafite escuro e tipografia Futura (`Jost`).
 
+## Organização da chamada
+
+Com mídia disponível, `CallStage.tsx` monta `MagneticStage.tsx` e mantém a visualização anterior como opção. `layoutEngine.ts` distribui os blocos numa árvore de divisões e guarda as janelas flutuantes em coordenadas relativas. A organização e os favoritos ficam no dispositivo, por usuário e canal. Nenhum movimento altera a disposição de outro participante.
+
+A faixa Ocultos lista apenas fontes retiradas explicitamente. O botão Restaurar padrão sai da ampliação, desfaz filtros e restaura a grade automática. Os modelos salvos, o volume e a seleção de lives permanecem. `MediaRoom.setScreenHidden` suspende apenas o vídeo remoto de uma live assistida. `setScreenSubscribed` continua controlando a entrada e a saída da transmissão.
+
+Após instalar as dependências do cliente, rode `node scripts/call-layout-test.cjs` para conferir as divisões e os encaixes. Valide áudio e vídeo também com dois navegadores de teste.
+
 ## Componentes ativos
 
 | Arquivo | Responsabilidade |

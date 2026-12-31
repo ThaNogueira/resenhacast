@@ -133,6 +133,7 @@ export class MediaRoom {
   private screenLoopbackUnsub: (() => void) | null = null;
   private streamCache = new Map<string, MediaStream>();
   private qualityMap = new Map<string, ConnectionQuality>();
+  private hiddenScreens = new Set<string>();
   private watchedScreenIds = new Set<string>();
   private generation = 0;
   private inputProcessor: InputAudioProcessor | null = null;
@@ -191,7 +192,7 @@ export class MediaRoom {
 
     const applySubscriptionPolicy = (pub: RemoteTrackPublication, participant: RemoteParticipant) => {
       if (pub.source === Track.Source.ScreenShare || pub.source === Track.Source.ScreenShareAudio) {
-        const shouldSubscribe = this.watchedScreenIds.has(participant.identity);
+        const shouldSubscribe = this.watchedScreenIds.has(participant.identity) && (pub.source !== Track.Source.ScreenShare || !this.hiddenScreens.has(participant.identity));
         if (pub.isSubscribed !== shouldSubscribe) {
           pub.setSubscribed(shouldSubscribe);
         }
@@ -209,6 +210,7 @@ export class MediaRoom {
     room.on(RoomEvent.TrackUnpublished, (pub, participant) => {
       if (pub.track) this.streamCache.delete(pub.track.mediaStreamTrack.id);
       if (pub.source === Track.Source.ScreenShare) {
+        this.hiddenScreens.delete(participant.identity);
         this.watchedScreenIds.delete(participant.identity);
       }
       bump();
@@ -227,6 +229,7 @@ export class MediaRoom {
       bump();
     });
     room.on(RoomEvent.ParticipantDisconnected, (participant) => {
+      this.hiddenScreens.delete(participant.identity);
       this.watchedScreenIds.delete(participant.identity);
       bump();
     });
@@ -1103,17 +1106,28 @@ export class MediaRoom {
     }
   }
 
+  // Hiding a watched screen leaves the audio subscription untouched.
+  setScreenHidden(userId: string, hidden: boolean) {
+    if (userId === this.myId || this.hiddenScreens.has(userId) === hidden) return;
+    if (hidden) this.hiddenScreens.add(userId);
+    else this.hiddenScreens.delete(userId);
+    const pub = this.remote(userId)?.getTrackPublication(Track.Source.ScreenShare) as RemoteTrackPublication | undefined;
+    const receive = this.watchedScreenIds.has(userId) && !hidden;
+    if (pub && pub.isSubscribed !== receive) pub.setSubscribed(receive);
+  }
+
   setScreenSubscribed(userId: string, subscribed: boolean) {
     if (userId === this.myId) return;
     if (subscribed) this.watchedScreenIds.add(userId);
-    else this.watchedScreenIds.delete(userId);
+    else { this.watchedScreenIds.delete(userId); this.hiddenScreens.delete(userId); }
     const participant = this.remote(userId);
     if (!participant) return;
     for (const source of [Track.Source.ScreenShare, Track.Source.ScreenShareAudio]) {
       const pub = participant.getTrackPublication(source) as RemoteTrackPublication | undefined;
-      if (pub && pub.isSubscribed !== subscribed) {
-        pub.setSubscribed(subscribed);
-        if (!subscribed && pub.track) {
+      const receive = subscribed && (source !== Track.Source.ScreenShare || !this.hiddenScreens.has(userId));
+      if (pub && pub.isSubscribed !== receive) {
+        pub.setSubscribed(receive);
+        if (!receive && pub.track) {
           this.streamCache.delete(pub.track.mediaStreamTrack.id);
         }
       }
@@ -1234,6 +1248,7 @@ export class MediaRoom {
     this.room = null;
     this.streamCache.clear();
     this.qualityMap.clear();
+    this.hiddenScreens.clear();
     this.watchedScreenIds.clear();
     this.screenOn = false;
     this.screenHasAudio = false;

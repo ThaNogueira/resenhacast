@@ -1,3 +1,4 @@
+import { MagneticStage } from './MagneticStage';
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { MediaVideo, DEFAULT_PREFS, type PeerAudioPrefs } from './components';
 import { AvatarWithCosmetics, StyledDisplayName } from './cosmetics';
@@ -81,6 +82,7 @@ export const CallStage = memo(function CallStage({
   onUnwatchStream,
   onSetPrimaryStream,
   onMinimizeToPip,
+  onRestorePip,
   onSetFocusedCamera,
   onSetPeerAudio,
   onOpenVolumeModal,
@@ -127,6 +129,7 @@ export const CallStage = memo(function CallStage({
   onUnwatchStream: (streamKey: string) => void;
   onSetPrimaryStream: (streamKey: string | null) => void;
   onMinimizeToPip: (streamKey: string) => void;
+  onRestorePip?: () => void;
   onSetFocusedCamera: (id: string | null) => void;
   onSetPeerAudio: (id: string, patch: Partial<PeerAudioPrefs>) => void;
   onOpenVolumeModal: (id: string) => void;
@@ -151,6 +154,7 @@ export const CallStage = memo(function CallStage({
 }) {
   const shellRef = useRef<HTMLDivElement>(null);
   const hadNativeFsRef = useRef(false);
+  const [modern, setModern] = useState(true);
   const [nativeFullscreen, setNativeFullscreen] = useState(false);
   const [expandedFullscreen, setExpandedFullscreen] = useState(false);
   const isFullscreen = nativeFullscreen || expandedFullscreen;
@@ -420,7 +424,24 @@ export const CallStage = memo(function CallStage({
 
   return (
     <div ref={shellRef} className={`rc-call-shell ${isFullscreen ? 'is-fullscreen' : ''} ${theaterMode && isFocus ? 'theater' : ''}`}>
-      <div className={`rc-call-content ${controlsHidden ? 'controls-folded' : ''}`} onClickCapture={closePopovers}>
+      {modern && anyVisualMedia ? (
+        <>
+          <MagneticStage
+            key={channelId}
+            {...{callPeers, userId, local, watchedStreams, pipStreamKey, channelId,
+              cinemaActive, cinemaRef, audioPrefs, onSetPeerAudio, onWatchStream,
+              onUnwatchStream, onMinimizeToPip, onOpenVolumeModal, closePopovers,
+              streamViewers, avatarOf, cosmeticsByUser, onOpenParticipantMenu,
+              onRestorePip, showSelfPreview}}
+            onSelfPreview={setShowSelfPreview}
+            fullscreen={isFullscreen}
+            toggleFullscreen={() => void toggleFullscreen()}
+            folded={controlsHidden}
+            classic={() => setModern(false)}
+          />
+          {reaction && <div className="rc-reaction-pop" aria-live="polite">{reaction}</div>}
+        </>
+      ) : <div className={`rc-call-content ${controlsHidden ? 'controls-folded' : ''}`} onClickCapture={closePopovers}>
         {!anyVisualMedia && effectiveLayout === 'mixed' ? (
           <CyberLounge
             peers={callPeers}
@@ -601,7 +622,8 @@ export const CallStage = memo(function CallStage({
         )}
         {!callPeers.length && <p className="rc-muted">Conectando à chamada…</p>}
         {reaction && <div className="rc-reaction-pop" aria-live="polite">{reaction}</div>}
-      </div>
+      </div>}
+      {!modern && <button className="mg-return" onClick={()=>{setModern(true);setTheaterMode(false);setMoreOpen(false)}}>Voltar ao layout magnético</button>}
 
       {/* Unified Stage Control Bar */}
       <div className={`rc-floating-call ${controlsHidden ? 'is-hidden' : ''}`}>
@@ -622,7 +644,7 @@ export const CallStage = memo(function CallStage({
         {soundboardOpen && <div className="rc-stage-sb">{soundboardNode}</div>}
         {moreOpen && (
           <section className="rc-call-menu" role="dialog" aria-label="Opções da chamada">
-            <strong>Visualização</strong>
+            {modern&&anyVisualMedia?<button className="mg-classic" onClick={()=>{setModern(false);setMoreOpen(false)}}>Ver layout anterior</button>:<><strong>Visualização</strong>
             <div className="rc-layout-picker" role="group" aria-label="Layout da chamada">
               {([
                 ['mixed', 'Grade'],
@@ -650,6 +672,7 @@ export const CallStage = memo(function CallStage({
                 </button>
               ))}
             </div>
+          </>}
           </section>
         )}
 
