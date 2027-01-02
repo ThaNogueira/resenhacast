@@ -1,5 +1,15 @@
 # Estado verificado — 02/01/2027
 
+## Produção de 02/01/2027 (04:58 UTC) — Bot ResenhaX em contêiner independente (`resenhax`) + `/cartinha-aviso` (schema v18)
+
+- Código `8c9c5928dc335a03138563a137da51589b15abd7`, release `/opt/resenhacast-releases/8c9c5928dc335a03138563a137da51589b15abd7-20270102T045708Z`. Desktop Windows mantido em `1.0.57` e iOS em `1.0.40 (41)` (sem mudança de cliente).
+- **Arquitetura separada:**
+  - `resenhacast` (`sha256:20c04ed38ebef0cbba6c17d81049f1700fbeeb2863b0f4f4278b60c072830e26`, `running healthy`) operando com `DISCORD_BOT_STANDALONE=1`, SQLite migrado para **v18** (`discord_cartinha_alerts`) e ponte interna `/internal/discord/*` (bloqueada no acesso público via HTTPS com `HTTP 404` e protegida por `DISCORD_BRIDGE_SECRET` gerado em `/opt/resenhacast/.env`).
+  - `resenhax` (`sha256:6ad05a9213fbc253a0ab8bf0a50c4a2de7d1b00b177ecfdb8ad466b753f6b4dd`, `running`, construído por `Dockerfile.bot` e gerenciado por `vps/compose.bot.yml`) conectado em rede interna Docker (`http://resenhacast:3000`). Futuras atualizações do bot podem recriar apenas `resenhax` sem desconectar chamadas em `resenhacast`.
+- Backup `/opt/resenhacast-backups/20270102T045708Z` com imagem anterior (`sha256:388de60eb04e085b05b61856d3366aa48d8190e97519879c9c7bff1f1bf11384`), configuração (sem `data/`), `compose.app.yml`, `compose.bot.yml` e SQLite online validado com `PRAGMA quick_check = ok`. A troca única interrompeu brevemente 1 sala com 4 participantes (autorizada pelo usuário).
+- Testes isolados no Alpine validaram `/health` em `resenhacast` e renderização de `renderCartinhaResetBanner(8)` (`615.268` bytes) em `resenhax`. Saúde pós-deploy: `resenhacast` `running healthy`, `resenhax` `running`, `livekit` `running`, `caddy` `active`, `/health` local e HTTPS `200`, `/api/auth/me` anônimo `401` e `/internal/discord/events` via HTTPS público `404`.
+- Logs de `resenhax` confirmaram `[ResenhaX] Bot do Discord conectado como ResenX#1557`, `[ResenhaX] 18/18 ícones minimalistas sincronizados` e `[ResenhaX] 6 comandos globais registrados no Discord` (incluindo `/cartinha-aviso` com janelas BRT `00:00`, `08:00`, `14:00` e `20:00`). Validação interativa do `/cartinha-aviso` e disparo no servidor do Discord seguem com o usuário.
+
 ## Produção de 02/01/2027 (04:32 UTC) — Redesign nativo Components V2 + 18 ícones minimalistas no ResenhaX (Web/Bot)
 
 - Código `741ac5a66895a595d5a3633b2f5e8e18cf035e73`, imagem `sha256:388de60eb04e085b05b61856d3366aa48d8190e97519879c9c7bff1f1bf11384`, release `/opt/resenhacast-releases/741ac5a66895a595d5a3633b2f5e8e18cf035e73-20270102T043125Z`. Desktop Windows mantido em `1.0.57` e iOS em `1.0.40 (41)` (alteração exclusiva do backend/bot Discord, sem mudança de cliente ou schema v17).
