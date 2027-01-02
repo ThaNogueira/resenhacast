@@ -11,6 +11,7 @@ services:
       CARTINHA_READER_FILE: /run/resenhacast/cartinha.json
       DATABASE_PATH: /app/data/resenhacast.sqlite
       APP_ORIGIN: https://app.resenhacast.online
+      DISCORD_BOT_STANDALONE: "1"
     volumes:
       - /opt/resenhacast/data:/app/data
       - /opt/resenhacast-secrets:/run/resenhacast:ro

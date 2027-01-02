@@ -1,0 +1,15 @@
+# Contêiner independente do bot ResenhaX no Discord.
+# Compartilha a rede interna do projeto Compose "vps" para falar com http://resenhacast:3000 sem abrir portas públicas.
+# Executar com: docker compose -p vps -f vps/compose.bot.yml up -d --no-deps resenhax
+services:
+  resenhax:
+    image: ${RESENHAX_IMAGE:?Defina a imagem do bot ResenhaX}
+    container_name: resenhax
+    restart: unless-stopped
+    env_file:
+      - ${RESENHACAST_ENV_FILE:-/opt/resenhacast/.env}
+    environment:
+      APP_ORIGIN: https://app.resenhacast.online
+      RESENHACAST_INTERNAL_URL: http://resenhacast:3000
+    networks:
+      - default

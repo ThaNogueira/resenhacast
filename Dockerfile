@@ -24,6 +24,7 @@ RUN apk add --no-cache ffmpeg
 COPY server/package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=server /build/server/dist ./dist
+COPY server/assets ./assets
 COPY --from=client /build/server/public ./public
 
 EXPOSE 3000

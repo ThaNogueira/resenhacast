@@ -333,7 +333,16 @@ const migrations = [
      guild_id TEXT NOT NULL DEFAULT '',
      expires_at INTEGER NOT NULL
    );
-   CREATE INDEX discord_link_tokens_exp ON discord_link_tokens(expires_at);`
+   CREATE INDEX discord_link_tokens_exp ON discord_link_tokens(expires_at);`,
+  `CREATE TABLE discord_cartinha_alerts (
+     guild_id TEXT PRIMARY KEY,
+     channel_id TEXT NOT NULL,
+     role_id TEXT NOT NULL DEFAULT '',
+     enabled INTEGER NOT NULL DEFAULT 1,
+     last_slot_key TEXT NOT NULL DEFAULT '',
+     configured_by_discord_id TEXT NOT NULL DEFAULT '',
+     updated_at INTEGER NOT NULL
+   );`
 ];
 const version = Number((db.prepare('PRAGMA user_version').get() as {user_version: number}).user_version);
 if (version > migrations.length) throw new Error('Database newer than this application. Restore a compatible release.');

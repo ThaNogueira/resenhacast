@@ -1134,6 +1134,177 @@ export async function renderResenhaPromoWidget(): Promise<Buffer> {
   return canvas.toBuffer('image/png');
 }
 
+// ============================================================================
+// 4. CARTINHA RESET WINDOW ALERT BANNER (1200x520 — Approved Frieren Art)
+// ============================================================================
+
+export const CARTINHA_RESET_HOURS = [0, 8, 14, 20] as const;
+
+let cachedFrierenImg: Image | null | undefined;
+async function loadFrierenImage(): Promise<Image | null> {
+  if (cachedFrierenImg !== undefined) return cachedFrierenImg;
+  const candidates = [
+    path.resolve(__dirname, '..', 'assets', 'cartinha-frieren.jpg'),
+    path.resolve(__dirname, '..', '..', 'server', 'assets', 'cartinha-frieren.jpg'),
+  ];
+  for (const fp of candidates) {
+    if (fs.existsSync(fp)) {
+      try {
+        cachedFrierenImg = await loadImage(fs.readFileSync(fp));
+        return cachedFrierenImg;
+      } catch {}
+    }
+  }
+  cachedFrierenImg = null;
+  return null;
+}
+
+export async function renderCartinhaResetBanner(windowHour?: number | null): Promise<Buffer> {
+  ensureFontsRegistered();
+  const w = 1200;
+  const h = 520;
+  const canvas = createCanvas(w, h);
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = RC_COLORS.bg;
+  ctx.fillRect(0, 0, w, h);
+
+  const rawImg = await loadFrierenImage();
+  if (rawImg) {
+    const scale = Math.max(w / (rawImg.width || 1), h / (rawImg.height || 1));
+    const dw = (rawImg.width || 1) * scale;
+    const dh = (rawImg.height || 1) * scale;
+    ctx.drawImage(rawImg, w - dw + 40, (h - dh) * 0.25, dw, dh);
+  }
+
+  // Smooth editorial left scrim for razor-sharp typography
+  const fade = ctx.createLinearGradient(0, 0, w * 0.64, 0);
+  fade.addColorStop(0, '#101216');
+  fade.addColorStop(0.68, 'rgba(16, 18, 22, 0.95)');
+  fade.addColorStop(1, 'rgba(16, 18, 22, 0)');
+  ctx.fillStyle = fade;
+  ctx.fillRect(0, 0, w * 0.66, h);
+
+  // Left accent bar (ResenhaCast cyan -> Cartinha violet)
+  const barG = ctx.createLinearGradient(0, 0, 0, h);
+  barG.addColorStop(0, RC_COLORS.cyan);
+  barG.addColorStop(1, '#8E8BFF');
+  ctx.fillStyle = barG;
+  ctx.fillRect(0, 0, 8, h);
+
+  const lx = 62;
+  const pillY = 48;
+
+  // Authentic Cartinha logo pill
+  fillRoundRect(ctx, lx, pillY, 178, 44, 10, 'rgba(255, 255, 255, 0.06)');
+  strokeRoundRect(ctx, lx, pillY, 178, 44, 10, 'rgba(142, 139, 255, 0.36)', 1.5);
+
+  ctx.save();
+  ctx.translate(lx + 16, pillY + 9);
+  ctx.save();
+  ctx.translate(8, 2);
+  ctx.rotate((7 * Math.PI) / 180);
+  strokeRoundRect(ctx, 0, 0, 14, 19, 3, 'rgba(142, 139, 255, 0.65)', 1.8);
+  ctx.restore();
+  fillRoundRect(ctx, 2, 4, 14, 19, 3, '#171625');
+  strokeRoundRect(ctx, 2, 4, 14, 19, 3, RC_COLORS.cyan, 2);
+  ctx.beginPath();
+  ctx.arc(9.5, 13.5, 3.2, 0.55, Math.PI * 2 - 0.55);
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = font(800, 18);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('CARTINHA', lx + 48, pillY + 23);
+
+  // Dynamic Window Pill (e.g. JANELA 08:00 BRT)
+  const winTxt = typeof windowHour === 'number' && Number.isInteger(windowHour)
+    ? `JANELA ${String(windowHour).padStart(2, '0')}:00`
+    : 'JANELA LIBERADA';
+  drawPill(ctx, lx + 190, pillY, winTxt, {
+    bg: 'rgba(57, 185, 235, 0.14)',
+    border: 'rgba(57, 185, 235, 0.42)',
+    color: '#D9F4FF',
+    dotColor: RC_COLORS.online,
+    fontSize: 16,
+    fontWeight: 700,
+    height: 44,
+    px: 16,
+    radius: 10,
+  });
+
+  // Huge headline
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.font = font(800, 84);
+  const hGrad = ctx.createLinearGradient(lx, 120, lx + 420, 120);
+  hGrad.addColorStop(0, '#FFFFFF');
+  hGrad.addColorStop(0.65, '#E2F5FF');
+  hGrad.addColorStop(1, RC_COLORS.cyan);
+  ctx.fillStyle = hGrad;
+  ctx.fillText('Resetou!', lx, 116);
+
+  // Main copy
+  ctx.font = font(600, 32);
+  ctx.fillStyle = '#F1F5F9';
+  ctx.fillText('Vá resgatar os seus pacotes', lx, 226);
+  ctx.fillStyle = RC_COLORS.cyan;
+  ctx.fillText('e os seus selinhos.', lx, 268);
+
+  ctx.font = font(400, 19);
+  ctx.fillStyle = RC_COLORS.textDim;
+  ctx.fillText('Os cooldowns da janela acabaram de virar.', lx, 324);
+
+  // Official 4-window timeline (00:00 · 08:00 · 14:00 · 20:00)
+  const lineY = 408;
+  const lineStart = lx + 10;
+  const lineEnd = lx + 470;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(lineStart, lineY);
+  ctx.lineTo(lineEnd, lineY);
+  ctx.stroke();
+
+  CARTINHA_RESET_HOURS.forEach((hr, idx) => {
+    const px = lineStart + ((lineEnd - lineStart) * idx) / (CARTINHA_RESET_HOURS.length - 1);
+    const active = windowHour === hr;
+    if (active) {
+      ctx.beginPath();
+      ctx.arc(px, lineY, 13, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(142, 139, 255, 0.28)';
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.arc(px, lineY, active ? 7.5 : 5.5, 0, Math.PI * 2);
+    ctx.fillStyle = active ? '#8E8BFF' : '#2C3140';
+    ctx.fill();
+    ctx.strokeStyle = active ? '#FFFFFF' : 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = active ? 2 : 1.5;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.font = font(active ? 800 : 600, 15);
+    ctx.fillStyle = active ? '#FFFFFF' : RC_COLORS.textMute;
+    ctx.fillText(`${String(hr).padStart(2, '0')}:00`, px, lineY - 14);
+  });
+
+  // Footer meta
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.font = font(700, 15);
+  ctx.fillStyle = RC_COLORS.textMute;
+  ctx.fillText('CARTINHA.NET   ·   HORÁRIO DE BRASÍLIA   ·   RESENHAX', lx, 448);
+
+  return canvas.toBuffer('image/png');
+}
+
 // Keep CallWidget export for backward compatibility in tests while /call now renders natively in Components V2!
 export interface CallWidgetInput {
   serverName: string;

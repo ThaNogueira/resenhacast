@@ -260,7 +260,7 @@ try {
   assert.ok(second.messages.at(-1).id<first.messages[0].id);
   assert.ok(db.prepare('SELECT password_hash FROM users WHERE id=?').get(ownerUser.id).password_hash.startsWith('scrypt$'));
   assert.equal(db.prepare('SELECT count(*) AS n FROM sessions WHERE token_hash=?').get(owner.cookie.split('=')[1]).n,0);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version,17);db.close();
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version,18);db.close();
   // Cosmetics & 4-state presence verification
   await owner.request('/auth/me','PATCH',{display_name:'Owner',cosmetics:{avatar_deco:'invalid-hack!'}},400);
   await owner.request('/auth/me','PATCH',{display_name:'Owner',cosmetics:{avatar_deco:'discord-missing-frame'}},400);
@@ -894,8 +894,8 @@ try {
   await otherSession.request('/auth/me','GET',undefined,401);
   await anon.request('/auth/login','POST',{login:'owner',password:'testing-pass-123'},401);
   await anon.request('/auth/login','POST',{login:'owner',password});
-  console.log('PASS: schema v17, reset expiration, replacement, atomic use, session revocation and login.');
-  console.log('PASS: auth, unique identities, CSRF, private membership, invites, owner/role permissions, realtime edits/deletes, pagination, password/session hashing, malformed WS, unavailable SFU, migrations v17, attachment spoilers, pinned messages, profiles/notes/animated-gif, cosmetics/presence, friends/blocks, DMs/attachments, expressions (emojis/stickers/sounds), GIF library/favorites, bans, audit logs, online backup integrity, persistence/restart and logout.');
+  console.log('PASS: schema v18, reset expiration, replacement, atomic use, session revocation and login.');
+  console.log('PASS: auth, unique identities, CSRF, private membership, invites, owner/role permissions, realtime edits/deletes, pagination, password/session hashing, malformed WS, unavailable SFU, migrations v18, attachment spoilers, pinned messages, profiles/notes/animated-gif, cosmetics/presence, friends/blocks, DMs/attachments, expressions (emojis/stickers/sounds), GIF library/favorites, bans, audit logs, online backup integrity, persistence/restart and logout.');
 } finally {
   await stop();
   await new Promise(resolve => mockCartinha.close(resolve));

@@ -5,6 +5,8 @@ import {
   AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
+  ChannelSelectMenuBuilder,
+  ChannelType,
   Client,
   ContainerBuilder,
   Events,
@@ -12,7 +14,9 @@ import {
   MediaGalleryBuilder,
   MediaGalleryItemBuilder,
   MessageFlags,
+  PermissionsBitField,
   REST,
+  RoleSelectMenuBuilder,
   Routes,
   SectionBuilder,
   SeparatorBuilder,
@@ -22,12 +26,15 @@ import {
   TextDisplayBuilder,
   ThumbnailBuilder,
   type ButtonInteraction,
+  type ChannelSelectMenuInteraction,
   type ChatInputCommandInteraction,
+  type Guild,
   type Interaction,
+  type RoleSelectMenuInteraction,
   type StringSelectMenuInteraction,
 } from 'discord.js';
-import { one, run } from './database.js';
-import type { DiscordBridge, DiscordBridgeEvent, DiscordChannelLiveState } from './community.js';
+import type { DiscordBridgeEvent } from './community.js';
+import type { AsyncDiscordBridge } from './discordInternalApi.js';
 import {
   createEmptyIconRegistry,
   syncApplicationIcons,
@@ -35,7 +42,8 @@ import {
   type IconRegistry,
 } from './discordIcons.js';
 import {
-  mapParticipantsForWidget,
+  CARTINHA_RESET_HOURS,
+  renderCartinhaResetBanner,
   renderCartinhaWidget,
   renderResenhaPromoWidget,
   renderServerThumb,
@@ -45,32 +53,13 @@ import {
 const BRAND_CYAN = 0x39b9eb;
 const BRAND_OK = 0x39d89b;
 const BRAND_LIVE = 0xf43f5e;
+const BRAND_VIOLET = 0x8e8bff;
 const BRAND_MUTED = 0x52525b;
 
 const SHARE_WAIT_TTL_MS = 15 * 60_000;
 const SHARE_LIVE_MAX_MS = 12 * 60 * 60_000;
 const CALL_WIDGET_TTL_MS = 2 * 60 * 60_000;
 const EDIT_THROTTLE_MS = 12_000;
-
-interface DiscordUserLinkRow {
-  discord_user_id: string;
-  resenha_user_id: string;
-  discord_username: string;
-  discord_display_name: string;
-  discord_avatar: string;
-  default_server_id: string | null;
-  default_channel_id: string | null;
-  linked_at: number;
-}
-
-interface DiscordGuildConfigRow {
-  guild_id: string;
-  server_id: string;
-  channel_id: string;
-  configured_by: string;
-  configured_by_discord_id: string;
-  updated_at: number;
-}
 
 interface ActiveShareSession {
   id: string;
@@ -112,14 +101,6 @@ function appOrigin(): string {
   return (process.env.APP_ORIGIN || 'https://app.resenhacast.online').replace(/\/+$/, '');
 }
 
-function randomCode(len = 10): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const bytes = crypto.randomBytes(len);
-  let out = '';
-  for (let i = 0; i < len; i++) out += chars[bytes[i] % chars.length];
-  return out;
-}
-
 function hexToInt(hex: string | undefined, fallback: number): number {
   if (!hex) return fallback;
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
@@ -136,6 +117,40 @@ function formatDurationShort(ms: number): string {
 
 function escMd(s: string): string {
   return String(s || '').replace(/([*_~`|\\])/g, '\\$1');
+}
+
+function getBrasiliaParts(now = new Date()): { dateKey: string; year: number; month: number; day: number; hour: number; minute: number } {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+  const get = (type: string) => parts.find(p => p.type === type)?.value || '00';
+  const year = Number(get('year'));
+  const month = Number(get('month'));
+  const day = Number(get('day'));
+  const rawHour = Number(get('hour'));
+  const hour = rawHour === 24 ? 0 : rawHour;
+  const minute = Number(get('minute'));
+  const dateKey = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  return { dateKey, year, month, day, hour, minute };
+}
+
+function nextCartinhaWindowUnix(now = new Date()): { unix: number; hour: number } {
+  const br = getBrasiliaParts(now);
+  const nextHourToday = CARTINHA_RESET_HOURS.find(h => h > br.hour);
+  if (nextHourToday !== undefined) {
+    const iso = `${br.dateKey}T${String(nextHourToday).padStart(2, '0')}:00:00-03:00`;
+    return { unix: Math.floor(Date.parse(iso) / 1000), hour: nextHourToday };
+  }
+  const tomorrow = new Date(Date.parse(`${br.dateKey}T12:00:00-03:00`) + 86_400_000);
+  const nextBr = getBrasiliaParts(tomorrow);
+  const iso = `${nextBr.dateKey}T00:00:00-03:00`;
+  return { unix: Math.floor(Date.parse(iso) / 1000), hour: 0 };
 }
 
 export const RESENHAX_SLASH_COMMANDS = [
@@ -160,21 +175,22 @@ export const RESENHAX_SLASH_COMMANDS = [
     .setDescription('Convida a galera para a call do ResenhaCast com status e participantes ao vivo'),
   new SlashCommandBuilder()
     .setName('cartinha')
-    .setDescription('Exibe o perfil público e o chaveiro do Cartinha'),
+    .setDescription('Exibe o perfil público e o chaveiro do Cartinha')
+    .addStringOption(opt =>
+      opt
+        .setName('apelido')
+        .setDescription('O @ do jogador no Cartinha (opcional se já vinculou no ResenhaCast)')
+        .setRequired(false),
+    ),
+  new SlashCommandBuilder()
+    .setName('cartinha-aviso')
+    .setDescription('Configura os avisos automáticos de reset do Cartinha (00h, 08h, 14h e 20h BRT)'),
   new SlashCommandBuilder()
     .setName('resenha')
     .setDescription('Apresenta o ResenhaCast com links para abrir no app, criar conta ou baixar'),
 ];
 
-// Add optional apelido argument to /cartinha
-RESENHAX_SLASH_COMMANDS[3].addStringOption(opt =>
-  opt
-    .setName('apelido')
-    .setDescription('O @ do jogador no Cartinha (opcional se já vinculou no ResenhaCast)')
-    .setRequired(false),
-);
-
-export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<void> } | null {
+export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promise<void> } | null {
   const token = (process.env.DISCORD_BOT_TOKEN || '').trim();
   if (!token) {
     console.log('[ResenhaX] DISCORD_BOT_TOKEN não definido — bot do Discord desativado.');
@@ -220,34 +236,15 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
       .addTextDisplayComponents(new TextDisplayBuilder().setContent(`### ${title}\n${description}`));
   }
 
-  bridge.setShareSessionResolver(sessionId => {
-    const s = shareSessions.get(sessionId);
-    if (!s) return null;
-    return {
-      serverId: s.serverId,
-      channelId: s.channelId,
-      streamerUserId: s.resenhaUserId || '',
-    };
-  });
-
-  function getUserLink(discordUserId: string): DiscordUserLinkRow | undefined {
-    return one<DiscordUserLinkRow>('SELECT * FROM discord_user_links WHERE discord_user_id=?', discordUserId);
-  }
-
-  function getGuildConfig(guildId: string | null): DiscordGuildConfigRow | undefined {
-    if (!guildId) return undefined;
-    return one<DiscordGuildConfigRow>('SELECT * FROM discord_guild_configs WHERE guild_id=?', guildId);
-  }
-
-  function resolveTargetChannel(discordUserId: string, guildId: string | null): {
+  async function resolveTargetChannel(discordUserId: string, guildId: string | null): Promise<{
     serverId: string;
     channelId: string;
     resenhaUserId: string;
-  } | null {
-    const link = getUserLink(discordUserId);
-    if (link?.default_server_id && link?.default_channel_id && bridge.isMember(link.resenha_user_id, link.default_server_id)) {
-      const live = bridge.getChannelLiveState(link.default_server_id, link.default_channel_id);
-      if (live) {
+  } | null> {
+    const link = await bridge.getUserLink(discordUserId);
+    if (link?.default_server_id && link?.default_channel_id && await bridge.isMember(link.resenha_user_id, link.default_server_id)) {
+      const live = await bridge.getChannelLiveState(link.default_server_id, link.default_channel_id);
+      if (live.state) {
         return {
           serverId: link.default_server_id,
           channelId: link.default_channel_id,
@@ -255,10 +252,10 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
         };
       }
     }
-    const gcfg = getGuildConfig(guildId);
-    if (gcfg && bridge.isMember(gcfg.configured_by, gcfg.server_id)) {
-      const live = bridge.getChannelLiveState(gcfg.server_id, gcfg.channel_id);
-      if (live) {
+    const gcfg = guildId ? await bridge.getGuildConfig(guildId) : undefined;
+    if (gcfg && await bridge.isMember(gcfg.configured_by, gcfg.server_id)) {
+      const live = await bridge.getChannelLiveState(gcfg.server_id, gcfg.channel_id);
+      if (live.state) {
         return {
           serverId: gcfg.server_id,
           channelId: gcfg.channel_id,
@@ -269,21 +266,10 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
     return null;
   }
 
-  function createLinkToken(user: { id: string; username: string; displayName: string; avatarUrl: string }, guildId: string): string {
-    run('DELETE FROM discord_link_tokens WHERE expires_at<=?', Date.now());
-    const code = randomCode(10);
-    run(
-      `INSERT INTO discord_link_tokens(code, discord_user_id, discord_username, discord_display_name, discord_avatar, guild_id, expires_at)
-       VALUES (?,?,?,?,?,?,?)`,
-      code,
-      user.id,
-      user.username.slice(0, 64),
-      user.displayName.slice(0, 64),
-      user.avatarUrl.slice(0, 300),
-      guildId,
-      Date.now() + 10 * 60_000,
-    );
-    return code;
+  function findAutoCartinhaRoleId(guild: Guild | null | undefined): string {
+    if (!guild) return '';
+    const found = guild.roles.cache.find(r => r.name.trim().toLowerCase() === 'cartinha');
+    return found?.id || '';
   }
 
   function openUrl(action: 'share' | 'watch' | 'call' | 'app', params?: Record<string, string>): string {
@@ -297,18 +283,190 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
     return str ? `${base}?${str}` : base;
   }
 
+  // ---- NATIVE COMPONENTS V2: Cartinha Reset Alert ----
+  async function buildCartinhaResetV2Payload(opts: {
+    roleId: string;
+    windowHour?: number | null;
+    isTest?: boolean;
+  }) {
+    const next = nextCartinhaWindowUnix();
+    const bannerBuf = await renderCartinhaResetBanner(opts.windowHour ?? null);
+    const fileName = `cartinha-reset-${Date.now()}.png`;
+    const file = new AttachmentBuilder(bannerBuf, { name: fileName });
+
+    const windowLabel = typeof opts.windowHour === 'number'
+      ? `Janela das **${String(opts.windowHour).padStart(2, '0')}:00**`
+      : 'Janela liberada';
+    const mentionPrefix = opts.roleId ? `<@&${opts.roleId}> ` : '';
+
+    const container = new ContainerBuilder()
+      .setAccentColor(BRAND_VIOLET)
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(
+          `## ${ic('rc_cards')}**Cartinha resetou!** · ${windowLabel}${opts.isTest ? ' *(teste)*' : ''}\n` +
+          `${mentionPrefix}Vá resgatar os seus pacotes e os seus selinhos — os cooldowns acabaram de virar.\n` +
+          `-# Janelas oficiais: 00:00 · 08:00 · 14:00 · 20:00 (Brasília) · Próxima janela <t:${next.unix}:R>`,
+        ),
+      )
+      .addMediaGalleryComponents(
+        new MediaGalleryBuilder().addItems(
+          new MediaGalleryItemBuilder()
+            .setURL(`attachment://${fileName}`)
+            .setDescription('Cartinha resetou — Vá resgatar os seus pacotes e os seus selinhos.'),
+        ),
+      )
+      .addActionRowComponents(
+        new ActionRowBuilder<ButtonBuilder>().addComponents(
+          makeBtn({
+            label: 'Abrir Cartinha',
+            icon: 'rc_external',
+            style: ButtonStyle.Link,
+            url: 'https://cartinha.net',
+          }),
+          makeBtn({
+            label: 'Abrir ResenhaCast',
+            icon: 'rc_brand',
+            style: ButtonStyle.Link,
+            url: openUrl('app'),
+          }),
+        ),
+      );
+
+    return {
+      components: [container],
+      files: [file],
+      flags: MessageFlags.IsComponentsV2 as const,
+      allowedMentions: opts.roleId ? { roles: [opts.roleId] } : { parse: [] as const },
+    };
+  }
+
+  async function buildCartinhaAlertConfigV2(guild: Guild, fallbackChannelId: string): Promise<ContainerBuilder> {
+    const existing = await bridge.getCartinhaAlert(guild.id);
+    const autoRoleId = existing?.role_id || findAutoCartinhaRoleId(guild);
+    const channelId = existing?.channel_id || fallbackChannelId;
+    const enabled = existing ? existing.enabled !== 0 : false;
+    const next = nextCartinhaWindowUnix();
+
+    const statusLine = existing
+      ? (enabled ? '**Ativado**' : '*Pausado*')
+      : '*Ainda não ativado* (selecione um canal ou clique em Ativar)';
+
+    return new ContainerBuilder()
+      .setAccentColor(BRAND_VIOLET)
+      .addSectionComponents(
+        new SectionBuilder()
+          .addTextDisplayComponents(
+            new TextDisplayBuilder().setContent(
+              `## ${ic('rc_cards')}Avisos de Reset do Cartinha\n` +
+              'Envia o banner da Frieren marcando o cargo escolhido em todas as janelas oficiais.',
+            ),
+          )
+          .setButtonAccessory(
+            makeBtn({
+              label: enabled ? 'Pausar avisos' : 'Ativar avisos',
+              style: enabled ? ButtonStyle.Danger : ButtonStyle.Success,
+              customId: 'rcx:cta:toggle',
+            }),
+          ),
+      )
+      .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(
+          `**Status** — ${statusLine}\n` +
+          `**Canal de avisos** — ${channelId ? `<#${channelId}>` : '*Não definido*'}\n` +
+          `**Cargo mencionado** — ${autoRoleId ? `<@&${autoRoleId}>` : '*Nenhum selecionado (selecione abaixo quando o cargo for criado)*'}\n` +
+          `**Horários (Brasília)** — \`00:00\` · \`08:00\` · \`14:00\` · \`20:00\` · Próxima janela <t:${next.unix}:R>`,
+        ),
+      )
+      .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
+      .addActionRowComponents(
+        new ActionRowBuilder<ChannelSelectMenuBuilder>().addComponents(
+          new ChannelSelectMenuBuilder()
+            .setCustomId('rcx:cta:channel')
+            .setPlaceholder('Escolha o canal onde o aviso será enviado…')
+            .setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement),
+        ),
+      )
+      .addActionRowComponents(
+        new ActionRowBuilder<RoleSelectMenuBuilder>().addComponents(
+          new RoleSelectMenuBuilder()
+            .setCustomId('rcx:cta:role')
+            .setPlaceholder('Escolha o cargo para marcar (ex.: @Cartinha)…'),
+        ),
+      )
+      .addActionRowComponents(
+        new ActionRowBuilder<ButtonBuilder>().addComponents(
+          makeBtn({
+            label: 'Testar aviso agora',
+            icon: 'rc_play',
+            style: ButtonStyle.Primary,
+            customId: 'rcx:cta:test',
+          }),
+        ),
+      );
+  }
+
+  let checkingCartinhaReset = false;
+  async function tickCartinhaResetAlerts() {
+    if (checkingCartinhaReset || !client.isReady()) return;
+    const br = getBrasiliaParts();
+    if (!(CARTINHA_RESET_HOURS as readonly number[]).includes(br.hour)) return;
+    if (br.minute > 4) return;
+
+    const slotKey = `${br.dateKey}@${String(br.hour).padStart(2, '0')}:00`;
+    checkingCartinhaReset = true;
+    try {
+      const configs = await bridge.listDueCartinhaAlerts(slotKey);
+      if (!configs.length) return;
+      for (const cfg of configs) {
+        try {
+          const guild = client.guilds.cache.get(cfg.guild_id) || await client.guilds.fetch(cfg.guild_id).catch(() => null);
+          const ch = await client.channels.fetch(cfg.channel_id).catch(() => null);
+          if (!ch || !ch.isTextBased() || !('send' in ch)) continue;
+
+          let roleId = cfg.role_id;
+          if (!roleId && guild) {
+            await guild.roles.fetch().catch(() => {});
+            roleId = findAutoCartinhaRoleId(guild);
+          }
+
+          await bridge.markCartinhaAlertSlot(cfg.guild_id, slotKey, roleId || undefined);
+          const payload = await buildCartinhaResetV2Payload({
+            roleId,
+            windowHour: br.hour,
+            isTest: false,
+          });
+          await ch.send(payload);
+          console.log(`[ResenhaX] Aviso de reset Cartinha (${slotKey}) enviado em guild=${cfg.guild_id} canal=${cfg.channel_id}`);
+        } catch (err: any) {
+          console.error(`[ResenhaX] Falha ao enviar aviso Cartinha em guild=${cfg.guild_id}:`, err?.message || err);
+        }
+      }
+    } catch (err: any) {
+      console.warn('[ResenhaX] Falha ao consultar avisos do Cartinha:', err?.message || err);
+    } finally {
+      checkingCartinhaReset = false;
+    }
+  }
+
+  const cartinhaAlertTimer = setInterval(() => {
+    void tickCartinhaResetAlerts();
+  }, 15_000);
+  cartinhaAlertTimer.unref?.();
+
   // ---- NATIVE COMPONENTS V2: /share ----
-  async function buildShareV2Payload(session: ActiveShareSession, live: DiscordChannelLiveState) {
+  async function buildShareV2Payload(
+    session: ActiveShareSession,
+    bundle: Awaited<ReturnType<AsyncDiscordBridge['getChannelLiveState']>>,
+  ) {
+    const live = bundle.state!;
     const streamer = session.resenhaUserId
       ? live.participants.find(p => p.userId === session.resenhaUserId)
       : undefined;
     const isLive = session.status === 'live' && Boolean(streamer?.screen);
-    const thumb = isLive && streamer ? bridge.getStreamThumb(session.channelId, streamer.userId) : null;
-    const gameIconBuf = streamer?.gameActivity?.iconUrl
-      ? bridge.getActivityIconBuffer(streamer.gameActivity.iconUrl)
-      : null;
-    const hostAvatarBuf = streamer ? bridge.resolveMediaBuffer(streamer.avatar) : null;
-    const serverIconBuf = bridge.resolveMediaBuffer(live.server.icon);
+    const thumb = isLive && streamer ? await bridge.getStreamThumb(session.channelId, streamer.userId) : null;
+    const gameIconBuf = streamer ? (bundle.gameIconBuffers[streamer.userId] || null) : null;
+    const hostAvatarBuf = streamer ? (bundle.avatarBuffers[streamer.userId] || null) : null;
 
     const displayHost = streamer?.displayName || session.hostName;
     const streamTitle =
@@ -323,7 +481,7 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
     const iconName = `srv-${stamp}.png`;
     const stageName = `stage-${stamp}.png`;
 
-    const serverThumbBuf = await renderServerThumb(serverIconBuf, live.server.name);
+    const serverThumbBuf = await renderServerThumb(bundle.serverIconBuffer, live.server.name);
     const files: AttachmentBuilder[] = [new AttachmentBuilder(serverThumbBuf, { name: iconName })];
 
     let headerMd = '';
@@ -352,12 +510,11 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
           .setThumbnailAccessory(new ThumbnailBuilder().setURL(`attachment://${iconName}`).setDescription(live.server.name)),
       );
 
-    // Full-bleed high-scale preview stage for live & waiting states
     if (session.status !== 'ended') {
       const stageBuf = await renderShareWidget({
         status: session.status,
         serverName: live.server.name,
-        serverIconBuffer: serverIconBuf,
+        serverIconBuffer: bundle.serverIconBuffer,
         channelName: live.channel.name,
         hostName: displayHost,
         hostAvatarSource: hostAvatarBuf || session.hostAvatarUrl || null,
@@ -367,7 +524,14 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
         startedAt: session.startedAt,
         endedAt: session.endedAt || undefined,
         viewerCount: viewersCount,
-        participants: mapParticipantsForWidget(live.participants, bridge.resolveMediaBuffer),
+        participants: live.participants.map(p => ({
+          displayName: p.displayName,
+          avatarSource: bundle.avatarBuffers[p.userId] || null,
+          mic: p.mic,
+          deafened: p.deafened,
+          screen: p.screen,
+          speaking: p.speaking,
+        })),
       });
       files.push(new AttachmentBuilder(stageBuf, { name: stageName }));
       container.addMediaGalleryComponents(
@@ -379,7 +543,6 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
       );
     }
 
-    // Native participants bar
     const count = live.participants.length;
     const rosterLine = count
       ? live.participants
@@ -397,7 +560,6 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
         ),
       );
 
-    // ActionRow inside Container (native unified card!)
     const row = new ActionRowBuilder<ButtonBuilder>();
     if (session.status === 'live') {
       row.addComponents(
@@ -464,25 +626,28 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
       session.timer = null;
     }
     try {
-      const live = bridge.getChannelLiveState(session.serverId, session.channelId);
-      if (!live) return;
+      const bundle = await bridge.getChannelLiveState(session.serverId, session.channelId);
+      if (!bundle.state) return;
       const ch = await client.channels.fetch(session.discordChannelId).catch(() => null);
       if (!ch || !ch.isTextBased() || !('messages' in ch)) return;
       const msg = await ch.messages.fetch(session.messageId).catch(() => null);
       if (!msg) {
         shareSessions.delete(session.id);
+        void bridge.syncShareSession(session.id, null);
         return;
       }
-      const payload = await buildShareV2Payload(session, live);
+      const payload = await buildShareV2Payload(session, bundle);
       await msg.edit(payload);
       session.lastEditAt = Date.now();
       if (session.status === 'ended') {
         shareSessions.delete(session.id);
+        void bridge.syncShareSession(session.id, null);
       }
     } catch (err: any) {
       const code = err?.code;
       if (code === 10008 || code === 10003 || code === 50001) {
         shareSessions.delete(session.id);
+        void bridge.syncShareSession(session.id, null);
       }
     } finally {
       session.updating = false;
@@ -503,10 +668,13 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
   }
 
   // ---- NATIVE COMPONENTS V2: /call ----
-  async function buildCallV2Payload(widget: ActiveCallWidget, live: DiscordChannelLiveState) {
-    const serverIconBuf = bridge.resolveMediaBuffer(live.server.icon);
+  async function buildCallV2Payload(
+    widget: ActiveCallWidget,
+    bundle: Awaited<ReturnType<AsyncDiscordBridge['getChannelLiveState']>>,
+  ) {
+    const live = bundle.state!;
     const iconName = `srv-call-${Date.now()}.png`;
-    const serverThumbBuf = await renderServerThumb(serverIconBuf, live.server.name);
+    const serverThumbBuf = await renderServerThumb(bundle.serverIconBuffer, live.server.name);
     const files = [new AttachmentBuilder(serverThumbBuf, { name: iconName })];
 
     const count = live.participants.length;
@@ -578,8 +746,8 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
       widget.timer = null;
     }
     try {
-      const live = bridge.getChannelLiveState(widget.serverId, widget.channelId);
-      if (!live) return;
+      const bundle = await bridge.getChannelLiveState(widget.serverId, widget.channelId);
+      if (!bundle.state) return;
       const ch = await client.channels.fetch(widget.discordChannelId).catch(() => null);
       if (!ch || !ch.isTextBased() || !('messages' in ch)) return;
       const msg = await ch.messages.fetch(widget.messageId).catch(() => null);
@@ -587,7 +755,7 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
         callWidgets.delete(widget.id);
         return;
       }
-      const payload = await buildCallV2Payload(widget, live);
+      const payload = await buildCallV2Payload(widget, bundle);
       await msg.edit(payload);
       widget.lastEditAt = Date.now();
     } catch (err: any) {
@@ -610,81 +778,97 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
     widget.timer.unref?.();
   }
 
-  // ---- Subscribe to real-time ResenhaCast server events ----
+  // ---- Subscribe to real-time ResenhaCast server events (local or SSE) ----
   const unsubscribeBridge = bridge.subscribe((event: DiscordBridgeEvent) => {
-    if (event.type === 'share-claim') {
-      const session = shareSessions.get(event.sessionId);
-      if (!session || session.serverId !== event.serverId || session.channelId !== event.channelId) return;
-      session.resenhaUserId = event.userId;
-      const live = bridge.getChannelLiveState(session.serverId, session.channelId);
-      const streamer = live?.participants.find(p => p.userId === event.userId);
-      if (streamer?.screen) {
-        session.status = 'live';
-        session.startedAt = Date.now();
-        session.streamTitle = streamer.gameActivity?.name || streamer.screenLabel || 'Compartilhando tela';
-        scheduleShareEdit(session, 1800);
+    void (async () => {
+      if (event.type === 'share-claim') {
+        const session = shareSessions.get(event.sessionId);
+        if (!session || session.serverId !== event.serverId || session.channelId !== event.channelId) return;
+        session.resenhaUserId = event.userId;
+        void bridge.syncShareSession(session.id, {
+          serverId: session.serverId,
+          channelId: session.channelId,
+          streamerUserId: session.resenhaUserId,
+        });
+        const bundle = await bridge.getChannelLiveState(session.serverId, session.channelId).catch(() => null);
+        const streamer = bundle?.state?.participants.find(p => p.userId === event.userId);
+        if (streamer?.screen) {
+          session.status = 'live';
+          session.startedAt = Date.now();
+          session.streamTitle = streamer.gameActivity?.name || streamer.screenLabel || 'Compartilhando tela';
+          scheduleShareEdit(session, 1800);
+        }
+        return;
       }
-      return;
-    }
 
-    if (event.type === 'channel-update') {
-      for (const session of shareSessions.values()) {
-        if (session.serverId !== event.serverId) continue;
-        if (event.channelId && session.channelId !== event.channelId) continue;
-        const live = bridge.getChannelLiveState(session.serverId, session.channelId);
-        if (!live) continue;
+      if (event.type === 'channel-update') {
+        const matchingShares = [...shareSessions.values()].filter(
+          s => s.serverId === event.serverId && (!event.channelId || s.channelId === event.channelId),
+        );
+        for (const session of matchingShares) {
+          const bundle = await bridge.getChannelLiveState(session.serverId, session.channelId).catch(() => null);
+          const live = bundle?.state;
+          if (!live) continue;
 
-        if (session.status === 'waiting') {
-          let streamer = session.resenhaUserId
-            ? live.participants.find(p => p.userId === session.resenhaUserId && p.screen)
-            : undefined;
-          if (!streamer && !session.resenhaUserId && Date.now() - session.createdAt < 10 * 60_000) {
-            const boundUserIds = new Set(
-              [...shareSessions.values()]
-                .filter(s => s.id !== session.id && s.channelId === session.channelId && s.resenhaUserId)
-                .map(s => s.resenhaUserId),
-            );
-            streamer = live.participants.find(p => p.screen && !boundUserIds.has(p.userId));
-            if (streamer) session.resenhaUserId = streamer.userId;
-          }
-          if (streamer?.screen) {
-            session.status = 'live';
-            session.startedAt = Date.now();
-            session.streamTitle = streamer.gameActivity?.name || streamer.screenLabel || 'Compartilhando tela';
-            session.hasSeenThumb = streamer.hasThumb;
-            scheduleShareEdit(session, streamer.hasThumb ? 400 : 2200);
-          } else if (event.reason === 'voice:join' || event.reason === 'voice:leave') {
-            scheduleShareEdit(session);
-          }
-        } else if (session.status === 'live') {
-          const streamer = live.participants.find(p => p.userId === session.resenhaUserId);
-          if (!streamer || !streamer.screen) {
-            session.status = 'ended';
-            session.endedAt = Date.now();
-            scheduleShareEdit(session, 300);
-          } else {
-            const nextTitle = streamer.gameActivity?.name || streamer.screenLabel || session.streamTitle;
-            const titleChanged = nextTitle !== session.streamTitle;
-            session.streamTitle = nextTitle;
-            const gotFirstThumb = !session.hasSeenThumb && streamer.hasThumb;
-            if (gotFirstThumb) {
-              session.hasSeenThumb = true;
-              scheduleShareEdit(session, 500);
-            } else if (titleChanged) {
-              scheduleShareEdit(session, 2000);
-            } else {
+          if (session.status === 'waiting') {
+            let streamer = session.resenhaUserId
+              ? live.participants.find(p => p.userId === session.resenhaUserId && p.screen)
+              : undefined;
+            if (!streamer && !session.resenhaUserId && Date.now() - session.createdAt < 10 * 60_000) {
+              const boundUserIds = new Set(
+                [...shareSessions.values()]
+                  .filter(s => s.id !== session.id && s.channelId === session.channelId && s.resenhaUserId)
+                  .map(s => s.resenhaUserId),
+              );
+              streamer = live.participants.find(p => p.screen && !boundUserIds.has(p.userId));
+              if (streamer) {
+                session.resenhaUserId = streamer.userId;
+                void bridge.syncShareSession(session.id, {
+                  serverId: session.serverId,
+                  channelId: session.channelId,
+                  streamerUserId: session.resenhaUserId,
+                });
+              }
+            }
+            if (streamer?.screen) {
+              session.status = 'live';
+              session.startedAt = Date.now();
+              session.streamTitle = streamer.gameActivity?.name || streamer.screenLabel || 'Compartilhando tela';
+              session.hasSeenThumb = streamer.hasThumb;
+              scheduleShareEdit(session, streamer.hasThumb ? 400 : 2200);
+            } else if (event.reason === 'voice:join' || event.reason === 'voice:leave') {
               scheduleShareEdit(session);
+            }
+          } else if (session.status === 'live') {
+            const streamer = live.participants.find(p => p.userId === session.resenhaUserId);
+            if (!streamer || !streamer.screen) {
+              session.status = 'ended';
+              session.endedAt = Date.now();
+              scheduleShareEdit(session, 300);
+            } else {
+              const nextTitle = streamer.gameActivity?.name || streamer.screenLabel || session.streamTitle;
+              const titleChanged = nextTitle !== session.streamTitle;
+              session.streamTitle = nextTitle;
+              const gotFirstThumb = !session.hasSeenThumb && streamer.hasThumb;
+              if (gotFirstThumb) {
+                session.hasSeenThumb = true;
+                scheduleShareEdit(session, 500);
+              } else if (titleChanged) {
+                scheduleShareEdit(session, 2000);
+              } else {
+                scheduleShareEdit(session);
+              }
             }
           }
         }
-      }
 
-      for (const widget of callWidgets.values()) {
-        if (widget.serverId !== event.serverId) continue;
-        if (event.channelId && widget.channelId !== event.channelId) continue;
-        scheduleCallEdit(widget);
+        for (const widget of callWidgets.values()) {
+          if (widget.serverId !== event.serverId) continue;
+          if (event.channelId && widget.channelId !== event.channelId) continue;
+          scheduleCallEdit(widget);
+        }
       }
-    }
+    })();
   });
 
   const sweepTimer = setInterval(() => {
@@ -695,8 +879,10 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
         s.endedAt = now;
         void pushShareEdit(s);
         shareSessions.delete(sid);
+        void bridge.syncShareSession(sid, null);
       } else if (s.status === 'live' && now - s.startedAt > SHARE_LIVE_MAX_MS) {
         shareSessions.delete(sid);
+        void bridge.syncShareSession(sid, null);
       }
     }
     for (const [wid, w] of callWidgets) {
@@ -709,16 +895,22 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
   sweepTimer.unref?.();
 
   // ---- NATIVE COMPONENTS V2: /configurar ----
-  function buildConfigV2(
+  async function buildConfigV2(
     discordUser: { id: string; username: string; displayName: string; avatarUrl: string },
     guildId: string | null,
     scope: 'guild' | 'personal',
-  ): ContainerBuilder {
+  ): Promise<ContainerBuilder> {
     const effectiveScope: 'guild' | 'personal' = guildId ? scope : 'personal';
-    const link = getUserLink(discordUser.id);
+    const link = await bridge.getUserLink(discordUser.id);
 
     if (!link) {
-      const code = createLinkToken(discordUser, guildId || '');
+      const code = await bridge.createLinkToken({
+        discordUserId: discordUser.id,
+        username: discordUser.username,
+        displayName: discordUser.displayName,
+        avatarUrl: discordUser.avatarUrl,
+        guildId: guildId || '',
+      });
       const linkUrl = `${appOrigin()}/discord/link/${code}`;
       return new ContainerBuilder()
         .setAccentColor(BRAND_CYAN)
@@ -744,7 +936,7 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
           new TextDisplayBuilder().setContent(
             '1. Clique em **Vincular conta** e confirme no ResenhaCast (já dá para escolher o servidor e canal lá).\n' +
             '2. Ou volte aqui e clique em **Continuar no Discord** para selecionar pelos menus.\n' +
-            '-# ResenhaCast · ResenhaX · Código válido por 10 minutos',
+            '-# ResenhaCast · ResenhaX · Código válido por 10 minutos · Para avisos de reset use /cartinha-aviso',
           ),
         )
         .addActionRowComponents(
@@ -759,13 +951,20 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
         );
     }
 
-    const servers = bridge.listUserServersWithVoiceChannels(link.resenha_user_id).filter(s => s.channels.length > 0);
-    const userSummary = bridge.getUserSummary(link.resenha_user_id);
-    const gcfg = getGuildConfig(guildId);
-    const gLive = gcfg ? bridge.getChannelLiveState(gcfg.server_id, gcfg.channel_id) : null;
-    const pLive = link.default_server_id && link.default_channel_id
-      ? bridge.getChannelLiveState(link.default_server_id, link.default_channel_id)
-      : null;
+    const [allServers, userSummary, gcfg] = await Promise.all([
+      bridge.listUserServersWithVoiceChannels(link.resenha_user_id),
+      bridge.getUserSummary(link.resenha_user_id),
+      guildId ? bridge.getGuildConfig(guildId) : Promise.resolve(undefined),
+    ]);
+    const servers = allServers.filter(s => s.channels.length > 0);
+    const [gBundle, pBundle] = await Promise.all([
+      gcfg ? bridge.getChannelLiveState(gcfg.server_id, gcfg.channel_id) : Promise.resolve(null),
+      link.default_server_id && link.default_channel_id
+        ? bridge.getChannelLiveState(link.default_server_id, link.default_channel_id)
+        : Promise.resolve(null),
+    ]);
+    const gLive = gBundle?.state || null;
+    const pLive = pBundle?.state || null;
 
     const scopeLabel = effectiveScope === 'guild' ? 'Este servidor do Discord' : 'Apenas meu padrão pessoal';
     const accountLabel = userSummary ? `**${escMd(userSummary.displayName)}** (\`@${userSummary.username}\`)` : 'Vinculada';
@@ -793,7 +992,8 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
         new TextDisplayBuilder().setContent(
           `**Editando** — ${scopeLabel}\n` +
           `**Padrão deste Discord** — ${gLive ? `**${escMd(gLive.server.name)}** · \`${escMd(gLive.channel.name)}\`` : '*Não configurado*'}\n` +
-          `**Seu padrão pessoal** — ${pLive ? `**${escMd(pLive.server.name)}** · \`${escMd(pLive.channel.name)}\`` : '*Usa o padrão do Discord*'}`,
+          `**Seu padrão pessoal** — ${pLive ? `**${escMd(pLive.server.name)}** · \`${escMd(pLive.channel.name)}\`` : '*Usa o padrão do Discord*'}\n` +
+          '-# Para configurar avisos automáticos do Cartinha (00h · 08h · 14h · 20h), use /cartinha-aviso',
         ),
       );
 
@@ -930,9 +1130,10 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
     const name = interaction.commandName;
 
     if (name === 'configurar') {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const rawScope = interaction.options.getString('escopo');
       const scope: 'guild' | 'personal' = rawScope === 'personal' ? 'personal' : 'guild';
-      const container = buildConfigV2(
+      const container = await buildConfigV2(
         {
           id: interaction.user.id,
           username: interaction.user.username,
@@ -942,15 +1143,15 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
         interaction.guildId,
         scope,
       );
-      await interaction.reply({
+      await interaction.editReply({
         components: [container],
-        flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
+        flags: MessageFlags.IsComponentsV2,
       });
       return;
     }
 
     if (name === 'share') {
-      const target = resolveTargetChannel(interaction.user.id, interaction.guildId);
+      const target = await resolveTargetChannel(interaction.user.id, interaction.guildId);
       if (!target) {
         await interaction.reply({
           components: [
@@ -964,8 +1165,8 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
         return;
       }
 
-      const live = bridge.getChannelLiveState(target.serverId, target.channelId);
-      if (!live) {
+      const bundle = await bridge.getChannelLiveState(target.serverId, target.channelId);
+      if (!bundle.state) {
         await interaction.reply({
           components: [
             simpleNoticeV2(
@@ -981,6 +1182,7 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
 
       await interaction.deferReply();
 
+      const live = bundle.state;
       const sessionId = crypto.randomBytes(8).toString('base64url');
       const alreadyStreaming = target.resenhaUserId
         ? live.participants.find(p => p.userId === target.resenhaUserId && p.screen)
@@ -1012,12 +1214,16 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
         updating: false,
       };
       shareSessions.set(sessionId, session);
+      void bridge.syncShareSession(sessionId, {
+        serverId: session.serverId,
+        channelId: session.channelId,
+        streamerUserId: session.resenhaUserId,
+      });
 
-      const payload = await buildShareV2Payload(session, live);
+      const payload = await buildShareV2Payload(session, bundle);
       const sent = await interaction.editReply(payload);
       session.messageId = sent.id;
 
-      // Ephemeral 1-click host launch card (visible ONLY to the host)
       if (session.status === 'waiting') {
         const shareLaunchUrl = openUrl('share', {
           s: session.serverId,
@@ -1052,7 +1258,7 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
     }
 
     if (name === 'call') {
-      const target = resolveTargetChannel(interaction.user.id, interaction.guildId);
+      const target = await resolveTargetChannel(interaction.user.id, interaction.guildId);
       if (!target) {
         await interaction.reply({
           components: [
@@ -1066,8 +1272,8 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
         return;
       }
 
-      const live = bridge.getChannelLiveState(target.serverId, target.channelId);
-      if (!live) {
+      const bundle = await bridge.getChannelLiveState(target.serverId, target.channelId);
+      if (!bundle.state) {
         await interaction.reply({
           components: [
             simpleNoticeV2(
@@ -1103,7 +1309,7 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
       };
       callWidgets.set(widgetId, widget);
 
-      const payload = await buildCallV2Payload(widget, live);
+      const payload = await buildCallV2Payload(widget, bundle);
       const sent = await interaction.editReply(payload);
       widget.messageId = sent.id;
       return;
@@ -1112,8 +1318,8 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
     if (name === 'cartinha') {
       let rawNick = (interaction.options.getString('apelido') || '').trim().replace(/^@/, '');
       if (!rawNick) {
-        const link = getUserLink(interaction.user.id);
-        const linkedNick = link ? bridge.cartinha.getLinkedNickname(link.resenha_user_id) : null;
+        const link = await bridge.getUserLink(interaction.user.id);
+        const linkedNick = link ? await bridge.cartinha.getLinkedNickname(link.resenha_user_id) : null;
         if (!linkedNick) {
           await interaction.reply({
             components: [
@@ -1145,6 +1351,38 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
           flags: MessageFlags.IsComponentsV2,
         });
       }
+      return;
+    }
+
+    if (name === 'cartinha-aviso') {
+      if (!interaction.guild) {
+        await interaction.reply({
+          components: [simpleNoticeV2('Apenas em servidor', 'Use `/cartinha-aviso` dentro do servidor do Discord onde deseja receber os avisos.')],
+          flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
+        });
+        return;
+      }
+      const perms = interaction.memberPermissions;
+      const canManage = Boolean(
+        perms?.has(PermissionsBitField.Flags.ManageGuild) ||
+        perms?.has(PermissionsBitField.Flags.ManageChannels) ||
+        perms?.has(PermissionsBitField.Flags.Administrator) ||
+        interaction.guild.ownerId === interaction.user.id,
+      );
+      if (!canManage) {
+        await interaction.reply({
+          components: [simpleNoticeV2('Permissão necessária', 'Apenas administradores ou quem gerencia canais pode configurar os avisos do Cartinha.', BRAND_LIVE)],
+          flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
+        });
+        return;
+      }
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      await interaction.guild.roles.fetch().catch(() => {});
+      const container = await buildCartinhaAlertConfigV2(interaction.guild, interaction.channelId);
+      await interaction.editReply({
+        components: [container],
+        flags: MessageFlags.IsComponentsV2,
+      });
       return;
     }
 
@@ -1207,8 +1445,9 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
     const id = interaction.customId;
 
     if (id.startsWith('rcx:cfg:continue:')) {
+      await interaction.deferUpdate();
       const scope = id.endsWith(':personal') ? 'personal' : 'guild';
-      const container = buildConfigV2(
+      const container = await buildConfigV2(
         {
           id: interaction.user.id,
           username: interaction.user.username,
@@ -1218,13 +1457,14 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
         interaction.guildId,
         scope,
       );
-      await interaction.update({ components: [container], flags: MessageFlags.IsComponentsV2 });
+      await interaction.editReply({ components: [container], flags: MessageFlags.IsComponentsV2 });
       return;
     }
 
     if (id === 'rcx:cfg:unlink') {
-      run('DELETE FROM discord_user_links WHERE discord_user_id=?', interaction.user.id);
-      await interaction.update({
+      await interaction.deferUpdate();
+      await bridge.deleteUserLink(interaction.user.id);
+      await interaction.editReply({
         components: [
           simpleNoticeV2(
             'Conta desvinculada',
@@ -1315,6 +1555,54 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
       return;
     }
 
+    if (id === 'rcx:cta:toggle' && interaction.guild) {
+      await interaction.deferUpdate();
+      await interaction.guild.roles.fetch().catch(() => {});
+      const existing = await bridge.getCartinhaAlert(interaction.guild.id);
+      const nextEnabled = existing ? (existing.enabled ? 0 : 1) : 1;
+      const chId = existing?.channel_id || interaction.channelId;
+      const roleId = existing?.role_id || findAutoCartinhaRoleId(interaction.guild);
+      await bridge.upsertCartinhaAlert({
+        guildId: interaction.guild.id,
+        channelId: chId,
+        roleId,
+        enabled: nextEnabled,
+        configuredByDiscordId: interaction.user.id,
+      });
+      const container = await buildCartinhaAlertConfigV2(interaction.guild, interaction.channelId);
+      await interaction.editReply({ components: [container], flags: MessageFlags.IsComponentsV2 });
+      return;
+    }
+
+    if (id === 'rcx:cta:test' && interaction.guild) {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      await interaction.guild.roles.fetch().catch(() => {});
+      const existing = await bridge.getCartinhaAlert(interaction.guild.id);
+      const chId = existing?.channel_id || interaction.channelId;
+      const roleId = existing?.role_id || findAutoCartinhaRoleId(interaction.guild);
+      const ch = await client.channels.fetch(chId).catch(() => null);
+      if (!ch || !ch.isTextBased() || !('send' in ch)) {
+        await interaction.editReply({
+          components: [simpleNoticeV2('Canal inacessível', 'Não tenho permissão para enviar mensagens nesse canal.', BRAND_LIVE)],
+          flags: MessageFlags.IsComponentsV2,
+        });
+        return;
+      }
+      const br = getBrasiliaParts();
+      const nearestPast = [...CARTINHA_RESET_HOURS].reverse().find(h => h <= br.hour) ?? 0;
+      const payload = await buildCartinhaResetV2Payload({
+        roleId,
+        windowHour: nearestPast,
+        isTest: true,
+      });
+      await ch.send(payload);
+      await interaction.editReply({
+        components: [simpleNoticeV2('Aviso de teste enviado', `Enviei a prévia em <#${chId}>${roleId ? ` marcando <@&${roleId}>` : ''}.`, BRAND_OK)],
+        flags: MessageFlags.IsComponentsV2,
+      });
+      return;
+    }
+
     if (id.startsWith('rcx:ct:page:') || id.startsWith('rcx:ct:refresh:')) {
       const isRefresh = id.startsWith('rcx:ct:refresh:');
       const parts = id.split(':');
@@ -1340,7 +1628,7 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
   // ---- Interactive Select Menu Handlers ----
   async function handleSelectMenu(interaction: StringSelectMenuInteraction) {
     const id = interaction.customId;
-    const link = getUserLink(interaction.user.id);
+    const link = await bridge.getUserLink(interaction.user.id);
     if (!link) {
       await interaction.reply({
         components: [simpleNoticeV2('Conta não vinculada', 'Rode `/configurar` para vincular sua conta primeiro.')],
@@ -1350,12 +1638,13 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
     }
 
     if (id.startsWith('rcx:cfg:server:')) {
+      await interaction.deferUpdate();
       const scope = id.endsWith(':personal') ? 'personal' : 'guild';
       const serverId = interaction.values[0];
-      const servers = bridge.listUserServersWithVoiceChannels(link.resenha_user_id);
+      const servers = await bridge.listUserServersWithVoiceChannels(link.resenha_user_id);
       const srv = servers.find(s => s.id === serverId);
       if (!srv || !srv.channels.length) {
-        await interaction.reply({
+        await interaction.followUp({
           components: [simpleNoticeV2('Servidor indisponível', 'Nenhum canal de voz encontrado nesse servidor.', BRAND_LIVE)],
           flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
         });
@@ -1385,63 +1674,47 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
               ),
           ),
         );
-      await interaction.update({ components: [container], flags: MessageFlags.IsComponentsV2 });
+      await interaction.editReply({ components: [container], flags: MessageFlags.IsComponentsV2 });
       return;
     }
 
     if (id.startsWith('rcx:cfg:channel:')) {
+      await interaction.deferUpdate();
       const parts = id.split(':');
       const scope = parts[3] === 'personal' ? 'personal' : 'guild';
       const serverId = parts[4];
       const channelId = interaction.values[0];
 
-      if (!bridge.isMember(link.resenha_user_id, serverId)) {
-        await interaction.reply({
+      if (!(await bridge.isMember(link.resenha_user_id, serverId))) {
+        await interaction.followUp({
           components: [simpleNoticeV2('Sem acesso', 'Você não participa mais desse servidor do ResenhaCast.', BRAND_LIVE)],
           flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
         });
         return;
       }
-      const live = bridge.getChannelLiveState(serverId, channelId);
-      if (!live) {
-        await interaction.reply({
+      const bundle = await bridge.getChannelLiveState(serverId, channelId);
+      if (!bundle.state) {
+        await interaction.followUp({
           components: [simpleNoticeV2('Canal inválido', 'Esse canal de voz não existe mais.', BRAND_LIVE)],
           flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
         });
         return;
       }
+      const live = bundle.state;
 
-      const now = Date.now();
       if (scope === 'guild' && interaction.guildId) {
-        run(
-          `INSERT INTO discord_guild_configs(guild_id, server_id, channel_id, configured_by, configured_by_discord_id, updated_at)
-           VALUES (?,?,?,?,?,?)
-           ON CONFLICT(guild_id) DO UPDATE SET
-             server_id=excluded.server_id, channel_id=excluded.channel_id,
-             configured_by=excluded.configured_by, configured_by_discord_id=excluded.configured_by_discord_id,
-             updated_at=excluded.updated_at`,
-          interaction.guildId,
+        await bridge.upsertGuildConfig({
+          guildId: interaction.guildId,
           serverId,
           channelId,
-          link.resenha_user_id,
-          interaction.user.id,
-          now,
-        );
+          configuredBy: link.resenha_user_id,
+          configuredByDiscordId: interaction.user.id,
+        });
         if (!link.default_server_id) {
-          run(
-            'UPDATE discord_user_links SET default_server_id=?, default_channel_id=? WHERE discord_user_id=?',
-            serverId,
-            channelId,
-            interaction.user.id,
-          );
+          await bridge.setUserDefaultChannel(interaction.user.id, serverId, channelId);
         }
       } else {
-        run(
-          'UPDATE discord_user_links SET default_server_id=?, default_channel_id=? WHERE discord_user_id=?',
-          serverId,
-          channelId,
-          interaction.user.id,
-        );
+        await bridge.setUserDefaultChannel(interaction.user.id, serverId, channelId);
       }
 
       const container = new ContainerBuilder()
@@ -1452,12 +1725,47 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
             `**Servidor** — ${escMd(live.server.name)}\n` +
             `**Canal de voz** — \`${escMd(live.channel.name)}\`\n` +
             `**Escopo** — ${scope === 'guild' && interaction.guildId ? 'Este servidor do Discord' : 'Seu padrão pessoal'}\n\n` +
-            '-# Pronto para usar /share, /call, /cartinha e /resenha.',
+            '-# Pronto para usar /share, /call, /cartinha, /cartinha-aviso e /resenha.',
           ),
         );
-      await interaction.update({ components: [container], flags: MessageFlags.IsComponentsV2 });
+      await interaction.editReply({ components: [container], flags: MessageFlags.IsComponentsV2 });
       return;
     }
+  }
+
+  async function handleChannelSelect(interaction: ChannelSelectMenuInteraction) {
+    if (interaction.customId !== 'rcx:cta:channel' || !interaction.guild) return;
+    await interaction.deferUpdate();
+    await interaction.guild.roles.fetch().catch(() => {});
+    const channelId = interaction.values[0];
+    const existing = await bridge.getCartinhaAlert(interaction.guild.id);
+    const roleId = existing?.role_id || findAutoCartinhaRoleId(interaction.guild);
+    await bridge.upsertCartinhaAlert({
+      guildId: interaction.guild.id,
+      channelId,
+      roleId,
+      enabled: 1,
+      configuredByDiscordId: interaction.user.id,
+    });
+    const container = await buildCartinhaAlertConfigV2(interaction.guild, channelId);
+    await interaction.editReply({ components: [container], flags: MessageFlags.IsComponentsV2 });
+  }
+
+  async function handleRoleSelect(interaction: RoleSelectMenuInteraction) {
+    if (interaction.customId !== 'rcx:cta:role' || !interaction.guild) return;
+    await interaction.deferUpdate();
+    const roleId = interaction.values[0];
+    const existing = await bridge.getCartinhaAlert(interaction.guild.id);
+    const channelId = existing?.channel_id || interaction.channelId;
+    await bridge.upsertCartinhaAlert({
+      guildId: interaction.guild.id,
+      channelId,
+      roleId,
+      enabled: 1,
+      configuredByDiscordId: interaction.user.id,
+    });
+    const container = await buildCartinhaAlertConfigV2(interaction.guild, channelId);
+    await interaction.editReply({ components: [container], flags: MessageFlags.IsComponentsV2 });
   }
 
   client.on(Events.InteractionCreate, async (interaction: Interaction) => {
@@ -1465,6 +1773,8 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
       if (interaction.isChatInputCommand()) await handleSlashCommand(interaction);
       else if (interaction.isButton()) await handleButton(interaction);
       else if (interaction.isStringSelectMenu()) await handleSelectMenu(interaction);
+      else if (interaction.isChannelSelectMenu()) await handleChannelSelect(interaction);
+      else if (interaction.isRoleSelectMenu()) await handleRoleSelect(interaction);
     } catch (err: any) {
       console.error('[ResenhaX] Erro em interação:', err?.message || err);
       try {
@@ -1517,6 +1827,7 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
   return {
     async stop() {
       clearInterval(sweepTimer);
+      clearInterval(cartinhaAlertTimer);
       unsubscribeBridge();
       for (const s of shareSessions.values()) if (s.timer) clearTimeout(s.timer);
       for (const w of callWidgets.values()) if (w.timer) clearTimeout(w.timer);

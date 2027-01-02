@@ -20,6 +20,7 @@ import express from "express";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import { AccessToken } from "livekit-server-sdk";
 import { createCommunity } from "./community.js";
+import { attachDiscordInternalApi } from "./discordInternalApi.js";
 import { attachDiscordLauncherRoutes } from "./discordLauncher.js";
 import { startDiscordBot } from "./discordBot.js";
 import { decodeServerIcon, defaultInviteIconPng, injectInviteMeta } from "./inviteOg.js";
@@ -334,6 +335,7 @@ app.get("/invite/:code", (req, res) => {
 });
 
 attachDiscordLauncherRoutes(app);
+const localDiscordBridge = attachDiscordInternalApi(app, community.discordBridge);
 
 app.get("*", (_req, res) => res.sendFile(path.join(publicDir, "index.html")));
 
@@ -750,5 +752,9 @@ server.listen(PORT, () => {
   log("info", `Signaling WebSocket em ${scheme === "https" ? "wss" : "ws"}://.../ws`);
   if (LK_URL && LK_KEY && LK_SECRET) log("info", `SFU (LiveKit): ${LK_URL}`);
   else log("error", "LiveKit NÃO configurado — servidores e chat disponíveis, canais de voz indisponíveis. Veja DEPLOY-VPS.md");
-  startDiscordBot(community.discordBridge);
+  if (process.env.DISCORD_BOT_STANDALONE === "1") {
+    log("info", "ResenhaX configurado em modo standalone (contêiner dedicado via /internal/discord).");
+  } else {
+    startDiscordBot(localDiscordBridge);
+  }
 });

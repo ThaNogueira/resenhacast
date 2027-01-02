@@ -15,6 +15,7 @@ const {
   renderShareWidget,
   renderCallWidget,
   renderCartinhaWidget,
+  renderCartinhaResetBanner,
   renderResenhaPromoWidget,
 } = await import('../server/dist/discordRender.js');
 import { createRequire } from 'node:module';
@@ -219,11 +220,17 @@ const promoPng = await renderResenhaPromoWidget();
 assert.ok(promoPng.length > 10000, 'promoPng rendered');
 fs.writeFileSync(path.join(renderDir, '05-resenha-promo.png'), promoPng);
 
-// 2. End-to-End Server HTTP Tests for Smart Launcher & Discord Link API
+const resetBannerPng = await renderCartinhaResetBanner(8);
+assert.ok(resetBannerPng.length > 20000, 'resetBannerPng rendered');
+fs.writeFileSync(path.join(renderDir, '06-cartinha-reset-08h.png'), resetBannerPng);
+
+// 2. End-to-End Server HTTP Tests for Smart Launcher, Discord Link API & Standalone Internal Bridge
+const { createRemoteAsyncBridge } = await import('../server/dist/discordRemoteBridge.js');
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rc-discord-test-'));
 const dbPath = path.join(tmpDir, 'test.sqlite');
 const port = 37412;
 const origin = `http://127.0.0.1:${port}`;
+const bridgeSecret = 'test-bridge-secret-0123456789abcdef';
 const srv = spawn(process.execPath, [path.join(rootDir, 'server', 'dist', 'index.js')], {
   cwd: path.join(rootDir, 'server'),
   env: {
@@ -232,6 +239,8 @@ const srv = spawn(process.execPath, [path.join(rootDir, 'server', 'dist', 'index
     DATABASE_PATH: dbPath,
     APP_ORIGIN: origin,
     DISCORD_BOT_TOKEN: '',
+    DISCORD_BOT_STANDALONE: '1',
+    DISCORD_BRIDGE_SECRET: bridgeSecret,
   },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
@@ -341,6 +350,70 @@ try {
     body: JSON.stringify({ sessionId: 'sess_abc123', serverId, channelId: voiceCh.id }),
   });
   assert.equal(claim.status, 200);
+
+  // 3. Standalone Internal Bridge Security & Remote Async Bridge Roundtrip
+  const noSecret = await fetch(`${origin}/internal/discord/state/guild-config/guild-123`);
+  assert.equal(noSecret.status, 404, 'internal bridge rejects missing secret with 404');
+
+  const wrongSecret = await fetch(`${origin}/internal/discord/state/guild-config/guild-123`, {
+    headers: { 'X-ResenhaX-Secret': 'wrong-secret-0000000000000000' },
+  });
+  assert.equal(wrongSecret.status, 404, 'internal bridge rejects wrong secret with 404');
+
+  const forwardedReq = await fetch(`${origin}/internal/discord/state/guild-config/guild-123`, {
+    headers: { 'X-ResenhaX-Secret': bridgeSecret, 'X-Forwarded-For': '203.0.113.10' },
+  });
+  assert.equal(forwardedReq.status, 404, 'internal bridge rejects proxied requests (X-Forwarded-For) with 404');
+
+  const remote = createRemoteAsyncBridge(origin, bridgeSecret);
+  const remoteGuild = await remote.getGuildConfig('guild-123');
+  assert.equal(remoteGuild?.server_id, serverId);
+  assert.equal(remoteGuild?.channel_id, voiceCh.id);
+
+  const remoteUser = await remote.getUserLink('999888777666');
+  assert.equal(remoteUser?.discord_username, 'thore_dc');
+
+  const liveRes = await remote.getChannelLiveState(serverId, voiceCh.id);
+  assert.equal(liveRes.state?.server.name, 'Squad Teste');
+  assert.equal(liveRes.state?.channel.id, voiceCh.id);
+
+  // Cartinha Alerts CRUD + slot dedup over HTTP bridge
+  await remote.upsertCartinhaAlert({
+    guildId: 'guild-123',
+    channelId: 'ch-cartinha-1',
+    roleId: '',
+    enabled: 1,
+    configuredByDiscordId: '999888777666',
+  });
+  const alertRow = await remote.getCartinhaAlert('guild-123');
+  assert.equal(alertRow?.channel_id, 'ch-cartinha-1');
+  assert.equal(alertRow?.role_id, '');
+  assert.equal(alertRow?.enabled, 1);
+
+  const dueBefore = await remote.listDueCartinhaAlerts('2027-01-02-08');
+  assert.equal(dueBefore.length, 1);
+  await remote.markCartinhaAlertSlot('guild-123', '2027-01-02-08', 'role-cartinha-99');
+  const dueAfter = await remote.listDueCartinhaAlerts('2027-01-02-08');
+  assert.equal(dueAfter.length, 0);
+  const alertMarked = await remote.getCartinhaAlert('guild-123');
+  assert.equal(alertMarked?.role_id, 'role-cartinha-99');
+
+  // SSE event delivery + share session sync over remote bridge
+  const receivedEvents = [];
+  const unsubSse = remote.subscribe(ev => receivedEvents.push(ev));
+  await new Promise(r => setTimeout(r, 250));
+  await remote.syncShareSession('sess_remote_1', { serverId, channelId: voiceCh.id, streamerUserId: remoteUser.resenha_user_id });
+  const claim2 = await fetch(`${origin}/api/discord/share-claim`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-ResenhaCast': '1', Origin: origin, Cookie: cookie },
+    body: JSON.stringify({ sessionId: 'sess_remote_1', serverId, channelId: voiceCh.id }),
+  });
+  assert.equal(claim2.status, 200);
+  for (let i = 0; i < 20 && !receivedEvents.length; i++) {
+    await new Promise(r => setTimeout(r, 50));
+  }
+  unsubSse();
+  assert.ok(receivedEvents.some(e => e.type === 'share-claim' && e.sessionId === 'sess_remote_1'), 'SSE delivered share-claim event to standalone bot');
 
   console.log(`DISCORD_BOT_TEST_PASSED (widgets saved in ${renderDir})`);
 } finally {

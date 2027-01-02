@@ -1,5 +1,15 @@
 # Histórico
 
+## 02/01/2027 — ResenhaX em contêiner independente (`resenhax`) + avisos automáticos do Cartinha (`/cartinha-aviso`)
+
+- **Desacoplamento total do bot (`Dockerfile.bot`, `vps/compose.bot.yml`, `server/src/discordInternalApi.ts`, `server/src/discordRemoteBridge.ts`, `server/src/discordBotMain.ts`):**
+  - O **ResenhaX** agora roda em um contêiner Docker leve e independente (`resenhax`), separado do servidor `resenhacast` (`DISCORD_BOT_STANDALONE=1`), permitindo futuras atualizações e reinícios do bot sem desconectar nenhuma chamada de voz ou live no ResenhaCast.
+  - A comunicação ocorre exclusivamente pela rede interna Docker via ponte `/internal/discord/*` + SSE em tempo real, protegida por validação de rede privada (bloqueio de `X-Forwarded-*`) e segredo `DISCORD_BRIDGE_SECRET` (`timingSafeEqual`), preservando escrita única no SQLite.
+- **Avisos automáticos de reset do Cartinha (`/cartinha-aviso`):**
+  - Adicionado agendador em Horário de Brasília (`America/Sao_Paulo`) para as 4 janelas oficiais de reset do Cartinha (**`00:00`**, **`08:00`**, **`14:00`** e **`20:00`**), disparando um card Components V2 nativo com banner da Frieren (`server/assets/cartinha-frieren.jpg`), logo do Cartinha, linha do tempo das 4 janelas, contagem regressiva nativa da próxima janela (`<t:...:R>`) e menção ao cargo selecionado (ex.: `@Cartinha`, opcional até ser criado e selecionável a qualquer momento no menu nativo).
+  - Novo comando **`/cartinha-aviso`** com seletores nativos de canal de texto (`ChannelSelectMenu`), cargo (`RoleSelectMenu`), botão **Testar aviso agora** e alternância Ativar/Pausar.
+  - Migration 18 cria `discord_cartinha_alerts` no SQLite (com `last_slot_key` para evitar avisos duplicados após reinício). Sem alteração no cliente Desktop (`1.0.57`) nem no iOS (`1.0.40`).
+
 ## 02/01/2027 — Redesign nativo Discord Components V2 + Ícones Minimalistas no ResenhaX (Web/Bot)
 
 - Migrados todos os comandos do bot **ResenhaX** (`/share`, `/call`, `/configurar`, `/cartinha` e `/resenha`) para **Discord Components V2 nativos** (`ContainerBuilder`, `SectionBuilder`, `ThumbnailBuilder`, `MediaGalleryBuilder`, `SeparatorBuilder` e `ActionRowBuilder` integrado), garantindo tipografia nativa legível em desktop e celular, timestamps relativos ao vivo (`<t:...:R>`) e menus de configuração nativos.
