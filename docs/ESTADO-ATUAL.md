@@ -1,5 +1,12 @@
 # Estado verificado — 02/01/2027
 
+## Produção de 02/01/2027 (05:19 UTC) — Atualização exclusiva do bot `resenhax` (`/janela` animado + 26 personagens)
+
+- Código `d8d752e0b2ce3ce340efbe65d54a68cf0afc813d`, release `/opt/resenhacast-releases/d8d752e0b2ce3ce340efbe65d54a68cf0afc813d-20270102T051912Z`, imagem `resenhax` `sha256:f92d1523b50d86a9e3cf70152164312591a290cc94cc6dfb96019aa310821493` (rollback tag `resenhax:rollback-20270102T051912Z`).
+- **Deploy exclusivo do bot (zero downtime no ResenhaCast):** `resenhacast` permaneceu sem reinício durante toda a atualização (`uptimeSeconds` evoluiu continuamente de `1236` para `1258`, mantendo 1 sala com 4 participantes sem interrupção). Desktop Windows mantido em `1.0.57` e iOS em `1.0.40 (41)`.
+- Teste isolado no Alpine (`resenhax-check`) confirmou 26 personagens em `assets/cartinha-chars/`, geração de `GIF89a` animado (`745.740` bytes) e novos ícones `rc_clock` / `rc_sparkle`.
+- Logs de `resenhax` confirmaram `[ResenhaX] Bot do Discord conectado como ResenX#1557`, `[ResenhaX] 20/20 ícones minimalistas sincronizados` e `[ResenhaX] 7 comandos globais registrados no Discord` (incluindo `/janela`).
+
 ## Produção de 02/01/2027 (04:58 UTC) — Bot ResenhaX em contêiner independente (`resenhax`) + `/cartinha-aviso` (schema v18)
 
 - Código `8c9c5928dc335a03138563a137da51589b15abd7`, release `/opt/resenhacast-releases/8c9c5928dc335a03138563a137da51589b15abd7-20270102T045708Z`. Desktop Windows mantido em `1.0.57` e iOS em `1.0.40 (41)` (sem mudança de cliente).
