@@ -1,5 +1,11 @@
 # Estado verificado — 02/01/2027
 
+## Produção de 02/01/2027 (05:31 UTC) — Atualização exclusiva do bot `resenhax` (GIF89a de 60s reais + acervo 100% gerado)
+
+- Código `eda8b04d3276fd6765f61c7248221fdc79eebfaf`, release `/opt/resenhacast-releases/eda8b04d3276fd6765f61c7248221fdc79eebfaf-20270102T053130Z`, imagem `resenhax` `sha256:de25775eda4084bdbbed5645330c57aef654b10ff5098061c7b6247d0a5fb7db` (rollback tag `resenhax:rollback-20270102T053130Z`).
+- **Deploy exclusivo do bot (zero downtime no ResenhaCast):** `resenhacast` intacto (`uptimeSeconds` `1975 → 1995`, 1 sala com 4 participantes sem interrupção).
+- Teste isolado no Alpine (`resenhax-check`) validou 14 personagens 100% gerados em `assets/cartinha-chars/` e geração de `GIF89a` de 60 segundos reais (120 quadros com transparência delta índice 255, `342.790` bytes em `1.245 ms`). `ResenX#1557` conectado com `20/20` ícones e `7` comandos globais.
+
 ## Produção de 02/01/2027 (05:19 UTC) — Atualização exclusiva do bot `resenhax` (`/janela` animado + 26 personagens)
 
 - Código `d8d752e0b2ce3ce340efbe65d54a68cf0afc813d`, release `/opt/resenhacast-releases/d8d752e0b2ce3ce340efbe65d54a68cf0afc813d-20270102T051912Z`, imagem `resenhax` `sha256:f92d1523b50d86a9e3cf70152164312591a290cc94cc6dfb96019aa310821493` (rollback tag `resenhax:rollback-20270102T051912Z`).
