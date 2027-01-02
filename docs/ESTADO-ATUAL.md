@@ -1,5 +1,11 @@
 # Estado verificado — 02/01/2027
 
+## Produção de 02/01/2027 (04:32 UTC) — Redesign nativo Components V2 + 18 ícones minimalistas no ResenhaX (Web/Bot)
+
+- Código `741ac5a66895a595d5a3633b2f5e8e18cf035e73`, imagem `sha256:388de60eb04e085b05b61856d3366aa48d8190e97519879c9c7bff1f1bf11384`, release `/opt/resenhacast-releases/741ac5a66895a595d5a3633b2f5e8e18cf035e73-20270102T043125Z`. Desktop Windows mantido em `1.0.57` e iOS em `1.0.40 (41)` (alteração exclusiva do backend/bot Discord, sem mudança de cliente ou schema v17).
+- Backup `/opt/resenhacast-backups/20270102T043125Z` com imagem anterior, configuração (sem `data/`), Compose e SQLite online validado com `PRAGMA quick_check = ok`. Teste isolado validou `/health`, `renderResenhaPromoWidget` (`53.787` bytes) e `renderMinimalIcon` (`1.150` bytes) no Alpine.
+- Produção `running healthy`, `livekit` `running`, `caddy` `active`, `/health` local e HTTPS `200`. Logs confirmaram `[ResenhaX] Bot do Discord conectado como ResenX#1557`, `[ResenhaX] 18/18 ícones minimalistas sincronizados` e `5 comandos globais registrados no Discord`.
+
 ## Produção de 02/01/2027 (04:01 UTC) — Web, Windows 1.0.57 e iOS 1.0.40 (41) • Bot ResenhaX no Discord, Deep-link Desktop, Spotify/Last.fm e captura
 
 - Código `c52e1422918a889008d0ebb5e0c1ffbe7c9ec52c`, imagem `sha256:ea74fe3191195d5dc3af25d4051d7f93312095f82c84fd16d69245c442a1f8be`, build `d37e42250fa0`, release `/opt/resenhacast-releases/c52e1422918a889008d0ebb5e0c1ffbe7c9ec52c-20270102T035732Z` (imagem anterior: `sha256:5ab5514adf487cf67291fcf6b7884b5535be04d14ca80aac31741085c332b421`). SQLite migrado de v15 para **v17** (migrations 16 `music_links` e 17 `discord_user_links`, `discord_guild_configs`, `discord_link_tokens`).
