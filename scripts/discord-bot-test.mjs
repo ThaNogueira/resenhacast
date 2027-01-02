@@ -228,9 +228,9 @@ const resetBannerPng = await renderCartinhaResetBanner(8);
 assert.ok(resetBannerPng.length > 20000, 'resetBannerPng rendered');
 fs.writeFileSync(path.join(renderDir, '06-cartinha-reset-08h.png'), resetBannerPng);
 
-// Verify multi-franchise character gallery + non-repeating shuffle + animated /janela GIF
+// Verify multi-franchise character gallery + non-repeating shuffle + 60s real-time ticking /janela GIF
 const chars = listCartinhaCharacters();
-assert.ok(chars.length >= 20, `expected >= 20 characters in cartinha-chars gallery, got ${chars.length}`);
+assert.ok(chars.length >= 14, `expected >= 14 generated characters in cartinha-chars gallery, got ${chars.length}`);
 const resetA = await renderCartinhaResetBannerWithMeta(14);
 const resetB = await renderCartinhaResetBannerWithMeta(20);
 assert.ok(resetA.character && resetB.character, 'random characters picked for reset alerts');

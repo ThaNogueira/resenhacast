@@ -1490,26 +1490,38 @@ export async function renderCartinhaResetBanner(windowHour?: number | null): Pro
 }
 
 // ============================================================================
-// 5. ANIMATED /JANELA COUNTDOWN & PROPORTIONAL TIMELINE GIF (960x440)
+// 5. ANIMATED /JANELA REAL-TIME 60-SECOND COUNTDOWN & TIMELINE GIF (960x440)
 // ============================================================================
 
 export interface RenderedCartinhaWindowGif extends RenderedCartinhaAsset {
   status: CartinhaWindowStatus;
+  durationSec: number;
+}
+
+function formatClockFromSec(totalSec: number): string {
+  const s = Math.max(0, Math.floor(totalSec));
+  const hh = Math.floor(s / 3600);
+  const mm = Math.floor((s % 3600) / 60);
+  const ss = s % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
 }
 
 export async function renderCartinhaWindowGif(opts?: {
   now?: Date;
   preferCharId?: string;
+  durationSec?: number;
 }): Promise<RenderedCartinhaWindowGif> {
   ensureFontsRegistered();
   const w = 960;
   const h = 440;
-  const status = computeCartinhaWindowStatus(opts?.now || new Date());
+  const now = opts?.now || new Date();
+  const durationSec = Math.max(10, Math.min(60, opts?.durationSec ?? 60));
+  const status = computeCartinhaWindowStatus(now);
   const picked: LoadedCartinhaCharacter | null = await pickRandomCartinhaCharacter(opts?.preferCharId);
   const charImg = picked?.image || await loadFallbackFrierenImage();
   const accent = picked?.accent || '#8E8BFF';
 
-  // Render static base layer ONCE for super-fast 14-frame animation
+  // Render static base layer ONCE — untouched pixels compress to ~0 bytes via GIF index-255 delta transparency!
   const baseCanvas = createCanvas(w, h);
   const bctx = baseCanvas.getContext('2d');
   drawCharacterRightBackdrop(bctx, w, h, charImg, accent);
@@ -1550,7 +1562,65 @@ export async function renderCartinhaWindowGif(opts?: {
     244,
   );
 
+  // Static part of timeline (5 nodes: 00:00, 08:00, 14:00, 20:00, 00:00)
+  const lineStart = lx + 16;
+  const lineEnd = lx + 492;
+  const lineLen = lineEnd - lineStart;
+  const lineY = 342;
+  const nodes = ['00:00', '08:00', '14:00', '20:00', '00:00'];
+  const dotX = lineStart + lineLen * status.timelineFraction;
+  const targetNodeIdx = status.segmentIndex + 1;
+
+  fillRoundRect(bctx, lineStart, lineY - 3, lineLen, 6, 3, 'rgba(255, 255, 255, 0.12)');
+  const fillW = Math.max(6, dotX - lineStart);
+  const fillG = bctx.createLinearGradient(lineStart, lineY, dotX, lineY);
+  fillG.addColorStop(0, RC_COLORS.cyan);
+  fillG.addColorStop(1, accent);
+  fillRoundRect(bctx, lineStart, lineY - 3, fillW, 6, 3, fillG);
+
+  nodes.forEach((label, idx) => {
+    const nx = lineStart + (lineLen * idx) / 4;
+    const isPassed = idx <= status.segmentIndex;
+    const isTarget = idx === targetNodeIdx;
+
+    if (isTarget) {
+      bctx.beginPath();
+      bctx.arc(nx, lineY, 13, 0, Math.PI * 2);
+      bctx.fillStyle = hexAlpha(accent, 0.25);
+      bctx.fill();
+    }
+
+    bctx.beginPath();
+    bctx.arc(nx, lineY, isTarget ? 7.5 : 5.5, 0, Math.PI * 2);
+    bctx.fillStyle = isTarget ? accent : isPassed ? RC_COLORS.cyan : '#272B38';
+    bctx.fill();
+    bctx.strokeStyle = isTarget || isPassed ? '#FFFFFF' : 'rgba(255,255,255,0.28)';
+    bctx.lineWidth = isTarget ? 2.2 : 1.5;
+    bctx.stroke();
+
+    bctx.textAlign = 'center';
+    bctx.textBaseline = 'top';
+    bctx.font = font(isTarget ? 800 : 600, isTarget ? 14.5 : 13.5);
+    bctx.fillStyle = isTarget ? '#FFFFFF' : isPassed ? RC_COLORS.textDim : RC_COLORS.textMute;
+    bctx.fillText(label, nx, lineY + 13);
+  });
+
+  // Floating current-time capsule right above the live marker dot
+  const capW = 64;
+  const capH = 26;
+  const capX = Math.max(lx, Math.min(lineEnd - capW + 18, Math.round(dotX - capW / 2)));
+  const capY = lineY - 40;
+  fillRoundRect(bctx, capX, capY, capW, capH, 7, '#1B1F2A');
+  strokeRoundRect(bctx, capX, capY, capW, capH, 7, hexAlpha(accent, 0.72), 1.5);
+  bctx.textAlign = 'center';
+  bctx.textBaseline = 'middle';
+  bctx.font = font(800, 13.5);
+  bctx.fillStyle = '#FFFFFF';
+  bctx.fillText(status.nowTimeStr, capX + capW / 2, capY + capH / 2 + 0.5);
+
   // Footer
+  bctx.textAlign = 'left';
+  bctx.textBaseline = 'top';
   bctx.font = font(700, 13.5);
   bctx.fillStyle = RC_COLORS.textMute;
   bctx.fillText('CARTINHA.NET  ·  00:00 · 08:00 · 14:00 · 20:00  ·  RESENHAX', lx, 398);
@@ -1563,143 +1633,85 @@ export async function renderCartinhaWindowGif(opts?: {
     bctx.fillText(`${picked.name.toUpperCase()}  ·  ${picked.work.toUpperCase()}`, w - 20, h - 14);
   }
 
-  // Timeline geometry (5 nodes: 00:00, 08:00, 14:00, 20:00, 00:00)
-  const lineStart = lx + 16;
-  const lineEnd = lx + 492;
-  const lineLen = lineEnd - lineStart;
-  const lineY = 342;
-  const nodes = ['00:00', '08:00', '14:00', '20:00', '00:00'];
-  const dotX = lineStart + lineLen * status.timelineFraction;
-  const targetNodeIdx = status.segmentIndex + 1;
+  // Render real-time second-by-second countdown frames!
+  // 2 FPS (500ms/frame) -> 120 frames = 60.0 real seconds with exact 1s decrement + half-second heartbeat pulse
+  const FPS = 2;
+  const FRAME_DELAY_MS = 500;
+  const TOTAL_FRAMES = durationSec * FPS;
+  const baseRemSec = Math.max(0, Math.round(status.remainingMs / 1000));
 
-  // Render 12 smooth animation frames (125ms each = 1.5s loop)
-  const FRAME_COUNT = 12;
   const frameCanvas = createCanvas(w, h);
   const ctx = frameCanvas.getContext('2d');
   const frames: GifFrameInput[] = [];
 
-  const [hh, mm, ss] = status.remainingClock.split(':');
+  // Pre-measure tabular slot width so digits NEVER jitter horizontally while ticking!
+  ctx.font = font(800, 74);
+  const digitW = Math.ceil(ctx.measureText('8').width);
+  const colonW = Math.ceil(ctx.measureText(':').width) + 4;
 
-  // Subtle ambient particles around character side
-  const particles = [
-    { x: 645, y: 120, r: 2.8, ph: 0.0 },
-    { x: 710, y: 270, r: 2.2, ph: 0.28 },
-    { x: 890, y: 150, r: 2.6, ph: 0.52 },
-    { x: 615, y: 310, r: 2.0, ph: 0.74 },
-    { x: 840, y: 325, r: 2.4, ph: 0.16 },
-  ];
+  const numGrad = ctx.createLinearGradient(lx, 120, lx + digitW * 6 + colonW * 2, 120);
+  numGrad.addColorStop(0, '#FFFFFF');
+  numGrad.addColorStop(0.65, '#E4F7FF');
+  numGrad.addColorStop(1, RC_COLORS.cyan);
 
-  for (let f = 0; f < FRAME_COUNT; f++) {
-    const t = f / FRAME_COUNT; // 0..1 periodic
-    const wave = 0.5 - 0.5 * Math.cos(t * Math.PI * 2); // smooth 0->1->0
+  const drawClockAt = (secLeft: number, halfBeat: boolean) => {
+    const ty = 120;
+    ctx.textBaseline = 'top';
+    ctx.font = font(800, 74);
+
+    if (secLeft <= 0) {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = RC_COLORS.online;
+      ctx.fillText('RESETOU!', lx, ty);
+      return lx + ctx.measureText('RESETOU!').width;
+    }
+
+    const clockStr = formatClockFromSec(secLeft);
+    let cx = lx;
+    for (let i = 0; i < clockStr.length; i++) {
+      const ch = clockStr[i];
+      if (ch === ':') {
+        ctx.textAlign = 'center';
+        ctx.fillStyle = halfBeat ? hexAlpha(accent, 0.35) : accent;
+        ctx.fillText(':', cx + colonW / 2, ty - 2);
+        cx += colonW;
+      } else {
+        ctx.textAlign = 'center';
+        ctx.fillStyle = numGrad;
+        ctx.fillText(ch, cx + digitW / 2, ty);
+        cx += digitW;
+      }
+    }
+    return cx;
+  };
+
+  for (let f = 0; f < TOTAL_FRAMES; f++) {
+    const elapsedSec = Math.floor(f / FPS);
+    const halfBeat = (f % FPS) === 1;
+    const secLeft = Math.max(0, baseRemSec - elapsedSec);
 
     ctx.drawImage(baseCanvas, 0, 0);
 
-    // 1. Subtle animated rim particles on character side
-    for (const pt of particles) {
-      const pPhase = (t + pt.ph) % 1;
-      const alpha = Math.sin(pPhase * Math.PI) * 0.55;
-      const py = pt.y - pPhase * 22;
-      ctx.beginPath();
-      ctx.arc(pt.x, py, pt.r, 0, Math.PI * 2);
-      ctx.fillStyle = hexAlpha(accent, alpha);
-      ctx.fill();
-    }
+    // 1. Real ticking HH:MM:SS clock (fixed tabular digit slots -> zero jitter!)
+    const endX = drawClockAt(secLeft, halfBeat);
 
-    // 2. Crisp tabular digital countdown with subtle living pulse on colons
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.font = font(800, 74);
-    const numGrad = ctx.createLinearGradient(lx, 120, lx + 380, 120);
-    numGrad.addColorStop(0, '#FFFFFF');
-    numGrad.addColorStop(0.65, '#E4F7FF');
-    numGrad.addColorStop(1, RC_COLORS.cyan);
-
-    const colonAlpha = 0.45 + 0.55 * wave;
-    let cx = lx;
-    const ty = 120;
-    const drawSeg = (txt: string, isColon = false) => {
-      ctx.fillStyle = isColon ? hexAlpha(accent, colonAlpha) : numGrad;
-      ctx.fillText(txt, cx, ty);
-      cx += ctx.measureText(txt).width;
-    };
-    drawSeg(hh);
-    drawSeg(':', true);
-    drawSeg(mm);
-    drawSeg(':', true);
-    drawSeg(ss);
-
-    // Small live badge next to clock
-    const liveDotR = 4 + wave * 1.4;
-    const liveX = cx + 22;
-    const liveY = ty + 38;
+    // 2. Heartbeat live dot next to the clock
+    const liveX = endX + 22;
+    const liveY = 158;
+    const liveR = halfBeat ? 4.2 : 5.6;
     ctx.beginPath();
-    ctx.arc(liveX, liveY, liveDotR + 4, 0, Math.PI * 2);
-    ctx.fillStyle = hexAlpha(RC_COLORS.online, 0.22 * (1 - wave * 0.5));
+    ctx.arc(liveX, liveY, halfBeat ? 8.5 : 12, 0, Math.PI * 2);
+    ctx.fillStyle = hexAlpha(RC_COLORS.online, halfBeat ? 0.14 : 0.28);
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(liveX, liveY, liveDotR, 0, Math.PI * 2);
+    ctx.arc(liveX, liveY, liveR, 0, Math.PI * 2);
     ctx.fillStyle = RC_COLORS.online;
     ctx.fill();
 
-    // 3. Signature Cartinha 4-window progress track
-    // Background track
-    fillRoundRect(ctx, lineStart, lineY - 3, lineLen, 6, 3, 'rgba(255, 255, 255, 0.12)');
-
-    // Filled progress bar up to current exact position dotX
-    const fillW = Math.max(6, dotX - lineStart);
-    const fillG = ctx.createLinearGradient(lineStart, lineY, dotX, lineY);
-    fillG.addColorStop(0, RC_COLORS.cyan);
-    fillG.addColorStop(1, accent);
-    fillRoundRect(ctx, lineStart, lineY - 3, fillW, 6, 3, fillG);
-
-    // Animated light shimmer traveling smoothly along the filled portion
-    if (fillW > 24) {
-      ctx.save();
-      roundRectPath(ctx, lineStart, lineY - 3, fillW, 6, 3);
-      ctx.clip();
-      const beamX = lineStart - 40 + (fillW + 80) * t;
-      const beamG = ctx.createLinearGradient(beamX - 38, lineY, beamX + 38, lineY);
-      beamG.addColorStop(0, 'rgba(255,255,255,0)');
-      beamG.addColorStop(0.5, 'rgba(255,255,255,0.82)');
-      beamG.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = beamG;
-      ctx.fillRect(beamX - 40, lineY - 4, 80, 8);
-      ctx.restore();
-    }
-
-    // Window milestone nodes (00:00, 08:00, 14:00, 20:00, 00:00)
-    nodes.forEach((label, idx) => {
-      const nx = lineStart + (lineLen * idx) / 4;
-      const isPassed = idx <= status.segmentIndex;
-      const isTarget = idx === targetNodeIdx;
-
-      if (isTarget) {
-        const haloR = 11 + wave * 6;
-        ctx.beginPath();
-        ctx.arc(nx, lineY, haloR, 0, Math.PI * 2);
-        ctx.fillStyle = hexAlpha(accent, 0.32 * (1 - wave * 0.45));
-        ctx.fill();
-      }
-
-      ctx.beginPath();
-      ctx.arc(nx, lineY, isTarget ? 7.5 : 5.5, 0, Math.PI * 2);
-      ctx.fillStyle = isTarget ? accent : isPassed ? RC_COLORS.cyan : '#272B38';
-      ctx.fill();
-      ctx.strokeStyle = isTarget || isPassed ? '#FFFFFF' : 'rgba(255,255,255,0.28)';
-      ctx.lineWidth = isTarget ? 2.2 : 1.5;
-      ctx.stroke();
-
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      ctx.font = font(isTarget ? 800 : 600, isTarget ? 14.5 : 13.5);
-      ctx.fillStyle = isTarget ? '#FFFFFF' : isPassed ? RC_COLORS.textDim : RC_COLORS.textMute;
-      ctx.fillText(label, nx, lineY + 13);
-    });
-
-    // 4. Live pulsing position marker at exact dotX
-    const pulseR = 9 + t * 14;
-    const pulseAlpha = Math.max(0, (1 - t) * 0.65);
+    // 3. Breathing radar ring on the exact timeline marker dot
+    const pulsePhase = (f % 4) / 4; // smooth 2-second radar wave
+    const pulseR = 9 + pulsePhase * 12;
+    const pulseAlpha = Math.max(0, (1 - pulsePhase) * 0.62);
     ctx.beginPath();
     ctx.arc(dotX, lineY, pulseR, 0, Math.PI * 2);
     ctx.strokeStyle = hexAlpha('#FFFFFF', pulseAlpha);
@@ -1715,27 +1727,16 @@ export async function renderCartinhaWindowGif(opts?: {
     ctx.fillStyle = accent;
     ctx.fill();
 
-    // Floating current-time capsule right above the live marker dot
-    const capW = 64;
-    const capH = 26;
-    const capX = Math.max(lx, Math.min(lineEnd - capW + 18, Math.round(dotX - capW / 2)));
-    const capY = lineY - 40;
-    fillRoundRect(ctx, capX, capY, capW, capH, 7, '#1B1F2A');
-    strokeRoundRect(ctx, capX, capY, capW, capH, 7, hexAlpha(accent, 0.72), 1.5);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = font(800, 13.5);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillText(status.nowTimeStr, capX + capW / 2, capY + capH / 2 + 0.5);
-
     const imgData = ctx.getImageData(0, 0, w, h);
-    frames.push({ rgba: imgData.data, delayMs: 120 });
+    frames.push({ rgba: imgData.data, delayMs: FRAME_DELAY_MS });
   }
 
-  const gifBuffer = encodeAnimatedGif(w, h, frames);
+  // loop: false so after the 60 real seconds finish, it never jumps +60s backwards on old messages!
+  const gifBuffer = encodeAnimatedGif(w, h, frames, { loop: false });
   return {
     buffer: gifBuffer,
     status,
+    durationSec,
     character: picked ? { id: picked.id, name: picked.name, work: picked.work, accent: picked.accent } : null,
   };
 }

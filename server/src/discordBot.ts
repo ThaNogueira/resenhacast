@@ -354,7 +354,18 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
     };
   }
 
-  // ---- NATIVE COMPONENTS V2: /janela (Animated GIF + Real-Time Countdown) ----
+  // ---- NATIVE COMPONENTS V2: /janela (60s Real-Time Ticking GIF + Native Live Text Timer) ----
+  function buildTextProgressBar(fraction: number, width = 16): string {
+    const pos = Math.max(0, Math.min(width - 1, Math.round(fraction * (width - 1))));
+    let out = '';
+    for (let i = 0; i < width; i++) {
+      if (i === pos) out += '●';
+      else if (i < pos) out += '━';
+      else out += '─';
+    }
+    return out;
+  }
+
   function buildJanelaContainer(opts: {
     status: CartinhaWindowStatus;
     fileName: string;
@@ -363,14 +374,16 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
     const { status, fileName, character } = opts;
     const charLine = character ? ` · **${escMd(character.name)}** *(${escMd(character.work)})*` : '';
     const charId = character?.id || '';
+    const bar = buildTextProgressBar(status.segmentProgress, 16);
 
     return new ContainerBuilder()
       .setAccentColor(hexToInt(character?.accent, BRAND_VIOLET))
       .addTextDisplayComponents(
         new TextDisplayBuilder().setContent(
           `## ${ic('rc_clock')}Próxima janela do Cartinha · **${status.nextHourLabel}**\n` +
-          `Faltam **\`${status.remainingClock}\`** · Reset <t:${status.nextUnix}:R> *(às <t:${status.nextUnix}:t>)*\n` +
-          `-# ${status.proximityLabel} · Ciclo ${status.prevHourLabel} → ${status.nextHourLabel} (${status.percentInSegment}%)${charLine}`,
+          `Reset **<t:${status.nextUnix}:R>** · às **<t:${status.nextUnix}:t>** *(Horário de Brasília)*\n` +
+          `\`${status.prevHourLabel} ${bar} ${status.nextHourLabel}\` **${status.percentInSegment}%**\n` +
+          `-# ${status.proximityLabel}${charLine}`,
         ),
       )
       .addMediaGalleryComponents(
@@ -405,7 +418,7 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
   }
 
   async function buildJanelaV2Payload(preferCharId?: string) {
-    const rendered = await renderCartinhaWindowGif({ preferCharId });
+    const rendered = await renderCartinhaWindowGif({ preferCharId, durationSec: 60 });
     const fileName = `cartinha-janela-${Date.now()}.gif`;
     const file = new AttachmentBuilder(rendered.buffer, { name: fileName });
     const container = buildJanelaContainer({
@@ -427,17 +440,19 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
   function startJanelaLiveTicker(
     channelId: string,
     messageId: string,
-    fileName: string,
+    _fileName: string,
     character: { id: string; name: string; work: string; accent: string } | null,
   ) {
     const prev = liveJanelaTimers.get(messageId);
     if (prev) clearInterval(prev);
 
-    let ticks = 0;
-    const MAX_TICKS = 12; // Updates every 10s for 2 minutes; Discord <t:...:R> stays live forever after
+    // Every 58s (right as the 60-second ticking GIF finishes), seamlessly push the next 60s live GIF
+    // for up to 5 continuous minutes! Meanwhile Discord's <t:nextUnix:R> text timer stays live forever.
+    let rounds = 0;
+    const MAX_ROUNDS = 4; // initial 1m + 4 auto-renewals = 5 full minutes of live second-by-second countdown
     const timer = setInterval(() => {
-      ticks++;
-      if (ticks > MAX_TICKS) {
+      rounds++;
+      if (rounds > MAX_ROUNDS) {
         clearInterval(timer);
         liveJanelaTimers.delete(messageId);
         return;
@@ -456,16 +471,8 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
             liveJanelaTimers.delete(messageId);
             return;
           }
-          const freshStatus = computeCartinhaWindowStatus();
-          const container = buildJanelaContainer({
-            status: freshStatus,
-            fileName,
-            character,
-          });
-          await msg.edit({
-            components: [container],
-            flags: MessageFlags.IsComponentsV2,
-          });
+          const built = await buildJanelaV2Payload(character?.id || undefined);
+          await msg.edit(built.payload);
         } catch (err: any) {
           if (err?.code === 10008 || err?.code === 10003 || err?.code === 50001) {
             clearInterval(timer);
@@ -473,7 +480,7 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
           }
         }
       })();
-    }, 10_000);
+    }, 58_000);
     timer.unref?.();
     liveJanelaTimers.set(messageId, timer);
   }
