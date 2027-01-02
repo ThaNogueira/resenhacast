@@ -1,4 +1,14 @@
-# Estado verificado — 28–31/12/2026
+# Estado verificado — 02/01/2027
+
+## Produção de 02/01/2027 (04:01 UTC) — Web, Windows 1.0.57 e iOS 1.0.40 (41) • Bot ResenhaX no Discord, Deep-link Desktop, Spotify/Last.fm e captura
+
+- Código `c52e1422918a889008d0ebb5e0c1ffbe7c9ec52c`, imagem `sha256:ea74fe3191195d5dc3af25d4051d7f93312095f82c84fd16d69245c442a1f8be`, build `d37e42250fa0`, release `/opt/resenhacast-releases/c52e1422918a889008d0ebb5e0c1ffbe7c9ec52c-20270102T035732Z` (imagem anterior: `sha256:5ab5514adf487cf67291fcf6b7884b5535be04d14ca80aac31741085c332b421`). SQLite migrado de v15 para **v17** (migrations 16 `music_links` e 17 `discord_user_links`, `discord_guild_configs`, `discord_link_tokens`).
+- Backup `/opt/resenhacast-backups/20270102T035732Z` com imagem de rollback (`resenhacast:rollback-20270102T035732Z` / `app-image.tar.gz`), configuração (excluindo `data/`), manifesto anterior (`latest.yml.prev`), Compose e SQLite online validado com `PRAGMA quick_check` = `ok`.
+- Contêiner isolado `resenhacast-check-20270102T035732Z` validado com `/health`, `ffmpeg 8.1.4` e renderização real de widget PNG com `@napi-rs/canvas` + fonte `Jost` no Alpine (`ALPINE_WIDGET_OK 242015`). A troca (autorizada pelo usuário) interrompeu brevemente 1 sala com 4 participantes.
+- Saúde em produção: `resenhacast` `running healthy`, `livekit` `running`, `caddy` `active`, `/health` local e HTTPS `200`, página raiz `200`, `/api/auth/me` anônimo `401`, `/open/app` `200`. Bot **ResenhaX** (`ResenX#1557`, App ID público `1588765768907231358`) conectado em produção com 5 comandos slash globais registrados (`/configurar`, `/share`, `/call`, `/cartinha`, `/resenha`); segredo `DISCORD_BOT_TOKEN` salvo apenas em `/opt/resenhacast/.env` (fora do Git e da imagem).
+- **Desktop Windows (`1.0.57`):** instalador sem assinatura `ResenhaCast-Setup-1.0.57.exe` (`116.845.896` bytes, SHA-256 `03eb35ab59593a0f1b888e00b2aefa300177709669a7e47347d491cabb83ab16`, SHA-512 `ZbqSNN9TGADebFjvd0QmWqwd4w1S7Ce2QWCgNF4DSViku1sQ69yisPkL2XGmEAWC43EvxccpJdJhY66fJZ5Qpg==`), blockmap e `latest.yml` publicados em `/opt/resenhacast/data/desktop-releases/` e validados via HTTPS (com protocolo `resenhacast://`).
+- **iOS (`1.0.40 (41)`):** tag `ios-v1.0.40` no mesmo commit; [execução 53245005413](https://github.com/ThaNogueira/resenhacast/actions/runs/53245005413) concluída em 9m36s e [Release ios-v1.0.40](https://github.com/ThaNogueira/resenhacast/releases/tag/ios-v1.0.40) com `ResenhaCast-iOS-1.0.40.ipa` sem assinatura de `13.598.437` bytes (SHA-256 `95fc23731fb1928fa103a00799b9e2bd516f599bcb2142ffe8e46bf1b8fde7e1`).
+- Validações locais pré-commit: builds de servidor e cliente, sintaxe de `desktop/src/main.js` e `preload.js`, `media-unit-test.cjs`, `desktop-capture-policy-test.cjs`, `music-test.mjs`, `discord-bot-test.mjs` (incluindo inspeção visual dos 5 widgets PNG) e `smoke-test.mjs` (schema v17). Validação ao vivo em servidor real do Discord (`/share`, `/call`, `/cartinha` e protocolo `resenhacast://` após atualizar o Windows para `1.0.57`) e teste físico em iPhone seguem com o usuário.
 
 ## Produção de 31/12/2026 (04:17 UTC) — Web e Windows 1.0.56
 
