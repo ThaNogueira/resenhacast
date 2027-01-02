@@ -55,7 +55,7 @@ type Session = {
   subtitles?: SubtitleTrackMeta[];
   activeSubtitleId?: string | null;
 };
-type Access = { uid: string; displayName?: string; manageChannels: boolean; canDeleteVideos: boolean; isAdmin?: boolean };
+type Access = { uid: string; displayName?: string; manageChannels: boolean; canDeleteVideos: boolean; isAdmin?: boolean; inVoice: boolean };
 const BLOCK = 4 * 1024 ** 2;
 const heights = (h: number, original: boolean) => [
   ...new Set([360, 480, 720, 1080, 1440].filter((n) => n < h).concat(original ? [] : [h])),
@@ -115,6 +115,9 @@ export function createCinema(
   const readers = new Map<string, Set<Response>>();
   const isAdminOf = (a: Access) => Boolean(a.isAdmin || a.canDeleteVideos);
   const canControlSession = (s: Session, a: Access) => isAdminOf(a) || s.starterId === a.uid;
+  const requireVoice = (a: Access) => {
+    if (!a.inVoice) fail(403, 'Entre neste canal de voz para assistir ou controlar a reprodução.');
+  };
   function stopReaders(id: string) {
     for (const response of readers.get(id) ?? []) response.destroy();
     readers.delete(id);
@@ -352,9 +355,9 @@ export function createCinema(
       publish(c);
     }
   }
-  function clear(c: string) {
+  function clear(c: string, stopPermanentDownloads = false) {
     pendingQueuedMagnet.delete(c);
-    magnets.stop(c, true);
+    magnets.stop(c, true, stopPermanentDownloads);
     subtitles.clear(c);
     lastThumbAt.delete(c);
     lastThumbKey.delete(c);
@@ -459,7 +462,7 @@ export function createCinema(
   function startYouTubeItem(c: string, youtubeId: string, videoTitle: string, starterId: string, starterName: string) {
     const prev = sessions.get(c);
     if (prev) save(prev);
-    magnets.stop(c, true);
+    magnets.stop(c, true, false);
     pendingQueuedMagnet.delete(c);
     subtitles.clear(c);
     const now = Date.now();
@@ -668,13 +671,14 @@ export function createCinema(
       if (active && active.sourceType === 'magnet' && !canControlSession(active, a)) {
         return fail(403, 'Apenas quem iniciou ou um administrador pode parar o Magnet ativo.');
       }
-      magnets.stop(c, true);
+      magnets.stop(c, true, true);
       res.json({ ok: true });
     }),
   );
   router.get(
     '/:channel/magnet/stream',
-    action((req, res, c) => {
+    action((req, res, c, a) => {
+      requireVoice(a);
       if (!magnets.streamSelected(c, req, res)) {
         return fail(404, 'Nenhum vídeo magnet pronto para reprodução.');
       }
@@ -682,7 +686,8 @@ export function createCinema(
   );
   router.get(
     '/:channel/magnet/hls/:tag/:file',
-    action((req, res, c) => {
+    action((req, res, c, a) => {
+      requireVoice(a);
       if (!magnets.proxyHls(c, String(req.params.file), req, res, String(req.params.tag))) {
         return fail(404, 'Segmento HLS indisponível.');
       }
@@ -690,7 +695,8 @@ export function createCinema(
   );
   router.get(
     '/:channel/magnet/hls/:file',
-    action((req, res, c) => {
+    action((req, res, c, a) => {
+      requireVoice(a);
       if (!magnets.proxyHls(c, String(req.params.file), req, res)) {
         return fail(404, 'Segmento HLS indisponível.');
       }
@@ -698,7 +704,8 @@ export function createCinema(
   );
   router.get(
     '/:channel/magnet/sub/:subKey',
-    action((req, res, c) => {
+    action((req, res, c, a) => {
+      requireVoice(a);
       if (!magnets.proxySubtitle(c, String(req.params.subKey), req, res)) {
         return fail(404, 'Legenda indisponível.');
       }
@@ -707,6 +714,7 @@ export function createCinema(
   router.post(
     '/:channel/subtitles',
     action(async (req, res, c, a) => {
+      requireVoice(a);
       limit('cinema-subs:' + a.uid, 15, 60000);
       const name = text(req.body?.name, 1, 140, 'Nome da legenda');
       const content = typeof req.body?.content === 'string' ? req.body.content : '';
@@ -726,7 +734,8 @@ export function createCinema(
   );
   router.post(
     '/:channel/subtitles/active',
-    action((req, res, c) => {
+    action((req, res, c, a) => {
+      requireVoice(a);
       const subId = typeof req.body?.subId === 'string' ? req.body.subId.slice(0, 80) : null;
       const s = sessions.get(c);
       if (s) {
@@ -739,7 +748,8 @@ export function createCinema(
   );
   router.get(
     '/:channel/subtitles/:subFile',
-    action(async (req, res, c) => {
+    action(async (req, res, c, a) => {
+      requireVoice(a);
       const filePath = subtitles.resolvePath(c, String(req.params.subFile));
       if (!filePath) return fail(404, 'Legenda não encontrada.');
       res.set({ 'Content-Type': 'text/vtt; charset=utf-8', 'Cache-Control': 'private, no-store' });
@@ -755,6 +765,7 @@ export function createCinema(
   router.post(
     '/:channel/control',
     action(async (req, res, c, a) => {
+      requireVoice(a);
       limit('cinema-control:' + a.uid, 40, 10000);
       const { command, id, position } = req.body || {};
       const s = sessions.get(c);
@@ -849,6 +860,7 @@ export function createCinema(
   router.post(
     '/:channel/queue',
     action(async (req, res, c, a) => {
+      requireVoice(a);
       limit('cinema-queue:' + a.uid, 30, 60000);
       const q = queues.get(c) || [];
       if (q.length >= 50) return fail(400, 'A fila atingiu o limite de 50 vídeos.');
@@ -936,6 +948,7 @@ export function createCinema(
   router.patch(
     '/:channel/queue/reorder',
     action((req, res, c, a) => {
+      requireVoice(a);
       if (!isAdminOf(a)) return fail(403, 'Apenas administradores do servidor podem reorganizar a fila.');
       const q = queues.get(c) || [];
       const qid = text(req.body?.qid, 1, 80, 'Item da fila');
@@ -954,6 +967,7 @@ export function createCinema(
   router.post(
     '/:channel/queue/next',
     action(async (_req, res, c, a) => {
+      requireVoice(a);
       if (!isAdminOf(a)) return fail(403, 'Apenas administradores do servidor podem pular para o próximo da fila.');
       const ok = await advanceQueue(c);
       if (!ok) return fail(404, 'Não há mais vídeos na fila.');
@@ -964,6 +978,7 @@ export function createCinema(
   router.post(
     '/:channel/queue/:qid/play',
     action(async (req, res, c, a) => {
+      requireVoice(a);
       if (!isAdminOf(a)) return fail(403, 'Apenas administradores do servidor podem passar um item na frente na fila.');
       const q = queues.get(c) || [];
       const idx = q.findIndex((i) => i.qid === String(req.params.qid));
@@ -978,6 +993,7 @@ export function createCinema(
   router.delete(
     '/:channel/queue/:qid',
     action((req, res, c, a) => {
+      requireVoice(a);
       if (!isAdminOf(a)) return fail(403, 'Apenas administradores do servidor podem remover itens da fila.');
       const q = queues.get(c) || [];
       const idx = q.findIndex((i) => i.qid === String(req.params.qid));
@@ -1198,9 +1214,10 @@ export function createCinema(
   );
   router.get(
     '/:channel/videos/:id/:format',
-    action((req, res, c) => {
+    action((req, res, c, a) => {
       const v = video(c, req.params.id),
         q = String(req.params.format);
+      if (q !== 'cover') requireVoice(a);
       if (v.status !== 'ready') return fail(404, 'Vídeo ainda indisponível.');
       let name: string, mime: string;
       if (q === 'cover' && v.thumb) {
@@ -1225,7 +1242,11 @@ export function createCinema(
       // Recheck long responses even when a player never asks for another range.
       const check = setInterval(() => {
         try {
-          access(res, c);
+          const cur = access(res, c);
+          if (q !== 'cover' && !cur.inVoice) {
+            res.destroy();
+            return;
+          }
           if (!one("SELECT 1 FROM cinema_videos WHERE id=? AND status='ready'", v.id)) res.destroy();
         } catch {
           res.destroy();
@@ -1283,7 +1304,7 @@ export function createCinema(
     activeMeta: () => [...sessions.entries()].map(([c, s]) => sessionMeta(c, s)),
     starterOf: (c: string) => sessions.get(c)?.starterId || null,
     removeChannel(c: string) {
-      clear(c);
+      clear(c, true);
       for (const v of all('SELECT id FROM cinema_videos WHERE channel_id=?', c)) {
         stopReaders(v.id);
         void worker.remove(v.id);

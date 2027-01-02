@@ -324,11 +324,20 @@ export class MagnetManager {
   }
 
   async wipeAllCache() {
-    for (const ch of [...this.sessions.keys()]) this.stop(ch, false);
+    const activePermanentDirs = new Set<string>();
+    for (const [ch, entry] of [...this.sessions.entries()]) {
+      if (entry.snapshot.storageMode === 'permanent') {
+        activePermanentDirs.add(path.resolve(entry.cacheDir));
+      } else {
+        this.stop(ch, false, true);
+      }
+    }
     try {
       const entries = await readdir(this.cacheRoot, { withFileTypes: true });
       for (const ent of entries) {
-        await rm(path.join(this.cacheRoot, ent.name), { recursive: true, force: true }).catch(() => {});
+        const full = path.resolve(this.cacheRoot, ent.name);
+        if (activePermanentDirs.has(full)) continue;
+        await rm(full, { recursive: true, force: true }).catch(() => {});
       }
     } catch { /* ignore */ }
   }
@@ -365,7 +374,7 @@ export class MagnetManager {
     const quality: MagnetQuality = options?.quality === '480' || options?.quality === '1080' ? options.quality : '720';
     const targetFolderId = typeof options?.targetFolderId === 'string' && options.targetFolderId.trim() ? options.targetFolderId.trim() : null;
 
-    this.stop(channelId, true);
+    this.stop(channelId, true, true);
     const now = Date.now();
     const available = await this.isEngineAvailable();
     if (!available) {
@@ -736,9 +745,10 @@ export class MagnetManager {
     return this.proxyWorker(entry, `/sub/${encodeURIComponent(subKey)}`, req, res);
   }
 
-  stop(channelId: string, preserveTemp = true) {
+  stop(channelId: string, preserveTemp = true, includePermanent = true) {
     const entry = this.sessions.get(channelId);
     if (!entry) return;
+    if (!includePermanent && entry.snapshot.storageMode === 'permanent') return;
     entry.stopping = true;
     this.sessions.delete(channelId);
     const preserve = preserveTemp && entry.snapshot.storageMode === 'temp';
@@ -768,6 +778,6 @@ export class MagnetManager {
 
   destroy() {
     clearInterval(this.sweepTimer);
-    for (const channelId of [...this.sessions.keys()]) this.stop(channelId, true);
+    for (const channelId of [...this.sessions.keys()]) this.stop(channelId, true, true);
   }
 }

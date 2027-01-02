@@ -821,6 +821,8 @@ export default function Workspace() {
   const lastBadgeLabelRef = useRef('');
   const [radinhoOpen, setRadinhoOpen] = useState(false);
   const [cinemaOpen, setCinemaOpen] = useState(false);
+  const [cinemaBrowseChannelId, setCinemaBrowseChannelId] = useState('');
+  const lastVoiceByServerRef = useRef<Record<string, string>>({});
   const [cinexProfile, setCinexProfile] = useState(false);
   const [radexProfile, setRadexProfile] = useState(false);
   const [resenxProfile, setResenxProfile] = useState(false);
@@ -850,9 +852,8 @@ export default function Workspace() {
     }
     cinemaId.current = null;
     setWatchCinema(false);
-    setCinemaOpen(false);
     setCinemaState(null);
-    setCinemaMagnet(null);
+    setCinemaMagnet(prev => (prev && prev.storageMode === 'permanent' && !prev.permanentVideoId ? prev : null));
   }
   function watchStream(streamKey: string) {
     setWatchedStreams(prev => prev.includes(streamKey) ? prev : [...prev, streamKey]);
@@ -1155,8 +1156,31 @@ export default function Workspace() {
   }, [user?.id, gameClientId]);
   const userDockRef = useRef<HTMLDivElement>(null);
   const pendingChannelRef = useRef<{ serverId: string; channelId: string } | null>(null);
-  const current = useRef({ user, serverId, selected, activeDmId, call, callView, prefs, deafened, micMuted, activeTabId });
-  current.current = { user, serverId, selected, activeDmId, call, callView, prefs, deafened, micMuted, activeTabId };
+  if (call) {
+    lastVoiceByServerRef.current[call.serverId] = call.channelId;
+  }
+  const serverVoiceChannels = (detail?.channels || []).filter(c => c.type === 'voice');
+  const cinemaTarget = call
+    ? { channelId: call.channelId, channelName: call.name, inCall: true, serverId: call.serverId, voiceChannels: [] as Channel[] }
+    : (detail && serverVoiceChannels.length > 0
+        ? (() => {
+            const picked =
+              serverVoiceChannels.find(c => c.id === cinemaBrowseChannelId) ||
+              serverVoiceChannels.find(c => detail.cinemaChannels?.includes(c.id)) ||
+              serverVoiceChannels.find(c => c.id === lastVoiceByServerRef.current[detail.server.id]) ||
+              serverVoiceChannels[0];
+            return {
+              channelId: picked.id,
+              channelName: picked.name,
+              inCall: false,
+              serverId: detail.server.id,
+              voiceChannels: serverVoiceChannels,
+            };
+          })()
+        : null);
+  const cinemaChannelId = cinemaTarget?.channelId || '';
+  const current = useRef({ user, serverId, selected, activeDmId, call, callView, prefs, deafened, micMuted, activeTabId, cinemaChannelId });
+  current.current = { user, serverId, selected, activeDmId, call, callView, prefs, deafened, micMuted, activeTabId, cinemaChannelId };
   const eventHandler = useRef<(event: Event) => void>(() => {});
   const speakingSent = useRef(false);
   const micTest = useRef<MicTestSession | null>(null);
@@ -2149,10 +2173,10 @@ export default function Workspace() {
       setVoices(previous => previous.filter(v => !(v.userId === event.userId && v.channelId === event.channelId)));
     }
     else if (event.type === 'voice:snapshot') setVoices(previous => [...previous.filter(v => !event.voices.some((next: Voice) => next.userId === v.userId)), ...event.voices]);
-    else if (event.type === 'cinema:library' && event.channelId === current.current.call?.channelId) {
+    else if (event.type === 'cinema:library' && event.channelId === current.current.cinemaChannelId) {
       setCinemaRevision(n => n + 1);
     }
-    else if (event.type === 'cinema:magnet' && event.channelId === current.current.call?.channelId) {
+    else if (event.type === 'cinema:magnet' && event.channelId === current.current.cinemaChannelId) {
       setCinemaMagnet(event.magnet || null);
     }
     else if (event.type === 'cinema:state' && event.channelId === current.current.call?.channelId) {
@@ -3504,9 +3528,23 @@ export default function Workspace() {
             <IcDownloadArrow size={18} className="rc-dl-arrow" />
           </button>
         )}
-        {call && <button className="rc-server-icon rc-rail-util" title="Cineminha" aria-label="Abrir Cineminha" data-tip="Cineminha" onClick={() => { setSidebarOpen(false); setCinemaOpen(true); }}>
-          <img src="/cinex.webp" style={{width:24,height:24}} alt="" />
-        </button>}
+        {cinemaTarget && (
+          <button
+            className={`rc-server-icon rc-rail-util ${
+              cinemaMagnet?.storageMode === 'permanent' &&
+              !cinemaMagnet.permanentVideoId &&
+              ['metadata', 'searching_peers', 'preparing', 'downloading', 'importing'].includes(cinemaMagnet.status)
+                ? 'radio-live'
+                : ''
+            }`}
+            title={cinemaTarget.inCall ? 'Cineminha · Cinex' : `Cineminha · ${cinemaTarget.channelName} (fora da call)`}
+            aria-label="Abrir Cineminha"
+            data-tip="Cineminha"
+            onClick={() => { setSidebarOpen(false); setCinemaOpen(true); }}
+          >
+            <img src="/cinex.webp" style={{width:24,height:24}} alt="" />
+          </button>
+        )}
         <button className={`rc-server-icon rc-rail-util ${radioPlaying ? 'radio-live' : ''}`} title="Radinho · Radex" aria-label="Abrir Radinho" data-tip="Radinho" onClick={() => { setSidebarOpen(false); setRadinhoOpen(true); }}>
           <img src="/radex.webp" style={{width:24,height:24,objectFit:'contain'}} alt="" />
         </button>
@@ -4866,13 +4904,30 @@ export default function Workspace() {
         : null;
       return (
         <>
-          {call && <Suspense fallback={null}>
-            <Cineminha key={call.channelId} channelId={call.channelId} channelName={call.name}
-              stage={effectivePipKey === `cinema:${call.channelId}` ? cinemaPipSlot : (watchedStreams.includes(`cinema:${call.channelId}`) && showCall ? cinemaStage : null)}
+          {cinemaTarget && <Suspense fallback={null}>
+            <Cineminha
+              key={cinemaTarget.channelId}
+              channelId={cinemaTarget.channelId}
+              channelName={cinemaTarget.channelName}
+              inCall={cinemaTarget.inCall}
+              voiceChannels={cinemaTarget.voiceChannels.map(c => ({ id: c.id, name: c.name }))}
+              onSelectChannel={(id) => {
+                setCinemaBrowseChannelId(id);
+                setCinemaMagnet(null);
+              }}
+              onJoinVoice={() => {
+                const ch = detail?.channels.find(c => c.id === cinemaTarget.channelId);
+                if (ch) safe(() => joinVoice(ch));
+              }}
+              stage={call && cinemaTarget.inCall
+                ? (effectivePipKey === `cinema:${call.channelId}`
+                    ? cinemaPipSlot
+                    : (watchedStreams.includes(`cinema:${call.channelId}`) && showCall ? cinemaStage : null))
+                : null}
               onWatch={joinCinema}
-              onLeave={() => unwatchStream(`cinema:${call.channelId}`)}
+              onLeave={() => { if (call) unwatchStream(`cinema:${call.channelId}`); }}
               open={cinemaOpen}
-              event={cinemaState}
+              event={cinemaTarget.inCall ? cinemaState : null}
               magnetEvent={cinemaMagnet}
               revision={cinemaRevision}
               onOpen={() => setCinemaOpen(true)}
@@ -5076,9 +5131,9 @@ export default function Workspace() {
     )}
     {cinexProfile && detail && <Dialog title="Cinex" className="rc-cinex-profile" onClose={() => setCinexProfile(false)}>
       <div className="rc-cinex-portrait"><img src="/cinex.webp" alt="" width="96" height="96" /><strong>● Online · Bot do Cineminha</strong></div>
-      <p>Eu passo o filme e mantenho a sala em sincronia. Entre em um canal de voz e abra o Cineminha para começar uma sessão.</p>
+      <p>Eu passo o filme e mantenho a sala em sincronia. Você pode abrir o Cineminha mesmo fora da call para gerenciar filmes ou baixar torrents para o servidor.</p>
       {liveCinemas.map(ch => <button key={ch.id} className="rc-secondary" onClick={() => watchCinex(ch)}><IcFilm size={18} /> Assistir em {ch.name} <span className="rc-live">AO VIVO</span></button>)}
-      {call?.serverId === detail.server.id && <button className="rc-primary" onClick={() => { setCinexProfile(false); setMembersOpen(false); setCinemaOpen(true); }}>Abrir Cineminha</button>}
+      {cinemaTarget && <button className="rc-primary" onClick={() => { setCinexProfile(false); setMembersOpen(false); setCinemaOpen(true); }}>Abrir Cineminha</button>}
     </Dialog>}
     {radexProfile && detail && <Dialog title="Radex" className="rc-cinex-profile" onClose={() => setRadexProfile(false)}>
       <div className="rc-cinex-portrait"><img src="/radex.webp" alt="" width="96" height="96" /><strong>● Online · Bot do Radinho</strong></div>

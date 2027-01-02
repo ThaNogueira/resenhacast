@@ -1242,8 +1242,8 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
   const cinema = createCinema((res, id) => {
     const {hash,user} = me(res);
     const row = channel(user.id,id);
-    if (row.type !== 'voice' || ![...clients].some(c => c.voice?.channelId === id && c.session.hash === hash && c.ws.readyState === WebSocket.OPEN))
-      fail(403,'Entre neste canal de voz para acessar o Cineminha.');
+    if (row.type !== 'voice') fail(400,'O Cineminha pertence a um canal de voz.');
+    const inVoice = [...clients].some(c => c.voice?.channelId === id && c.session.hash === hash && c.ws.readyState === WebSocket.OPEN);
     const permissions = userPermissions(user.id, row.server_id);
     return {
       uid: user.id,
@@ -1251,16 +1251,21 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
       manageChannels: Boolean(permissions & PERM.MANAGE_CHANNELS),
       canDeleteVideos: Boolean(permissions & PERM.ADMINISTRATOR),
       isAdmin: Boolean(permissions & PERM.ADMINISTRATOR),
+      inVoice,
     };
   }, (id,event) => {
+    const row = one<{server_id: string}>('SELECT server_id FROM channels WHERE id=?', id);
     if ('type' in event && event.type === 'cinema:presence') {
-      const row = one<{server_id: string}>('SELECT server_id FROM channels WHERE id=?', id);
       if (row) {
         if ('active' in event && !event.active) {
           clearStreamState(row.server_id, id, `cinema:${id}`);
         }
         broadcast(row.server_id, { ...event });
       }
+      return;
+    }
+    if ('type' in event && (event.type === 'cinema:magnet' || event.type === 'cinema:library')) {
+      if (row) broadcast(row.server_id, { ...event });
       return;
     }
     for (const c of clients) if (c.voice?.channelId === id && membership(c.session.user.id,c.voice.serverId)) send(c,event);

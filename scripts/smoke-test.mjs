@@ -655,6 +655,21 @@ try {
     await a2.next('ready');
     const b2 = await wsClient(member);
     await b2.next('ready');
+
+    // Server members outside the voice call can browse library, manage folders, check magnet & search YouTube,
+    // while outsiders remain blocked (403) and playback control still requires being in the voice channel (403).
+    await outsider.request(`/cinema/${voiceChannel.id}`, 'GET', undefined, 403);
+    await outsider.request(`/cinema/${voiceChannel.id}/magnet`, 'GET', undefined, 403);
+    const outLib = await member.request(`/cinema/${voiceChannel.id}`);
+    assert.equal(outLib.videos.length >= 3, true);
+    const outMag = await member.request(`/cinema/${voiceChannel.id}/magnet`);
+    assert.ok(Array.isArray(outMag.cached));
+    const outFolder = await owner.request(`/cinema/${voiceChannel.id}/folders`, 'POST', { name: 'Fora da Call' });
+    assert.ok(outFolder.id);
+    await owner.request(`/cinema/${voiceChannel.id}/folders/${outFolder.id}`, 'DELETE');
+    await member.request(`/cinema/${voiceChannel.id}/control`, 'POST', { command: 'start', id: 'qvid1', position: 0 }, 403);
+    await member.request(`/cinema/${voiceChannel.id}/queue`, 'POST', { sourceType: 'library', videoId: 'qvid1' }, 403);
+
     a2.send({ type: 'voice:join', channelId: voiceChannel.id });
     b2.send({ type: 'voice:join', channelId: voiceChannel.id });
     await a2.next('voice:joined');
@@ -726,9 +741,24 @@ try {
     assert.equal(srvDetailWithRadio.radioChannels[0].stationName, 'Radio Teste');
     a2.send({ type: 'radio:set', streamUrl: '' });
     await b2.next('radio:update');
+    // Start a permanent server download while in call, then disconnect everyone from voice:
+    // the background download MUST survive room emptying and remain readable/cancelable outside the call!
+    const permStart = await owner.request(`/cinema/${voiceChannel.id}/magnet/start`, 'POST', {
+      uri: 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=SmokeTestPermanent',
+      storageMode: 'permanent',
+    });
+    assert.equal(permStart.magnet.storageMode, 'permanent');
     a2.ws.terminate();
     b2.ws.terminate();
-    console.log('PASS: cineminha collective queue, YouTube source, admin/starter permissions, and Radex radioChannels');
+    await delay(250);
+    const afterLeaveMag = await member.request(`/cinema/${voiceChannel.id}/magnet`);
+    assert.ok(afterLeaveMag.magnet, 'permanent download must survive voice channel becoming empty');
+    assert.equal(afterLeaveMag.magnet.storageMode, 'permanent');
+    assert.equal(afterLeaveMag.magnet.infoHash, '0123456789abcdef0123456789abcdef01234567');
+    await owner.request(`/cinema/${voiceChannel.id}/magnet/stop`, 'POST', {});
+    const afterStopMag = await member.request(`/cinema/${voiceChannel.id}/magnet`);
+    assert.equal(afterStopMag.magnet, null);
+    console.log('PASS: cineminha collective queue, YouTube source, admin/starter permissions, outside-call access & background download persistence');
     await anon.request('/radio/stations?category=destaques', 'GET', undefined, 401);
     const radioTop = await owner.request('/radio/stations?category=destaques&limit=24');
     assert.ok(Array.isArray(radioTop.stations) && radioTop.stations.length >= 6);

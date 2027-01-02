@@ -190,6 +190,10 @@ type PendingConfirm =
 type Props = {
   channelId: string;
   channelName: string;
+  inCall?: boolean;
+  voiceChannels?: { id: string; name: string }[];
+  onSelectChannel?: (id: string) => void;
+  onJoinVoice?: () => void;
   stage: HTMLDivElement | null;
   onWatch: () => void;
   onLeave: () => void;
@@ -422,6 +426,10 @@ function Shelf({ name, rail, children }: { name: string; rail: boolean; children
 export default function Cineminha({
   channelId,
   channelName,
+  inCall = true,
+  voiceChannels,
+  onSelectChannel,
+  onJoinVoice,
   open,
   onOpen,
   event,
@@ -449,7 +457,7 @@ export default function Cineminha({
   const [active, setActive] = useState('');
   const [view, setView] = useState<'library' | 'magnet' | 'youtube'>('library');
   const [magnetUri, setMagnetUri] = useState('');
-  const [magnetStorageMode, setMagnetStorageMode] = useState<'temp' | 'permanent'>('temp');
+  const [magnetStorageMode, setMagnetStorageMode] = useState<'temp' | 'permanent'>(() => (inCall ? 'temp' : 'permanent'));
   const [magnetQuality, setMagnetQuality] = useState<'480' | '720' | '1080'>('720');
   const [magnetFolderId, setMagnetFolderId] = useState('');
   const [magnetShowFiles, setMagnetShowFiles] = useState(false);
@@ -793,7 +801,14 @@ export default function Cineminha({
       void reload();
     }
   }
+  function requireCallNotice() {
+    flashNotice(`Entre no canal de voz ${channelName} para dar play ou usar a fila.`);
+  }
   function watch(video: Video, resume: boolean) {
+    if (!inCall) {
+      requireCallNotice();
+      return;
+    }
     if (session?.id === video.id) {
       onWatch();
       return;
@@ -810,6 +825,10 @@ export default function Cineminha({
     void control('start', 0, video.id, resume);
   }
   async function queueLibrary(video: Video, resume = false) {
+    if (!inCall) {
+      requireCallNotice();
+      return;
+    }
     setError('');
     try {
       const next = await api<CinemaState>(root + '/queue', 'POST', {
@@ -824,6 +843,10 @@ export default function Cineminha({
     }
   }
   async function queueMagnet(opts?: { magnetUri?: string; title?: string; fileIndex?: number | null }) {
+    if (!inCall) {
+      requireCallNotice();
+      return false;
+    }
     setError('');
     try {
       const next = await api<CinemaState>(root + '/queue', 'POST', {
@@ -873,6 +896,10 @@ export default function Cineminha({
     }
   }
   async function queueYouTube(youtubeUrl: string, title?: string) {
+    if (!inCall) {
+      requireCallNotice();
+      return false;
+    }
     setError('');
     try {
       const next = await api<CinemaState>(root + '/queue', 'POST', {
@@ -890,6 +917,10 @@ export default function Cineminha({
     }
   }
   function watchYouTube(youtubeUrl: string, title = 'Vídeo do YouTube') {
+    if (!inCall) {
+      requireCallNotice();
+      return;
+    }
     if (session) {
       setPendingConfirm({
         kind: 'replace-youtube',
@@ -1131,7 +1162,22 @@ export default function Cineminha({
                   <img src="/cinex.webp" width="44" alt="Cinex" />
                   <div>
                     <h2>Cineminha</h2>
-                    <small>{channelName} · Sala de voz</small>
+                    <div className="cin-room-sub">
+                      {!inCall && voiceChannels && voiceChannels.length > 1 && onSelectChannel ? (
+                        <select
+                          className="cin-ch-select"
+                          aria-label="Selecionar sala de voz do Cineminha"
+                          value={channelId}
+                          onChange={(e) => onSelectChannel(e.target.value)}
+                        >
+                          {voiceChannels.map((vc) => (
+                            <option key={vc.id} value={vc.id}>{vc.name}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <small>{channelName} · {inCall ? 'Sala de voz' : 'Fora da call'}</small>
+                      )}
+                    </div>
                   </div>
                 </div>
                 <div className="cin-row cin-actions">
@@ -1202,10 +1248,22 @@ export default function Cineminha({
                 </button>
               </div>
             )}
+            {!inCall && (
+              <div className="cin-offline-bar" role="status">
+                <span>
+                  Você está fora da call — pode baixar filmes para o servidor, enviar vídeos e organizar pastas normalmente. Para assistir, entre em <strong>{channelName}</strong>.
+                </span>
+                {onJoinVoice && (
+                  <button type="button" className="rc-primary" onClick={onJoinVoice}>
+                    Entrar em {channelName}
+                  </button>
+                )}
+              </div>
+            )}
             {session && current && (
-              <button className="cin-live" onClick={onWatch}>
+              <button className="cin-live" onClick={() => (inCall ? onWatch() : onJoinVoice?.())}>
                 <img src="/cinex.webp" alt="" width="32" /> Cinex · Ao vivo <strong>{current.title}</strong>
-                <span>Assistir →</span>
+                <span>{inCall ? 'Assistir →' : `Entrar em ${channelName} →`}</span>
               </button>
             )}
             {magnetStatus?.storageMode === 'permanent' &&
@@ -1695,7 +1753,7 @@ export default function Cineminha({
                         <img src="/cinex.webp" width="38" alt="Cinex" />
                         <div>
                           <h2>Magnet Link</h2>
-                          <small>{channelName} · Torrent</small>
+                          <small>{channelName} · {inCall ? 'Torrent' : 'Torrent (fora da call)'}</small>
                         </div>
                       </div>
                       <div className="cin-row cin-actions">
@@ -1734,6 +1792,19 @@ export default function Cineminha({
                       <button className="rc-icon" onClick={() => setError('')} aria-label="Dispensar">
                         <IcClose size={14} />
                       </button>
+                    </div>
+                  )}
+
+                  {!inCall && (
+                    <div className="cin-offline-bar" role="status">
+                      <span>
+                        Fora da call — downloads para o servidor continuam rodando em segundo plano mesmo sem ninguém na sala.
+                      </span>
+                      {onJoinVoice && (
+                        <button type="button" className="rc-secondary" onClick={onJoinVoice}>
+                          Entrar em {channelName}
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -1992,7 +2063,7 @@ export default function Cineminha({
                           <div className="cin-mag-dl-note">
                             <ServerDownloadGlyph size={14} />
                             <span>
-                              Download dedicado para o servidor: a reprodução só libera quando chegar em <strong>100%</strong>, direto na tela inicial dos filmes.
+                              Download dedicado para o servidor: continua baixando mesmo se você sair da call ou fechar o Cineminha. A reprodução libera aos <strong>100%</strong>, direto na biblioteca.
                             </span>
                           </div>
 
@@ -2084,6 +2155,10 @@ export default function Cineminha({
                               type="button"
                               className="rc-primary"
                               onClick={() => {
+                                if (!inCall) {
+                                  requireCallNotice();
+                                  return;
+                                }
                                 if (session && session.id !== 'magnet:' + magnetStatus.infoHash + ':' + magnetStatus.selectedFileIndex) {
                                   setPendingConfirm({
                                     kind: 'replace-magnet',
@@ -2284,10 +2359,23 @@ export default function Cineminha({
                   </div>
                 )}
 
+                {!inCall && (
+                  <div className="cin-offline-bar" role="status">
+                    <span>
+                      Fora da call — você pode pesquisar vídeos agora e entrar em <strong>{channelName}</strong> quando quiser dar play.
+                    </span>
+                    {onJoinVoice && (
+                      <button type="button" className="rc-primary" onClick={onJoinVoice}>
+                        Entrar em {channelName}
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {session && current && (
-                  <button className="cin-live" onClick={onWatch}>
+                  <button className="cin-live" onClick={() => (inCall ? onWatch() : onJoinVoice?.())}>
                     <img src="/cinex.webp" alt="" width="32" /> Cinex · Ao vivo <strong>{current.title}</strong>
-                    <span>Assistir →</span>
+                    <span>{inCall ? 'Assistir →' : `Entrar em ${channelName} →`}</span>
                   </button>
                 )}
 

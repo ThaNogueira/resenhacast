@@ -1,5 +1,15 @@
 # Histórico
 
+## 02/01/2027 — Web, Desktop Windows 1.0.59 e iOS 1.0.42 (43) • Cineminha acessível fora da call e download Magnet persistente em segundo plano
+
+- **Download para o servidor persistente ao sair da call (`server/src/cinemaMagnet.ts`, `server/src/cinema.ts`):**
+  - Corrigido o esvaziamento automático da sala de voz (`cinema.clear`), a troca para YouTube e a limpeza de buffer temporário (`wipeAllCache`) para **nunca interromper** um download ativo no modo **Baixar para o servidor** (`storageMode === 'permanent'`).
+  - O download continua rodando em segundo plano no servidor mesmo quando todos saem da call ou fecham o Cineminha, importando o filme automaticamente na biblioteca (com pasta de destino) ao chegar em 100%; apenas o cancelamento explícito ou exclusão do canal interrompe o download.
+- **Acesso ao Cineminha por servidor mesmo fora da call (`server/src/community.ts`, `server/src/cinema.ts`, `client/src/Workspace.tsx`, `client/src/Cineminha.tsx`, `client/src/cineminha.css`):**
+  - Membros do servidor agora podem abrir o **Cineminha** pelo botão do Cinex na barra lateral (ou pelo perfil do bot Cinex) mesmo sem estar em um canal de voz, navegar pela biblioteca, gerenciar pastas, enviar vídeos, usar a tela de **Magnet Link** (acompanhando progresso em tempo real via WebSocket) e pesquisar no **YouTube**.
+  - A reprodução, controle de player e fila coletiva continuam exigindo entrada no canal de voz (com barra informativa e botão direto **`Entrar em <canal>`** no topo quando fora da call, além de seletor de sala quando o servidor possui mais de um canal de voz).
+  - Cobertura adicionada em `scripts/smoke-test.mjs` validando acesso fora da call, bloqueio para não membros (`403`), bloqueio de controle fora da call (`403`) e sobrevivência de download `permanent` após esvaziar a call.
+
 ## 02/01/2027 — Web, Desktop Windows 1.0.58 e iOS 1.0.41 (42) • Cineminha: atraso de legendas, tela cheia real, tag `AO VIVO` acima do player e telas dedicadas de Magnet Link e YouTube
 
 - **Menu de legendas redesenhado com ajuste de atraso (`client/src/CinemaPlayer.tsx`, `client/src/cineminha.css`):**
