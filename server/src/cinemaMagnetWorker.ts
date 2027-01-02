@@ -553,10 +553,16 @@ function selectInternal(fileIndex: number) {
     hlsBaseOffset: 0,
     hlsFinished: false,
     downloadComplete,
-    status: meta.compatible || meta.remuxable ? 'buffering' : 'incompatible_format',
-    message: alreadyFull
-      ? 'Cópia local encontrada — preparando reprodução sincronizada…'
-      : 'Baixando cópia local e preparando buffer sincronizado…',
+    status: !(meta.compatible || meta.remuxable)
+      ? 'incompatible_format'
+      : storageMode === 'permanent'
+        ? (alreadyFull ? 'importing' : 'downloading')
+        : 'buffering',
+    message: storageMode === 'permanent'
+      ? (alreadyFull ? 'Download concluído — salvando na biblioteca…' : 'Baixando arquivo completo para o servidor…')
+      : (alreadyFull
+          ? 'Cópia local encontrada — preparando reprodução sincronizada…'
+          : 'Baixando cópia local e preparando buffer sincronizado…'),
   });
 }
 
@@ -777,7 +783,7 @@ server.listen(0, '127.0.0.1', () => {
       void extractEmbeddedSubtitles(state.embeddedSubs);
     }
 
-    if (selFile && !probed) void tryProbeAndBootPipeline();
+    if (selFile && storageMode === 'temp' && !probed) void tryProbeAndBootPipeline();
 
     let status = state.status;
     let message = state.message;
@@ -789,6 +795,20 @@ server.listen(0, '127.0.0.1', () => {
       message = peers > 0
         ? `Recebendo metadados (${peers} ${peers === 1 ? 'peer' : 'peers'})…`
         : 'Procurando peers via DHT e trackers…';
+    } else if (selFile && storageMode === 'permanent') {
+      readySeconds = 0;
+      readyForRoom = false;
+      if (downloadComplete) {
+        status = 'importing';
+        message = 'Download 100% concluído — salvando na biblioteca do servidor…';
+      } else {
+        status = 'downloading';
+        const pct = Math.min(99, Math.round(progress * 100));
+        const speedKib = Math.round(downloadSpeed / 1024);
+        message = peers > 0
+          ? `Baixando para o servidor (${pct}% · ${speedKib >= 1024 ? (speedKib / 1024).toFixed(1) + ' MiB/s' : speedKib + ' KiB/s'})…`
+          : `Conectando a peers para iniciar download (${pct}%)…`;
+      }
     } else if (selFile) {
       if (state.playbackMode === 'hls' && hlsDir) {
         readySeconds = await countHlsReadySeconds(hlsDir);
@@ -884,6 +904,10 @@ process.on('message', (msg: any) => {
   } else if (msg.type === 'mode') {
     if (msg.storageMode === 'temp' || msg.storageMode === 'permanent') {
       storageMode = msg.storageMode;
+      if (storageMode === 'permanent') {
+        stopHlsProcess();
+        hlsDir = '';
+      }
     }
     const needRestart =
       (msg.quality && msg.quality !== qualityPref) ||

@@ -1,5 +1,20 @@
 # Histórico
 
+## 02/01/2027 — Web, Desktop Windows 1.0.58 e iOS 1.0.41 (42) • Cineminha: atraso de legendas, tela cheia real, tag `AO VIVO` acima do player e telas dedicadas de Magnet Link e YouTube
+
+- **Menu de legendas redesenhado com ajuste de atraso (`client/src/CinemaPlayer.tsx`, `client/src/cineminha.css`):**
+  - Pop-up `CC` reorganizado em duas colunas no estilo compacto de controles em pílula (**Atraso**, **Tamanho**, **Posição vertical** e **Estilo**), sem corte ou rolagem desnecessária.
+  - Controle de **Atraso** de `-60s` a `+60s` em passos de `0,25s` (`Shift` para `1s`, segurar para repetir, clique no valor ou em `Zerar` para voltar a `0s`), persistido por vídeo e faixa em `localStorage` (`resenhacast:sub-delays`), acompanhando o tempo real do `<video>` e mantendo o menu aberto enquanto ajusta.
+- **Tela cheia real do Cineminha no layout magnético (`client/src/cineminha.css`, `client/src/magnet.css`, `client/src/workspace.css`):**
+  - Corrigido o seletor `.cin-stage .cin-screen video` para `.cin-player .cin-screen video`, restaurando o preenchimento em tela cheia e dentro do tile magnético (que não usa `.cin-stage`).
+  - Adicionadas regras explícitas para `.cin-player:fullscreen` / `.cin-player.cin-maximized`, liberação de `contain: layout paint` em `.mg-tile:has(.cin-player:fullscreen, .cin-player.cin-maximized)` e remoção do padding/borda quando o palco magnético entra em tela cheia com o Cineminha em foco.
+- **Tag `AO VIVO` movida para barra acima do player (`client/src/MagneticStage.tsx`, `client/src/magnet.css`):**
+  - Substituído o overlay inferior `.mg-caption` (que colidia com os controles inferiores do player) por um cabeçalho compacto `.mg-cin-head` acima de `.rc-cinema-portal-slot` contendo `AO VIVO`, `Cinex`, contador de espectadores e ações do tile (oculto automaticamente em tela cheia / modo solo imersivo).
+- **Tela dedicada de Magnet Link + separação entre Buffer local e Download para o servidor (`client/src/Cineminha.tsx`, `client/src/cineminha.css`, `server/src/cinemaMagnet.ts`, `server/src/cinemaMagnetWorker.ts`, `server/src/cinema.ts`):**
+  - Nova página dedicada com botão **`← Voltar`**, banner 3D (`client/public/cinex-magnet-hero.webp`), dois cards com toggles reais separados (**Buffer local** vs **Baixar para o servidor**) antes de enviar o link, seção pública **Em buffer local (Visível para todos na sala)** e barra de progresso dedicada de download para o servidor (com pasta de destino opcional, bloqueio de reprodução até 100%, importação automática para a biblioteca ao concluir e faixa de acompanhamento na tela inicial).
+- **Revamp da tela dedicada do YouTube Watch Together (`client/src/Cineminha.tsx`, `client/src/cineminha.css`):**
+  - Nova página dedicada com botão **`← Voltar`**, banner 3D (`client/public/cinex-youtube-hero.webp`), barra unificada de busca/link direto com detecção automática de URLs, sugestões rápidas, buscas recentes, skeletons de carregamento e grade de cards 16:9 com ações diretas **Assistir** e **+ Fila**.
+
 ## 02/01/2027 — Comando `/janela` animado leve + timer nativo em texto + 26 personagens 100% gerados no ResenhaX
 
 - **Comando `/janela` otimizado (`server/src/gifEncoder.ts`, `server/src/discordRender.ts`, `server/src/discordBot.ts`):**

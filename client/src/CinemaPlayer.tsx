@@ -466,6 +466,8 @@ export default function CinemaPlayer({
   });
   const [subDragging, setSubDragging] = useState(false);
   const subDragRef = useRef<{ startY: number; startBottom: number } | null>(null);
+  const [subDelay, setSubDelay] = useState<number>(0);
+  const [mediaTime, setMediaTime] = useState<number | null>(null);
   const updateSubStyle = (next: 'box' | 'white-outline' | 'yellow-outline') => {
     setSubStyle(next);
     try { localStorage.setItem('resenhacast:sub-style', next); } catch {}
@@ -675,6 +677,75 @@ export default function CinemaPlayer({
   const availableSubs = s.subtitles || [];
   const effectiveSubId = localSubId !== undefined ? localSubId : (s.activeSubtitleId ?? null);
   const activeSubTrack = availableSubs.find((t) => t.id === effectiveSubId) || null;
+  const subDelayKey = `${s.id}::${effectiveSubId || ''}`;
+  const subHoldRef = useRef<{ timer?: number; interval?: number }>({});
+  const stopSubHold = () => {
+    clearTimeout(subHoldRef.current.timer);
+    clearInterval(subHoldRef.current.interval);
+    subHoldRef.current = {};
+  };
+  const startSubHold = (fn: () => void) => {
+    stopSubHold();
+    wake();
+    fn();
+    subHoldRef.current.timer = window.setTimeout(() => {
+      subHoldRef.current.interval = window.setInterval(() => {
+        wake();
+        fn();
+      }, 95);
+    }, 360);
+  };
+  useEffect(() => () => stopSubHold(), []);
+  const updateSubDelay = (next: number) => {
+    const clamped = Math.round(Math.max(-60, Math.min(60, next)) * 100) / 100;
+    const normalized = Object.is(clamped, -0) ? 0 : clamped;
+    setSubDelay(normalized);
+    try {
+      const raw = JSON.parse(localStorage.getItem('resenhacast:sub-delays') || '{}');
+      const map: Record<string, number> = raw && typeof raw === 'object' ? raw : {};
+      if (normalized === 0) delete map[subDelayKey];
+      else map[subDelayKey] = normalized;
+      const keys = Object.keys(map);
+      if (keys.length > 40) {
+        for (const k of keys.slice(0, keys.length - 40)) delete map[k];
+      }
+      localStorage.setItem('resenhacast:sub-delays', JSON.stringify(map));
+    } catch {}
+  };
+  const stepSubDelay = (delta: number) => {
+    setSubDelay((prev) => {
+      const clamped = Math.round(Math.max(-60, Math.min(60, prev + delta)) * 100) / 100;
+      const normalized = Object.is(clamped, -0) ? 0 : clamped;
+      try {
+        const raw = JSON.parse(localStorage.getItem('resenhacast:sub-delays') || '{}');
+        const map: Record<string, number> = raw && typeof raw === 'object' ? raw : {};
+        if (normalized === 0) delete map[subDelayKey];
+        else map[subDelayKey] = normalized;
+        const keys = Object.keys(map);
+        if (keys.length > 40) {
+          for (const k of keys.slice(0, keys.length - 40)) delete map[k];
+        }
+        localStorage.setItem('resenhacast:sub-delays', JSON.stringify(map));
+      } catch {}
+      return normalized;
+    });
+  };
+  const formatSubDelay = (sec: number) => {
+    if (sec === 0) return '0s';
+    const sign = sec > 0 ? '+' : '-';
+    const abs = Math.abs(sec);
+    const num = Number.isInteger(abs) ? String(abs) : String(Number(abs.toFixed(2))).replace('.', ',');
+    return `${sign}${num}s`;
+  };
+  useEffect(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('resenhacast:sub-delays') || '{}');
+      const saved = Number(raw?.[subDelayKey]);
+      setSubDelay(Number.isFinite(saved) && saved >= -60 && saved <= 60 ? Math.round(saved * 100) / 100 : 0);
+    } catch {
+      setSubDelay(0);
+    }
+  }, [subDelayKey]);
 
   useEffect(() => {
     if (!activeSubTrack) {
@@ -1091,6 +1162,11 @@ export default function CinemaPlayer({
       const rawTarget = Math.max(0, s.position + (s.playing ? (Date.now() + offset - s.at) / 1000 : 0));
       const target = effectiveDuration > 0 ? Math.min(effectiveDuration, rawTarget) : rawTarget;
       setPosition(target);
+      if (el.readyState > 0 && Number.isFinite(el.currentTime)) {
+        setMediaTime(hlsBaseOffset + el.currentTime);
+      } else {
+        setMediaTime(null);
+      }
       if (!s.playing && !el.paused) el.pause();
       if (!el.readyState || el.seeking || el.error) return;
       if (isMagnet && s.duration <= 0 && Number.isFinite(el.duration) && el.duration > 0) {
@@ -1133,6 +1209,7 @@ export default function CinemaPlayer({
     el.addEventListener('loadedmetadata', align);
     el.addEventListener('canplay', align);
     el.addEventListener('timeupdate', align);
+    el.addEventListener('seeked', align);
     document.addEventListener('visibilitychange', align);
     const timer = setInterval(align, 600);
     align();
@@ -1142,6 +1219,7 @@ export default function CinemaPlayer({
       el.removeEventListener('loadedmetadata', align);
       el.removeEventListener('canplay', align);
       el.removeEventListener('timeupdate', align);
+      el.removeEventListener('seeked', align);
       document.removeEventListener('visibilitychange', align);
     };
   }, [s, offset, quality, blocked, hlsBaseOffset, isHlsMagnet]);
@@ -1313,7 +1391,8 @@ export default function CinemaPlayer({
   );
   const activeCueText = useMemo(() => {
     if (!cues.length) return '';
-    const t = position;
+    const baseTime = scrub !== undefined ? scrub : (mediaTime !== null ? mediaTime : position);
+    const t = baseTime - subDelay;
     const seen = new Set<string>();
     const active: string[] = [];
     for (const c of cues) {
@@ -1325,7 +1404,7 @@ export default function CinemaPlayer({
       }
     }
     return active.slice(-2).join('\n');
-  }, [cues, position]);
+  }, [cues, mediaTime, position, scrub, subDelay]);
 
   const selectYtCaption = (tr: YTCaptionTrack | null) => {
     const key = tr ? trackKey(tr) : null;
@@ -1432,16 +1511,17 @@ export default function CinemaPlayer({
         CC
       </button>
       {subMenuOpen && (
-        <div className="cin-bar-sub-pop" role="menu" onClick={(e) => e.stopPropagation()}>
+        <div className={`cin-bar-sub-pop ${!isYouTube ? 'is-rich' : ''}`} role="menu" onClick={(e) => e.stopPropagation()}>
           {isYouTube ? (
             <>
               <strong>Legendas do YouTube</strong>
               <button
                 type="button"
-                className={ytCaptionLang === null ? 'is-selected' : ''}
+                className={`cin-sub-track-btn ${ytCaptionLang === null ? 'is-selected' : ''}`}
                 onClick={() => selectYtCaption(null)}
               >
-                Desativada
+                <span>Desativada</span>
+                {ytCaptionLang === null && <i className="cin-sub-dot" aria-hidden="true" />}
               </button>
               {ytCaptions.length > 0 ? (
                 ytCaptions.map((tr) => {
@@ -1451,10 +1531,11 @@ export default function CinemaPlayer({
                     <button
                       key={key}
                       type="button"
-                      className={selected ? 'is-selected' : ''}
+                      className={`cin-sub-track-btn ${selected ? 'is-selected' : ''}`}
                       onClick={() => selectYtCaption(tr)}
                     >
-                      {tr.languageName}
+                      <span>{tr.languageName}</span>
+                      {selected && <i className="cin-sub-dot" aria-hidden="true" />}
                     </button>
                   );
                 })
@@ -1463,46 +1544,77 @@ export default function CinemaPlayer({
               )}
             </>
           ) : (
-            <>
-              <strong>Legendas</strong>
-              <button
-                type="button"
-                className={!effectiveSubId ? 'is-selected' : ''}
-                onClick={() => {
-                  setLocalSubId(null);
-                  onSelectSubtitle?.(null);
-                  setSubMenuOpen(false);
-                }}
-              >
-                Desativada
-              </button>
-              {availableSubs.map((tr) => (
-                <button
-                  key={tr.id}
-                  type="button"
-                  className={effectiveSubId === tr.id ? 'is-selected' : ''}
-                  onClick={() => {
-                    setLocalSubId(tr.id);
-                    onSelectSubtitle?.(tr.id);
-                    setSubMenuOpen(false);
-                  }}
-                >
-                  {tr.label}
-                </button>
-              ))}
-              {onUploadSubtitle && (
-                <button
-                  type="button"
-                  className="cin-sub-upload-btn"
-                  disabled={subBusy}
-                  onClick={() => subInputRef.current?.click()}
-                >
-                  {subBusy ? 'Enviando…' : '+ Enviar .SRT / .VTT'}
-                </button>
-              )}
-              <div className="cin-sub-prefs">
+            <div className="cin-sub-grid">
+              <div className="cin-sub-col cin-sub-col-tracks">
+                <strong className="cin-sub-col-title">Legendas</strong>
+                <div className="cin-sub-track-list">
+                  <button
+                    type="button"
+                    className={`cin-sub-track-btn ${!effectiveSubId ? 'is-selected' : ''}`}
+                    onClick={() => {
+                      setLocalSubId(null);
+                      onSelectSubtitle?.(null);
+                      setSubMenuOpen(false);
+                    }}
+                  >
+                    <span>Desativada</span>
+                    {!effectiveSubId && <i className="cin-sub-dot" aria-hidden="true" />}
+                  </button>
+                  {availableSubs.map((tr) => (
+                    <button
+                      key={tr.id}
+                      type="button"
+                      className={`cin-sub-track-btn ${effectiveSubId === tr.id ? 'is-selected' : ''}`}
+                      onClick={() => {
+                        setLocalSubId(tr.id);
+                        onSelectSubtitle?.(tr.id);
+                        setSubMenuOpen(false);
+                      }}
+                    >
+                      <span>{tr.label}</span>
+                      {effectiveSubId === tr.id && <i className="cin-sub-dot" aria-hidden="true" />}
+                    </button>
+                  ))}
+                </div>
+                {onUploadSubtitle && (
+                  <button
+                    type="button"
+                    className="cin-sub-upload-btn"
+                    disabled={subBusy}
+                    onClick={() => subInputRef.current?.click()}
+                  >
+                    {subBusy ? 'Enviando…' : '+ Enviar .SRT / .VTT'}
+                  </button>
+                )}
+                {audioTracks.length > 1 && onSelectAudio && (
+                  <div className="cin-sub-audio-group">
+                    <strong className="cin-sub-col-title">Áudio da sala</strong>
+                    <div className="cin-sub-track-list">
+                      {audioTracks.map((a) => {
+                        const sel = magnetStatus?.selectedAudioIndex === a.index;
+                        return (
+                          <button
+                            key={a.index}
+                            type="button"
+                            className={`cin-sub-track-btn ${sel ? 'is-selected' : ''}`}
+                            onClick={() => {
+                              onSelectAudio(a.index);
+                              setSubMenuOpen(false);
+                            }}
+                          >
+                            <span>{a.title || a.language || `Faixa ${a.index + 1}`}</span>
+                            {sel && <i className="cin-sub-dot" aria-hidden="true" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="cin-sub-col cin-sub-col-settings">
                 <div className="cin-sub-pref-head">
-                  <strong>Estilo da legenda</strong>
+                  <strong className="cin-sub-col-title">Ajustes da legenda</strong>
                   <button
                     type="button"
                     className="cin-sub-reset"
@@ -1510,11 +1622,207 @@ export default function CinemaPlayer({
                       updateSubStyle('box');
                       updateSubScale(0.9);
                       updateSubBottom(5);
+                      updateSubDelay(0);
                     }}
                   >
                     Padrão
                   </button>
                 </div>
+
+                <div className="cin-sub-field">
+                  <div className="cin-sub-field-head">
+                    <span>Atraso</span>
+                    {subDelay !== 0 ? (
+                      <button
+                        type="button"
+                        className="cin-sub-reset"
+                        onClick={() => updateSubDelay(0)}
+                      >
+                        Zerar
+                      </button>
+                    ) : (
+                      <small>{subDelay === 0 ? '− adianta · + atrasa' : ''}</small>
+                    )}
+                  </div>
+                  <div className="cin-sub-stepper" role="group" aria-label="Atraso da legenda">
+                    <button
+                      type="button"
+                      className="cin-step-btn"
+                      aria-label="Adiantar legenda"
+                      title="Adiantar legenda (-0,25s · segure para repetir · Shift: -1s)"
+                      onPointerDown={(e) => {
+                        if (e.button !== 0) return;
+                        e.preventDefault();
+                        const step = e.shiftKey ? -1 : -0.25;
+                        startSubHold(() => stepSubDelay(step));
+                      }}
+                      onPointerUp={stopSubHold}
+                      onPointerLeave={stopSubHold}
+                      onPointerCancel={stopSubHold}
+                      onClick={(e) => {
+                        if (e.detail === 0) stepSubDelay(e.shiftKey ? -1 : -0.25);
+                      }}
+                    >
+                      −
+                    </button>
+                    <button
+                      type="button"
+                      className="cin-step-val"
+                      title={subDelay !== 0 ? 'Clique para zerar o atraso' : 'Atraso atual da legenda'}
+                      aria-live="polite"
+                      onClick={() => {
+                        if (subDelay !== 0) updateSubDelay(0);
+                      }}
+                    >
+                      {formatSubDelay(subDelay)}
+                    </button>
+                    <button
+                      type="button"
+                      className="cin-step-btn"
+                      aria-label="Atrasar legenda"
+                      title="Atrasar legenda (+0,25s · segure para repetir · Shift: +1s)"
+                      onPointerDown={(e) => {
+                        if (e.button !== 0) return;
+                        e.preventDefault();
+                        const step = e.shiftKey ? 1 : 0.25;
+                        startSubHold(() => stepSubDelay(step));
+                      }}
+                      onPointerUp={stopSubHold}
+                      onPointerLeave={stopSubHold}
+                      onPointerCancel={stopSubHold}
+                      onClick={(e) => {
+                        if (e.detail === 0) stepSubDelay(e.shiftKey ? 1 : 0.25);
+                      }}
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                <div className="cin-sub-field">
+                  <div className="cin-sub-field-head">
+                    <span>Tamanho</span>
+                  </div>
+                  <div className="cin-sub-stepper" role="group" aria-label="Tamanho da legenda">
+                    <button
+                      type="button"
+                      className="cin-step-btn"
+                      aria-label="Diminuir tamanho da legenda"
+                      disabled={subScale <= 0.65}
+                      onPointerDown={(e) => {
+                        if (e.button !== 0) return;
+                        e.preventDefault();
+                        startSubHold(() => setSubScale((p) => {
+                          const next = Math.round(Math.max(0.65, Math.min(1.6, p - 0.05)) * 100) / 100;
+                          try { localStorage.setItem('resenhacast:sub-scale', String(next)); } catch {}
+                          return next;
+                        }));
+                      }}
+                      onPointerUp={stopSubHold}
+                      onPointerLeave={stopSubHold}
+                      onPointerCancel={stopSubHold}
+                      onClick={(e) => {
+                        if (e.detail === 0) updateSubScale(subScale - 0.05);
+                      }}
+                    >
+                      −
+                    </button>
+                    <button
+                      type="button"
+                      className="cin-step-val"
+                      title="Clique para voltar ao tamanho padrão (90%)"
+                      onClick={() => updateSubScale(0.9)}
+                    >
+                      {Math.round(subScale * 100)}%
+                    </button>
+                    <button
+                      type="button"
+                      className="cin-step-btn"
+                      aria-label="Aumentar tamanho da legenda"
+                      disabled={subScale >= 1.6}
+                      onPointerDown={(e) => {
+                        if (e.button !== 0) return;
+                        e.preventDefault();
+                        startSubHold(() => setSubScale((p) => {
+                          const next = Math.round(Math.max(0.65, Math.min(1.6, p + 0.05)) * 100) / 100;
+                          try { localStorage.setItem('resenhacast:sub-scale', String(next)); } catch {}
+                          return next;
+                        }));
+                      }}
+                      onPointerUp={stopSubHold}
+                      onPointerLeave={stopSubHold}
+                      onPointerCancel={stopSubHold}
+                      onClick={(e) => {
+                        if (e.detail === 0) updateSubScale(subScale + 0.05);
+                      }}
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                <div className="cin-sub-field">
+                  <div className="cin-sub-field-head">
+                    <span>Posição vertical</span>
+                  </div>
+                  <div className="cin-sub-stepper" role="group" aria-label="Posição vertical da legenda">
+                    <button
+                      type="button"
+                      className="cin-step-btn"
+                      aria-label="Descer legenda"
+                      disabled={subBottomPct <= 3}
+                      onPointerDown={(e) => {
+                        if (e.button !== 0) return;
+                        e.preventDefault();
+                        startSubHold(() => setSubBottomPct((p) => {
+                          const next = Math.round(Math.max(3, Math.min(45, p - 1)));
+                          try { localStorage.setItem('resenhacast:sub-bottom', String(next)); } catch {}
+                          return next;
+                        }));
+                      }}
+                      onPointerUp={stopSubHold}
+                      onPointerLeave={stopSubHold}
+                      onPointerCancel={stopSubHold}
+                      onClick={(e) => {
+                        if (e.detail === 0) updateSubBottom(subBottomPct - 1);
+                      }}
+                    >
+                      −
+                    </button>
+                    <button
+                      type="button"
+                      className="cin-step-val"
+                      title="Clique para voltar à altura padrão (5%)"
+                      onClick={() => updateSubBottom(5)}
+                    >
+                      {subBottomPct}%
+                    </button>
+                    <button
+                      type="button"
+                      className="cin-step-btn"
+                      aria-label="Subir legenda"
+                      disabled={subBottomPct >= 45}
+                      onPointerDown={(e) => {
+                        if (e.button !== 0) return;
+                        e.preventDefault();
+                        startSubHold(() => setSubBottomPct((p) => {
+                          const next = Math.round(Math.max(3, Math.min(45, p + 1)));
+                          try { localStorage.setItem('resenhacast:sub-bottom', String(next)); } catch {}
+                          return next;
+                        }));
+                      }}
+                      onPointerUp={stopSubHold}
+                      onPointerLeave={stopSubHold}
+                      onPointerCancel={stopSubHold}
+                      onClick={(e) => {
+                        if (e.detail === 0) updateSubBottom(subBottomPct + 1);
+                      }}
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
                 <div className="cin-sub-styles" role="group" aria-label="Estilo da legenda">
                   <button
                     type="button"
@@ -1538,51 +1846,8 @@ export default function CinemaPlayer({
                     Amarela
                   </button>
                 </div>
-                <label className="cin-sub-slider">
-                  <span>Tamanho <b>{Math.round(subScale * 100)}%</b></span>
-                  <input
-                    type="range"
-                    aria-label="Tamanho da legenda"
-                    min="0.65"
-                    max="1.6"
-                    step="0.05"
-                    value={subScale}
-                    onChange={(e) => updateSubScale(Number(e.currentTarget.value))}
-                  />
-                </label>
-                <label className="cin-sub-slider">
-                  <span>Altura <b>{subBottomPct}%</b></span>
-                  <input
-                    type="range"
-                    aria-label="Altura da legenda"
-                    min="3"
-                    max="45"
-                    step="1"
-                    value={subBottomPct}
-                    onChange={(e) => updateSubBottom(Number(e.currentTarget.value))}
-                  />
-                </label>
-                <small className="cin-sub-hint">Dica: arraste a legenda com o mouse para ajustar a altura.</small>
               </div>
-              {audioTracks.length > 1 && onSelectAudio && (
-                <>
-                  <strong style={{ marginTop: 6 }}>Áudio da sala</strong>
-                  {audioTracks.map((a) => (
-                    <button
-                      key={a.index}
-                      type="button"
-                      className={magnetStatus?.selectedAudioIndex === a.index ? 'is-selected' : ''}
-                      onClick={() => {
-                        onSelectAudio(a.index);
-                        setSubMenuOpen(false);
-                      }}
-                    >
-                      {a.title || a.language || `Faixa ${a.index + 1}`}
-                    </button>
-                  ))}
-                </>
-              )}
-            </>
+            </div>
           )}
         </div>
       )}
@@ -1593,7 +1858,7 @@ export default function CinemaPlayer({
     <div
       className={
         'cin-player' +
-        (hidden ? ' cin-hidden' : visible || scrub !== undefined ? ' awake' : '') +
+        (hidden ? ' cin-hidden' : visible || scrub !== undefined || subMenuOpen || ytQualMenuOpen || barVolDrag ? ' awake' : '') +
         (drawer ? ` expanded cin-drawer-${drawerTab}` : '') +
         (expanded ? ' cin-maximized' : '')
       }
@@ -1636,7 +1901,11 @@ export default function CinemaPlayer({
           </div>
         ) : (
           <video
-            onClick={toggleInterface}
+            onClick={() => {
+              setSubMenuOpen(false);
+              setYtQualMenuOpen(false);
+              toggleInterface();
+            }}
             ref={media}
             src={isHlsMagnet ? undefined : activeSrc}
             playsInline

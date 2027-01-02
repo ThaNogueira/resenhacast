@@ -1207,7 +1207,7 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
 
 /* ======================== VIDEO CALL STAGE ======================== */
 .rc-call-shell { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.rc-main:has(.rc-call-shell.is-fullscreen) { position: fixed; inset: 0; z-index: 95; border-radius: 0; border: 0; backdrop-filter: none; }
+.rc-main:has(.rc-call-shell.is-fullscreen, .cin-player.cin-maximized) { position: fixed; inset: 0; z-index: 95; border-radius: 0; border: 0; backdrop-filter: none; }
 .rc-call-shell:fullscreen, .rc-call-shell.is-fullscreen { position: fixed; inset: 0; z-index: 95; width: 100%; height: 100%; background: var(--bg); }
 .rc-call-content { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: 16px 18px 88px; display: flex; flex-direction: column; gap: 12px; }
 .rc-call-shell.is-fullscreen .rc-call-content { padding: 14px 18px 92px; }

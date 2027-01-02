@@ -222,8 +222,13 @@ export function createCinema(
         await copyFile(localFilePath, destFile);
       }
       const fp = `magnet-${snap.infoHash}-${snap.selectedFileIndex ?? 0}`;
+      let targetFolder: string | null = null;
+      if (snap.targetFolderId) {
+        const row = one('SELECT id FROM cinema_folders WHERE channel_id=? AND id=?', channel, snap.targetFolderId);
+        if (row) targetFolder = row.id as string;
+      }
       run(
-        "INSERT INTO cinema_videos(id,channel_id,owner,title,fingerprint,size,received,status,updated) VALUES(?,?,?,?,?,?,?,'queued',?)",
+        "INSERT INTO cinema_videos(id,channel_id,owner,title,fingerprint,size,received,status,updated,folder) VALUES(?,?,?,?,?,?,?,'queued',?,?)",
         id,
         channel,
         snap.starterId,
@@ -232,6 +237,7 @@ export function createCinema(
         info.size,
         info.size,
         Date.now(),
+        targetFolder,
       );
       worker.wake();
       enrich(id, channel, rawTitle);
@@ -411,6 +417,9 @@ export function createCinema(
   function startMagnetFromSnap(c: string, starterId: string, starterName: string) {
     const snap = magnets.getSnapshot(c);
     if (!snap || snap.selectedFileIndex === null) return fail(409, 'Carregue um Magnet Link e selecione um arquivo.');
+    if (snap.storageMode === 'permanent') {
+      return fail(409, 'Este torrent está sendo baixado para a biblioteca do servidor. Aguarde concluir para assistir pela biblioteca.');
+    }
     const file = snap.files.find((f) => f.index === snap.selectedFileIndex);
     if (!file || (!file.compatible && !file.remuxable)) return fail(400, 'Formato incompatível para reprodução.');
     if (!snap.engineAvailable || snap.status === 'unavailable' || snap.status === 'error') {
@@ -598,9 +607,10 @@ export function createCinema(
       const uri = text(req.body?.uri, 10, 4096, 'Magnet Link');
       const storageMode = req.body?.storageMode === 'permanent' ? 'permanent' : 'temp';
       const quality = req.body?.quality === '480' || req.body?.quality === '1080' ? req.body.quality : '720';
+      const targetFolderId = req.body?.targetFolderId ? folder(c, req.body.targetFolderId) : null;
       try {
         resetMagnetRoomSession(c);
-        const snap = await magnets.start(c, a.uid, uri, { storageMode, quality });
+        const snap = await magnets.start(c, a.uid, uri, { storageMode, quality, targetFolderId });
         res.json({ magnet: snap });
       } catch (err) {
         return fail(400, err instanceof Error ? err.message : 'Magnet Link inválido.');
@@ -621,6 +631,7 @@ export function createCinema(
         storageMode: req.body?.storageMode === 'permanent' ? 'permanent' : req.body?.storageMode === 'temp' ? 'temp' : undefined,
         quality: req.body?.quality === '480' || req.body?.quality === '720' || req.body?.quality === '1080' ? req.body.quality : undefined,
         audioIndex: Number.isInteger(req.body?.audioIndex) && req.body.audioIndex >= 0 ? Number(req.body.audioIndex) : undefined,
+        targetFolderId: req.body?.targetFolderId !== undefined ? (req.body.targetFolderId ? folder(c, req.body.targetFolderId) : null) : undefined,
         resumeAt: currentPos,
       });
       if (!snap) return fail(404, 'Nenhum torrent carregado.');

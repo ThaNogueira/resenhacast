@@ -18,6 +18,20 @@
 .mg-board{position:relative;flex:1;min-height:0;min-width:0;isolation:isolate}
 .mg-tile{position:absolute;overflow:hidden;border-radius:10px;background:#08090c;touch-action:none;cursor:grab;transform-origin:0 0;contain:layout paint;box-shadow:0 0 0 1px #ffffff10;transition:box-shadow .16s}
 .mg-tile > video,.mg-tile .rc-cinema-portal-slot,.mg-tile .mg-avatar{position:absolute;inset:0;width:100%;height:100%;max-height:none;display:block}
+.mg-tile.mg-cinema{display:flex;flex-direction:column}
+.mg-tile.mg-cinema .rc-cinema-portal-slot{position:relative;inset:auto;flex:1;min-height:0;width:100%;height:auto}
+.mg-cin-head{display:flex;align-items:center;gap:7px;height:32px;flex:none;padding:0 6px 0 9px;background:#10131b;border-bottom:1px solid #ffffff14;color:#f1f3f9;font-size:12px;min-width:0}
+.mg-cin-head strong{font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
+.mg-cin-head .rc-viewer-badge{pointer-events:auto;flex:none}
+.mg-cin-head .rc-viewer-badge:empty{display:none}
+.mg-cin-grab{display:inline-flex;align-items:center;color:var(--m-sub);opacity:.7;flex:none}
+.mg-cin-actions{margin-left:auto;display:flex;align-items:center;gap:1px;flex:none}
+.mg-cin-actions .mg-btn{width:26px;height:26px;padding:0;color:#d6dbea}
+.mg-tile.small .mg-cin-head{height:28px;gap:5px;padding:0 4px 0 6px;font-size:11px}
+.mg-tile.small .mg-cin-grab,.mg-tile.small .mg-cin-actions button:not(:last-child),.dragging .mg-cin-actions,.resizing .mg-cin-actions{display:none}
+.mg-tile:has(.cin-player:fullscreen),.mg-tile:has(.cin-player.cin-maximized){contain:none;overflow:visible;border-radius:0;box-shadow:none;z-index:100!important}
+.mg-tile.mg-cinema:has(.cin-player:fullscreen) .mg-cin-head,.mg-tile.mg-cinema:has(.cin-player.cin-maximized) .mg-cin-head,.magnetic.immersive.is-solo .mg-tile.mg-cinema .mg-cin-head{display:none}
+.magnetic:has(.cin-player.cin-maximized){container-type:normal}
 .mg-tile > video{pointer-events:none}
 .mg-tile .mg-avatar,.mg-empty{display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;background:#20232b}
 .mg-avatar>span{display:grid;place-items:center;min-width:40px;height:44%;max-height:79px;aspect-ratio:1;background:#464463;color:white;border-radius:50%;font-size:22px}
@@ -97,6 +111,9 @@
 .rc-call-shell:has(.magnetic) .rc-call-controls .rc-icon{height:39px;width:42px}
 .rc-call-shell:has(.magnetic) .rc-call-leave .rc-icon{background:#d94256}
 .rc-call-shell .magnetic.immersive{padding:6px}
+.rc-call-shell.is-fullscreen .magnetic.immersive{padding:0}
+.rc-call-shell.is-fullscreen .magnetic.is-solo .mg-tile{border-radius:0;box-shadow:none}
+.rc-call-shell:not(.mg-asleep) .magnetic.immersive.is-solo .mg-tile.mg-cinema .cin-host{top:56px}
 .immersive .mg-bar{position:absolute;left:12px;right:12px;top:8px;padding:6px 9px;border-radius:12px;height:44px;box-shadow:0 4px 20px #0003;background:#13151ce8}
 .immersive .mg-tile:hover .mg-actions,.immersive .mg-tile:hover .mg-handle{top:55px}
 .mg-asleep .mg-bar,.mg-asleep .rc-floating-call,.mg-asleep .mg-actions,.mg-asleep .mg-caption,.mg-asleep .mg-shade,.mg-asleep .mg-grip,.mg-asleep .mg-handle{opacity:0!important;pointer-events:none!important}

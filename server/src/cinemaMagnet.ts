@@ -17,6 +17,9 @@ export type MagnetStatus =
   | 'searching_peers'
   | 'preparing'
   | 'buffering'
+  | 'downloading'
+  | 'importing'
+  | 'completed'
   | 'ready'
   | 'low_buffer'
   | 'unavailable'
@@ -108,6 +111,7 @@ export type MagnetSessionSnapshot = {
   downloadComplete: boolean;
   permanentVideoId?: string | null;
   permanentSaving?: boolean;
+  targetFolderId?: string | null;
   starterId: string;
   updatedAt: number;
 };
@@ -276,7 +280,8 @@ export class MagnetManager {
 
   async listCachedTorrents(channelId?: string): Promise<CachedTorrentSummary[]> {
     const out: CachedTorrentSummary[] = [];
-    const activeHash = channelId ? this.sessions.get(channelId)?.snapshot.infoHash : undefined;
+    const activeEntry = channelId ? this.sessions.get(channelId) : undefined;
+    const activeHash = activeEntry?.snapshot.storageMode === 'temp' ? activeEntry.snapshot.infoHash : undefined;
     try {
       const entries = await readdir(this.cacheRoot, { withFileTypes: true });
       const now = Date.now();
@@ -285,6 +290,7 @@ export class MagnetManager {
         const dir = path.join(this.cacheRoot, ent.name);
         try {
           const parsed = JSON.parse(await readFile(path.join(dir, '.rc-cache.json'), 'utf8'));
+          if (parsed.storageMode === 'permanent') continue;
           if (typeof parsed.expiresAt === 'number' && parsed.expiresAt <= now && ent.name !== activeHash) continue;
           if (!parsed.uri) continue;
           out.push({
@@ -296,7 +302,7 @@ export class MagnetManager {
             progress: Number(parsed.progress) || 0,
             downloaded: Number(parsed.downloaded) || 0,
             totalSize: Number(parsed.totalSize) || 0,
-            storageMode: parsed.storageMode === 'permanent' ? 'permanent' : 'temp',
+            storageMode: 'temp',
             active: ent.name === activeHash,
             updatedAt: Number(parsed.updatedAt) || 0,
             expiresAt: Number(parsed.expiresAt) || 0,
@@ -350,13 +356,14 @@ export class MagnetManager {
     channelId: string,
     starterId: string,
     rawUri: string,
-    options?: { storageMode?: MagnetStorageMode; quality?: MagnetQuality },
+    options?: { storageMode?: MagnetStorageMode; quality?: MagnetQuality; targetFolderId?: string | null },
   ): Promise<MagnetSessionSnapshot> {
     const parsed = validateMagnetUri(rawUri);
     if (!parsed) throw new Error('Magnet Link inválido. Use um link contendo xt=urn:btih:...');
 
     const storageMode: MagnetStorageMode = options?.storageMode === 'permanent' ? 'permanent' : 'temp';
     const quality: MagnetQuality = options?.quality === '480' || options?.quality === '1080' ? options.quality : '720';
+    const targetFolderId = typeof options?.targetFolderId === 'string' && options.targetFolderId.trim() ? options.targetFolderId.trim() : null;
 
     this.stop(channelId, true);
     const now = Date.now();
@@ -388,6 +395,7 @@ export class MagnetManager {
         files: [],
         selectedFileIndex: null,
         downloadComplete: false,
+        targetFolderId,
         starterId,
         updatedAt: now,
       };
@@ -395,19 +403,27 @@ export class MagnetManager {
       return snap;
     }
 
-    const cacheDir = path.join(this.cacheRoot, parsed.infoHash);
-    await this.touchMeta(cacheDir, {
-      infoHash: parsed.infoHash,
-      uri: parsed.uri,
-      name: parsed.displayName || parsed.infoHash.slice(0, 12),
-      storageMode,
-    });
+    const cacheDir = storageMode === 'permanent'
+      ? path.join(this.cacheRoot, `_dl_${parsed.infoHash}_${now.toString(36)}`)
+      : path.join(this.cacheRoot, parsed.infoHash);
+    if (storageMode === 'temp') {
+      await this.touchMeta(cacheDir, {
+        infoHash: parsed.infoHash,
+        uri: parsed.uri,
+        name: parsed.displayName || parsed.infoHash.slice(0, 12),
+        storageMode,
+      });
+    } else {
+      await mkdir(cacheDir, { recursive: true, mode: 0o700 });
+    }
 
     const initialSnap: MagnetSessionSnapshot = {
       status: 'metadata',
       infoHash: parsed.infoHash,
       name: parsed.displayName || 'Obtendo metadados…',
-      message: 'Conectando ao torrent e obtendo lista de pastas…',
+      message: storageMode === 'permanent'
+        ? 'Conectando ao torrent para preparar download no servidor…'
+        : 'Conectando ao torrent e obtendo lista de pastas…',
       engineAvailable: true,
       storageMode,
       quality,
@@ -430,6 +446,7 @@ export class MagnetManager {
       files: [],
       selectedFileIndex: null,
       downloadComplete: false,
+      targetFolderId,
       starterId,
       updatedAt: now,
     };
@@ -468,8 +485,10 @@ export class MagnetManager {
         entry.snapshot = {
           ...msg.snapshot,
           duration,
+          targetFolderId: prev.targetFolderId ?? null,
           permanentVideoId: prev.permanentVideoId ?? null,
           permanentSaving: prev.permanentSaving ?? false,
+          status: prev.permanentVideoId ? 'completed' : prev.permanentSaving ? 'importing' : msg.snapshot.status,
           name: prev.name !== 'Obtendo metadados…' && !msg.snapshot.name ? prev.name : (msg.snapshot.name || parsed.displayName || 'Obtendo metadados…'),
         };
 
@@ -483,6 +502,8 @@ export class MagnetManager {
         ) {
           entry.permanentTriggered = true;
           entry.snapshot.permanentSaving = true;
+          entry.snapshot.status = 'importing';
+          entry.snapshot.message = 'Download concluído! Salvando na biblioteca do servidor…';
           const filePath = entry.snapshot.selectedFilePath;
           const snapCopy = entry.snapshot;
           void this.onPromotePermanent(channelId, snapCopy, filePath)
@@ -492,20 +513,38 @@ export class MagnetManager {
                   ...entry.snapshot,
                   permanentSaving: false,
                   permanentVideoId: videoId,
+                  status: videoId ? 'completed' : 'error',
+                  message: videoId
+                    ? 'Filme baixado e adicionado à biblioteca do servidor!'
+                    : 'Download concluído, mas não havia espaço suficiente na biblioteca do servidor.',
                 };
                 this.onUpdate(channelId, entry.snapshot);
+                // Clean up temporary download folder once safely linked/copied into library
+                if (videoId && entry.cacheDir.includes('_dl_')) {
+                  entry.stopping = true;
+                  try { entry.worker.send({ type: 'stop', preserveCache: false }); } catch {}
+                  setTimeout(() => {
+                    try { if (!entry.worker.killed) entry.worker.kill('SIGKILL'); } catch {}
+                    void rm(entry.cacheDir, { recursive: true, force: true }).catch(() => {});
+                  }, 1200).unref?.();
+                }
               }
             })
             .catch(() => {
               if (this.sessions.get(channelId) === entry) {
-                entry.snapshot = { ...entry.snapshot, permanentSaving: false };
+                entry.snapshot = {
+                  ...entry.snapshot,
+                  permanentSaving: false,
+                  status: 'error',
+                  message: 'Falha ao importar o arquivo baixado para a biblioteca.',
+                };
                 this.onUpdate(channelId, entry.snapshot);
               }
             });
         }
 
         this.onUpdate(channelId, entry.snapshot);
-        if (entry.snapshot.name && (Math.random() < 0.25 || entry.snapshot.downloadComplete)) {
+        if (entry.snapshot.storageMode === 'temp' && entry.snapshot.name && (Math.random() < 0.25 || entry.snapshot.downloadComplete)) {
           const sf = entry.snapshot.files.find((f) => f.index === entry.snapshot.selectedFileIndex);
           void this.touchMeta(entry.cacheDir, {
             infoHash: entry.snapshot.infoHash,
@@ -516,7 +555,7 @@ export class MagnetManager {
             progress: entry.snapshot.progress,
             downloaded: entry.snapshot.downloaded,
             totalSize: entry.snapshot.totalSize,
-            storageMode: entry.snapshot.storageMode,
+            storageMode: 'temp',
           });
         }
       }
@@ -554,17 +593,21 @@ export class MagnetManager {
       readySeconds: 0,
       permanentVideoId: null,
       permanentSaving: false,
-      status: file.compatible || file.remuxable ? 'buffering' : 'incompatible_format',
+      status: file.compatible || file.remuxable
+        ? (entry.snapshot.storageMode === 'permanent' ? 'downloading' : 'buffering')
+        : 'incompatible_format',
       updatedAt: Date.now(),
     };
-    void this.touchMeta(entry.cacheDir, {
-      infoHash: entry.snapshot.infoHash,
-      uri: entry.uri,
-      name: entry.snapshot.name,
-      selectedFileName: file.name,
-      selectedFileIndex: fileIndex,
-      storageMode: entry.snapshot.storageMode,
-    });
+    if (entry.snapshot.storageMode === 'temp') {
+      void this.touchMeta(entry.cacheDir, {
+        infoHash: entry.snapshot.infoHash,
+        uri: entry.uri,
+        name: entry.snapshot.name,
+        selectedFileName: file.name,
+        selectedFileIndex: fileIndex,
+        storageMode: 'temp',
+      });
+    }
     try { entry.worker.send({ type: 'select', index: fileIndex, seekSeq: entry.seekSeq }); } catch {}
     this.onUpdate(channelId, entry.snapshot);
     return entry.snapshot;
@@ -572,15 +615,20 @@ export class MagnetManager {
 
   updateMode(
     channelId: string,
-    patch: { storageMode?: MagnetStorageMode; quality?: MagnetQuality; audioIndex?: number; resumeAt?: number },
+    patch: { storageMode?: MagnetStorageMode; quality?: MagnetQuality; audioIndex?: number; resumeAt?: number; targetFolderId?: string | null },
   ): MagnetSessionSnapshot | null {
     const entry = this.sessions.get(channelId);
     if (!entry) return null;
     const prevMode = entry.snapshot.storageMode;
     if (patch.storageMode) entry.snapshot = { ...entry.snapshot, storageMode: patch.storageMode };
     if (patch.quality) entry.snapshot = { ...entry.snapshot, quality: patch.quality };
+    if (patch.targetFolderId !== undefined) {
+      entry.snapshot = { ...entry.snapshot, targetFolderId: patch.targetFolderId || null };
+    }
     if (typeof patch.audioIndex === 'number') entry.snapshot = { ...entry.snapshot, selectedAudioIndex: patch.audioIndex };
-    void this.touchMeta(entry.cacheDir, { storageMode: entry.snapshot.storageMode });
+    if (entry.snapshot.storageMode === 'temp') {
+      void this.touchMeta(entry.cacheDir, { storageMode: 'temp' });
+    }
     try { entry.worker.send({ type: 'mode', ...patch }); } catch {}
 
     // If user switched to permanent AFTER file already finished downloading, promote right away!

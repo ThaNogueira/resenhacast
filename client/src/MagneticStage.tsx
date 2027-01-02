@@ -439,7 +439,7 @@ export function MagneticStage(p: Props) {
       }
     }
     function outside(e: PointerEvent) {
-      if (!(e.target as HTMLElement).closest('.mg-panel,.mg-bar,.mg-actions,.mg-pop,.mg-recover,.mg-toast')) close();
+      if (!(e.target as HTMLElement).closest('.mg-panel,.mg-bar,.mg-actions,.mg-cin-actions,.mg-pop,.mg-recover,.mg-toast')) close();
     }
     document.addEventListener('keydown', key, true);
     document.addEventListener('pointerdown', outside);
@@ -771,7 +771,8 @@ export function MagneticStage(p: Props) {
   const available = (Object.keys(modes) as Mode[]).filter(m => m !== 'custom' && (tab === 'all' || (tab === 'fav' ? fav : recent).includes(m)));
   const style = panelSource && boxes[panelSource.k];
   const immersive = !!individual || p.fullscreen;
-  return <div className={'magnetic' + (lock ? ' locked' : '') + (drag ? ' dragging' : '') + (p.folded ? ' folded' : '') + (immersive ? ' immersive' : '') + (moving ? ' resizing' : '')} ref={wrap}>
+  const solo = Object.keys(boxes).length === 1;
+  return <div className={'magnetic' + (lock ? ' locked' : '') + (drag ? ' dragging' : '') + (p.folded ? ' folded' : '') + (immersive ? ' immersive' : '') + (solo ? ' is-solo' : '') + (moving ? ' resizing' : '')} ref={wrap}>
   <div className="mg-bar">
    {individual ? <Btn name="Voltar ao layout" click={() => magnify(individual)} cls="mg-cta">{glyph('back')} Voltar</Btn> : <Btn name="Escolher layout" active={panel === 'modes'} click={() => open('modes')} cls="mg-cta"><IcGrid size={16} /><span>{modes[st.mode]}</span><IcChevronDown size={13} /></Btn>}
    <Btn name="Transmissões e câmeras" active={panel === 'feeds'} click={() => open('feeds')} cls="mg-broadcast"><b className="mg-dot" /><span>Lives</span> {sources.slice(0, feeds).filter(s => ids.includes(s.k)).length}/{feeds}</Btn>
@@ -822,14 +823,14 @@ export function MagneticStage(p: Props) {
           pinned = st.pins.includes(k);
         return <div key={k} role="group" aria-label={(screen ? 'Live de ' : 'Participante ') + s.name} ref={n => {
           if (n) nodes.current.set(k, n);else nodes.current.delete(k);
-        }} className={'mg-tile' + (screen ? ' mg-screen' : ' mg-person') + (fl ? ' floating' : '') + (drag === k ? ' moving' : '') + (v?.speaking && !screen ? ' speaking' : '') + (b.w < 242 || b.h < 116 ? ' small' : '') + (pinned ? ' pinned' : '')} style={{
+        }} className={'mg-tile' + (screen ? ' mg-screen' : ' mg-person') + (s.cin ? ' mg-cinema' : '') + (st.cover.includes(k) ? ' mg-cover' : '') + (fl ? ' floating' : '') + (drag === k ? ' moving' : '') + (v?.speaking && !screen ? ' speaking' : '') + (b.w < 242 || b.h < 116 ? ' small' : '') + (pinned ? ' pinned' : '')} style={{
           ...css(b),
           zIndex: drag === k ? 25 : fl ? raised === k ? 10 : 7 : 1
         }} onPointerDown={e => {
           p.closePopovers();
           start(e, k);
         }} onDoubleClick={e => {
-          if (!(e.target as HTMLElement).closest('button,input,.mg-actions,.rc-cinema-portal-slot')) magnify(k);
+          if (!(e.target as HTMLElement).closest('button,input,.mg-actions,.mg-cin-actions,.rc-cinema-portal-slot')) magnify(k);
         }} onContextMenu={e => {
           e.preventDefault();
           if (!s.screen && v && !p.fullscreen) p.onOpenParticipantMenu(v, {
@@ -837,25 +838,44 @@ export function MagneticStage(p: Props) {
             y: e.clientY
           });else open(k);
         }}>
-      {guardSelf ? <div className="mg-avatar"><IcScreen size={24} /><strong>Sua tela está no ar</strong>
-       <button type="button" onClick={() => p.onSelfPreview(true)}>Ver prévia</button></div> : s.cin ? <div ref={p.cinemaRef} className="rc-cinema-portal-slot" /> : stream && v ? <MediaVideo stream={stream} fit={st.cover.includes(k) ? 'cover' : 'contain'} mirror={self && !screen} remoteTrack={p.local.getVideoTrack(v.userId, screen ? 'screen' : 'camera')} /> : <div className="mg-avatar">{v && <AvatarWithCosmetics avatar={p.avatarOf(v.avatar, v.name)} name={v.name} size={Math.max(18, Math.min(78, Math.floor(b.h * .45)))} speaking={v.speaking} cosmetics={p.cosmeticsByUser?.[v.userId]} />} {screen && <small>Carregando…</small>}</div>}
-      <div className="mg-shade" />
-      <div className="mg-caption">{screen ? <b className="mg-live">AO VIVO</b> : v?.mic ? <IcMic size={14} /> : <IcMicOff size={14} />}<strong>{v && !self ? <StyledDisplayName name={v.name} cosmetics={p.cosmeticsByUser?.[v.userId]} /> : s.name}</strong>
-      {screen && <ViewerBadge viewers={p.streamViewers[k] || []} avatarOf={p.avatarOf} compact />}{pinned && <IcPin size={13} />}{screen && muted && <IcVolumeOff size={13} />}</div>
-      {v?.speaking && !screen && <span className="mg-wave"><i /><i /><i /></span>}
-      {!lock && !individual && <div className="mg-handle">{glyph('grab')}</div>}
-      <div className="mg-actions" onDoubleClick={e => e.stopPropagation()}>
-       {screen && v && !self && <Btn name={muted ? 'Ativar som' : 'Silenciar'} click={() => p.onSetPeerAudio(v.userId, {
-              screenMuted: !muted,
-              screenVol: pref.screenVol || 100
-            })}>{muted ? <IcVolumeOff size={15} /> : <IcVolume size={15} />}</Btn>}
-       {!lock && <Btn name="Fixar" active={pinned} click={() => change({
+      {s.cin ? <>
+        <div className="mg-cin-head">
+          {!lock && !individual && <span className="mg-cin-grab" aria-hidden="true">{glyph('grab', 14)}</span>}
+          <b className="mg-live">AO VIVO</b>
+          <strong>{s.name}</strong>
+          <ViewerBadge viewers={p.streamViewers[k] || []} avatarOf={p.avatarOf} compact />
+          {pinned && <IcPin size={13} />}
+          <div className="mg-cin-actions" onDoubleClick={e => e.stopPropagation()}>
+            {!lock && <Btn name="Fixar" active={pinned} click={() => change({
               pins: toggle(st.pins, k)
-            })}><IcPin size={15} /></Btn>}
-       {!lock && <Btn name="Ocultar" click={() => visibility(s)}>{glyph('eye')}</Btn>}
-       <Btn name={individual ? 'Restaurar' : 'Maximizar'} click={() => magnify(k)}>{individual ? <IcMinimize size={15} /> : <IcExpand size={15} />}</Btn>
-       <Btn name={'Opções de ' + s.name} click={() => open(k)}><IcMore size={16} /></Btn>
-      </div>
+            })}><IcPin size={14} /></Btn>}
+            {!lock && <Btn name="Ocultar" click={() => visibility(s)}>{glyph('eye', 14)}</Btn>}
+            <Btn name={individual ? 'Restaurar' : 'Maximizar'} click={() => magnify(k)}>{individual ? <IcMinimize size={14} /> : <IcExpand size={14} />}</Btn>
+            <Btn name={'Opções de ' + s.name} click={() => open(k)}><IcMore size={15} /></Btn>
+          </div>
+        </div>
+        <div ref={p.cinemaRef} className="rc-cinema-portal-slot" />
+      </> : <>
+        {guardSelf ? <div className="mg-avatar"><IcScreen size={24} /><strong>Sua tela está no ar</strong>
+         <button type="button" onClick={() => p.onSelfPreview(true)}>Ver prévia</button></div> : stream && v ? <MediaVideo stream={stream} fit={st.cover.includes(k) ? 'cover' : 'contain'} mirror={self && !screen} remoteTrack={p.local.getVideoTrack(v.userId, screen ? 'screen' : 'camera')} /> : <div className="mg-avatar">{v && <AvatarWithCosmetics avatar={p.avatarOf(v.avatar, v.name)} name={v.name} size={Math.max(18, Math.min(78, Math.floor(b.h * .45)))} speaking={v.speaking} cosmetics={p.cosmeticsByUser?.[v.userId]} />} {screen && <small>Carregando…</small>}</div>}
+        <div className="mg-shade" />
+        <div className="mg-caption">{screen ? <b className="mg-live">AO VIVO</b> : v?.mic ? <IcMic size={14} /> : <IcMicOff size={14} />}<strong>{v && !self ? <StyledDisplayName name={v.name} cosmetics={p.cosmeticsByUser?.[v.userId]} /> : s.name}</strong>
+        {screen && <ViewerBadge viewers={p.streamViewers[k] || []} avatarOf={p.avatarOf} compact />}{pinned && <IcPin size={13} />}{screen && muted && <IcVolumeOff size={13} />}</div>
+        {v?.speaking && !screen && <span className="mg-wave"><i /><i /><i /></span>}
+        {!lock && !individual && <div className="mg-handle">{glyph('grab')}</div>}
+        <div className="mg-actions" onDoubleClick={e => e.stopPropagation()}>
+         {screen && v && !self && <Btn name={muted ? 'Ativar som' : 'Silenciar'} click={() => p.onSetPeerAudio(v.userId, {
+                screenMuted: !muted,
+                screenVol: pref.screenVol || 100
+              })}>{muted ? <IcVolumeOff size={15} /> : <IcVolume size={15} />}</Btn>}
+         {!lock && <Btn name="Fixar" active={pinned} click={() => change({
+                pins: toggle(st.pins, k)
+              })}><IcPin size={15} /></Btn>}
+         {!lock && <Btn name="Ocultar" click={() => visibility(s)}>{glyph('eye')}</Btn>}
+         <Btn name={individual ? 'Restaurar' : 'Maximizar'} click={() => magnify(k)}>{individual ? <IcMinimize size={15} /> : <IcExpand size={15} />}</Btn>
+         <Btn name={'Opções de ' + s.name} click={() => open(k)}><IcMore size={16} /></Btn>
+        </div>
+      </>}
       {fl && !lock && !individual && <div className="mg-resize" title="Redimensionar" onPointerDown={e => stretch(e, undefined, k)} />}
     </div>;
       })}
