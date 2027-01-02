@@ -14,8 +14,15 @@ export function motionTarget<T extends ScreenTarget>(target: T, fastWindow: bool
   return { ...target, maxBitrate: 8_000_000 };
 }
 
-export async function screenCodec(track: MediaStreamTrack, target: ScreenTarget, desktop = false): Promise<'h264' | 'vp8'> {
+export async function screenCodec(track: MediaStreamTrack, target: ScreenTarget, desktop = false,
+    preference: 'auto' | 'vp8' | 'vp9' = 'auto'): Promise<'h264' | 'vp8' | 'vp9'> {
+  if (preference === 'vp8') return 'vp8';
   try {
+    if (preference === 'vp9') {
+      const codecs = RTCRtpSender.getCapabilities('video')?.codecs ?? [];
+      return codecs.some(c => c.mimeType.toLowerCase() === 'video/vp9' &&
+        (!c.sdpFmtpLine || /(?:^|;)\s*profile-id=0(?:;|$)/i.test(c.sdpFmtpLine))) ? 'vp9' : 'vp8';
+    }
     const { width, height } = track.getSettings();
     const candidates: string[] = [];
     if (typeof RTCRtpSender !== 'undefined' && RTCRtpSender.getCapabilities) {
@@ -79,12 +86,15 @@ export class GameBudget {
     this.updated = now;
     this.cpu = cpu;
     this.gpu = gpu;
-    this.spare = cpu >= 0 && cpu < 60 && gpu >= 0 && gpu < 70 ? this.spare + 1 : 0;
-    this.hot = cpu >= 88 || gpu >= 94 ? this.hot + 1 : 0;
-    this.cool = cpu < 78 && gpu < 84 ? this.cool + 1 : 0;
+    const valid = cpu >= 0 || gpu >= 0;
+    // The desktop sampler intentionally leaves GPU unknown. A healthy CPU is
+    // useful evidence there, but two missing readings are not a recovery.
+    this.spare = cpu >= 0 && cpu < 60 && gpu < 70 ? this.spare + 1 : 0;
+    this.hot = cpu >= 85 || gpu >= 94 ? this.hot + 1 : 0;
+    this.cool = valid && cpu < 75 && gpu < 84 ? this.cool + 1 : 0;
     if (this.hot >= 2 && this.level < 2) {
       this.level++;
-      this.hot = 0;
+      this.hot = this.cool = this.spare = 0;
     } else if (this.spare >= 3 && this.level > 0) {
       // The load has gone away. Restore in one step instead of switching twice.
       this.level = this.cool = this.spare = 0;
@@ -201,12 +211,14 @@ export class ScreenBudget {
 // Odd output dimensions can force H.264 off the GPU. Prefer simple ratios
 // and tolerate both rounding and truncation by the native scaler.
 export function motionScale(width: number, height: number, level: number) {
-  const cap = level === 2 ? 960 * 540 : 1280 * 720;
+  // 720p used to do nothing on the first pressure tier. Keep 60 fps and
+  // relieve the encoder earlier, even when the selected preset is 720p.
+  const cap = level === 2 ? 960 * 540 : width * height <= 1280 * 720 ? 1024 * 576 : 1280 * 720;
   if (!level || width * height <= cap) return 1;
   const min = Math.sqrt(width * height / cap);
   const even = (n: number) => Math.floor(n) % 2 === 0 && Math.round(n) % 2 === 0;
   const usable = (s: number) => even(width / s) && even(height / s);
-  for (const ratio of [4/3, 1.5, 2, 8/3, 3, 4]) {
+  for (const ratio of [1.25, 4/3, 1.5, 2, 8/3, 3, 4]) {
     if (ratio >= min && ratio <= min * 1.1 && usable(ratio)) return ratio;
   }
   const start = 2 * Math.floor(width / min / 2);
@@ -243,6 +255,57 @@ class MotionSender {
     }
     this.owned = { scale: nextScale, fps: nextFps };
     return true;
+  }
+}
+
+// Reserve room for the active screen without restarting the camera or
+// changing LiveKit's subscription state. Queue stop/start against setParameters
+// and restore only the limits we still own, even across layer changes.
+export class CameraBudget {
+  private pending = Promise.resolve();
+  private saved = new WeakMap<RTCRtpSender, Map<string, {
+    before: RTCRtpEncodingParameters; applied: RTCRtpEncodingParameters;
+  }>>();
+
+  set(sender: RTCRtpSender | undefined, sharing: boolean) {
+    if (!sender) return;
+    this.pending = this.pending.then(async () => {
+      if (!sender.track || sender.track.readyState !== 'live') return;
+      const previous = this.saved.get(sender);
+      if (!sharing && !previous) return;
+      const params = sender.getParameters();
+      const layers = new Map<string, {before: RTCRtpEncodingParameters; applied: RTCRtpEncodingParameters}>();
+      const { width = 0, height = 0 } = sender.track.getSettings();
+      const scale = Math.max(1, Math.sqrt(width * height / (640 * 360)));
+      let changed = false;
+      for (const enc of params.encodings) {
+        const key = enc.rid ?? 'single';
+        const owned = previous?.get(key);
+        if (sharing) {
+          if (owned) { layers.set(key, owned); continue; }
+          const before = { ...enc };
+          const small = (enc.scaleResolutionDownBy ?? 1) > scale;
+          enc.maxBitrate = Math.min(enc.maxBitrate ?? Infinity, small ? 150_000 : 450_000);
+          enc.maxFramerate = Math.min(enc.maxFramerate ?? Infinity, small ? 15 : 24);
+          // Preserve the ordering of spatial layers for simulcast.
+          if (params.encodings.length === 1 && scale > (enc.scaleResolutionDownBy ?? 1))
+            enc.scaleResolutionDownBy = scale;
+          layers.set(key, { before, applied: { ...enc } });
+          changed = true;
+        } else if (owned) {
+          for (const k of ['maxBitrate', 'maxFramerate', 'scaleResolutionDownBy'] as const) {
+            if (enc[k] !== owned.applied[k] || enc[k] === owned.before[k]) continue;
+            if (owned.before[k] == null) delete enc[k];
+            else enc[k] = owned.before[k];
+            changed = true;
+          }
+        }
+      }
+      if (changed) await sender.setParameters(params);
+      if (sharing) this.saved.set(sender, layers);
+      else this.saved.delete(sender);
+    }).catch(() => { /* Unsupported or renegotiating. Leave capture and audio running. */ });
+    return this.pending;
   }
 }
 
@@ -392,9 +455,12 @@ export function watchScreen(track: MediaStreamTrack, sender: RTCRtpSender, targe
             return;
           }
         } catch {
-          if (applied !== 0) return;
+          // A renegotiation invalidates the transaction. Retrying is cheaper
+          // than restarting a Windows capturer during mouse movement.
+          if (desktop || applied !== 0) { retryAfter = 1; return; }
         }
         if (stopped || sender.track !== track) return;
+        if (desktop) { retryAfter = 1; return; }
         useSender = false;
         return;
       }

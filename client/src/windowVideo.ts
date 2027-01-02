@@ -3,7 +3,7 @@
 type VideoGenerator = MediaStreamTrack & { writable: WritableStream<VideoFrame> };
 type WindowBridge = NonNullable<NonNullable<Window['resenhaDesktop']>['windowVideo']>;
 
-export function openWindowVideo(sourceId: string, onEnded: () => void) {
+export function openWindowVideo(sourceId: string, onEnded: () => void, options?: Parameters<WindowBridge['start']>[2]) {
   const bridge: WindowBridge | undefined = window.resenhaDesktop?.windowVideo;
   const Generator = (window as Window & {
     MediaStreamTrackGenerator?: new (init: { kind: 'video' }) => VideoGenerator;
@@ -54,6 +54,6 @@ export function openWindowVideo(sourceId: string, onEnded: () => void) {
   }
 
   window.addEventListener('message', receive);
-  void bridge.start(sourceId, id).then(ok => { if (!ok) failed(); }).catch(failed);
+  void bridge.start(sourceId, id, options).then(ok => { if (!ok) failed(); }).catch(failed);
   return { first, dispose };
 }

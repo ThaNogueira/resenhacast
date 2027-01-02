@@ -14,6 +14,7 @@ import {
   type UserCosmetics,
   type UserProfileData,
 } from './community';
+import { MusicCard } from './MusicViews';
 import { GameActivityCard, LiveGames } from './GamePresenceViews';
 import { AvatarWithCosmetics, ProfileEffectLayer, StyledDisplayName } from './cosmetics';
 import {
@@ -388,6 +389,7 @@ function ResenXProfileChatCard({
 
             {(u.bio || target.bio) && <p className="rc-mini-bio">{u.bio || target.bio}</p>}
 
+            <MusicCard id={target.id} />
             {activity && (
               <GameActivityCard activity={activity} />
             )}

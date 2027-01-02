@@ -20,6 +20,7 @@ import {
   IcBell, IcCam, IcClose, IcEdit, IcLeave, IcLink, IcMic, IcNoiseWave,
   IcPalette, IcScreen, IcSearch, IcSettings, IcSignal, IcUser, IcVolume,
 } from './icons';
+import { MusicSettings } from './MusicViews';
 import { CartinhaConnectionsSettings } from './CartinhaViews';
 import { GameActivitySettingsPanel, IcControllerBlue } from './GamePresenceViews';
 import { QUALITIES, type MediaRoom, type Quality, type ScreenFocus } from './livekit';
@@ -373,7 +374,7 @@ export function SettingsModal({
                   <IcEdit size={15} /> Perfil
                 </button>
               )}
-              {navMatches('conexoes cartinha integracao contas chaveiro colecao cartas') && (
+              {navMatches('conexoes cartinha integracao contas chaveiro colecao cartas spotify last.fm lastfm musica ouvindo') && (
                 <button
                   type="button"
                   className={section === 'connections' ? 'selected' : ''}
@@ -632,7 +633,10 @@ export function SettingsModal({
             )}
 
             {section === 'connections' && (
-              <CartinhaConnectionsSettings onError={onError} onNotice={onNotice} />
+              <>
+                <MusicSettings userId={user.id} onNotice={onNotice} />
+                <CartinhaConnectionsSettings onError={onError} onNotice={onNotice} />
+              </>
             )}
 
             {section === 'games' && (

@@ -47,6 +47,33 @@ let isQuitting = false;
 let installingUpdate = false;
 let pendingScreenSelection = { sourceId: '', withAudio: false };
 let audioCaptureProc = null;
+let pendingDeepLink = '';
+
+function extractDeepLink(argv) {
+  if (!Array.isArray(argv)) return '';
+  for (const arg of argv) {
+    if (typeof arg === 'string' && /^resenhacast:\/\//i.test(arg.trim())) {
+      return arg.trim();
+    }
+  }
+  return '';
+}
+
+function deliverDeepLink(rawUrl) {
+  const url = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!/^resenhacast:\/\//i.test(url)) return;
+  pendingDeepLink = url;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    if (!mainWindow.webContents.isLoadingMainFrame()) {
+      mainWindow.webContents.send('desktop:deep-link', url);
+    }
+  }
+}
+
+pendingDeepLink = extractDeepLink(process.argv);
 const gameLoad = require('./game-load')(
   path.join(app.isPackaged ? process.resourcesPath : __dirname, 'resenha-game-load.exe'),
   (cpu, gpu) => {
@@ -70,8 +97,11 @@ function trustedCaptureFrame(frame) {
     frame === mainWindow.webContents.mainFrame && frame.url.startsWith(new URL(APP_URL).origin + '/'));
 }
 const windowVideo = require('./window-capture')(trustedCaptureFrame, appendUpdaterLog);
+const { displayFor } = require('./window-capture');
+const pickerDisplays = new Map();
 
 function resetStream() {
+  pickerDisplays.clear();
   windowVideo.reset();
   pendingScreenSelection = { sourceId: '', withAudio: false };
   gameLoad.stop();
@@ -597,7 +627,17 @@ function setupIpc() {
     }
   });
 
-  ipcMain.handle('desktop:get-sources', async () => {
+  const screen = require('electron').screen;
+  function invalidateMonitors() {
+    pickerDisplays.clear();
+    windowVideo.displayChanged();
+  }
+  if (process.platform === 'win32') {
+    for (const event of ['display-added', 'display-removed', 'display-metrics-changed'])
+      screen.on(event, invalidateMonitors);
+  }
+  ipcMain.handle('desktop:get-sources', async event => {
+    if (!trustedCaptureFrame(event.senderFrame)) return [];
     const sources = await desktopCapturer.getSources({
       types: ['screen', 'window'],
       thumbnailSize: { width: 320, height: 180 },
@@ -610,6 +650,13 @@ function setupIpc() {
       }
     } catch {}
     const skipTitles = new Set(['Program Manager', 'MSCTFIME UI', 'Default IME', 'Windows Input Experience']);
+    pickerDisplays.clear();
+    if (process.platform === 'win32' && trustedCaptureFrame(event.senderFrame)) {
+      for (const s of sources) {
+        const display = displayFor(screen, s);
+        if (display) pickerDisplays.set(s.id, display);
+      }
+    }
     return sources
       .filter((s) => {
         if (s.id === selfMediaId) return false;
@@ -620,12 +667,14 @@ function setupIpc() {
         id: s.id,
         name: s.name,
         kind: s.id.startsWith('screen:') ? 'screen' : 'window',
+        directHeight: pickerDisplays.get(s.id)?.height,
         thumbnail: s.thumbnail.toDataURL(),
         appIcon: s.appIcon ? s.appIcon.toDataURL() : '',
       }));
   });
 
   ipcMain.handle('desktop:select-source', (_ev, { sourceId, withAudio }) => {
+    if (!trustedCaptureFrame(_ev.senderFrame)) return false;
     pendingScreenSelection = {
       sourceId: String(sourceId || ''),
       withAudio: Boolean(withAudio),
@@ -634,23 +683,34 @@ function setupIpc() {
   });
 
   let enumerating;
-  ipcMain.handle('desktop:video-start', async (event, sourceId, id) => {
+  ipcMain.handle('desktop:video-start', async (event, sourceId, id, options) => {
     const frame = event.senderFrame;
+    const monitor = options?.mode === 'dxgi';
+    const { width = 1920, height = 1080, fps = 60 } = options ?? {};
     if (process.platform !== 'win32' || !trustedCaptureFrame(frame) ||
         typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) ||
-        typeof sourceId !== 'string' || !/^window:\d{1,10}:\d+$/.test(sourceId) ||
+        typeof sourceId !== 'string' || (monitor ? !pickerDisplays.has(sourceId) : !/^window:\d{1,10}:\d+$/.test(sourceId)) ||
+        ![30, 60].includes(fps) || !((width === 1920 && height === 1080) || (width === 1280 && height === 720)) ||
         pendingScreenSelection.sourceId !== sourceId) return false;
-    const hwnd = Number(sourceId.split(':')[1]);
-    if (!hwnd || hwnd > 0xffffffff || sourceId === mainWindow.getMediaSourceId()) return false;
+    const hwnd = monitor ? 0 : Number(sourceId.split(':')[1]);
+    if (!monitor && (!hwnd || hwnd > 0xffffffff || sourceId === mainWindow.getMediaSourceId())) return false;
+    const selected = pickerDisplays.get(sourceId);
     const request = enumerating = { frame, id };
     const sources = await desktopCapturer.getSources({
-      types: ['window'], thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: false,
+      types: [monitor ? 'screen' : 'window'], thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: false,
     });
     if (request !== enumerating) return false;
     enumerating = undefined;
     if (!trustedCaptureFrame(frame) || pendingScreenSelection.sourceId !== sourceId ||
         !sources.some(s => s.id === sourceId)) return false;
-    return windowVideo.start(frame, id, hwnd);
+    if (monitor) {
+      const display = displayFor(screen, sources.find(s => s.id === sourceId));
+      if (!display || !selected || pickerDisplays.get(sourceId) !== selected ||
+          display.width !== width || display.height !== height ||
+          Object.keys(display).some(k => display[k] !== selected[k])) return false;
+      return windowVideo.start(frame, id, 0, { width, height, fps, display });
+    }
+    return windowVideo.start(frame, id, hwnd, { width, height, fps });
   });
 
   ipcMain.on('desktop:video-stop', (event, id) => {
@@ -866,6 +926,12 @@ function setupIpc() {
     focused: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized() && mainWindow.isFocused()),
   }));
 
+  ipcMain.handle('desktop:consume-deep-link', () => {
+    const url = pendingDeepLink;
+    pendingDeepLink = '';
+    return url;
+  });
+
   ipcMain.handle('updater:state', () => updaterState);
   ipcMain.handle('updater:check', async () => {
     try {
@@ -1019,13 +1085,20 @@ async function acquireUpdatedInstanceLock() {
   return false;
 }
 
-app.on('second-instance', () => {
+app.on('second-instance', (_event, argv) => {
   if (installingUpdate || isQuitting) return;
+  const link = extractDeepLink(argv);
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     mainWindow.focus();
   }
+  if (link) deliverDeepLink(link);
+});
+
+app.on('open-url', (event, url) => {
+  event.preventDefault();
+  deliverDeepLink(url);
 });
 
 app.on('window-all-closed', () => {
@@ -1054,6 +1127,13 @@ app.whenReady().then(async () => {
     app.exit(0);
     process.exit(0);
   }
+  try {
+    if (process.defaultApp && process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient('resenhacast', process.execPath, [path.resolve(process.argv[1])]);
+    } else {
+      app.setAsDefaultProtocolClient('resenhacast');
+    }
+  } catch {}
   setupPermissionsAndScreenCapture();
   setupIpc();
   if (process.platform === 'win32') {

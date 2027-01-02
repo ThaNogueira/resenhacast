@@ -6,6 +6,7 @@ export interface DesktopScreenSource {
   kind: 'screen' | 'window';
   thumbnail: string;
   appIcon: string;
+  directHeight?: number;
 }
 
 export interface DesktopUpdaterState {
@@ -37,7 +38,10 @@ export interface DesktopGamesState {
 export interface ResenhaDesktopBridge {
   isDesktop: boolean;
   windowVideo?: {
-    start(sourceId: string, id: string): Promise<boolean>;
+    direct?: boolean;
+    start(sourceId: string, id: string, options?: {
+      mode: 'wgc' | 'dxgi'; width: number; height: number; fps: number;
+    }): Promise<boolean>;
     stop(id: string): void;
   };
   monitorGame?: (callback: (cpu: number, gpu: number) => void) => () => void;
@@ -56,6 +60,10 @@ export interface ResenhaDesktopBridge {
     onActivity: (cb: (activity: DesktopDetectedGame | null) => void) => () => void;
   };
   platform: string;
+  deepLink?: {
+    consume: () => Promise<string>;
+    onOpen: (cb: (url: string) => void) => () => void;
+  };
   getVersion: () => Promise<string>;
   openExternal?: (url: string) => Promise<boolean>;
   focusWindow?: () => void;

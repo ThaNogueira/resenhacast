@@ -12,6 +12,7 @@ import {
 import { RezenhexLogo, RezenhexMascot } from './Rezenhex';
 import { BRAND_ASSETS } from './brand';
 import { formatResenxSnippet, RESENX_AVATAR, RESENX_BOT_ID } from './ResenXViews';
+import { LiveMusic, MusicCard, MusicLine, type MusicTrack } from './MusicViews';
 import { GameActivityCard, LiveGames, IcControllerBlue, InlineGameStatus } from './GamePresenceViews';
 import {
   DEFAULT_AUDIO_PREFERENCES,
@@ -663,7 +664,7 @@ const MemberRow = memo(function MemberRow({
               <InlineGameStatus activity={member.activity} hasExtraStatus={Boolean(inVoice || member.custom_status)} />
             </small>
           ) : (
-            <small>{inVoice ? 'Em voz' : (member.custom_status || (pStatus === 'dnd' ? 'Não perturbar' : pStatus === 'idle' ? 'Ausente' : online ? 'Disponível' : 'Offline'))}</small>
+            <MusicLine id={member.id}><small>{inVoice ? 'Em voz' : (member.custom_status || (pStatus === 'dnd' ? 'Não perturbar' : pStatus === 'idle' ? 'Ausente' : online ? 'Disponível' : 'Offline'))}</small></MusicLine>
           )}
         </span>
       </button>
@@ -894,6 +895,7 @@ export default function Workspace() {
   const [radioVolume, setRadioVolume] = useState(35);
   const radioAudioRef = useRef<HTMLAudioElement>(null);
   const [connection, setConnection] = useState('disconnected');
+  const [musicTracks, setMusicTracks] = useState(() => new Map<string, MusicTrack>());
   const [realtime, setRealtime] = useState(false);
   const [joining, setJoining] = useState(false);
   const [deafened, setDeafened] = useState(false);
@@ -1013,6 +1015,8 @@ export default function Workspace() {
   const [inviteLink, setInviteLink] = useState('');
   const [inviteCode, setInviteCode] = useState(() => location.pathname.match(/^\/invite\/([A-Za-z0-9_-]+)$/)?.[1] || '');
   const [invitation, setInvitation] = useState<{ name: string; icon: string } | null>(null);
+  const pendingAutoShareRef = useRef<{ channelId: string; sessionId?: string } | null>(null);
+  const pendingDeepLinkRef = useRef<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [audioBlocked, setAudioBlocked] = useState(false);
@@ -1496,6 +1500,138 @@ export default function Workspace() {
     return () => window.removeEventListener('resenhacast:invite-accepted', onInviteAccepted);
   }, [loadServers, serverDetails, servers]);
 
+  // Handle rc_return (e.g. Discord account linking redirect after login)
+  useEffect(() => {
+    if (!user) return;
+    const params = new URLSearchParams(location.search);
+    const ret = params.get('rc_return') || '';
+    if (ret && /^\/discord\/link\/[A-Z0-9]{6,24}$/i.test(ret)) {
+      location.replace(ret);
+    }
+  }, [user?.id]);
+
+  // Deep-link execution (from resenhacast:// Desktop protocol or ?rc_action=...)
+  const executeDeepLink = useCallback(async (rawUrl: string) => {
+    if (!rawUrl || !current.current.user) return;
+    let action = '';
+    let s = '';
+    let c = '';
+    let u = '';
+    let ds = '';
+    try {
+      if (/^resenhacast:\/\//i.test(rawUrl)) {
+        const parsed = new URL(rawUrl);
+        action = (parsed.hostname || parsed.pathname.replace(/^\/+/, '')).toLowerCase();
+        s = parsed.searchParams.get('s') || '';
+        c = parsed.searchParams.get('c') || '';
+        u = parsed.searchParams.get('u') || '';
+        ds = parsed.searchParams.get('ds') || '';
+      } else {
+        const params = new URLSearchParams(rawUrl);
+        action = (params.get('rc_action') || '').toLowerCase();
+        s = params.get('s') || '';
+        c = params.get('c') || '';
+        u = params.get('u') || '';
+        ds = params.get('ds') || '';
+      }
+    } catch {
+      return;
+    }
+
+    if (!action || action === 'open') {
+      window.resenhaDesktop?.focusWindow?.();
+      return;
+    }
+    if (!s || !c) return;
+
+    try {
+      await loadServers();
+      selectServer(s);
+      const srvDetail = await api<Detail>(`/servers/${encodeURIComponent(s)}`);
+      const targetChannel = srvDetail.channels.find(ch => ch.id === c && ch.type === 'voice');
+      if (!targetChannel) {
+        setNotice('Canal de voz do link não foi encontrado neste servidor.');
+        return;
+      }
+
+      if (action === 'share') {
+        if (ds) {
+          void api('/discord/share-claim', 'POST', { sessionId: ds, serverId: s, channelId: c }).catch(() => {});
+        }
+        if (current.current.call?.channelId === targetChannel.id) {
+          setCallView(true);
+          if (!local.screenOn) {
+            if (window.resenhaDesktop) setDesktopPickerOpen(true);
+            else setTransmitOpen(true);
+            setNotice('Escolha a janela ou jogo para começar sua live no Discord!');
+          }
+        } else {
+          pendingAutoShareRef.current = { channelId: targetChannel.id, sessionId: ds || undefined };
+          await joinVoice(targetChannel);
+        }
+      } else if (action === 'watch') {
+        let streamerId = u;
+        if (!streamerId && ds) {
+          try {
+            const info = await api<{ streamerUserId?: string }>(`/discord/share-session/${encodeURIComponent(ds)}`);
+            if (info?.streamerUserId) streamerId = info.streamerUserId;
+          } catch {}
+        }
+        if (!streamerId) {
+          const activeStreamer = srvDetail.voices?.find(v => v.channelId === targetChannel.id && v.screen);
+          if (activeStreamer) streamerId = activeStreamer.userId;
+        }
+        const watchKey = streamerId ? `screen:${streamerId}` : undefined;
+        await joinVoice(targetChannel, watchKey);
+      } else if (action === 'call') {
+        await joinVoice(targetChannel);
+      }
+    } catch (err) {
+      notifyError(err);
+    }
+  }, [loadServers, notifyError]);
+
+  useEffect(() => {
+    const desk = window.resenhaDesktop?.deepLink;
+    let unsub: (() => void) | undefined;
+    if (desk) {
+      unsub = desk.onOpen(url => {
+        if (!url) return;
+        if (current.current.user && socket.current?.open) {
+          void executeDeepLink(url);
+        } else {
+          pendingDeepLinkRef.current = url;
+        }
+      });
+      void desk.consume().then(url => {
+        if (!url) return;
+        if (current.current.user && socket.current?.open) {
+          void executeDeepLink(url);
+        } else {
+          pendingDeepLinkRef.current = url;
+        }
+      }).catch(() => {});
+    }
+    const params = new URLSearchParams(location.search);
+    if (params.get('rc_action')) {
+      const qs = location.search;
+      history.replaceState(null, '', '/');
+      if (current.current.user && socket.current?.open) {
+        void executeDeepLink(qs);
+      } else {
+        pendingDeepLinkRef.current = qs;
+      }
+    }
+    return () => { unsub?.(); };
+  }, [executeDeepLink]);
+
+  useEffect(() => {
+    if (!user || !realtime || !pendingDeepLinkRef.current) return;
+    const url = pendingDeepLinkRef.current;
+    pendingDeepLinkRef.current = null;
+    void executeDeepLink(url);
+  }, [user?.id, realtime, executeDeepLink]);
+
   function openChannel(channel: Channel, srv?: Community) {
     if (channel.type === 'voice') {
       safe(() => joinVoice(channel));
@@ -1724,12 +1860,14 @@ export default function Workspace() {
   eventHandler.current = event => {
     if (event.type === 'ready') {
       setGameClientId(typeof event.clientId === 'string' ? event.clientId : '');
+      setMusicTracks(new Map());
       setRealtime(true);
       safe(loadServers);
       safe(loadFriends);
       safe(loadDms);
       if (current.current.serverId) safe(() => loadDetail(current.current.serverId));
     }
+    else if (event.type === 'music:sync') setMusicTracks(new Map<string, MusicTrack>(event.tracks));
     else if (event.type === 'message:new' || event.type === 'message:update') {
       const message = event.message as Message;
       const myId = current.current.user?.id;
@@ -2127,6 +2265,14 @@ export default function Workspace() {
           pendingWatchRef.current = null;
           watchStream(targetKey);
         }
+        if (pendingAutoShareRef.current && pendingAutoShareRef.current.channelId === event.channelId) {
+          pendingAutoShareRef.current = null;
+          if (!local.screenOn) {
+            if (window.resenhaDesktop) setDesktopPickerOpen(true);
+            else setTransmitOpen(true);
+            setNotice('Escolha a janela ou jogo para começar sua live no Discord!');
+          }
+        }
         if (pendingRadioListenRef.current === event.channelId) {
           pendingRadioListenRef.current = null;
           setListenRadio(true);
@@ -2352,7 +2498,7 @@ export default function Workspace() {
       sig.onmessage = event => { if (!closed) eventHandler.current(event); };
       const reconnect = () => {
         if (closed) return;
-        setGameClientId(''); setRealtime(false); endLocalCall();
+        setMusicTracks(new Map()); setGameClientId(''); setRealtime(false); endLocalCall();
         window.clearTimeout(retry);
         retry = window.setTimeout(() => {
           api<{ user: User }>('/auth/me').then(() => connect()).catch(e => { if (e instanceof ApiError && e.status === 401) setUser(null); else reconnect(); });
@@ -2748,7 +2894,7 @@ export default function Workspace() {
   }
   async function logout() {
     await api('/auth/logout', 'POST', {});
-    endLocalCall(); socket.current?.close(); setGameClientId(''); setServerDetails({}); setUser(null); setServers([]); setDetail(null);
+    endLocalCall(); socket.current?.close(); setMusicTracks(new Map()); setGameClientId(''); setServerDetails({}); setUser(null); setServers([]); setDetail(null);
     setFriendsState(EMPTY_FRIENDS); setDmThreads([]); setActiveDmId(''); setTabs(DEFAULT_TABS);
     setMiniProfile(null); setFullProfile(null); setSettings(false); setVoices([]);
     setUnreadChannels({}); setMentionChannels({}); setMentionToast(null);
@@ -3184,7 +3330,7 @@ export default function Workspace() {
     || (!!activeDmThread && dmProfileOpen && !showCall)
     || (!activeDmThread && membersOpen);
 
-  return <LiveGames.Provider value={liveGames}><div className={`rc-app-shell ${isDesktopApp ? 'is-desktop' : ''}`}>
+  return <LiveMusic.Provider value={musicTracks}><LiveGames.Provider value={liveGames}><div className={`rc-app-shell ${isDesktopApp ? 'is-desktop' : ''}`}>
     {isDesktopApp && (
       <header className="rc-desktop-titlebar">
         <div className="rc-dt-brand">
@@ -3671,7 +3817,7 @@ export default function Workspace() {
                           <InlineGameStatus activity={thread.peer.activity} hasExtraStatus={Boolean(thread.peer.custom_status)} />
                         </small>
                       ) : (
-                        <small>{thread.peer.custom_status || (peerStatus === 'dnd' ? 'Não perturbar' : peerStatus === 'idle' ? 'Ausente' : thread.peer.online ? 'Disponível' : `@${thread.peer.username}`)}</small>
+                        <MusicLine id={thread.peer.id}><small>{thread.peer.custom_status || (peerStatus === 'dnd' ? 'Não perturbar' : peerStatus === 'idle' ? 'Ausente' : thread.peer.online ? 'Disponível' : `@${thread.peer.username}`)}</small></MusicLine>
                       )}
                     </span>
                     {unread > 0 && <span className="rc-unread-badge">{unread > 99 ? '99+' : unread}</span>}
@@ -4018,6 +4164,7 @@ export default function Workspace() {
                 </div>
               </form>
               <div className="rc-context-separator" />
+              <MusicCard id={user.id} />
               {user.activity && user.presence_status !== 'invisible' && (
                 <div style={{ padding: '4px 12px 6px' }}>
                   <GameActivityCard activity={user.activity} compact />
@@ -4073,7 +4220,7 @@ export default function Workspace() {
                     <InlineGameStatus activity={user.activity} hasExtraStatus={Boolean(call || user.custom_status)} />
                   </small>
                 ) : (
-                  <small>{call ? 'Em voz' : (user.custom_status || (user.presence_status === 'invisible' ? 'Invisível' : user.presence_status === 'dnd' ? 'Não perturbar' : user.presence_status === 'idle' ? 'Ausente' : 'Disponível'))}</small>
+                  <MusicLine id={user.id}><small>{call ? 'Em voz' : (user.custom_status || (user.presence_status === 'invisible' ? 'Invisível' : user.presence_status === 'dnd' ? 'Não perturbar' : user.presence_status === 'idle' ? 'Ausente' : 'Disponível'))}</small></MusicLine>
                 )}
               </span>
             </button>
@@ -5223,5 +5370,5 @@ export default function Workspace() {
         />
       </Suspense>
     )}
-  </div></LiveGames.Provider>;
+  </div></LiveGames.Provider></LiveMusic.Provider>;
 }

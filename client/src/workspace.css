@@ -6359,6 +6359,25 @@ button.rc-live:hover { background: rgba(244, 63, 94, .2); border-color: rgba(244
   height: 17px;
   flex-shrink: 0;
 }
+.rc-desktop-picker:has(.rc-dp-advanced) { overflow-y: auto; }
+.rc-desktop-picker:has(.rc-dp-advanced[open]) .rc-dp-grid { min-height: 145px; }
+.rc-dp-advanced {
+  padding: 9px 22px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.rc-dp-advanced summary { cursor: pointer; font-weight: 600; }
+.rc-dp-tuning { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 10px 0 6px; }
+.rc-dp-tuning label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rc-dp-tuning select {
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--bg-rail);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font: inherit;
+}
 .rc-dp-options {
   display: grid;
   grid-template-columns: 1.5fr 1fr 1fr;

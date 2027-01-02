@@ -10,6 +10,10 @@ A faixa Ocultos lista apenas fontes retiradas explicitamente. O botão Restaurar
 
 Após instalar as dependências do cliente, rode `node scripts/call-layout-test.cjs` para conferir as divisões e os encaixes. Valide áudio e vídeo também com dois navegadores de teste.
 
+## Presença musical
+
+`musicProviders.ts` integra Spotify e Last.fm. `music.ts` gerencia autorizações temporárias, consultas por usuário online e a fonte escolhida. A migration 16 cria `music_links` com no máximo uma fonte ativa por usuário. A faixa fica em memória. O servidor recalcula os destinatários com a mesma regra usada para jogos e envia `music:sync` ao mudar a lista visível. `Workspace.tsx` substitui o estado de `LiveMusic`, consumido pelos perfis e listas em `MusicViews.tsx`. Veja [configuração e testes](MUSICA.md).
+
 ## Componentes ativos
 
 | Arquivo | Responsabilidade |

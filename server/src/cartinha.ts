@@ -1139,5 +1139,28 @@ export function attachCartinhaRoutes(
       const profile = arg ? (await lookup(arg)).profile : await linked(link!);
       return { nickname: profile.nickname, playerKey: identity(profile.cartinhaUserId) };
     },
+    getLinkedNickname(userId: string): string | null {
+      const link = links(userId);
+      return link?.nickname || null;
+    },
+    async lookupPublic(rawNickname: string, fresh = false): Promise<{ profile: CartinhaPublicProfile; assets: Record<string, string> }> {
+      const snap = await lookup(rawNickname, fresh);
+      return { profile: snap.profile, assets: snap.assets };
+    },
+    async getAssetBuffer(nickname: string, playerKey: string, assetHash: string): Promise<Buffer | null> {
+      if (!/^[0-9a-f]{24}\.(webp|png|jpg|jpeg|gif|svg)$/.test(assetHash)) return null;
+      const cleanNick = handle(nickname);
+      const snap = saved(cleanNick);
+      if (!snap || identity(snap.profile.cartinhaUserId) !== playerKey) return null;
+      const url = snap.assets[assetHash];
+      if (!url) return null;
+      const cached = path.join(CACHE_DIR, assetHash);
+      if (fs.existsSync(cached)) {
+        try { return fs.readFileSync(cached); } catch { return null; }
+      }
+      const buf = await image(assetHash, url);
+      if (buf) void pruneCacheIfNeeded();
+      return buf;
+    },
   };
 }

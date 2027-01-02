@@ -95,6 +95,7 @@ vm.runInNewContext(output.outputText, {
   window: timers,
   navigator: { mediaCapabilities: capabilities },
   RTCRtpSender: { getCapabilities: () => ({ codecs: [
+    { mimeType: 'video/VP9', sdpFmtpLine: 'profile-id=0' },
     { mimeType: 'video/H264', sdpFmtpLine: 'profile-level-id=640032;packetization-mode=1' },
     { mimeType: 'video/H264', sdpFmtpLine: 'profile-level-id=42e01f;packetization-mode=0' },
     { mimeType: 'video/H264', sdpFmtpLine: 'packetization-mode=1;profile-level-id=42001f' },
@@ -105,6 +106,7 @@ assert.equal(api.captureRate(60, true, true), 60);
 assert.equal(api.captureRate(30, true, true), 30);
 assert.equal(api.motionScale(1280, 688, 2), 4/3);
 assert.equal(api.motionScale(1280, 720, 2), 4/3);
+assert.equal(api.motionScale(1280, 720, 1), 1.25);
 assert.equal(api.motionScale(1920, 1032, 1), 1.5);
 assert.equal(api.captureRate(60, false, true), 60);
 assert.equal(api.captureRate(60, true, false), 60);
@@ -193,6 +195,31 @@ async function checkSender() {
     assert.equal(api.motionTarget(other, true, 'h264'), other);
   }
   assert.equal(await api.screenCodec(track, target), 'h264');
+  assert.equal(await api.screenCodec(track, target, true, 'vp9'), 'vp9');
+  assert.equal(await api.screenCodec(track, target, true, 'vp8'), 'vp8');
+  const camera = new api.CameraBudget();
+  let layers = [{active:true, maxFramerate:30, maxBitrate:1700000}];
+  const cam = {
+    track: {readyState:'live',getSettings:()=>({width:1280,height:720})},
+    getParameters:()=>({encodings:structuredClone(layers)}),
+    setParameters:async p=>{layers=p.encodings},
+  };
+  await camera.set(cam, true);
+  assert.deepEqual(layers,[{active:true,maxFramerate:24,maxBitrate:450000,scaleResolutionDownBy:2}]);
+  layers[0].maxBitrate = 220000; // simulated independent SFU cap
+  await camera.set(cam, false);
+  assert.deepEqual(layers,[{active:true,maxFramerate:30,maxBitrate:220000}]);
+  layers = [{rid:'q',active:false,maxBitrate:90000,maxFramerate:10,scaleResolutionDownBy:4},
+    {rid:'f',active:true,maxFramerate:30,maxBitrate:1500000,scaleResolutionDownBy:1}];
+  const baseline = structuredClone(layers);
+  await camera.set(cam,true);
+  assert.deepEqual(layers[0],baseline[0]);
+  assert.equal(layers[1].maxBitrate,450000);
+  await camera.set(cam,false);
+  assert.deepEqual(layers,baseline);
+  await Promise.all([camera.set(cam,true),camera.set(cam,false)]);
+  assert.deepEqual(layers,baseline);
+  console.log('PASS: VP9 and VP8 choice, reversible camera limits and inactive layers');
   capabilities.encodingInfo = async () => ({ supported: true, smooth: true, powerEfficient: false });
   assert.equal(await api.screenCodec(track, target), 'vp8');
   capabilities.encodingInfo = async ({video}) => ({

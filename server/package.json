@@ -10,6 +10,9 @@
     "backup": "node dist/backup.js"
   },
   "dependencies": {
+    "@fontsource/jost": "^6.0.2",
+    "@napi-rs/canvas": "^1.2.1",
+    "discord.js": "^14.29.0",
     "express": "^4.21.2",
     "livekit-server-sdk": "^2.9.0",
     "webtorrent": "^3.0.21",

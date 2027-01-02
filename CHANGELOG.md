@@ -1,5 +1,17 @@
 # Histórico
 
+## 02/01/2027 — Web, Desktop Windows 1.0.57 e iOS 1.0.40 (41) • Bot ResenhaX no Discord, Deep-link Desktop, Spotify/Last.fm e melhorias de captura
+
+- **Bot ResenhaX no Discord + protocolo `resenhacast://` (Migration 17):**
+  - Adicionado o bot **ResenhaX** integrado ao backend Node (`server/src/discordBot.ts`, `server/src/discordRender.ts`, `server/src/discordLauncher.ts`), com widgets PNG em alta resolução (`@napi-rs/canvas` + fonte `Jost` e kit de marca oficial `#121215` / `#39B9EB` / `#39D89B`).
+  - Comandos slash `/configurar` (vínculo autenticado e escolha de servidor/canal principal), `/share` (widget com *Assistir* e *Compartilhar* exclusivo do autor que transita automaticamente para *AO VIVO* com prévia real da tela, jogo atual, espectadores e participantes da call), `/call` (convite ao vivo com participantes, jogos, Cineminha e Radinho), `/cartinha` (cartão + chaveiro/porta-chaveiro usando o mesmo motor do ResenhaCast) e `/resenha` (cartão oficial com links para abrir no app, site e download Windows).
+  - Registrado o protocolo nativo `resenhacast://` no Desktop Windows (`desktop/package.json`, `desktop/src/main.js`, `desktop/src/preload.js`) e tratamento em `client/src/Workspace.tsx` + Smart Launcher `/open/:action` para abrir o aplicativo Desktop direto compartilhando tela, assistindo à live ou entrando na call. Documentação em [DISCORD-BOT.md](docs/DISCORD-BOT.md).
+- **Presença musical Spotify e Last.fm (Migration 16):**
+  - Vínculo em Configurações → Conexões para exibir capa, música, artista, link e progresso no perfil e nas listas, respeitando bloqueios e o modo Invisível ([MUSICA.md](docs/MUSICA.md)).
+- **Desempenho das lives no Windows e na Web:**
+  - Reação antecipada à carga de CPU, redução de resolução antes de cortar FPS em Fluidez, limite temporário de câmera ao compartilhar vídeo e seletor **Captura e codec** (Auto, VP8, VP9, WGC e DXGI experimental; ver [LIVES-DESEMPENHO.md](docs/LIVES-DESEMPENHO.md)).
+- **iOS 1.0.40 (41):** acompanha a numeração da release sincronizada sem alteração na interface nativa.
+
 ## 31/12/2026 — Web e Windows 1.0.56 • Layouts de chamadas em produção
 
 - Organize lives e câmeras com encaixe nas bordas, troca pelo centro, divisórias ajustáveis, janelas flutuantes e modelos salvos por conta e canal.

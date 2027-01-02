@@ -8,10 +8,65 @@ import express, { type Express, type Request, type Response, type NextFunction }
 import { WebSocketServer, WebSocket } from 'ws';
 import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
 import { all, db, one, run, transaction, databasePath } from './database.js';
+import { createMusic } from './music.js';
 import { createCinema } from './cinema.js';
 import { queryRadioStations } from './radio.js';
-import { attachCartinhaRoutes } from './cartinha.js';
-import { StreamRegistry, parseStreamKey, parseThumbDataUrl, MAX_THUMB_BYTES } from './streamState.js';
+import { attachCartinhaRoutes, type CartinhaPublicProfile } from './cartinha.js';
+import { StreamRegistry, parseStreamKey, parseThumbDataUrl, MAX_THUMB_BYTES, type StreamViewer } from './streamState.js';
+
+export type DiscordParticipantLive = {
+  userId: string;
+  username: string;
+  displayName: string;
+  avatar: string;
+  mic: boolean;
+  cam: boolean;
+  screen: boolean;
+  screenLabel: string;
+  deafened: boolean;
+  speaking: boolean;
+  joinedAt: number;
+  gameActivity: { name: string; details?: string; startedAt: number; iconUrl?: string } | null;
+  viewers: StreamViewer[];
+  hasThumb: boolean;
+  thumbUpdatedAt: number;
+};
+
+export type DiscordChannelLiveState = {
+  server: { id: string; name: string; icon: string };
+  channel: { id: string; name: string };
+  participants: DiscordParticipantLive[];
+  cinemaActive: boolean;
+  cinemaTitle: string;
+  radioStation: string;
+};
+
+export type DiscordBridgeEvent =
+  | { type: 'channel-update'; serverId: string; channelId?: string; reason: string; userId?: string }
+  | { type: 'share-claim'; sessionId: string; serverId: string; channelId: string; userId: string }
+  | { type: 'user-linked'; discordUserId: string; resenhaUserId: string; guildId?: string };
+
+export interface DiscordBridge {
+  getChannelLiveState(serverId: string, channelId: string): DiscordChannelLiveState | null;
+  getStreamThumb(channelId: string, userId: string): { mime: string; data: Buffer; updatedAt: number } | null;
+  resolveMediaBuffer(value: string): Buffer | null;
+  getActivityIconBuffer(iconUrl?: string): Buffer | null;
+  listUserServersWithVoiceChannels(resenhaUserId: string): Array<{
+    id: string;
+    name: string;
+    icon: string;
+    channels: Array<{ id: string; name: string }>;
+  }>;
+  isMember(resenhaUserId: string, serverId: string): boolean;
+  getUserSummary(resenhaUserId: string): { id: string; username: string; displayName: string; avatar: string } | null;
+  cartinha: {
+    getLinkedNickname(userId: string): string | null;
+    lookupPublic(rawNickname: string, fresh?: boolean): Promise<{ profile: CartinhaPublicProfile; assets: Record<string, string> }>;
+    getAssetBuffer(nickname: string, playerKey: string, assetHash: string): Promise<Buffer | null>;
+  };
+  subscribe(listener: (event: DiscordBridgeEvent) => void): () => void;
+  setShareSessionResolver(fn: (sessionId: string) => { serverId: string; channelId: string; streamerUserId: string } | null): void;
+}
 import {
   attachServerExtras, canManageExpressions, hasPerm, indexGifBytes, isBannedFromServer,
   logAudit, memberRoleIdsMap, PERM, serverRolesList, userPermissions,
@@ -662,9 +717,33 @@ export function createCommunity(app: Express) {
     }
   }
   function sendToUser(userId: string, value: Record<string, unknown>) {
+    if (value.type === 'friend:update') syncMusic();
     for (const client of clients) if (client.session.user.id === userId) send(client, value);
   }
+  const discordListeners = new Set<(event: DiscordBridgeEvent) => void>();
+  let resolveDiscordShareSession: ((sessionId: string) => { serverId: string; channelId: string; streamerUserId: string } | null) | null = null;
+  function emitDiscordBridge(event: DiscordBridgeEvent) {
+    for (const fn of discordListeners) {
+      try { fn(event); } catch {}
+    }
+  }
   function broadcast(serverId: string, value: Record<string, unknown>) {
+    if (value.type === 'member:join' || value.type === 'member:leave') syncMusic();
+    const t = String(value.type || '');
+    if (
+      t === 'voice:join' || t === 'voice:leave' || t === 'voice:update' ||
+      t === 'stream:thumb' || t === 'stream:viewers' ||
+      t === 'presence:update' || t === 'cinema:presence' || t === 'radio:update'
+    ) {
+      const voiceObj = (value.voice && typeof value.voice === 'object' ? value.voice : null) as { channelId?: string; userId?: string } | null;
+      emitDiscordBridge({
+        type: 'channel-update',
+        serverId,
+        channelId: typeof value.channelId === 'string' ? value.channelId : voiceObj?.channelId,
+        userId: typeof value.userId === 'string' ? value.userId : voiceObj?.userId,
+        reason: t,
+      });
+    }
     if (!clients.size) return;
     const ids = Array.from(clients, c => c.session.user.id);
     const members = new Set(onlineMembers.all(serverId, JSON.stringify(ids)).map(row => row.user_id));
@@ -710,11 +789,17 @@ export function createCommunity(app: Express) {
     return { online: true, presence_status: pref, activity: activeGameOf(userId) };
   }
   const selfUser = (u: User) => ({ ...selfFields(u), activity: activeGameOf(u.id) });
+  // Share the visibility check with game presence. One query covers all music sources for a viewer.
+  const visibleActivities = db.prepare(`WITH candidates(viewer, player) AS (SELECT ?, value FROM json_each(?))
+    SELECT player FROM candidates WHERE viewer=player OR (
+      NOT EXISTS (SELECT 1 FROM friendships WHERE status='blocked' AND
+        ((user_id=viewer AND friend_id=player) OR (user_id=player AND friend_id=viewer)))
+      AND (EXISTS (SELECT 1 FROM friendships WHERE user_id=viewer AND friend_id=player AND status='accepted')
+        OR EXISTS (SELECT 1 FROM server_members a JOIN server_members b ON a.server_id=b.server_id
+          WHERE a.user_id=viewer AND b.user_id=player))
+    )`);
   function canSeeGame(viewer: string, player: string) {
-    if (viewer === player) return true;
-    if (isBlockedEitherWay(viewer, player)) return false;
-    return !!one("SELECT 1 FROM friendships WHERE user_id=? AND friend_id=? AND status='accepted'", viewer, player)
-      || !!one('SELECT 1 FROM server_members a JOIN server_members b ON a.server_id=b.server_id WHERE a.user_id=? AND b.user_id=? LIMIT 1', viewer, player);
+    return viewer === player || !!visibleActivities.get(viewer, JSON.stringify([player]));
   }
   // Generic profile broadcasts are shared by many viewers. Only attach a game to a scoped response.
   const publicUser = (u: User, viewer?: string) => {
@@ -731,6 +816,7 @@ export function createCommunity(app: Express) {
     };
   };
   function notifyPresence(userId: string) {
+    music.reconcile(userId);
     const eff = effectivePresence(userId);
     sendToUser(userId, { type: 'self:activity', activity: activeGameOf(userId) });
     const serverUsers = new Set<string>();
@@ -821,6 +907,38 @@ export function createCommunity(app: Express) {
   const route = (fn: (req: Request, res: Response) => unknown) => (req: Request, res: Response, next: NextFunction) => {
     Promise.resolve().then(() => fn(req, res)).catch(next);
   };
+  const music = createMusic({
+    route, fail, limit, changed: syncMusic, visible: id => effectivePresence(id).online,
+  });
+  // A snapshot replaces the previous set, including on block, leave or reconnect.
+  const musicSent = new WeakMap<Client, string>();
+  let musicQueued = false;
+  function syncMusic() {
+    if (musicQueued) return;
+    musicQueued = true;
+    queueMicrotask(() => {
+      musicQueued = false;
+      const snapshots = new Map<string, string>();
+      const entries = [...music.tracks];
+      const ids = JSON.stringify([...music.tracks.keys()]);
+      for (const client of clients) {
+        const viewer = client.session.user.id;
+        if (!music.tracks.size && !musicSent.has(client)) continue;
+        let payload = snapshots.get(viewer);
+        if (!payload) {
+          const allowed = new Set(visibleActivities.all(viewer, ids).map(row => row.player));
+          const tracks = entries.filter(([id]) => allowed.has(id));
+          payload = JSON.stringify({ type: 'music:sync', tracks });
+          snapshots.set(viewer, payload);
+        }
+        if (musicSent.get(client) !== payload) {
+          sendEncoded(client, payload);
+          musicSent.set(client, payload);
+        }
+      }
+    });
+  }
+  music.callbacks(api);
   function newSession(req: Request, res: Response, userId: string) {
     const token = crypto.randomBytes(32).toString('hex');
     const existing = sessionOf(req);
@@ -1120,6 +1238,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     next();
   });
   const me = (res: Response): Session => res.locals.session;
+  music.routes(api);
   const cinema = createCinema((res, id) => {
     const {hash,user} = me(res);
     const row = channel(user.id,id);
@@ -2585,6 +2704,227 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
     },
   });
 
+  function resolveMediaBuffer(value: string): Buffer | null {
+    if (!value || typeof value !== 'string') return null;
+    const dataMatch = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(value);
+    if (dataMatch) {
+      try {
+        const buf = Buffer.from(dataMatch[2], 'base64');
+        return buf.length ? buf : null;
+      } catch {
+        return null;
+      }
+    }
+    const mediaMatch = /^\/api\/user-media\/([0-9a-f-]{36})$/i.exec(value);
+    if (mediaMatch) {
+      try {
+        const filePath = uploadPath(mediaMatch[1].toLowerCase());
+        if (fs.existsSync(filePath)) return fs.readFileSync(filePath);
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  function listUserServersWithVoiceChannels(resenhaUserId: string) {
+    const srvRows = all<{ id: string; name: string; icon: string }>(
+      `SELECT s.id, s.name, s.icon FROM servers s
+       JOIN server_members m ON m.server_id=s.id
+       WHERE m.user_id=? ORDER BY s.created_at ASC`,
+      resenhaUserId,
+    );
+    return srvRows.map(s => {
+      const channels = all<{ id: string; name: string }>(
+        `SELECT id, name FROM channels WHERE server_id=? AND type='voice' ORDER BY position ASC, created_at ASC`,
+        s.id,
+      );
+      return { id: s.id, name: s.name, icon: s.icon || '', channels };
+    });
+  }
+
+  // ---- Discord Bot Pairing & Share Claim API ----
+  api.get('/discord/link/:code', route((req, res) => {
+    const user = me(res).user;
+    const code = String(req.params.code || '').trim().toUpperCase();
+    if (!/^[A-Z0-9]{6,24}$/.test(code)) fail(404, 'Código de vínculo inválido ou expirado.');
+    run('DELETE FROM discord_link_tokens WHERE expires_at<=?', Date.now());
+    const tok = one<{
+      code: string; discord_user_id: string; discord_username: string;
+      discord_display_name: string; discord_avatar: string; guild_id: string; expires_at: number;
+    }>('SELECT * FROM discord_link_tokens WHERE code=? AND expires_at>?', code, Date.now());
+    if (!tok) fail(404, 'Código de vínculo inválido ou expirado. Rode /configurar novamente no Discord.');
+    res.json({
+      code: tok.code,
+      discordUserId: tok.discord_user_id,
+      discordUsername: tok.discord_username,
+      discordDisplayName: tok.discord_display_name,
+      discordAvatar: tok.discord_avatar,
+      guildId: tok.guild_id,
+      user: { id: user.id, username: user.username, displayName: user.display_name, avatar: user.avatar },
+      servers: listUserServersWithVoiceChannels(user.id),
+    });
+  }));
+
+  api.post('/discord/link/:code/confirm', route((req, res) => {
+    const user = me(res).user;
+    limit(`discord-link:${user.id}`, 10, 60_000);
+    const code = String(req.params.code || '').trim().toUpperCase();
+    if (!/^[A-Z0-9]{6,24}$/.test(code)) fail(404, 'Código de vínculo inválido ou expirado.');
+    const tok = one<{
+      code: string; discord_user_id: string; discord_username: string;
+      discord_display_name: string; discord_avatar: string; guild_id: string; expires_at: number;
+    }>('SELECT * FROM discord_link_tokens WHERE code=? AND expires_at>?', code, Date.now());
+    if (!tok) fail(404, 'Código de vínculo inválido ou expirado. Rode /configurar novamente no Discord.');
+
+    const rawServerId = typeof req.body?.serverId === 'string' ? req.body.serverId.trim() : '';
+    const rawChannelId = typeof req.body?.channelId === 'string' ? req.body.channelId.trim() : '';
+    const scope = req.body?.scope === 'personal' ? 'personal' : 'both';
+
+    let validServerId: string | null = null;
+    let validChannelId: string | null = null;
+    if (rawServerId && rawChannelId) {
+      if (!membership(user.id, rawServerId)) fail(403, 'Você não é membro desse servidor do ResenhaCast.');
+      const ch = one<{ id: string; server_id: string; type: string }>('SELECT id, server_id, type FROM channels WHERE id=? AND server_id=?', rawChannelId, rawServerId);
+      if (!ch || ch.type !== 'voice') fail(400, 'Escolha um canal de voz válido.');
+      validServerId = rawServerId;
+      validChannelId = rawChannelId;
+    }
+
+    const now = Date.now();
+    transaction(() => {
+      run('DELETE FROM discord_user_links WHERE discord_user_id=? OR resenha_user_id=?', tok.discord_user_id, user.id);
+      run(
+        `INSERT INTO discord_user_links(discord_user_id, resenha_user_id, discord_username, discord_display_name, discord_avatar, default_server_id, default_channel_id, linked_at)
+         VALUES (?,?,?,?,?,?,?,?)`,
+        tok.discord_user_id, user.id, tok.discord_username, tok.discord_display_name, tok.discord_avatar,
+        validServerId, validChannelId, now,
+      );
+      if (tok.guild_id && validServerId && validChannelId && scope !== 'personal') {
+        run(
+          `INSERT INTO discord_guild_configs(guild_id, server_id, channel_id, configured_by, configured_by_discord_id, updated_at)
+           VALUES (?,?,?,?,?,?)
+           ON CONFLICT(guild_id) DO UPDATE SET
+             server_id=excluded.server_id, channel_id=excluded.channel_id,
+             configured_by=excluded.configured_by, configured_by_discord_id=excluded.configured_by_discord_id,
+             updated_at=excluded.updated_at`,
+          tok.guild_id, validServerId, validChannelId, user.id, tok.discord_user_id, now,
+        );
+      }
+      run('DELETE FROM discord_link_tokens WHERE code=?', tok.code);
+    });
+    emitDiscordBridge({ type: 'user-linked', discordUserId: tok.discord_user_id, resenhaUserId: user.id, guildId: tok.guild_id || undefined });
+    res.json({ ok: true, linked: true, configured: Boolean(validServerId && validChannelId) });
+  }));
+
+  api.post('/discord/share-claim', route((req, res) => {
+    const user = me(res).user;
+    limit(`discord-claim:${user.id}`, 20, 60_000);
+    const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+    const serverId = typeof req.body?.serverId === 'string' ? req.body.serverId.trim() : '';
+    const channelId = typeof req.body?.channelId === 'string' ? req.body.channelId.trim() : '';
+    if (!/^[a-zA-Z0-9_-]{6,64}$/.test(sessionId)) fail(400, 'Sessão inválida.');
+    if (!serverId || !channelId || !membership(user.id, serverId)) fail(403, 'Sem acesso a este servidor.');
+    const ch = one<{ id: string; type: string }>('SELECT id, type FROM channels WHERE id=? AND server_id=?', channelId, serverId);
+    if (!ch || ch.type !== 'voice') fail(400, 'Canal de voz inválido.');
+    emitDiscordBridge({ type: 'share-claim', sessionId, serverId, channelId, userId: user.id });
+    res.json({ ok: true });
+  }));
+
+  api.get('/discord/share-session/:sessionId', route((req, res) => {
+    const user = me(res).user;
+    const sessionId = String(req.params.sessionId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{6,64}$/.test(sessionId)) fail(404, 'Sessão não encontrada.');
+    const info = resolveDiscordShareSession?.(sessionId);
+    if (!info || !membership(user.id, info.serverId)) fail(404, 'Sessão não encontrada.');
+    res.json(info);
+  }));
+
+  const discordBridge: DiscordBridge = {
+    getChannelLiveState(serverId: string, channelId: string): DiscordChannelLiveState | null {
+      const srv = one<{ id: string; name: string; icon: string }>('SELECT id, name, icon FROM servers WHERE id=?', serverId);
+      const ch = one<{ id: string; name: string; type: string }>('SELECT id, name, type FROM channels WHERE id=? AND server_id=?', channelId, serverId);
+      if (!srv || !ch || ch.type !== 'voice') return null;
+
+      const byUser = new Map<string, DiscordParticipantLive>();
+      for (const c of clients) {
+        const v = c.voice;
+        if (!v || v.serverId !== serverId || v.channelId !== channelId) continue;
+        const u = c.session.user;
+        const act = activeGameOf(v.userId);
+        const streamKey = `screen:${v.userId}`;
+        const thumb = v.screen ? streams.getThumb(channelId, streamKey) : null;
+        byUser.set(v.userId, {
+          userId: v.userId,
+          username: u.username,
+          displayName: v.name || u.display_name,
+          avatar: v.avatar || u.avatar || '',
+          mic: v.mic,
+          cam: v.cam,
+          screen: v.screen,
+          screenLabel: v.screenLabel || '',
+          deafened: v.deafened,
+          speaking: v.speaking,
+          joinedAt: v.joinedAt,
+          gameActivity: act ? { name: act.name, details: act.details, startedAt: act.startedAt, iconUrl: act.iconUrl } : null,
+          viewers: v.screen ? streams.getViewers(channelId, streamKey) : [],
+          hasThumb: Boolean(thumb),
+          thumbUpdatedAt: thumb?.updatedAt || 0,
+        });
+      }
+      const participants = [...byUser.values()].sort((a, b) => {
+        if (a.screen !== b.screen) return a.screen ? -1 : 1;
+        return a.joinedAt - b.joinedAt;
+      });
+      const cinemaMeta = cinema.activeMeta().find(m => m.channelId === channelId);
+      const radio = channelRadios.get(channelId);
+      return {
+        server: { id: srv.id, name: srv.name, icon: srv.icon || '' },
+        channel: { id: ch.id, name: ch.name },
+        participants,
+        cinemaActive: Boolean(cinemaMeta),
+        cinemaTitle: cinemaMeta?.title || '',
+        radioStation: radio?.stationName || '',
+      };
+    },
+    getStreamThumb(channelId: string, userId: string) {
+      const thumb = streams.getThumb(channelId, `screen:${userId}`);
+      if (!thumb) return null;
+      return { mime: thumb.mime, data: thumb.data, updatedAt: thumb.updatedAt };
+    },
+    resolveMediaBuffer,
+    getActivityIconBuffer(iconUrl?: string) {
+      if (!iconUrl) return null;
+      const m = /^\/api\/activity-icon\/([a-f0-9]{24})$/.exec(iconUrl);
+      if (!m) return null;
+      return activityIcons.get(m[1])?.data || null;
+    },
+    listUserServersWithVoiceChannels,
+    isMember(resenhaUserId: string, serverId: string) {
+      return Boolean(membership(resenhaUserId, serverId));
+    },
+    getUserSummary(resenhaUserId: string) {
+      const u = one<{ id: string; username: string; display_name: string; avatar: string }>(
+        'SELECT id, username, display_name, avatar FROM users WHERE id=?',
+        resenhaUserId,
+      );
+      if (!u) return null;
+      return { id: u.id, username: u.username, displayName: u.display_name, avatar: u.avatar || '' };
+    },
+    cartinha: {
+      getLinkedNickname: cartinha.getLinkedNickname,
+      lookupPublic: cartinha.lookupPublic,
+      getAssetBuffer: cartinha.getAssetBuffer,
+    },
+    subscribe(listener) {
+      discordListeners.add(listener);
+      return () => { discordListeners.delete(listener); };
+    },
+    setShareSessionResolver(fn) {
+      resolveDiscordShareSession = fn;
+    },
+  };
+
   api.use((_req, _res, next) => next(new ApiError(404, 'Rota não encontrada.')));
   api.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     const status = err instanceof ApiError ? err.status : err.type === 'entity.too.large' ? 413 : err instanceof SyntaxError ? 400 : 500;
@@ -2595,6 +2935,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
 
   return {
     authenticated: (req: IncomingMessage) => !!sessionOf(req),
+    discordBridge,
     invitePreview(code: string) {
       if (!/^[A-Za-z0-9_-]{4,64}$/.test(code)) return null;
       const row = one<{ name: string; icon: string; server_id: string }>(
@@ -2617,11 +2958,12 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
         if (!session) { ws.close(4001); return; }
         const client: Client = { ws, clientId: id(), session, alive: true, queue: Promise.resolve(), times: [] };
         clients.add(client);
-        send(client, { type: 'ready', userId: session.user.id, clientId: client.clientId }); notifyPresence(session.user.id);
+        send(client, { type: 'ready', userId: session.user.id, clientId: client.clientId }); notifyPresence(session.user.id); syncMusic();
         ws.on('pong', () => { client.alive = true; });
         ws.on('error', () => {});
         ws.on('close', () => {
           clients.delete(client);
+          music.reconcile(session.user.id);
           client.queue = client.queue.finally(async () => { await leaveVoice(client); notifyPresence(session.user.id); });
         });
         ws.on('message', raw => {
@@ -2810,7 +3152,7 @@ h1{font-size:20px;margin:0 0 10px;color:${accent}}p{margin:0;color:#94a3b8;font-
           client.alive = false; client.ws.ping();
         }
       }, 30_000);
-      timer.unref(); wss.on('close', () => clearInterval(timer));
+      timer.unref(); wss.on('close', () => { clearInterval(timer); music.close(); });
     }
   };
 }

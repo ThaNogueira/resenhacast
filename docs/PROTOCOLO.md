@@ -1,5 +1,20 @@
 # API e realtime — comunidades
 
+## Música no perfil
+
+As rotas abaixo usam a sessão normal e as proteções de origem e cabeçalho da API. Apenas o retorno do provedor aceita um navegador sem sessão. `:provider` aceita `spotify` ou `lastfm`. Consulte [MUSICA.md](MUSICA.md) para configurar os serviços.
+
+| Rota | Efeito |
+| --- | --- |
+| `GET /api/music` | Lista os serviços com configuração, vínculo, nome da conta quando disponível, compartilhamento e erro. |
+| `POST /api/music/:provider/start` | Inicia autorização e devolve `url`. Substitui a autorização pendente do usuário. |
+| `GET /api/music/callback/:provider` | Valida o `state` de uso único e troca o código ou token. Exibe um PIN sem vincular a conta. |
+| `POST /api/music/:provider/confirm` | Recebe `pin` como string de seis dígitos na sessão original. Até cinco tentativas em dez minutos desde o início. O vínculo começa privado. |
+| `PUT /api/music/source` | Recebe `provider` com o nome da fonte conectada ou `null` para ocultar a música. |
+| `DELETE /api/music/:provider` | Remove o vínculo e interrompe a exibição se a fonte estiver ativa. |
+
+O evento WebSocket `music:sync` substitui a lista inteira. `tracks` contém pares `[userId, faixa]` autorizados para quem recebe. A faixa inclui `provider`, `title`, `artist`, `album`, `cover`, `url` e, se disponíveis, `startedAt` (época Unix em ms) e `durationMs`. Uma lista vazia limpa os cartões. Limpe também ao perder a conexão, sair da conta ou receber `ready`.
+
 O detalhe de servidor inclui `cinemaChannels`, uma lista dos IDs de canais com sessão. O evento `cinema:presence` informa apenas `serverId`, `channelId` e `active` aos membros quando uma sessão começa ou termina, inclusive na saída do último participante. O Cinex é um bot visual, sem conta, token de voz ou privilégios. O catálogo e o estado de reprodução continuam restritos à chamada. Uma pausa mantém o bot no canal.
 
 O servidor normaliza o estado de voz antes de distribuí-lo. Com `deafened` ativo, `mic` é falso. Com microfone desligado, `speaking` é falso.

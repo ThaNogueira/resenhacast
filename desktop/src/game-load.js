@@ -54,8 +54,10 @@ module.exports = function gameLoad(_executable, onSample) {
     bootTimer = setTimeout(() => {
       bootTimer = null;
       emitSample();
-    }, 220);
-    timer = setInterval(emitSample, 3000);
+    }, 500);
+    // CPU only. Two hot samples should trigger relief before the next RTP
+    // decision, without polling WDDM or changing any process priorities.
+    timer = setInterval(emitSample, 1000);
   }
 
   return { start, stop };

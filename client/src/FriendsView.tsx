@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Avatar } from './components';
 import { AvatarWithCosmetics, NameplateBackdrop, StyledDisplayName } from './cosmetics';
+import { MusicLine } from './MusicViews';
 import { InlineGameStatus } from './GamePresenceViews';
 import { RezenhexLogo } from './Rezenhex';
 import type { FriendsState } from './community';
@@ -153,7 +154,7 @@ export function FriendsView({
                           <InlineGameStatus activity={friend.activity} hasExtraStatus={Boolean(friend.custom_status)} />
                         </small>
                       ) : (
-                        <small>{friend.custom_status || (friend.online ? 'Disponível' : 'Offline')}</small>
+                        <MusicLine id={friend.id}><small>{friend.custom_status || (friend.online ? 'Disponível' : 'Offline')}</small></MusicLine>
                       )}
                     </span>
                   </button>

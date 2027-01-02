@@ -396,13 +396,21 @@ export function MagneticStage(p: Props) {
   }, []);
   useEffect(() => {
     const shell = wrap.current!.parentElement!;
+    if (!(p.fullscreen || individual) || panel || moving || drag) return;
     let t = 0;
+    let lastInput = 0;
+    function sleep() {
+      t = 0;
+      const remaining = 3200 - (performance.now() - lastInput);
+      if (remaining > 0) t = window.setTimeout(sleep, Math.ceil(remaining));
+      else if (!shell.querySelector('.rc-call-menu,.rc-stage-sb,.rc-call-controls:hover,input:focus'))
+        shell.classList.add('mg-asleep');
+    }
     function wake() {
+      lastInput = performance.now();
+      if (t) return;
       shell.classList.remove('mg-asleep');
-      clearTimeout(t);
-      if ((p.fullscreen || individual) && !panel && !moving && !drag) t = window.setTimeout(() => {
-        if (!shell.querySelector('.rc-call-menu,.rc-stage-sb,.rc-call-controls:hover,input:focus')) shell.classList.add('mg-asleep');
-      }, 3200);
+      t = window.setTimeout(sleep, 3200);
     }
     wake();
     shell.addEventListener('pointermove', wake);

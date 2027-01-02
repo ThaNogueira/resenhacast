@@ -1,6 +1,6 @@
 {
   "name": "resenhacast-desktop",
-  "version": "1.0.56",
+  "version": "1.0.57",
   "description": "ResenhaCast Desktop para Windows — Voz, vídeo, telas e comunidades em baixa latência.",
   "main": "src/main.js",
   "author": "ResenhaCast",
@@ -22,6 +22,14 @@
   "build": {
     "appId": "online.resenhacast.desktop",
     "productName": "ResenhaCast",
+    "protocols": [
+      {
+        "name": "ResenhaCast",
+        "schemes": [
+          "resenhacast"
+        ]
+      }
+    ],
     "artifactName": "ResenhaCast-Setup-${version}.${ext}",
     "directories": {
       "output": "dist",

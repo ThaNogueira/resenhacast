@@ -13,6 +13,7 @@ import {
 import { GifBrowserPanel } from './ExpressionPicker';
 import { RezenhexLogo } from './Rezenhex';
 import { CartinhaBrandIcon, CartinhaMiniCard, CartinhaProfilePanel } from './CartinhaViews';
+import { LiveMusic, MusicCard } from './MusicViews';
 import { GameActivityCard, InlineGameStatus, LiveGames } from './GamePresenceViews';
 
 function ProfileBadges({
@@ -262,6 +263,7 @@ export function MiniProfilePopover({
 
           {u?.bio && <p className="rc-mini-bio">{u.bio}</p>}
 
+          <MusicCard id={targetUserId} />
           {activity && (
             <GameActivityCard activity={activity} />
           )}
@@ -444,6 +446,7 @@ export function DmProfileSidebar({
 
           <div className="rc-dm-p-section">
             {u.custom_status && <p className="rc-mini-status">{u.custom_status}</p>}
+            <MusicCard id={userId} />
             {activity && <GameActivityCard activity={activity} />}
             <p className="rc-mini-bio">{u.bio || 'Sem descrição configurada.'}</p>
             {profile?.cartinhaError && <p className="rc-muted">{profile.cartinhaError}</p>}
@@ -567,6 +570,7 @@ export function FullProfileModal({
   }, [onClose]);
 
   const games = useContext(LiveGames);
+  const hasMusic = useContext(LiveMusic).has(userId);
   const activity = games.get(userId);
   const u = profile?.user;
   const isSelf = userId === meId;
@@ -757,6 +761,7 @@ export function FullProfileModal({
               <div className="rc-full-tab-body">
                 {tab === 'activity' && (
                   <div className="rc-full-activity">
+                    <MusicCard id={userId} />
                     {activity && (
                       <GameActivityCard activity={activity} large />
                     )}
@@ -778,7 +783,7 @@ export function FullProfileModal({
                         <strong>{u.custom_status}</strong>
                         <small>Status definido por {u.display_name}</small>
                       </div>
-                    ) : !profile.cartinha && !activity ? (
+                    ) : !profile.cartinha && !activity && !hasMusic ? (
                       <div className="rc-activity-empty">
                         <strong>{u.display_name} não tem nenhuma atividade para compartilhar aqui</strong>
                         <p>Quando abrir um jogo, entrar em call ou definir um status rápido, aparece aqui.</p>

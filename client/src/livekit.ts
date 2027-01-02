@@ -32,7 +32,7 @@ import {
 } from "./audioProcessing";
 
 import { openWindowVideo } from './windowVideo';
-import { captureRate, motionTarget, screenCodec, watchScreen } from './screenPerformance';
+import { CameraBudget, captureRate, motionTarget, screenCodec, watchScreen } from './screenPerformance';
 import {
   canGenerateScreenAudioFrames,
   canProcessScreenAudioTrack,
@@ -125,6 +125,7 @@ export class MediaRoom {
   onMicIssue: (message: string) => void = () => {};
   private micTrackLK: LocalAudioTrack | null = null;
   private camTrackLK: LocalVideoTrack | null = null;
+  private cameraBudget = new CameraBudget();
   private screenTrackLK: LocalVideoTrack | null = null;
   private screenAudioTrackLK: LocalAudioTrack | null = null;
   private screenAudioFrames: ScreenAudioFrames | null = null;
@@ -546,8 +547,14 @@ export class MediaRoom {
       if (this.room)
         await this.room.localParticipant.publishTrack(t, {
           source: Track.Source.Camera,
-          simulcast: true,
+          // A second set of encoders competes with the live during initial
+          // bandwidth estimation. Keep the normal camera-only path unchanged.
+          simulcast: !this.screenTrackLK,
+          ...(this.screenTrackLK ? { videoEncoding: {
+            maxBitrate: 1_700_000, maxFramerate: 30, priority: 'low' as const,
+          } } : {}),
         });
+      if (this.screenTrackLK) void this.cameraBudget.set(t.sender, true);
       this.camOn = true;
     }
     this.onchange();
@@ -584,6 +591,8 @@ export class MediaRoom {
 
   /** Compartilha com a qualidade escolhida (480/720/1080/1440/nativa, 30/60 fps) ou só o som. */
   async startScreen(options?: {
+    captureMode?: 'standard' | 'wgc' | 'dxgi';
+    screenCodec?: 'auto' | 'vp8' | 'vp9';
     withAudio?: boolean;
     audioOnly?: boolean;
     sourceId?: string;
@@ -614,8 +623,13 @@ export class MediaRoom {
     const audioOnly = !!options?.audioOnly;
     const isDesktopCapture = Boolean(window.resenhaDesktop?.isDesktop && options?.sourceId);
     const motion = this.screenFocus === 'motion' || (this.screenFocus === 'auto' && (isDesktopCapture || q.frameRate >= 60));
-    const fastWindow = Boolean(isDesktopCapture && window.resenhaDesktop?.windowVideo &&
-      options?.sourceId?.startsWith('window:') && !audioOnly && motion && this.quality === '1080-60');
+    const bridge = window.resenhaDesktop?.windowVideo;
+    const fastWindow = Boolean(isDesktopCapture && bridge && options?.sourceId?.startsWith('window:') &&
+      !audioOnly && options.captureMode !== 'standard' &&
+      (options.captureMode === 'wgc' && bridge.direct || motion && this.quality === '1080-60'));
+    const directDisplay = options?.captureMode === 'dxgi';
+    if (directDisplay && (!isDesktopCapture || !bridge?.direct || audioOnly ||
+        !options?.sourceId?.startsWith('screen:'))) throw Error('Escolha novamente o monitor para transmitir.');
     const rate = captureRate(q.frameRate, isDesktopCapture, motion);
     const videoConstraints: MediaTrackConstraints = q.width > 0
       ? { width: { ideal: q.width, max: q.width }, height: { ideal: q.height, max: q.height }, frameRate: { ideal: rate, max: rate } }
@@ -647,12 +661,12 @@ export class MediaRoom {
     }
 
     let nativeStream: MediaStream | undefined;
-    if (fastWindow && options?.sourceId && generation === this.generation) {
+    if ((fastWindow || directDisplay) && options?.sourceId && generation === this.generation) {
       const session = this.windowVideo = openWindowVideo(options.sourceId, () => {
         if (this.windowVideo !== session || !this.screenOn) return;
         this.stopScreen();
         this.onScreenEnded?.();
-      });
+      }, { mode: directDisplay ? 'dxgi' : 'wgc', width: q.width, height: q.height, fps: q.frameRate });
       if (session) {
         nativeStream = await session.first;
         if (generation !== this.generation || session !== this.windowVideo) {
@@ -661,6 +675,9 @@ export class MediaRoom {
         }
         if (!nativeStream) this.windowVideo = undefined;
       }
+    }
+    if (directDisplay && !nativeStream) {
+      throw Error('Captura DXGI indisponível. Selecione o monitor novamente ou use a captura padrão.');
     }
     let capture: MediaStream;
     try {
@@ -719,7 +736,7 @@ export class MediaRoom {
     // Browsers can ignore picker hints. Trust an audio track only when the
     // selected surface identifies itself as a browser tab or one application
     // window; discard it before publishing for a monitor or unknown surface.
-    const surface = nativeStream ? 'window' :
+    const surface = nativeStream ? (directDisplay ? 'monitor' : 'window') :
       (rawVideo.getSettings() as (MediaTrackSettings & { displaySurface?: string }) | undefined)
         ?.displaySurface ?? "";
     let rawAudio = withAudio && (surface === 'browser' || surface === 'window') ? capture.getAudioTracks()[0] : undefined;
@@ -937,11 +954,12 @@ export class MediaRoom {
     try {
       if (video) {
         const accelerated = motionTarget(q, Boolean(nativeStream), 'h264');
-        const videoCodec = await screenCodec(rawVideo, accelerated, isDesktopCapture);
+        const videoCodec = await screenCodec(rawVideo, accelerated, isDesktopCapture, options?.screenCodec);
         if (videoCodec === 'h264') target = accelerated;
         if (generation !== this.generation) throw Error('Compartilhamento cancelado.');
         await room.localParticipant.publishTrack(video, {
           source: Track.Source.ScreenShare, videoCodec, simulcast: false,
+          ...(videoCodec === 'vp9' ? { scalabilityMode: 'L1T1' as const, backupCodec: true as const } : {}),
           degradationPreference: motion ? 'maintain-framerate' : 'maintain-resolution',
           screenShareEncoding: { maxBitrate: target.maxBitrate, maxFramerate: target.frameRate, priority: 'medium' },
         });
@@ -969,6 +987,7 @@ export class MediaRoom {
     }
     if (video?.sender) this.stopScreenMonitor = watchScreen(rawVideo, video.sender, target, motion, isDesktopCapture);
     this.screenTrackLK = video;
+    if (video) void this.cameraBudget.set(this.camTrackLK?.sender, true);
     this.screenAudioTrackLK = audio;
     this.screenOn = true;
     this.screenAudioOnly = audioOnly;
@@ -996,6 +1015,7 @@ export class MediaRoom {
     if (!this.screenOn) { this.releaseScreenCapture(); return; }
     const video = this.screenTrackLK, audio = this.screenAudioTrackLK;
     this.screenTrackLK = null; this.screenAudioTrackLK = null;
+    if (video) void this.cameraBudget.set(this.camTrackLK?.sender, false);
     this.screenOn = false;
     this.screenAudioOnly = false;
     this.screenHasAudio = false;

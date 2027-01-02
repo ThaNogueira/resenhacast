@@ -22,10 +22,11 @@ if (process.platform === 'win32' && sharedTexture?.setSharedTextureReceiver) {
 contextBridge.exposeInMainWorld('resenhaDesktop', {
   isDesktop: true,
   windowVideo: process.platform === 'win32' && sharedTexture?.setSharedTextureReceiver ? {
-    start: async (sourceId, id) => {
+    direct: true,
+    start: async (sourceId, id, options) => {
       videoSession = id;
       // The invocation completes when the capture ends, including startup failure.
-      void ipcRenderer.invoke('desktop:video-start', sourceId, id).catch(() => false).then(() => {
+      void ipcRenderer.invoke('desktop:video-start', sourceId, id, options).catch(() => false).then(() => {
         if (videoSession === id) window.postMessage({ type: 'rc:window-ended', id }, window.location.origin);
       });
       return true;
@@ -63,6 +64,14 @@ contextBridge.exposeInMainWorld('resenhaDesktop', {
     },
   },
   platform: process.platform,
+  deepLink: {
+    consume: () => ipcRenderer.invoke('desktop:consume-deep-link'),
+    onOpen: (cb) => {
+      const handler = (_ev, url) => cb(String(url || ''));
+      ipcRenderer.on('desktop:deep-link', handler);
+      return () => ipcRenderer.removeListener('desktop:deep-link', handler);
+    },
+  },
   getVersion: () => ipcRenderer.invoke('desktop:version'),
   openExternal: (url) => ipcRenderer.invoke('desktop:open-external', url),
   focusWindow: () => ipcRenderer.send('window:focus'),

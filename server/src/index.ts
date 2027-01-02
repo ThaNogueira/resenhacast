@@ -20,6 +20,8 @@ import express from "express";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import { AccessToken } from "livekit-server-sdk";
 import { createCommunity } from "./community.js";
+import { attachDiscordLauncherRoutes } from "./discordLauncher.js";
+import { startDiscordBot } from "./discordBot.js";
 import { decodeServerIcon, defaultInviteIconPng, injectInviteMeta } from "./inviteOg.js";
 
 // v7: mídia via SFU (LiveKit na VPS). O signaling continua aqui; este servidor
@@ -330,6 +332,8 @@ app.get("/invite/:code", (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.type("text/html; charset=utf-8").send(rendered);
 });
+
+attachDiscordLauncherRoutes(app);
 
 app.get("*", (_req, res) => res.sendFile(path.join(publicDir, "index.html")));
 
@@ -746,4 +750,5 @@ server.listen(PORT, () => {
   log("info", `Signaling WebSocket em ${scheme === "https" ? "wss" : "ws"}://.../ws`);
   if (LK_URL && LK_KEY && LK_SECRET) log("info", `SFU (LiveKit): ${LK_URL}`);
   else log("error", "LiveKit NÃO configurado — servidores e chat disponíveis, canais de voz indisponíveis. Veja DEPLOY-VPS.md");
+  startDiscordBot(community.discordBridge);
 });

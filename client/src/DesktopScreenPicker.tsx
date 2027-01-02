@@ -31,6 +31,8 @@ export function DesktopScreenPicker({
   onChangeScreenAudio?: (on: boolean) => void;
   onChangeScreenVolume: (vol: number) => void;
   onShare: (opts: {
+    captureMode?: 'standard' | 'wgc' | 'dxgi';
+    screenCodec?: 'auto' | 'vp8' | 'vp9';
     sourceId: string;
     withAudio: boolean;
     audioVolume: number;
@@ -43,6 +45,9 @@ export function DesktopScreenPicker({
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<'window' | 'screen'>('window');
   const [selectedId, setSelectedId] = useState('');
+  const [codec, setCodec] = useState<'auto' | 'vp8' | 'vp9'>('auto');
+  const [directSource, setDirectSource] = useState('');
+  const [windowMode, setWindowMode] = useState<'auto' | 'standard' | 'wgc'>('auto');
   // Window defaults to isolated window audio ON; full screen defaults to audio OFF.
   const [windowAudioOn, setWindowAudioOn] = useState(true);
   const [screenAudioOn, setScreenAudioOn] = useState(false);
@@ -50,6 +55,10 @@ export function DesktopScreenPicker({
   const [screenAudioTargetId, setScreenAudioTargetId] = useState('');
 
   const parsed = parseQuality(quality);
+  const supportsNative = window.resenhaDesktop?.windowVideo?.direct &&
+    (parsed.res === '1080' || parsed.res === '720');
+  const canDuplicate = supportsNative && tab === 'screen' &&
+    sources.find(s => s.id === selectedId)?.directHeight === Number(parsed.res);
   const audioEnabled = tab === 'window' ? windowAudioOn : screenAudioOn;
 
   const windowSources = useMemo(
@@ -69,6 +78,7 @@ export function DesktopScreenPicker({
 
   async function loadSources() {
     if (!window.resenhaDesktop) return;
+    setDirectSource('');
     setLoading(true);
     try {
       const list = await window.resenhaDesktop.getScreenSources();
@@ -91,6 +101,9 @@ export function DesktopScreenPicker({
   useEffect(() => {
     void loadSources();
   }, []);
+
+  // An explicit display choice only applies to this monitor and preset.
+  useEffect(() => { setDirectSource(''); }, [tab, selectedId, quality]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -118,6 +131,10 @@ export function DesktopScreenPicker({
     if (!targetId) return;
     const isScreen = targetId.startsWith('screen:');
     onShare({
+      screenCodec: codec,
+      captureMode: isScreen
+        ? canDuplicate && directSource === targetId && targetId === selectedId ? 'dxgi' : 'standard'
+        : supportsNative && windowMode !== 'auto' ? windowMode : undefined,
       sourceId: targetId,
       withAudio: audioEnabled,
       audioVolume: volPct,
@@ -264,6 +281,37 @@ export function DesktopScreenPicker({
           </div>
         </div>
 
+        <details className="rc-dp-advanced">
+          <summary>Captura e codec · {codec === 'auto' ? 'Automático' : codec.toUpperCase()}{canDuplicate && directSource === selectedId ? ' · DXGI' : ''}</summary>
+          <div className="rc-dp-tuning">
+            <label>Codec de vídeo
+              <select value={codec} onChange={e => setCodec(e.target.value as typeof codec)}>
+                <option value="auto">Automático (recomendado)</option>
+                <option value="vp9">VP9 · reserva VP8</option>
+                <option value="vp8">VP8</option>
+              </select>
+            </label>
+            {supportsNative && tab === 'window' && <label>Captura da janela
+              <select value={windowMode} onChange={e => setWindowMode(e.target.value as typeof windowMode)}>
+                <option value="auto">Automática</option>
+                <option value="standard">Padrão do navegador</option>
+                <option value="wgc">Nativa do Windows (WGC)</option>
+              </select>
+            </label>}
+            {canDuplicate && <label className="rc-dp-direct">
+              <input type="checkbox" checked={directSource === selectedId}
+                onChange={e => setDirectSource(e.target.checked ? selectedId : '')} />
+              Baixa latência do mouse · DXGI experimental
+            </label>}
+          </div>
+          <small className="rc-toggle-sub">
+            {tab === 'screen' && window.resenhaDesktop?.windowVideo?.direct &&
+              (canDuplicate ? 'DXGI transmite o monitor inteiro e pode omitir o ponteiro. ' :
+                'DXGI exige que a resolução da live e do monitor sejam iguais em 720p ou 1080p. ')}
+            {codec === 'auto' ? 'O modo automático prioriza H.264 com aceleração de hardware.' :
+              'Sem H.264, o uso de CPU pode subir. Se o jogo travar, teste 720p a 30 FPS.'}
+          </small>
+        </details>
         <footer className="rc-dp-foot">
           <div className="rc-dp-audio-panel">
             <label className="rc-toggle rc-dp-switch">

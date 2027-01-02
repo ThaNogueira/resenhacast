@@ -297,7 +297,43 @@ const migrations = [
      show_on_profile INTEGER NOT NULL DEFAULT 1, connected_at INTEGER NOT NULL
    );`,
   `CREATE TABLE cartinha_cache (nickname TEXT PRIMARY KEY, player_id TEXT NOT NULL, synced_at INTEGER NOT NULL, profile TEXT NOT NULL, assets TEXT NOT NULL);
-   CREATE INDEX cartinha_cache_time ON cartinha_cache(synced_at);`
+   CREATE INDEX cartinha_cache_time ON cartinha_cache(synced_at);`,
+  `CREATE TABLE music_links (
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     provider TEXT NOT NULL CHECK(provider IN ('spotify','lastfm')),
+     account TEXT NOT NULL DEFAULT '', refresh_enc TEXT NOT NULL DEFAULT '',
+     sharing INTEGER NOT NULL DEFAULT 0 CHECK(sharing IN (0,1)),
+     PRIMARY KEY(user_id,provider)
+   );
+   CREATE UNIQUE INDEX music_one_source ON music_links(user_id) WHERE sharing=1;`,
+  `CREATE TABLE discord_user_links (
+     discord_user_id TEXT PRIMARY KEY,
+     resenha_user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+     discord_username TEXT NOT NULL DEFAULT '',
+     discord_display_name TEXT NOT NULL DEFAULT '',
+     discord_avatar TEXT NOT NULL DEFAULT '',
+     default_server_id TEXT REFERENCES servers(id) ON DELETE SET NULL,
+     default_channel_id TEXT REFERENCES channels(id) ON DELETE SET NULL,
+     linked_at INTEGER NOT NULL
+   );
+   CREATE TABLE discord_guild_configs (
+     guild_id TEXT PRIMARY KEY,
+     server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+     channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+     configured_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     configured_by_discord_id TEXT NOT NULL DEFAULT '',
+     updated_at INTEGER NOT NULL
+   );
+   CREATE TABLE discord_link_tokens (
+     code TEXT PRIMARY KEY,
+     discord_user_id TEXT NOT NULL,
+     discord_username TEXT NOT NULL DEFAULT '',
+     discord_display_name TEXT NOT NULL DEFAULT '',
+     discord_avatar TEXT NOT NULL DEFAULT '',
+     guild_id TEXT NOT NULL DEFAULT '',
+     expires_at INTEGER NOT NULL
+   );
+   CREATE INDEX discord_link_tokens_exp ON discord_link_tokens(expires_at);`
 ];
 const version = Number((db.prepare('PRAGMA user_version').get() as {user_version: number}).user_version);
 if (version > migrations.length) throw new Error('Database newer than this application. Restore a compatible release.');
