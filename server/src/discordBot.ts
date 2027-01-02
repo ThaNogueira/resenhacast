@@ -6,14 +6,21 @@ import {
   ButtonBuilder,
   ButtonStyle,
   Client,
-  EmbedBuilder,
+  ContainerBuilder,
   Events,
   GatewayIntentBits,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
   MessageFlags,
   REST,
   Routes,
+  SectionBuilder,
+  SeparatorBuilder,
+  SeparatorSpacingSize,
   SlashCommandBuilder,
   StringSelectMenuBuilder,
+  TextDisplayBuilder,
+  ThumbnailBuilder,
   type ButtonInteraction,
   type ChatInputCommandInteraction,
   type Interaction,
@@ -22,16 +29,23 @@ import {
 import { one, run } from './database.js';
 import type { DiscordBridge, DiscordBridgeEvent, DiscordChannelLiveState } from './community.js';
 import {
+  createEmptyIconRegistry,
+  syncApplicationIcons,
+  type IconName,
+  type IconRegistry,
+} from './discordIcons.js';
+import {
   mapParticipantsForWidget,
-  renderCallWidget,
   renderCartinhaWidget,
   renderResenhaPromoWidget,
+  renderServerThumb,
   renderShareWidget,
 } from './discordRender.js';
 
 const BRAND_CYAN = 0x39b9eb;
 const BRAND_OK = 0x39d89b;
-const BRAND_ERR = 0xf43f5e;
+const BRAND_LIVE = 0xf43f5e;
+const BRAND_MUTED = 0x52525b;
 
 const SHARE_WAIT_TTL_MS = 15 * 60_000;
 const SHARE_LIVE_MAX_MS = 12 * 60 * 60_000;
@@ -106,6 +120,24 @@ function randomCode(len = 10): string {
   return out;
 }
 
+function hexToInt(hex: string | undefined, fallback: number): number {
+  if (!hex) return fallback;
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  return m ? parseInt(m[1], 16) : fallback;
+}
+
+function formatDurationShort(ms: number): string {
+  const mins = Math.max(1, Math.floor(ms / 60_000));
+  if (mins < 60) return `${mins} min`;
+  const h = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem ? `${h}h ${rem}m` : `${h}h`;
+}
+
+function escMd(s: string): string {
+  return String(s || '').replace(/([*_~`|\\])/g, '\\$1');
+}
+
 export const RESENHAX_SLASH_COMMANDS = [
   new SlashCommandBuilder()
     .setName('configurar')
@@ -122,23 +154,25 @@ export const RESENHAX_SLASH_COMMANDS = [
     ),
   new SlashCommandBuilder()
     .setName('share')
-    .setDescription('Inicia um widget interativo de compartilhamento de tela no ResenhaCast'),
+    .setDescription('Inicia um widget nativo de compartilhamento de tela no ResenhaCast'),
   new SlashCommandBuilder()
     .setName('call')
     .setDescription('Convida a galera para a call do ResenhaCast com status e participantes ao vivo'),
   new SlashCommandBuilder()
     .setName('cartinha')
-    .setDescription('Desenha o cartão e chaveiro de um perfil público do Cartinha')
-    .addStringOption(opt =>
-      opt
-        .setName('apelido')
-        .setDescription('O @ do jogador no Cartinha (opcional se já vinculou no ResenhaCast)')
-        .setRequired(false),
-    ),
+    .setDescription('Exibe o perfil público e o chaveiro do Cartinha'),
   new SlashCommandBuilder()
     .setName('resenha')
     .setDescription('Apresenta o ResenhaCast com links para abrir no app, criar conta ou baixar'),
 ];
+
+// Add optional apelido argument to /cartinha
+RESENHAX_SLASH_COMMANDS[3].addStringOption(opt =>
+  opt
+    .setName('apelido')
+    .setDescription('O @ do jogador no Cartinha (opcional se já vinculou no ResenhaCast)')
+    .setRequired(false),
+);
 
 export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<void> } | null {
   const token = (process.env.DISCORD_BOT_TOKEN || '').trim();
@@ -151,9 +185,40 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
     intents: [GatewayIntentBits.Guilds],
   });
 
+  let icons: IconRegistry = createEmptyIconRegistry();
   const shareSessions = new Map<string, ActiveShareSession>();
   const callWidgets = new Map<string, ActiveCallWidget>();
   let promoBufferCache: Buffer | null = null;
+
+  const ic = (name: IconName): string => {
+    const t = icons.tag(name);
+    return t ? `${t} ` : '';
+  };
+
+  function makeBtn(opts: {
+    label?: string;
+    icon?: IconName;
+    style: ButtonStyle;
+    customId?: string;
+    url?: string;
+    fallbackLabel?: string;
+  }): ButtonBuilder {
+    const btn = new ButtonBuilder().setStyle(opts.style);
+    if (opts.url) btn.setURL(opts.url);
+    else if (opts.customId) btn.setCustomId(opts.customId);
+
+    const emoji = opts.icon ? icons.button(opts.icon) : undefined;
+    if (emoji) btn.setEmoji(emoji);
+    if (opts.label) btn.setLabel(opts.label);
+    else if (!emoji && opts.fallbackLabel) btn.setLabel(opts.fallbackLabel);
+    return btn;
+  }
+
+  function simpleNoticeV2(title: string, description: string, accent = BRAND_CYAN): ContainerBuilder {
+    return new ContainerBuilder()
+      .setAccentColor(accent)
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent(`### ${title}\n${description}`));
+  }
 
   bridge.setShareSessionResolver(sessionId => {
     const s = shareSessions.get(sessionId);
@@ -232,75 +297,8 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
     return str ? `${base}?${str}` : base;
   }
 
-  function buildShareComponents(session: ActiveShareSession): ActionRowBuilder<ButtonBuilder>[] {
-    if (session.status === 'live') {
-      return [
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setLabel('Assistir ao vivo')
-            .setEmoji('▶️')
-            .setStyle(ButtonStyle.Link)
-            .setURL(
-              openUrl('watch', {
-                s: session.serverId,
-                c: session.channelId,
-                u: session.resenhaUserId,
-                ds: session.id,
-              }),
-            ),
-          new ButtonBuilder()
-            .setCustomId(`rcx:share:refresh:${session.id}`)
-            .setLabel('Atualizar prévia')
-            .setEmoji('🔄')
-            .setStyle(ButtonStyle.Secondary),
-        ),
-      ];
-    }
-    if (session.status === 'ended') {
-      return [
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setLabel('Entrar na call')
-            .setEmoji('🎧')
-            .setStyle(ButtonStyle.Link)
-            .setURL(openUrl('call', { s: session.serverId, c: session.channelId })),
-          new ButtonBuilder()
-            .setLabel('Abrir ResenhaCast')
-            .setEmoji('🚀')
-            .setStyle(ButtonStyle.Link)
-            .setURL(openUrl('app')),
-        ),
-      ];
-    }
-    // Waiting state: "Assistir" for viewers + "Compartilhar" exclusively for the host
-    return [
-      new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder()
-          .setLabel('Assistir')
-          .setEmoji('▶️')
-          .setStyle(ButtonStyle.Link)
-          .setURL(
-            openUrl('watch', {
-              s: session.serverId,
-              c: session.channelId,
-              ds: session.id,
-            }),
-          ),
-        new ButtonBuilder()
-          .setCustomId(`rcx:share:go:${session.id}`)
-          .setLabel('Compartilhar')
-          .setEmoji('🖥️')
-          .setStyle(ButtonStyle.Primary),
-        new ButtonBuilder()
-          .setCustomId(`rcx:share:refresh:${session.id}`)
-          .setLabel('Atualizar')
-          .setEmoji('🔄')
-          .setStyle(ButtonStyle.Secondary),
-      ),
-    ];
-  }
-
-  async function buildSharePng(session: ActiveShareSession, live: DiscordChannelLiveState): Promise<Buffer> {
+  // ---- NATIVE COMPONENTS V2: /share ----
+  async function buildShareV2Payload(session: ActiveShareSession, live: DiscordChannelLiveState) {
     const streamer = session.resenhaUserId
       ? live.participants.find(p => p.userId === session.resenhaUserId)
       : undefined;
@@ -310,26 +308,152 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
       ? bridge.getActivityIconBuffer(streamer.gameActivity.iconUrl)
       : null;
     const hostAvatarBuf = streamer ? bridge.resolveMediaBuffer(streamer.avatar) : null;
+    const serverIconBuf = bridge.resolveMediaBuffer(live.server.icon);
 
-    return await renderShareWidget({
-      status: session.status,
-      serverName: live.server.name,
-      serverIconBuffer: bridge.resolveMediaBuffer(live.server.icon),
-      channelName: live.channel.name,
-      hostName: streamer?.displayName || session.hostName,
-      hostAvatarSource: hostAvatarBuf || session.hostAvatarUrl || null,
-      streamTitle:
-        streamer?.gameActivity?.name ||
-        streamer?.screenLabel ||
-        session.streamTitle ||
-        'Compartilhamento de tela',
-      gameIconBuffer: gameIconBuf,
-      thumbBuffer: thumb?.data || null,
-      startedAt: session.startedAt,
-      endedAt: session.endedAt || undefined,
-      viewerCount: streamer?.viewers.length || 0,
-      participants: mapParticipantsForWidget(live.participants, bridge.resolveMediaBuffer),
-    });
+    const displayHost = streamer?.displayName || session.hostName;
+    const streamTitle =
+      streamer?.gameActivity?.name ||
+      streamer?.screenLabel ||
+      session.streamTitle ||
+      'Compartilhamento de tela';
+    const viewersCount = streamer?.viewers.length || 0;
+    const startedUnix = Math.floor(session.startedAt / 1000);
+
+    const stamp = Date.now();
+    const iconName = `srv-${stamp}.png`;
+    const stageName = `stage-${stamp}.png`;
+
+    const serverThumbBuf = await renderServerThumb(serverIconBuf, live.server.name);
+    const files: AttachmentBuilder[] = [new AttachmentBuilder(serverThumbBuf, { name: iconName })];
+
+    let headerMd = '';
+    if (session.status === 'live') {
+      const viewerPiece = viewersCount === 1 ? '1 assistindo' : `${viewersCount} assistindo`;
+      headerMd =
+        `## ${ic('rc_live')}**${escMd(displayHost)}** está transmitindo **${escMd(streamTitle)}**\n` +
+        `${ic('rc_voice')}**${escMd(live.server.name)}** · \`${escMd(live.channel.name)}\`   ·   ${ic('rc_eye')}${viewerPiece}   ·   <t:${startedUnix}:R>`;
+    } else if (session.status === 'waiting') {
+      headerMd =
+        `## ${ic('rc_screen')}**${escMd(displayHost)}** iniciou o compartilhamento de tela\n` +
+        `${ic('rc_voice')}**${escMd(live.server.name)}** · \`${escMd(live.channel.name)}\`   ·   Aguardando captura no Desktop`;
+    } else {
+      const dur = formatDurationShort((session.endedAt || Date.now()) - session.startedAt);
+      headerMd =
+        `## **${escMd(displayHost)}** encerrou a transmissão\n` +
+        `${ic('rc_voice')}**${escMd(live.server.name)}** · \`${escMd(live.channel.name)}\`   ·   ${escMd(streamTitle)} · ${dur}`;
+    }
+
+    const accent = session.status === 'live' ? BRAND_LIVE : session.status === 'waiting' ? BRAND_CYAN : BRAND_MUTED;
+    const container = new ContainerBuilder()
+      .setAccentColor(accent)
+      .addSectionComponents(
+        new SectionBuilder()
+          .addTextDisplayComponents(new TextDisplayBuilder().setContent(headerMd))
+          .setThumbnailAccessory(new ThumbnailBuilder().setURL(`attachment://${iconName}`).setDescription(live.server.name)),
+      );
+
+    // Full-bleed high-scale preview stage for live & waiting states
+    if (session.status !== 'ended') {
+      const stageBuf = await renderShareWidget({
+        status: session.status,
+        serverName: live.server.name,
+        serverIconBuffer: serverIconBuf,
+        channelName: live.channel.name,
+        hostName: displayHost,
+        hostAvatarSource: hostAvatarBuf || session.hostAvatarUrl || null,
+        streamTitle,
+        gameIconBuffer: gameIconBuf,
+        thumbBuffer: thumb?.data || null,
+        startedAt: session.startedAt,
+        endedAt: session.endedAt || undefined,
+        viewerCount: viewersCount,
+        participants: mapParticipantsForWidget(live.participants, bridge.resolveMediaBuffer),
+      });
+      files.push(new AttachmentBuilder(stageBuf, { name: stageName }));
+      container.addMediaGalleryComponents(
+        new MediaGalleryBuilder().addItems(
+          new MediaGalleryItemBuilder()
+            .setURL(`attachment://${stageName}`)
+            .setDescription(`${displayHost} — ${streamTitle}`),
+        ),
+      );
+    }
+
+    // Native participants bar
+    const count = live.participants.length;
+    const rosterLine = count
+      ? live.participants
+          .slice(0, 6)
+          .map(p => (p.screen ? `${ic('rc_live')}**${escMd(p.displayName)}**` : escMd(p.displayName)))
+          .join(', ') + (count > 6 ? ` e +${count - 6}` : '')
+      : 'Sala pronta — clique abaixo para entrar';
+
+    container
+      .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(
+          `${ic('rc_users')}**Na call (${count})** — ${rosterLine}\n` +
+          `-# ResenhaCast · ResenhaX${session.status === 'live' ? ' · Atualiza automaticamente enquanto a live estiver ativa' : ''}`,
+        ),
+      );
+
+    // ActionRow inside Container (native unified card!)
+    const row = new ActionRowBuilder<ButtonBuilder>();
+    if (session.status === 'live') {
+      row.addComponents(
+        makeBtn({
+          label: 'Assistir ao vivo',
+          icon: 'rc_play',
+          style: ButtonStyle.Link,
+          url: openUrl('watch', { s: session.serverId, c: session.channelId, u: session.resenhaUserId, ds: session.id }),
+        }),
+        makeBtn({
+          icon: 'rc_refresh',
+          fallbackLabel: 'Atualizar',
+          style: ButtonStyle.Secondary,
+          customId: `rcx:share:refresh:${session.id}`,
+        }),
+      );
+    } else if (session.status === 'ended') {
+      row.addComponents(
+        makeBtn({
+          label: 'Entrar na call',
+          icon: 'rc_headphones',
+          style: ButtonStyle.Link,
+          url: openUrl('call', { s: session.serverId, c: session.channelId }),
+        }),
+        makeBtn({
+          label: 'Abrir ResenhaCast',
+          icon: 'rc_brand',
+          style: ButtonStyle.Link,
+          url: openUrl('app'),
+        }),
+      );
+    } else {
+      row.addComponents(
+        makeBtn({
+          label: 'Assistir',
+          icon: 'rc_play',
+          style: ButtonStyle.Link,
+          url: openUrl('watch', { s: session.serverId, c: session.channelId, ds: session.id }),
+        }),
+        makeBtn({
+          label: 'Compartilhar',
+          icon: 'rc_screen',
+          style: ButtonStyle.Primary,
+          customId: `rcx:share:go:${session.id}`,
+        }),
+        makeBtn({
+          icon: 'rc_refresh',
+          fallbackLabel: 'Atualizar',
+          style: ButtonStyle.Secondary,
+          customId: `rcx:share:refresh:${session.id}`,
+        }),
+      );
+    }
+
+    container.addActionRowComponents(row);
+    return { components: [container], files, flags: MessageFlags.IsComponentsV2 as const };
   }
 
   async function pushShareEdit(session: ActiveShareSession) {
@@ -342,7 +466,6 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
     try {
       const live = bridge.getChannelLiveState(session.serverId, session.channelId);
       if (!live) return;
-      const png = await buildSharePng(session, live);
       const ch = await client.channels.fetch(session.discordChannelId).catch(() => null);
       if (!ch || !ch.isTextBased() || !('messages' in ch)) return;
       const msg = await ch.messages.fetch(session.messageId).catch(() => null);
@@ -350,13 +473,8 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
         shareSessions.delete(session.id);
         return;
       }
-      const file = new AttachmentBuilder(png, { name: `resenha-share-${Date.now()}.png` });
-      await msg.edit({
-        content: '',
-        embeds: [],
-        files: [file],
-        components: buildShareComponents(session),
-      });
+      const payload = await buildShareV2Payload(session, live);
+      await msg.edit(payload);
       session.lastEditAt = Date.now();
       if (session.status === 'ended') {
         shareSessions.delete(session.id);
@@ -384,34 +502,72 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
     session.timer.unref?.();
   }
 
-  async function buildCallPng(widget: ActiveCallWidget, live: DiscordChannelLiveState): Promise<Buffer> {
-    return await renderCallWidget({
-      serverName: live.server.name,
-      serverIconBuffer: bridge.resolveMediaBuffer(live.server.icon),
-      channelName: live.channel.name,
-      inviterName: widget.inviterName,
-      inviterAvatarSource: widget.inviterAvatarUrl || null,
-      participants: mapParticipantsForWidget(live.participants, bridge.resolveMediaBuffer),
-      cinemaTitle: live.cinemaActive ? live.cinemaTitle || 'Sessão ativa' : '',
-      radioStation: live.radioStation,
-    });
-  }
+  // ---- NATIVE COMPONENTS V2: /call ----
+  async function buildCallV2Payload(widget: ActiveCallWidget, live: DiscordChannelLiveState) {
+    const serverIconBuf = bridge.resolveMediaBuffer(live.server.icon);
+    const iconName = `srv-call-${Date.now()}.png`;
+    const serverThumbBuf = await renderServerThumb(serverIconBuf, live.server.name);
+    const files = [new AttachmentBuilder(serverThumbBuf, { name: iconName })];
 
-  function buildCallComponents(widget: ActiveCallWidget): ActionRowBuilder<ButtonBuilder>[] {
-    return [
-      new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder()
-          .setLabel('Entrar na call')
-          .setEmoji('🎧')
-          .setStyle(ButtonStyle.Link)
-          .setURL(openUrl('call', { s: widget.serverId, c: widget.channelId })),
-        new ButtonBuilder()
-          .setCustomId(`rcx:call:refresh:${widget.id}`)
-          .setLabel('Atualizar')
-          .setEmoji('🔄')
-          .setStyle(ButtonStyle.Secondary),
-      ),
+    const count = live.participants.length;
+    const liveCount = live.participants.filter(p => p.screen).length;
+    const metaParts: string[] = [
+      count === 0 ? 'Sala livre agora' : count === 1 ? '1 conectado' : `${count} conectados`,
     ];
+    if (liveCount > 0) metaParts.push(liveCount === 1 ? '1 live ativa' : `${liveCount} lives ativas`);
+    if (live.cinemaActive) metaParts.push(`Cineminha: ${live.cinemaTitle || 'ativo'}`);
+    if (live.radioStation) metaParts.push(`Radinho: ${live.radioStation}`);
+
+    const headerMd =
+      `## ${ic('rc_voice')}${escMd(live.channel.name)} · **${escMd(live.server.name)}**\n` +
+      `**${escMd(widget.inviterName)}** está convidando para uma call no ResenhaCast\n` +
+      `-# ${metaParts.join(' · ')}`;
+
+    let rosterMd: string;
+    if (count === 0) {
+      rosterMd = `Ninguém conectado ainda — clique em **Entrar na call** para abrir a sala direto no ResenhaCast Desktop.`;
+    } else {
+      const lines = live.participants.slice(0, 10).map(p => {
+        const iconTag = p.screen ? ic('rc_live') : (!p.mic || p.deafened) ? ic('rc_micoff') : ic('rc_mic');
+        let detail = 'Na call';
+        if (p.screen) detail = p.gameActivity?.name ? `Transmitindo \`${escMd(p.gameActivity.name)}\`` : 'Transmitindo tela';
+        else if (p.gameActivity?.name) detail = `Jogando \`${escMd(p.gameActivity.name)}\``;
+        else if (p.deafened) detail = 'Ensurdecido';
+        else if (!p.mic) detail = 'Mutado';
+        return `${iconTag}**${escMd(p.displayName)}** — ${detail}`;
+      });
+      if (count > 10) lines.push(`-# + ${count - 10} pessoas na chamada`);
+      rosterMd = lines.join('\n');
+    }
+
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      makeBtn({
+        label: 'Entrar na call',
+        icon: 'rc_headphones',
+        style: ButtonStyle.Link,
+        url: openUrl('call', { s: widget.serverId, c: widget.channelId }),
+      }),
+      makeBtn({
+        icon: 'rc_refresh',
+        fallbackLabel: 'Atualizar',
+        style: ButtonStyle.Secondary,
+        customId: `rcx:call:refresh:${widget.id}`,
+      }),
+    );
+
+    const container = new ContainerBuilder()
+      .setAccentColor(count > 0 ? BRAND_OK : BRAND_CYAN)
+      .addSectionComponents(
+        new SectionBuilder()
+          .addTextDisplayComponents(new TextDisplayBuilder().setContent(headerMd))
+          .setThumbnailAccessory(new ThumbnailBuilder().setURL(`attachment://${iconName}`).setDescription(live.server.name)),
+      )
+      .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent(rosterMd))
+      .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
+      .addActionRowComponents(row);
+
+    return { components: [container], files, flags: MessageFlags.IsComponentsV2 as const };
   }
 
   async function pushCallEdit(widget: ActiveCallWidget) {
@@ -424,7 +580,6 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
     try {
       const live = bridge.getChannelLiveState(widget.serverId, widget.channelId);
       if (!live) return;
-      const png = await buildCallPng(widget, live);
       const ch = await client.channels.fetch(widget.discordChannelId).catch(() => null);
       if (!ch || !ch.isTextBased() || !('messages' in ch)) return;
       const msg = await ch.messages.fetch(widget.messageId).catch(() => null);
@@ -432,13 +587,8 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
         callWidgets.delete(widget.id);
         return;
       }
-      const file = new AttachmentBuilder(png, { name: `resenha-call-${Date.now()}.png` });
-      await msg.edit({
-        content: '',
-        embeds: [],
-        files: [file],
-        components: buildCallComponents(widget),
-      });
+      const payload = await buildCallV2Payload(widget, live);
+      await msg.edit(payload);
       widget.lastEditAt = Date.now();
     } catch (err: any) {
       if (err?.code === 10008 || err?.code === 10003 || err?.code === 50001) {
@@ -478,7 +628,6 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
     }
 
     if (event.type === 'channel-update') {
-      // Update matching /share sessions
       for (const session of shareSessions.values()) {
         if (session.serverId !== event.serverId) continue;
         if (event.channelId && session.channelId !== event.channelId) continue;
@@ -489,7 +638,6 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
           let streamer = session.resenhaUserId
             ? live.participants.find(p => p.userId === session.resenhaUserId && p.screen)
             : undefined;
-          // Fallback: if host hasn't linked Discord yet and a user starts sharing right after /share in this channel
           if (!streamer && !session.resenhaUserId && Date.now() - session.createdAt < 10 * 60_000) {
             const boundUserIds = new Set(
               [...shareSessions.values()]
@@ -504,7 +652,6 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
             session.startedAt = Date.now();
             session.streamTitle = streamer.gameActivity?.name || streamer.screenLabel || 'Compartilhando tela';
             session.hasSeenThumb = streamer.hasThumb;
-            // Slight delay (2.2s) so the client's 1.5s initial thumbnail upload lands right in the first live render
             scheduleShareEdit(session, streamer.hasThumb ? 400 : 2200);
           } else if (event.reason === 'voice:join' || event.reason === 'voice:leave') {
             scheduleShareEdit(session);
@@ -532,7 +679,6 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
         }
       }
 
-      // Update matching /call widgets
       for (const widget of callWidgets.values()) {
         if (widget.serverId !== event.serverId) continue;
         if (event.channelId && widget.channelId !== event.channelId) continue;
@@ -541,7 +687,6 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
     }
   });
 
-  // Periodic sweep for expired sessions/widgets
   const sweepTimer = setInterval(() => {
     const now = Date.now();
     for (const [sid, s] of shareSessions) {
@@ -563,40 +708,55 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
   }, 60_000);
   sweepTimer.unref?.();
 
-  // ---- Config UI Builder ----
-  function buildConfigReply(
+  // ---- NATIVE COMPONENTS V2: /configurar ----
+  function buildConfigV2(
     discordUser: { id: string; username: string; displayName: string; avatarUrl: string },
     guildId: string | null,
     scope: 'guild' | 'personal',
-  ) {
+  ): ContainerBuilder {
     const effectiveScope: 'guild' | 'personal' = guildId ? scope : 'personal';
     const link = getUserLink(discordUser.id);
+
     if (!link) {
       const code = createLinkToken(discordUser, guildId || '');
       const linkUrl = `${appOrigin()}/discord/link/${code}`;
-      const embed = new EmbedBuilder()
-        .setColor(BRAND_CYAN)
-        .setTitle('🔗 Vincular conta do ResenhaCast')
-        .setDescription(
-          'Para configurar seu servidor e canal de voz principal (e usar `/share`, `/call` e seu `/cartinha` automaticamente), vincule sua conta do **ResenhaCast**:\n\n' +
-          '1. Clique em **Vincular conta ResenhaCast** abaixo.\n' +
-          '2. Confirme o vínculo (já dá para escolher o servidor e canal lá mesmo!).\n' +
-          '3. Se preferir escolher aqui no Discord, volte e clique em **Já vinculei, continuar**.',
+      return new ContainerBuilder()
+        .setAccentColor(BRAND_CYAN)
+        .addSectionComponents(
+          new SectionBuilder()
+            .addTextDisplayComponents(
+              new TextDisplayBuilder().setContent(
+                `## ${ic('rc_settings')}Vincular conta do ResenhaCast\n` +
+                'Conecte sua conta para configurar o servidor e canal principal de `/share`, `/call` e seu `/cartinha`.',
+              ),
+            )
+            .setButtonAccessory(
+              makeBtn({
+                label: 'Vincular conta',
+                icon: 'rc_link',
+                style: ButtonStyle.Link,
+                url: linkUrl,
+              }),
+            ),
         )
-        .setFooter({ text: 'ResenhaCast · ResenhaX · Código válido por 10 minutos' });
-      const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder()
-          .setLabel('Vincular conta ResenhaCast')
-          .setEmoji('🔗')
-          .setStyle(ButtonStyle.Link)
-          .setURL(linkUrl),
-        new ButtonBuilder()
-          .setCustomId(`rcx:cfg:continue:${effectiveScope}`)
-          .setLabel('Já vinculei, continuar')
-          .setEmoji('✅')
-          .setStyle(ButtonStyle.Primary),
-      );
-      return { embeds: [embed], components: [row] };
+        .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
+        .addTextDisplayComponents(
+          new TextDisplayBuilder().setContent(
+            '1. Clique em **Vincular conta** e confirme no ResenhaCast (já dá para escolher o servidor e canal lá).\n' +
+            '2. Ou volte aqui e clique em **Continuar no Discord** para selecionar pelos menus.\n' +
+            '-# ResenhaCast · ResenhaX · Código válido por 10 minutos',
+          ),
+        )
+        .addActionRowComponents(
+          new ActionRowBuilder<ButtonBuilder>().addComponents(
+            makeBtn({
+              label: 'Já vinculei, continuar',
+              icon: 'rc_refresh',
+              style: ButtonStyle.Primary,
+              customId: `rcx:cfg:continue:${effectiveScope}`,
+            }),
+          ),
+        );
     }
 
     const servers = bridge.listUserServersWithVoiceChannels(link.resenha_user_id).filter(s => s.channels.length > 0);
@@ -608,98 +768,161 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
       : null;
 
     const scopeLabel = effectiveScope === 'guild' ? 'Este servidor do Discord' : 'Apenas meu padrão pessoal';
-    const descLines = [
-      `👤 **Conta vinculada:** ${userSummary ? `**${userSummary.displayName}** (\`@${userSummary.username}\`)` : 'Vinculada'}`,
-      `🎯 **Editando:** ${scopeLabel}`,
-      '',
-      `🏠 **Padrão deste Discord:** ${gLive ? `**${gLive.server.name}** → 🔊 **${gLive.channel.name}**` : '_Não configurado_'}`,
-      `⭐ **Seu padrão pessoal:** ${pLive ? `**${pLive.server.name}** → 🔊 **${pLive.channel.name}**` : '_Usa o padrão do Discord_'}`,
-    ];
+    const accountLabel = userSummary ? `**${escMd(userSummary.displayName)}** (\`@${userSummary.username}\`)` : 'Vinculada';
 
-    if (!servers.length) {
-      descLines.push('', '⚠️ Você ainda não participa de nenhum servidor do ResenhaCast com canal de voz. Crie ou entre em um servidor primeiro!');
-    } else {
-      descLines.push('', 'Selecione abaixo o **servidor principal do ResenhaCast** para escolher o canal de voz:');
-    }
+    const container = new ContainerBuilder()
+      .setAccentColor(BRAND_CYAN)
+      .addSectionComponents(
+        new SectionBuilder()
+          .addTextDisplayComponents(
+            new TextDisplayBuilder().setContent(
+              `## ${ic('rc_settings')}Configurar ResenhaX\n` +
+              `Conta vinculada: ${accountLabel}`,
+            ),
+          )
+          .setButtonAccessory(
+            makeBtn({
+              label: 'Desvincular',
+              style: ButtonStyle.Danger,
+              customId: 'rcx:cfg:unlink',
+            }),
+          ),
+      )
+      .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(
+          `**Editando** — ${scopeLabel}\n` +
+          `**Padrão deste Discord** — ${gLive ? `**${escMd(gLive.server.name)}** · \`${escMd(gLive.channel.name)}\`` : '*Não configurado*'}\n` +
+          `**Seu padrão pessoal** — ${pLive ? `**${escMd(pLive.server.name)}** · \`${escMd(pLive.channel.name)}\`` : '*Usa o padrão do Discord*'}`,
+        ),
+      );
 
-    const embed = new EmbedBuilder()
-      .setColor(BRAND_CYAN)
-      .setTitle('⚙️ Configurar ResenhaX')
-      .setDescription(descLines.join('\n'))
-      .setFooter({ text: 'ResenhaCast · ResenhaX' });
-
-    const components: Array<ActionRowBuilder<StringSelectMenuBuilder> | ActionRowBuilder<ButtonBuilder>> = [];
     if (servers.length) {
-      const menu = new StringSelectMenuBuilder()
-        .setCustomId(`rcx:cfg:server:${effectiveScope}`)
-        .setPlaceholder('Escolha o servidor do ResenhaCast…')
-        .addOptions(
-          servers.slice(0, 25).map(s => ({
-            label: s.name.slice(0, 100),
-            description: `${s.channels.length} ${s.channels.length === 1 ? 'canal de voz' : 'canais de voz'}`,
-            value: s.id,
-          })),
-        );
-      components.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu));
-    }
-
-    const btnRow = new ActionRowBuilder<ButtonBuilder>();
-    if (guildId) {
-      const nextScope = effectiveScope === 'guild' ? 'personal' : 'guild';
-      btnRow.addComponents(
-        new ButtonBuilder()
-          .setCustomId(`rcx:cfg:continue:${nextScope}`)
-          .setLabel(nextScope === 'personal' ? 'Mudar para Padrão Pessoal' : 'Mudar para Este Discord')
-          .setEmoji('🔁')
-          .setStyle(ButtonStyle.Secondary),
+      container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+      container.addActionRowComponents(
+        new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+          new StringSelectMenuBuilder()
+            .setCustomId(`rcx:cfg:server:${effectiveScope}`)
+            .setPlaceholder('Escolha o servidor principal do ResenhaCast…')
+            .addOptions(
+              servers.slice(0, 25).map(s => ({
+                label: s.name.slice(0, 100),
+                description: `${s.channels.length} ${s.channels.length === 1 ? 'canal de voz' : 'canais de voz'}`,
+                value: s.id,
+              })),
+            ),
+        ),
+      );
+    } else {
+      container.addTextDisplayComponents(
+        new TextDisplayBuilder().setContent('-# Nenhum servidor do ResenhaCast com canal de voz encontrado nesta conta.'),
       );
     }
-    btnRow.addComponents(
-      new ButtonBuilder()
-        .setCustomId('rcx:cfg:unlink')
-        .setLabel('Desvincular conta')
-        .setEmoji('🔓')
-        .setStyle(ButtonStyle.Danger),
-    );
-    components.push(btnRow);
 
-    return { embeds: [embed], components };
+    if (guildId) {
+      const nextScope = effectiveScope === 'guild' ? 'personal' : 'guild';
+      container.addActionRowComponents(
+        new ActionRowBuilder<ButtonBuilder>().addComponents(
+          makeBtn({
+            label: nextScope === 'personal' ? 'Alternar para padrão pessoal' : 'Alternar para este Discord',
+            icon: 'rc_settings',
+            style: ButtonStyle.Secondary,
+            customId: `rcx:cfg:continue:${nextScope}`,
+          }),
+        ),
+      );
+    }
+
+    return container;
   }
 
-  function buildCartinhaComponents(nickname: string, profileUrl: string, pageIndex: number, totalPages: number) {
+  // ---- NATIVE COMPONENTS V2: /cartinha ----
+  async function buildCartinhaV2Payload(nickname: string, pageIndex: number, forceFresh: boolean) {
+    const { profile } = await bridge.cartinha.lookupPublic(nickname, forceFresh);
+    const totalPages = profile.keychainPages.length;
+    const safePage = totalPages ? ((pageIndex % totalPages) + totalPages) % totalPages : 0;
+    const png = await renderCartinhaWidget(
+      profile,
+      hash => bridge.cartinha.getAssetBuffer(profile.nickname, profile.playerKey, hash),
+      safePage,
+    );
+    const fileName = `cartinha-${profile.nickname}-${safePage}-${Date.now()}.png`;
+    const file = new AttachmentBuilder(png, { name: fileName });
+
+    const statsParts = [
+      `**${profile.stats.totalCards}** cartas`,
+      `**${profile.stats.totalCharacters}** personagens`,
+    ];
+    if (profile.stats.friendsCount !== null) statsParts.push(`**${profile.stats.friendsCount}** amigos`);
+    if (profile.completedWorks.length > 0) statsParts.push(`**${profile.completedWorks.length}** completas`);
+
+    const listeningLine = profile.listening?.track
+      ? `\n-# Ouvindo: ${escMd(profile.listening.track)}${profile.listening.artist ? ` — ${escMd(profile.listening.artist)}` : ''}`
+      : '';
+
     const row = new ActionRowBuilder<ButtonBuilder>();
     if (totalPages > 1) {
-      const prev = (pageIndex - 1 + totalPages) % totalPages;
-      const next = (pageIndex + 1) % totalPages;
+      const prev = (safePage - 1 + totalPages) % totalPages;
+      const next = (safePage + 1) % totalPages;
       row.addComponents(
-        new ButtonBuilder()
-          .setCustomId(`rcx:ct:page:${nickname}:${prev}`)
-          .setLabel('◀ Chaveiro')
-          .setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder()
-          .setCustomId(`rcx:ct:page:${nickname}:${next}`)
-          .setLabel('Chaveiro ▶')
-          .setStyle(ButtonStyle.Secondary),
+        makeBtn({
+          icon: 'rc_prev',
+          fallbackLabel: 'Anterior',
+          style: ButtonStyle.Secondary,
+          customId: `rcx:ct:page:${profile.nickname}:${prev}`,
+        }),
+        makeBtn({
+          icon: 'rc_next',
+          fallbackLabel: 'Próximo',
+          style: ButtonStyle.Secondary,
+          customId: `rcx:ct:page:${profile.nickname}:${next}`,
+        }),
       );
     }
     row.addComponents(
-      new ButtonBuilder()
-        .setCustomId(`rcx:ct:refresh:${nickname}:${pageIndex}`)
-        .setLabel('Atualizar')
-        .setEmoji('🔄')
-        .setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder()
-        .setLabel('Ver no Cartinha')
-        .setEmoji('🃏')
-        .setStyle(ButtonStyle.Link)
-        .setURL(profileUrl),
-      new ButtonBuilder()
-        .setLabel('ResenhaCast')
-        .setEmoji('🚀')
-        .setStyle(ButtonStyle.Link)
-        .setURL(openUrl('app')),
+      makeBtn({
+        label: 'Atualizar',
+        icon: 'rc_refresh',
+        style: ButtonStyle.Secondary,
+        customId: `rcx:ct:refresh:${profile.nickname}:${safePage}`,
+      }),
+      makeBtn({
+        label: 'ResenhaCast',
+        icon: 'rc_brand',
+        style: ButtonStyle.Link,
+        url: openUrl('app'),
+      }),
     );
-    return [row];
+
+    const container = new ContainerBuilder()
+      .setAccentColor(hexToInt(profile.profileColor?.from, BRAND_CYAN))
+      .addSectionComponents(
+        new SectionBuilder()
+          .addTextDisplayComponents(
+            new TextDisplayBuilder().setContent(
+              `## ${ic('rc_cards')}**${escMd(profile.displayName)}** \`@${profile.nickname}\`${profile.plus ? '  ·  `PLUS`' : ''}\n` +
+              `${statsParts.join('  ·  ')}${listeningLine}`,
+            ),
+          )
+          .setButtonAccessory(
+            makeBtn({
+              label: 'Abrir Cartinha',
+              icon: 'rc_external',
+              style: ButtonStyle.Link,
+              url: profile.profileUrl,
+            }),
+          ),
+      )
+      .addMediaGalleryComponents(
+        new MediaGalleryBuilder().addItems(
+          new MediaGalleryItemBuilder()
+            .setURL(`attachment://${fileName}`)
+            .setDescription(`Vitrine Cartinha de @${profile.nickname}`),
+        ),
+      )
+      .addActionRowComponents(row);
+
+    return { components: [container], files: [file], flags: MessageFlags.IsComponentsV2 as const };
   }
 
   // ---- Slash Command Handlers ----
@@ -709,7 +932,7 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
     if (name === 'configurar') {
       const rawScope = interaction.options.getString('escopo');
       const scope: 'guild' | 'personal' = rawScope === 'personal' ? 'personal' : 'guild';
-      const reply = buildConfigReply(
+      const container = buildConfigV2(
         {
           id: interaction.user.id,
           username: interaction.user.username,
@@ -719,28 +942,39 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
         interaction.guildId,
         scope,
       );
-      await interaction.reply({ ...reply, flags: MessageFlags.Ephemeral });
+      await interaction.reply({
+        components: [container],
+        flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
+      });
       return;
     }
 
     if (name === 'share') {
       const target = resolveTargetChannel(interaction.user.id, interaction.guildId);
       if (!target) {
-        const embed = new EmbedBuilder()
-          .setColor(BRAND_CYAN)
-          .setTitle('⚙️ Configure seu servidor primeiro')
-          .setDescription(
-            'Antes de usar `/share`, configure qual servidor e canal de voz do **ResenhaCast** você quer usar rodando **`/configurar`**.',
-          );
-        await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+        await interaction.reply({
+          components: [
+            simpleNoticeV2(
+              `${ic('rc_settings')}Configure seu servidor primeiro`,
+              'Antes de usar `/share`, escolha qual servidor e canal de voz do **ResenhaCast** você quer usar rodando **`/configurar`**.',
+            ),
+          ],
+          flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
+        });
         return;
       }
 
       const live = bridge.getChannelLiveState(target.serverId, target.channelId);
       if (!live) {
         await interaction.reply({
-          content: 'O canal configurado não existe mais no ResenhaCast. Rode `/configurar` novamente.',
-          flags: MessageFlags.Ephemeral,
+          components: [
+            simpleNoticeV2(
+              'Canal não encontrado',
+              'O canal configurado não existe mais no ResenhaCast. Rode **`/configurar`** para escolher outro.',
+              BRAND_LIVE,
+            ),
+          ],
+          flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
         });
         return;
       }
@@ -779,32 +1013,39 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
       };
       shareSessions.set(sessionId, session);
 
-      const png = await buildSharePng(session, live);
-      const file = new AttachmentBuilder(png, { name: `resenha-share.png` });
-      const sent = await interaction.editReply({
-        files: [file],
-        components: buildShareComponents(session),
-      });
+      const payload = await buildShareV2Payload(session, live);
+      const sent = await interaction.editReply(payload);
       session.messageId = sent.id;
 
-      // Immediately give ONLY the host a 1-click ephemeral launch link to start sharing in the Desktop app!
+      // Ephemeral 1-click host launch card (visible ONLY to the host)
       if (session.status === 'waiting') {
         const shareLaunchUrl = openUrl('share', {
           s: session.serverId,
           c: session.channelId,
           ds: session.id,
         });
-        const hostRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setLabel('Abrir ResenhaCast e Compartilhar')
-            .setEmoji('🖥️')
-            .setStyle(ButtonStyle.Link)
-            .setURL(shareLaunchUrl),
-        );
+        const hostCard = new ContainerBuilder()
+          .setAccentColor(BRAND_CYAN)
+          .addSectionComponents(
+            new SectionBuilder()
+              .addTextDisplayComponents(
+                new TextDisplayBuilder().setContent(
+                  `### ${ic('rc_screen')}Iniciar sua transmissão\n` +
+                  `Abra o **ResenhaCast Desktop** direto em **${escMd(live.server.name)} · \`${escMd(live.channel.name)}\`** já compartilhando tela.`,
+                ),
+              )
+              .setButtonAccessory(
+                makeBtn({
+                  label: 'Compartilhar agora',
+                  icon: 'rc_screen',
+                  style: ButtonStyle.Link,
+                  url: shareLaunchUrl,
+                }),
+              ),
+          );
         await interaction.followUp({
-          content: `Pronto, **${hostName}**! Clique abaixo para abrir o **ResenhaCast Desktop** já no canal **${live.channel.name}** (${live.server.name}) e compartilhar sua tela:`,
-          components: [hostRow],
-          flags: MessageFlags.Ephemeral,
+          components: [hostCard],
+          flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
         });
       }
       return;
@@ -813,21 +1054,29 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
     if (name === 'call') {
       const target = resolveTargetChannel(interaction.user.id, interaction.guildId);
       if (!target) {
-        const embed = new EmbedBuilder()
-          .setColor(BRAND_CYAN)
-          .setTitle('⚙️ Configure seu servidor primeiro')
-          .setDescription(
-            'Antes de usar `/call`, configure qual servidor e canal de voz do **ResenhaCast** você quer usar rodando **`/configurar`**.',
-          );
-        await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+        await interaction.reply({
+          components: [
+            simpleNoticeV2(
+              `${ic('rc_settings')}Configure seu servidor primeiro`,
+              'Antes de usar `/call`, escolha qual servidor e canal de voz do **ResenhaCast** você quer usar rodando **`/configurar`**.',
+            ),
+          ],
+          flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
+        });
         return;
       }
 
       const live = bridge.getChannelLiveState(target.serverId, target.channelId);
       if (!live) {
         await interaction.reply({
-          content: 'O canal configurado não existe mais no ResenhaCast. Rode `/configurar` novamente.',
-          flags: MessageFlags.Ephemeral,
+          components: [
+            simpleNoticeV2(
+              'Canal não encontrado',
+              'O canal configurado não existe mais no ResenhaCast. Rode **`/configurar`** novamente.',
+              BRAND_LIVE,
+            ),
+          ],
+          flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
         });
         return;
       }
@@ -854,12 +1103,8 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
       };
       callWidgets.set(widgetId, widget);
 
-      const png = await buildCallPng(widget, live);
-      const file = new AttachmentBuilder(png, { name: 'resenha-call.png' });
-      const sent = await interaction.editReply({
-        files: [file],
-        components: buildCallComponents(widget),
-      });
+      const payload = await buildCallV2Payload(widget, live);
+      const sent = await interaction.editReply(payload);
       widget.messageId = sent.id;
       return;
     }
@@ -871,8 +1116,13 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
         const linkedNick = link ? bridge.cartinha.getLinkedNickname(link.resenha_user_id) : null;
         if (!linkedNick) {
           await interaction.reply({
-            content: 'Informe um `@apelido` (ex.: `/cartinha apelido:@thore`) ou vincule sua conta do ResenhaCast + Cartinha usando `/configurar`.',
-            flags: MessageFlags.Ephemeral,
+            components: [
+              simpleNoticeV2(
+                `${ic('rc_cards')}Informe um perfil do Cartinha`,
+                'Use `/cartinha apelido:@alguem` ou vincule sua conta do ResenhaCast + Cartinha usando `/configurar`.',
+              ),
+            ],
+            flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
           });
           return;
         }
@@ -881,24 +1131,19 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
 
       await interaction.deferReply();
       try {
-        const { profile } = await bridge.cartinha.lookupPublic(rawNick, false);
-        const png = await renderCartinhaWidget(
-          profile,
-          hash => bridge.cartinha.getAssetBuffer(profile.nickname, profile.playerKey, hash),
-          0,
-        );
-        const file = new AttachmentBuilder(png, { name: `cartinha-${profile.nickname}.png` });
-        await interaction.editReply({
-          files: [file],
-          components: buildCartinhaComponents(profile.nickname, profile.profileUrl, 0, profile.keychainPages.length),
-        });
+        const payload = await buildCartinhaV2Payload(rawNick, 0, false);
+        await interaction.editReply(payload);
       } catch (err: any) {
-        const msg = err?.message || 'Não foi possível carregar este perfil do Cartinha agora.';
-        const embed = new EmbedBuilder()
-          .setColor(BRAND_ERR)
-          .setTitle('🃏 Cartinha')
-          .setDescription(msg);
-        await interaction.editReply({ embeds: [embed] });
+        await interaction.editReply({
+          components: [
+            simpleNoticeV2(
+              `${ic('rc_cards')}Cartinha`,
+              err?.message || 'Não foi possível carregar este perfil do Cartinha agora.',
+              BRAND_LIVE,
+            ),
+          ],
+          flags: MessageFlags.IsComponentsV2,
+        });
       }
       return;
     }
@@ -910,23 +1155,49 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
       }
       const file = new AttachmentBuilder(promoBufferCache, { name: 'resenhacast.png' });
       const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder()
-          .setLabel('Abrir no App')
-          .setEmoji('🚀')
-          .setStyle(ButtonStyle.Link)
-          .setURL(openUrl('app')),
-        new ButtonBuilder()
-          .setLabel('Acessar site')
-          .setEmoji('🌐')
-          .setStyle(ButtonStyle.Link)
-          .setURL(appOrigin()),
-        new ButtonBuilder()
-          .setLabel('Baixar App Windows')
-          .setEmoji('⬇️')
-          .setStyle(ButtonStyle.Link)
-          .setURL(`${appOrigin()}/api/desktop/download`),
+        makeBtn({
+          label: 'Abrir no App',
+          icon: 'rc_brand',
+          style: ButtonStyle.Link,
+          url: openUrl('app'),
+        }),
+        makeBtn({
+          label: 'Acessar site',
+          icon: 'rc_external',
+          style: ButtonStyle.Link,
+          url: appOrigin(),
+        }),
+        makeBtn({
+          label: 'Baixar Windows',
+          icon: 'rc_download',
+          style: ButtonStyle.Link,
+          url: `${appOrigin()}/api/desktop/download`,
+        }),
       );
-      await interaction.editReply({ files: [file], components: [row] });
+      const container = new ContainerBuilder()
+        .setAccentColor(BRAND_CYAN)
+        .addMediaGalleryComponents(
+          new MediaGalleryBuilder().addItems(
+            new MediaGalleryItemBuilder()
+              .setURL('attachment://resenhacast.png')
+              .setDescription('ResenhaCast — Compartilha e resenha.'),
+          ),
+        )
+        .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
+        .addTextDisplayComponents(
+          new TextDisplayBuilder().setContent(
+            '### Venha fazer parte do ResenhaCast\n' +
+            'Comunidades privadas feitas para o seu squad — voz de baixa latência com RNNoise gratuito, lives em 1080p60 sem pesar no jogo, Cineminha e Radinho sincronizados e integração nativa com o Cartinha.\n' +
+            '-# Disponível para Windows, Web e iOS · app.resenhacast.online',
+          ),
+        )
+        .addActionRowComponents(row);
+
+      await interaction.editReply({
+        components: [container],
+        files: [file],
+        flags: MessageFlags.IsComponentsV2,
+      });
       return;
     }
   }
@@ -937,7 +1208,7 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
 
     if (id.startsWith('rcx:cfg:continue:')) {
       const scope = id.endsWith(':personal') ? 'personal' : 'guild';
-      const reply = buildConfigReply(
+      const container = buildConfigV2(
         {
           id: interaction.user.id,
           username: interaction.user.username,
@@ -947,17 +1218,22 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
         interaction.guildId,
         scope,
       );
-      await interaction.update(reply);
+      await interaction.update({ components: [container], flags: MessageFlags.IsComponentsV2 });
       return;
     }
 
     if (id === 'rcx:cfg:unlink') {
       run('DELETE FROM discord_user_links WHERE discord_user_id=?', interaction.user.id);
-      const embed = new EmbedBuilder()
-        .setColor(BRAND_OK)
-        .setTitle('🔓 Conta desvinculada')
-        .setDescription('Sua conta do ResenhaCast foi desvinculada deste Discord. Rode `/configurar` quando quiser vincular novamente.');
-      await interaction.update({ embeds: [embed], components: [] });
+      await interaction.update({
+        components: [
+          simpleNoticeV2(
+            'Conta desvinculada',
+            'Sua conta do ResenhaCast foi desvinculada deste Discord. Rode `/configurar` quando quiser vincular novamente.',
+            BRAND_OK,
+          ),
+        ],
+        flags: MessageFlags.IsComponentsV2,
+      });
       return;
     }
 
@@ -966,30 +1242,45 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
       const session = shareSessions.get(sessionId);
       if (!session) {
         await interaction.reply({
-          content: 'Esta sessão de `/share` já expirou. Use `/share` novamente para criar uma nova!',
-          flags: MessageFlags.Ephemeral,
+          components: [simpleNoticeV2('Sessão expirada', 'Use `/share` novamente para iniciar uma nova transmissão.')],
+          flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
         });
         return;
       }
       if (interaction.user.id !== session.hostDiscordId) {
         await interaction.reply({
-          content: `Apenas **${session.hostName}** pode iniciar esta transmissão! Clique em **▶️ Assistir** para abrir a live no ResenhaCast.`,
-          flags: MessageFlags.Ephemeral,
+          components: [
+            simpleNoticeV2(
+              'Apenas o autor pode iniciar',
+              `Somente **${escMd(session.hostName)}** pode iniciar esta transmissão. Clique em **Assistir** para acompanhar no ResenhaCast.`,
+            ),
+          ],
+          flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
         });
         return;
       }
       const url = openUrl('share', { s: session.serverId, c: session.channelId, ds: session.id });
-      const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder()
-          .setLabel('Abrir ResenhaCast e Compartilhar')
-          .setEmoji('🖥️')
-          .setStyle(ButtonStyle.Link)
-          .setURL(url),
-      );
+      const card = new ContainerBuilder()
+        .setAccentColor(BRAND_CYAN)
+        .addSectionComponents(
+          new SectionBuilder()
+            .addTextDisplayComponents(
+              new TextDisplayBuilder().setContent(
+                `### ${ic('rc_screen')}Abrir no ResenhaCast Desktop\nClique ao lado para entrar na call já compartilhando sua tela.`,
+              ),
+            )
+            .setButtonAccessory(
+              makeBtn({
+                label: 'Compartilhar agora',
+                icon: 'rc_screen',
+                style: ButtonStyle.Link,
+                url,
+              }),
+            ),
+        );
       await interaction.reply({
-        content: 'Clique abaixo para abrir o **ResenhaCast Desktop** já compartilhando tela no canal configurado:',
-        components: [row],
-        flags: MessageFlags.Ephemeral,
+        components: [card],
+        flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
       });
       return;
     }
@@ -998,7 +1289,10 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
       const sessionId = id.slice('rcx:share:refresh:'.length);
       const session = shareSessions.get(sessionId);
       if (!session) {
-        await interaction.reply({ content: 'Esta transmissão já foi encerrada.', flags: MessageFlags.Ephemeral });
+        await interaction.reply({
+          components: [simpleNoticeV2('Transmissão encerrada', 'Esta live já foi finalizada.')],
+          flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
+        });
         return;
       }
       await interaction.deferUpdate();
@@ -1010,7 +1304,10 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
       const widgetId = id.slice('rcx:call:refresh:'.length);
       const widget = callWidgets.get(widgetId);
       if (!widget) {
-        await interaction.reply({ content: 'Este convite expirou. Use `/call` para gerar um novo card!', flags: MessageFlags.Ephemeral });
+        await interaction.reply({
+          components: [simpleNoticeV2('Convite expirado', 'Use `/call` novamente para gerar um novo card ao vivo.')],
+          flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
+        });
         return;
       }
       await interaction.deferUpdate();
@@ -1020,27 +1317,20 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
 
     if (id.startsWith('rcx:ct:page:') || id.startsWith('rcx:ct:refresh:')) {
       const isRefresh = id.startsWith('rcx:ct:refresh:');
-      const parts = id.split(':'); // rcx : ct : page|refresh : nickname : pageIdx
+      const parts = id.split(':');
       const nickname = parts[3] || '';
       const pageIdx = Math.max(0, Number(parts[4] || 0) || 0);
       if (!nickname) return;
       await interaction.deferUpdate();
       try {
-        const { profile } = await bridge.cartinha.lookupPublic(nickname, isRefresh);
-        const png = await renderCartinhaWidget(
-          profile,
-          hash => bridge.cartinha.getAssetBuffer(profile.nickname, profile.playerKey, hash),
-          pageIdx,
-        );
-        const file = new AttachmentBuilder(png, { name: `cartinha-${profile.nickname}-${pageIdx}.png` });
-        await interaction.editReply({
-          files: [file],
-          components: buildCartinhaComponents(profile.nickname, profile.profileUrl, pageIdx, profile.keychainPages.length),
-        });
+        const payload = await buildCartinhaV2Payload(nickname, pageIdx, isRefresh);
+        await interaction.editReply(payload);
       } catch (err: any) {
         await interaction.followUp({
-          content: err?.message || 'Não foi possível atualizar este perfil do Cartinha agora.',
-          flags: MessageFlags.Ephemeral,
+          components: [
+            simpleNoticeV2('Cartinha', err?.message || 'Não foi possível atualizar este perfil agora.', BRAND_LIVE),
+          ],
+          flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
         });
       }
       return;
@@ -1052,7 +1342,10 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
     const id = interaction.customId;
     const link = getUserLink(interaction.user.id);
     if (!link) {
-      await interaction.reply({ content: 'Vincule sua conta primeiro com `/configurar`.', flags: MessageFlags.Ephemeral });
+      await interaction.reply({
+        components: [simpleNoticeV2('Conta não vinculada', 'Rode `/configurar` para vincular sua conta primeiro.')],
+        flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
+      });
       return;
     }
 
@@ -1062,44 +1355,59 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
       const servers = bridge.listUserServersWithVoiceChannels(link.resenha_user_id);
       const srv = servers.find(s => s.id === serverId);
       if (!srv || !srv.channels.length) {
-        await interaction.reply({ content: 'Servidor ou canais de voz não encontrados.', flags: MessageFlags.Ephemeral });
+        await interaction.reply({
+          components: [simpleNoticeV2('Servidor indisponível', 'Nenhum canal de voz encontrado nesse servidor.', BRAND_LIVE)],
+          flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
+        });
         return;
       }
 
-      const embed = new EmbedBuilder()
-        .setColor(BRAND_CYAN)
-        .setTitle(`🔊 Escolha o canal de voz em ${srv.name}`)
-        .setDescription('Esse será o canal aberto automaticamente quando alguém usar `/share` ou `/call`.');
-      const menu = new StringSelectMenuBuilder()
-        .setCustomId(`rcx:cfg:channel:${scope}:${srv.id}`)
-        .setPlaceholder('Escolha o canal de voz principal…')
-        .addOptions(
-          srv.channels.slice(0, 25).map(c => ({
-            label: c.name.slice(0, 100),
-            description: `Canal de voz em ${srv.name}`.slice(0, 100),
-            value: c.id,
-          })),
+      const container = new ContainerBuilder()
+        .setAccentColor(BRAND_CYAN)
+        .addTextDisplayComponents(
+          new TextDisplayBuilder().setContent(
+            `## ${ic('rc_voice')}Canal de voz em ${escMd(srv.name)}\n` +
+            'Escolha o canal aberto automaticamente quando alguém usar `/share` ou `/call`.',
+          ),
+        )
+        .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
+        .addActionRowComponents(
+          new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+            new StringSelectMenuBuilder()
+              .setCustomId(`rcx:cfg:channel:${scope}:${srv.id}`)
+              .setPlaceholder('Escolha o canal de voz principal…')
+              .addOptions(
+                srv.channels.slice(0, 25).map(c => ({
+                  label: c.name.slice(0, 100),
+                  description: `Canal de voz em ${srv.name}`.slice(0, 100),
+                  value: c.id,
+                })),
+              ),
+          ),
         );
-      await interaction.update({
-        embeds: [embed],
-        components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)],
-      });
+      await interaction.update({ components: [container], flags: MessageFlags.IsComponentsV2 });
       return;
     }
 
     if (id.startsWith('rcx:cfg:channel:')) {
-      const parts = id.split(':'); // rcx : cfg : channel : scope : serverId
+      const parts = id.split(':');
       const scope = parts[3] === 'personal' ? 'personal' : 'guild';
       const serverId = parts[4];
       const channelId = interaction.values[0];
 
       if (!bridge.isMember(link.resenha_user_id, serverId)) {
-        await interaction.reply({ content: 'Você não tem acesso a esse servidor do ResenhaCast.', flags: MessageFlags.Ephemeral });
+        await interaction.reply({
+          components: [simpleNoticeV2('Sem acesso', 'Você não participa mais desse servidor do ResenhaCast.', BRAND_LIVE)],
+          flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
+        });
         return;
       }
       const live = bridge.getChannelLiveState(serverId, channelId);
       if (!live) {
-        await interaction.reply({ content: 'Canal de voz inválido.', flags: MessageFlags.Ephemeral });
+        await interaction.reply({
+          components: [simpleNoticeV2('Canal inválido', 'Esse canal de voz não existe mais.', BRAND_LIVE)],
+          flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
+        });
         return;
       }
 
@@ -1136,17 +1444,18 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
         );
       }
 
-      const embed = new EmbedBuilder()
-        .setColor(BRAND_OK)
-        .setTitle('✅ ResenhaX configurado!')
-        .setDescription(
-          `🏠 **Servidor:** ${live.server.name}\n` +
-          `🔊 **Canal de voz:** ${live.channel.name}\n` +
-          `🎯 **Escopo:** ${scope === 'guild' && interaction.guildId ? 'Este servidor do Discord' : 'Seu padrão pessoal'}\n\n` +
-          'Tudo pronto! Agora é só mandar **`/share`**, **`/call`**, **`/cartinha`** ou **`/resenha`**.',
-        )
-        .setFooter({ text: 'ResenhaCast · ResenhaX' });
-      await interaction.update({ embeds: [embed], components: [] });
+      const container = new ContainerBuilder()
+        .setAccentColor(BRAND_OK)
+        .addTextDisplayComponents(
+          new TextDisplayBuilder().setContent(
+            `## ResenhaX configurado\n` +
+            `**Servidor** — ${escMd(live.server.name)}\n` +
+            `**Canal de voz** — \`${escMd(live.channel.name)}\`\n` +
+            `**Escopo** — ${scope === 'guild' && interaction.guildId ? 'Este servidor do Discord' : 'Seu padrão pessoal'}\n\n` +
+            '-# Pronto para usar /share, /call, /cartinha e /resenha.',
+          ),
+        );
+      await interaction.update({ components: [container], flags: MessageFlags.IsComponentsV2 });
       return;
     }
   }
@@ -1160,10 +1469,11 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
       console.error('[ResenhaX] Erro em interação:', err?.message || err);
       try {
         if (interaction.isRepliable()) {
+          const errCard = simpleNoticeV2('Erro inesperado', 'Não foi possível processar esse comando agora.', BRAND_LIVE);
           if (interaction.deferred || interaction.replied) {
-            await interaction.followUp({ content: 'Ops, algo falhou ao processar esse comando.', flags: MessageFlags.Ephemeral });
+            await interaction.followUp({ components: [errCard], flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral });
           } else {
-            await interaction.reply({ content: 'Ops, algo falhou ao processar esse comando.', flags: MessageFlags.Ephemeral });
+            await interaction.reply({ components: [errCard], flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral });
           }
         }
       } catch {}
@@ -1176,6 +1486,8 @@ export function startDiscordBot(bridge: DiscordBridge): { stop: () => Promise<vo
       status: 'online',
       activities: [{ name: 'ResenhaCast · /share', type: ActivityType.Watching }],
     });
+
+    icons = await syncApplicationIcons(readyClient);
 
     try {
       const appId = (process.env.DISCORD_CLIENT_ID || readyClient.application.id).trim();

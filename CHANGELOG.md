@@ -1,5 +1,11 @@
 # Histórico
 
+## 02/01/2027 — Redesign nativo Discord Components V2 + Ícones Minimalistas no ResenhaX (Web/Bot)
+
+- Migrados todos os comandos do bot **ResenhaX** (`/share`, `/call`, `/configurar`, `/cartinha` e `/resenha`) para **Discord Components V2 nativos** (`ContainerBuilder`, `SectionBuilder`, `ThumbnailBuilder`, `MediaGalleryBuilder`, `SeparatorBuilder` e `ActionRowBuilder` integrado), garantindo tipografia nativa legível em desktop e celular, timestamps relativos ao vivo (`<t:...:R>`) e menus de configuração nativos.
+- Substituídos todos os emojis Unicode por **18 ícones vetoriais minimalistas** gerados em `server/src/discordIcons.ts` e sincronizados automaticamente como Application Emojis do bot.
+- Redesenho editorial anti-slop em `server/src/discordRender.ts`: prévia do `/share` ao vivo agora ocupa **100% da largura (1280×720 full-bleed)** com HUD limpo de alta legibilidade, cartão do `/cartinha` com escala ampliada (`1160×640`) e banner editorial do `/resenha` (`1200×460`). Sem alteração no cliente Desktop (`1.0.57`), iOS (`1.0.40`) ou schema do banco (v17).
+
 ## 02/01/2027 — Web, Desktop Windows 1.0.57 e iOS 1.0.40 (41) • Bot ResenhaX no Discord, Deep-link Desktop, Spotify/Last.fm e melhorias de captura
 
 - **Bot ResenhaX no Discord + protocolo `resenhacast://` (Migration 17):**
