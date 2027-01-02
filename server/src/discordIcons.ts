@@ -24,7 +24,9 @@ export type IconName =
   | 'rc_cards'
   | 'rc_prev'
   | 'rc_next'
-  | 'rc_external';
+  | 'rc_external'
+  | 'rc_clock'
+  | 'rc_sparkle';
 
 const STROKE_LIGHT = '#E6EAF2';
 const STROKE_CYAN = '#39B9EB';
@@ -296,6 +298,42 @@ export async function renderMinimalIcon(name: IconName): Promise<Buffer> {
       ctx.stroke();
       break;
     }
+    case 'rc_clock': {
+      setupStroke(ctx, STROKE_CYAN, 10);
+      ctx.beginPath();
+      ctx.arc(64, 64, 42, 0, Math.PI * 2);
+      ctx.stroke();
+      setupStroke(ctx, STROKE_LIGHT, 10);
+      ctx.beginPath();
+      ctx.moveTo(64, 38);
+      ctx.lineTo(64, 64);
+      ctx.lineTo(84, 74);
+      ctx.stroke();
+      break;
+    }
+    case 'rc_sparkle': {
+      // Minimalist 4-point editorial star + tiny accent star
+      ctx.fillStyle = STROKE_LIGHT;
+      ctx.beginPath();
+      ctx.moveTo(58, 18);
+      ctx.quadraticCurveTo(58, 56, 96, 56);
+      ctx.quadraticCurveTo(58, 56, 58, 94);
+      ctx.quadraticCurveTo(58, 56, 20, 56);
+      ctx.quadraticCurveTo(58, 56, 58, 18);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = STROKE_CYAN;
+      ctx.beginPath();
+      ctx.moveTo(94, 72);
+      ctx.quadraticCurveTo(94, 90, 112, 90);
+      ctx.quadraticCurveTo(94, 90, 94, 108);
+      ctx.quadraticCurveTo(94, 90, 76, 90);
+      ctx.quadraticCurveTo(94, 90, 94, 72);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
   }
 
   return c.toBuffer('image/png');
@@ -320,6 +358,8 @@ export const ALL_ICON_NAMES: IconName[] = [
   'rc_prev',
   'rc_next',
   'rc_external',
+  'rc_clock',
+  'rc_sparkle',
 ];
 
 export interface IconRegistry {

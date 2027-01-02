@@ -43,11 +43,14 @@ import {
 } from './discordIcons.js';
 import {
   CARTINHA_RESET_HOURS,
-  renderCartinhaResetBanner,
+  computeCartinhaWindowStatus,
+  renderCartinhaResetBannerWithMeta,
   renderCartinhaWidget,
+  renderCartinhaWindowGif,
   renderResenhaPromoWidget,
   renderServerThumb,
   renderShareWidget,
+  type CartinhaWindowStatus,
 } from './discordRender.js';
 
 const BRAND_CYAN = 0x39b9eb;
@@ -186,6 +189,9 @@ export const RESENHAX_SLASH_COMMANDS = [
     .setName('cartinha-aviso')
     .setDescription('Configura os avisos automáticos de reset do Cartinha (00h, 08h, 14h e 20h BRT)'),
   new SlashCommandBuilder()
+    .setName('janela')
+    .setDescription('Mostra a prévia animada e o timer em tempo real até a próxima janela do Cartinha'),
+  new SlashCommandBuilder()
     .setName('resenha')
     .setDescription('Apresenta o ResenhaCast com links para abrir no app, criar conta ou baixar'),
 ];
@@ -204,6 +210,7 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
   let icons: IconRegistry = createEmptyIconRegistry();
   const shareSessions = new Map<string, ActiveShareSession>();
   const callWidgets = new Map<string, ActiveCallWidget>();
+  const liveJanelaTimers = new Map<string, ReturnType<typeof setInterval>>();
   let promoBufferCache: Buffer | null = null;
 
   const ic = (name: IconName): string => {
@@ -290,22 +297,23 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
     isTest?: boolean;
   }) {
     const next = nextCartinhaWindowUnix();
-    const bannerBuf = await renderCartinhaResetBanner(opts.windowHour ?? null);
+    const rendered = await renderCartinhaResetBannerWithMeta(opts.windowHour ?? null);
     const fileName = `cartinha-reset-${Date.now()}.png`;
-    const file = new AttachmentBuilder(bannerBuf, { name: fileName });
+    const file = new AttachmentBuilder(rendered.buffer, { name: fileName });
 
     const windowLabel = typeof opts.windowHour === 'number'
       ? `Janela das **${String(opts.windowHour).padStart(2, '0')}:00**`
       : 'Janela liberada';
     const mentionPrefix = opts.roleId ? `<@&${opts.roleId}> ` : '';
+    const charCredit = rendered.character ? ` · ${rendered.character.name} (${rendered.character.work})` : '';
 
     const container = new ContainerBuilder()
-      .setAccentColor(BRAND_VIOLET)
+      .setAccentColor(hexToInt(rendered.character?.accent, BRAND_VIOLET))
       .addTextDisplayComponents(
         new TextDisplayBuilder().setContent(
           `## ${ic('rc_cards')}**Cartinha resetou!** · ${windowLabel}${opts.isTest ? ' *(teste)*' : ''}\n` +
           `${mentionPrefix}Vá resgatar os seus pacotes e os seus selinhos — os cooldowns acabaram de virar.\n` +
-          `-# Janelas oficiais: 00:00 · 08:00 · 14:00 · 20:00 (Brasília) · Próxima janela <t:${next.unix}:R>`,
+          `-# Janelas oficiais: 00:00 · 08:00 · 14:00 · 20:00 (Brasília) · Próxima janela <t:${next.unix}:R>${charCredit}`,
         ),
       )
       .addMediaGalleryComponents(
@@ -324,6 +332,12 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
             url: 'https://cartinha.net',
           }),
           makeBtn({
+            label: 'Ver próxima janela',
+            icon: 'rc_clock',
+            style: ButtonStyle.Secondary,
+            customId: 'rcx:jan:reroll',
+          }),
+          makeBtn({
             label: 'Abrir ResenhaCast',
             icon: 'rc_brand',
             style: ButtonStyle.Link,
@@ -338,6 +352,130 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
       flags: MessageFlags.IsComponentsV2 as const,
       allowedMentions: opts.roleId ? { roles: [opts.roleId] } : { parse: [] as const },
     };
+  }
+
+  // ---- NATIVE COMPONENTS V2: /janela (Animated GIF + Real-Time Countdown) ----
+  function buildJanelaContainer(opts: {
+    status: CartinhaWindowStatus;
+    fileName: string;
+    character: { id: string; name: string; work: string; accent: string } | null;
+  }): ContainerBuilder {
+    const { status, fileName, character } = opts;
+    const charLine = character ? ` · **${escMd(character.name)}** *(${escMd(character.work)})*` : '';
+    const charId = character?.id || '';
+
+    return new ContainerBuilder()
+      .setAccentColor(hexToInt(character?.accent, BRAND_VIOLET))
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(
+          `## ${ic('rc_clock')}Próxima janela do Cartinha · **${status.nextHourLabel}**\n` +
+          `Faltam **\`${status.remainingClock}\`** · Reset <t:${status.nextUnix}:R> *(às <t:${status.nextUnix}:t>)*\n` +
+          `-# ${status.proximityLabel} · Ciclo ${status.prevHourLabel} → ${status.nextHourLabel} (${status.percentInSegment}%)${charLine}`,
+        ),
+      )
+      .addMediaGalleryComponents(
+        new MediaGalleryBuilder().addItems(
+          new MediaGalleryItemBuilder()
+            .setURL(`attachment://${fileName}`)
+            .setDescription(`Próxima janela do Cartinha às ${status.nextHourLabel} — faltam ${status.remainingHuman}`),
+        ),
+      )
+      .addActionRowComponents(
+        new ActionRowBuilder<ButtonBuilder>().addComponents(
+          makeBtn({
+            label: 'Atualizar',
+            icon: 'rc_refresh',
+            style: ButtonStyle.Secondary,
+            customId: `rcx:jan:refresh:${charId}`,
+          }),
+          makeBtn({
+            label: 'Outro personagem',
+            icon: 'rc_sparkle',
+            style: ButtonStyle.Primary,
+            customId: 'rcx:jan:reroll',
+          }),
+          makeBtn({
+            label: 'Abrir Cartinha',
+            icon: 'rc_external',
+            style: ButtonStyle.Link,
+            url: 'https://cartinha.net',
+          }),
+        ),
+      );
+  }
+
+  async function buildJanelaV2Payload(preferCharId?: string) {
+    const rendered = await renderCartinhaWindowGif({ preferCharId });
+    const fileName = `cartinha-janela-${Date.now()}.gif`;
+    const file = new AttachmentBuilder(rendered.buffer, { name: fileName });
+    const container = buildJanelaContainer({
+      status: rendered.status,
+      fileName,
+      character: rendered.character,
+    });
+    return {
+      payload: {
+        components: [container],
+        files: [file],
+        flags: MessageFlags.IsComponentsV2 as const,
+      },
+      fileName,
+      character: rendered.character,
+    };
+  }
+
+  function startJanelaLiveTicker(
+    channelId: string,
+    messageId: string,
+    fileName: string,
+    character: { id: string; name: string; work: string; accent: string } | null,
+  ) {
+    const prev = liveJanelaTimers.get(messageId);
+    if (prev) clearInterval(prev);
+
+    let ticks = 0;
+    const MAX_TICKS = 12; // Updates every 10s for 2 minutes; Discord <t:...:R> stays live forever after
+    const timer = setInterval(() => {
+      ticks++;
+      if (ticks > MAX_TICKS) {
+        clearInterval(timer);
+        liveJanelaTimers.delete(messageId);
+        return;
+      }
+      void (async () => {
+        try {
+          const ch = await client.channels.fetch(channelId).catch(() => null);
+          if (!ch || !ch.isTextBased() || !('messages' in ch)) {
+            clearInterval(timer);
+            liveJanelaTimers.delete(messageId);
+            return;
+          }
+          const msg = await ch.messages.fetch(messageId).catch(() => null);
+          if (!msg) {
+            clearInterval(timer);
+            liveJanelaTimers.delete(messageId);
+            return;
+          }
+          const freshStatus = computeCartinhaWindowStatus();
+          const container = buildJanelaContainer({
+            status: freshStatus,
+            fileName,
+            character,
+          });
+          await msg.edit({
+            components: [container],
+            flags: MessageFlags.IsComponentsV2,
+          });
+        } catch (err: any) {
+          if (err?.code === 10008 || err?.code === 10003 || err?.code === 50001) {
+            clearInterval(timer);
+            liveJanelaTimers.delete(messageId);
+          }
+        }
+      })();
+    }, 10_000);
+    timer.unref?.();
+    liveJanelaTimers.set(messageId, timer);
   }
 
   async function buildCartinhaAlertConfigV2(guild: Guild, fallbackChannelId: string): Promise<ContainerBuilder> {
@@ -358,7 +496,7 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
           .addTextDisplayComponents(
             new TextDisplayBuilder().setContent(
               `## ${ic('rc_cards')}Avisos de Reset do Cartinha\n` +
-              'Envia o banner da Frieren marcando o cargo escolhido em todas as janelas oficiais.',
+              'Envia um banner com personagem aleatório marcando o cargo escolhido em todas as janelas oficiais.',
             ),
           )
           .setButtonAccessory(
@@ -1386,6 +1524,14 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
       return;
     }
 
+    if (name === 'janela') {
+      await interaction.deferReply();
+      const built = await buildJanelaV2Payload();
+      const sent = await interaction.editReply(built.payload);
+      startJanelaLiveTicker(interaction.channelId, sent.id, built.fileName, built.character);
+      return;
+    }
+
     if (name === 'resenha') {
       await interaction.deferReply();
       if (!promoBufferCache) {
@@ -1600,6 +1746,25 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
         components: [simpleNoticeV2('Aviso de teste enviado', `Enviei a prévia em <#${chId}>${roleId ? ` marcando <@&${roleId}>` : ''}.`, BRAND_OK)],
         flags: MessageFlags.IsComponentsV2,
       });
+      return;
+    }
+
+    if (id === 'rcx:jan:reroll' || id.startsWith('rcx:jan:refresh:')) {
+      const preferCharId = id.startsWith('rcx:jan:refresh:') ? id.slice('rcx:jan:refresh:'.length) : '';
+      // If clicked from a reset alert ("Ver próxima janela"), reply with a new /janela card;
+      // if clicked on an existing /janela card, update it in place!
+      const isExistingJanela = interaction.message.attachments.some(a => a.name.startsWith('cartinha-janela-'));
+      if (isExistingJanela) {
+        await interaction.deferUpdate();
+        const built = await buildJanelaV2Payload(preferCharId || undefined);
+        await interaction.editReply(built.payload);
+        startJanelaLiveTicker(interaction.channelId, interaction.message.id, built.fileName, built.character);
+      } else {
+        await interaction.deferReply();
+        const built = await buildJanelaV2Payload();
+        const sent = await interaction.editReply(built.payload);
+        startJanelaLiveTicker(interaction.channelId, sent.id, built.fileName, built.character);
+      }
       return;
     }
 
@@ -1831,8 +1996,10 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
       unsubscribeBridge();
       for (const s of shareSessions.values()) if (s.timer) clearTimeout(s.timer);
       for (const w of callWidgets.values()) if (w.timer) clearTimeout(w.timer);
+      for (const t of liveJanelaTimers.values()) clearInterval(t);
       shareSessions.clear();
       callWidgets.clear();
+      liveJanelaTimers.clear();
       await client.destroy();
     },
   };

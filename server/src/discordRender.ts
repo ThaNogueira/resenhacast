@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { createCanvas, GlobalFonts, loadImage, type Image, type SKRSContext2D } from '@napi-rs/canvas';
 import type { CartinhaCardItem, CartinhaPublicProfile, CartinhaRarityItem } from './cartinha.js';
 import type { DiscordParticipantLive } from './community.js';
+import { pickRandomCartinhaCharacter, type LoadedCartinhaCharacter } from './cartinhaCharacters.js';
+import { encodeAnimatedGif, type GifFrameInput } from './gifEncoder.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -1135,13 +1137,134 @@ export async function renderResenhaPromoWidget(): Promise<Buffer> {
 }
 
 // ============================================================================
-// 4. CARTINHA RESET WINDOW ALERT BANNER (1200x520 — Approved Frieren Art)
+// 4. CARTINHA RESET WINDOW ALERT BANNER & ANIMATED /JANELA GIF
 // ============================================================================
 
 export const CARTINHA_RESET_HOURS = [0, 8, 14, 20] as const;
 
+export interface CartinhaWindowStatus {
+  dateKey: string;
+  hour: number;
+  minute: number;
+  second: number;
+  nowTimeStr: string;
+  prevHour: number;
+  nextHour: number;
+  nextHourLabel: string;
+  prevHourLabel: string;
+  nextUnix: number;
+  remainingMs: number;
+  remainingClock: string;
+  remainingHuman: string;
+  segmentIndex: number; // 0: 00->08, 1: 08->14, 2: 14->20, 3: 20->00
+  segmentProgress: number; // 0..1 within current window segment
+  timelineFraction: number; // 0..1 across 5 evenly-spaced nodes [00, 08, 14, 20, 00]
+  percentInSegment: number; // 0..100 integer
+  proximityLabel: string;
+}
+
+export function computeCartinhaWindowStatus(now = new Date()): CartinhaWindowStatus {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+  const get = (t: string) => parts.find(p => p.type === t)?.value || '00';
+  const year = Number(get('year'));
+  const month = Number(get('month'));
+  const day = Number(get('day'));
+  const rawHour = Number(get('hour'));
+  const hour = rawHour === 24 ? 0 : rawHour;
+  const minute = Number(get('minute'));
+  const second = Number(get('second'));
+  const dateKey = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+
+  const secOfDay = hour * 3600 + minute * 60 + second;
+  const boundaries = [0, 8, 14, 20, 24];
+  let segIdx = 0;
+  for (let i = 0; i < 4; i++) {
+    if (secOfDay >= boundaries[i] * 3600 && secOfDay < boundaries[i + 1] * 3600) {
+      segIdx = i;
+      break;
+    }
+  }
+
+  const prevHour = boundaries[segIdx];
+  const nextBoundary = boundaries[segIdx + 1];
+  const nextHour = nextBoundary === 24 ? 0 : nextBoundary;
+  const segStartSec = prevHour * 3600;
+  const segEndSec = nextBoundary * 3600;
+  const segDurationSec = segEndSec - segStartSec;
+  const elapsedSec = Math.max(0, secOfDay - segStartSec);
+  const remainingSec = Math.max(1, segEndSec - secOfDay);
+  const segmentProgress = Math.max(0, Math.min(1, elapsedSec / segDurationSec));
+  const timelineFraction = (segIdx + segmentProgress) / 4;
+
+  let nextIso: string;
+  if (nextBoundary < 24) {
+    nextIso = `${dateKey}T${String(nextBoundary).padStart(2, '0')}:00:00-03:00`;
+  } else {
+    const tomorrow = new Date(Date.parse(`${dateKey}T12:00:00-03:00`) + 86_400_000);
+    const tParts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Sao_Paulo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(tomorrow);
+    const tg = (t: string) => tParts.find(p => p.type === t)?.value || '00';
+    const nextDateKey = `${tg('year')}-${tg('month')}-${tg('day')}`;
+    nextIso = `${nextDateKey}T00:00:00-03:00`;
+  }
+  const nextUnix = Math.floor(Date.parse(nextIso) / 1000);
+  const remainingMs = remainingSec * 1000;
+
+  const rh = Math.floor(remainingSec / 3600);
+  const rm = Math.floor((remainingSec % 3600) / 60);
+  const rs = remainingSec % 60;
+  const remainingClock = `${String(rh).padStart(2, '0')}:${String(rm).padStart(2, '0')}:${String(rs).padStart(2, '0')}`;
+  const remainingHuman = rh > 0
+    ? `${rh}h ${String(rm).padStart(2, '0')}m ${String(rs).padStart(2, '0')}s`
+    : rm > 0
+      ? `${rm}m ${String(rs).padStart(2, '0')}s`
+      : `${rs}s`;
+
+  const percentInSegment = Math.round(segmentProgress * 100);
+  let proximityLabel: string;
+  if (remainingSec <= 15 * 60) proximityLabel = 'Quase virando! Fique pronto';
+  else if (remainingSec <= 45 * 60) proximityLabel = 'Reta final para o reset';
+  else if (segmentProgress >= 0.72) proximityLabel = 'Chegando perto da próxima janela';
+  else if (segmentProgress >= 0.35) proximityLabel = 'No meio do caminho entre janelas';
+  else proximityLabel = 'Janela recém-iniciada';
+
+  return {
+    dateKey,
+    hour,
+    minute,
+    second,
+    nowTimeStr: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,
+    prevHour,
+    nextHour,
+    prevHourLabel: `${String(prevHour).padStart(2, '0')}:00`,
+    nextHourLabel: `${String(nextHour).padStart(2, '0')}:00`,
+    nextUnix,
+    remainingMs,
+    remainingClock,
+    remainingHuman,
+    segmentIndex: segIdx,
+    segmentProgress,
+    timelineFraction,
+    percentInSegment,
+    proximityLabel,
+  };
+}
+
 let cachedFrierenImg: Image | null | undefined;
-async function loadFrierenImage(): Promise<Image | null> {
+async function loadFallbackFrierenImage(): Promise<Image | null> {
   if (cachedFrierenImg !== undefined) return cachedFrierenImg;
   const candidates = [
     path.resolve(__dirname, '..', 'assets', 'cartinha-frieren.jpg'),
@@ -1159,52 +1282,16 @@ async function loadFrierenImage(): Promise<Image | null> {
   return null;
 }
 
-export async function renderCartinhaResetBanner(windowHour?: number | null): Promise<Buffer> {
-  ensureFontsRegistered();
-  const w = 1200;
-  const h = 520;
-  const canvas = createCanvas(w, h);
-  const ctx = canvas.getContext('2d');
-
-  ctx.fillStyle = RC_COLORS.bg;
-  ctx.fillRect(0, 0, w, h);
-
-  const rawImg = await loadFrierenImage();
-  if (rawImg) {
-    const scale = Math.max(w / (rawImg.width || 1), h / (rawImg.height || 1));
-    const dw = (rawImg.width || 1) * scale;
-    const dh = (rawImg.height || 1) * scale;
-    ctx.drawImage(rawImg, w - dw + 40, (h - dh) * 0.25, dw, dh);
-  }
-
-  // Smooth editorial left scrim for razor-sharp typography
-  const fade = ctx.createLinearGradient(0, 0, w * 0.64, 0);
-  fade.addColorStop(0, '#101216');
-  fade.addColorStop(0.68, 'rgba(16, 18, 22, 0.95)');
-  fade.addColorStop(1, 'rgba(16, 18, 22, 0)');
-  ctx.fillStyle = fade;
-  ctx.fillRect(0, 0, w * 0.66, h);
-
-  // Left accent bar (ResenhaCast cyan -> Cartinha violet)
-  const barG = ctx.createLinearGradient(0, 0, 0, h);
-  barG.addColorStop(0, RC_COLORS.cyan);
-  barG.addColorStop(1, '#8E8BFF');
-  ctx.fillStyle = barG;
-  ctx.fillRect(0, 0, 8, h);
-
-  const lx = 62;
-  const pillY = 48;
-
-  // Authentic Cartinha logo pill
-  fillRoundRect(ctx, lx, pillY, 178, 44, 10, 'rgba(255, 255, 255, 0.06)');
-  strokeRoundRect(ctx, lx, pillY, 178, 44, 10, 'rgba(142, 139, 255, 0.36)', 1.5);
+function drawCartinhaBadgePill(ctx: SKRSContext2D, x: number, y: number, accentColor: string) {
+  fillRoundRect(ctx, x, y, 174, 42, 10, 'rgba(255, 255, 255, 0.06)');
+  strokeRoundRect(ctx, x, y, 174, 42, 10, hexAlpha(accentColor, 0.42), 1.5);
 
   ctx.save();
-  ctx.translate(lx + 16, pillY + 9);
+  ctx.translate(x + 15, y + 8);
   ctx.save();
   ctx.translate(8, 2);
   ctx.rotate((7 * Math.PI) / 180);
-  strokeRoundRect(ctx, 0, 0, 14, 19, 3, 'rgba(142, 139, 255, 0.65)', 1.8);
+  strokeRoundRect(ctx, 0, 0, 14, 19, 3, hexAlpha(accentColor, 0.72), 1.8);
   ctx.restore();
   fillRoundRect(ctx, 2, 4, 14, 19, 3, '#171625');
   strokeRoundRect(ctx, 2, 4, 14, 19, 3, RC_COLORS.cyan, 2);
@@ -1217,23 +1304,104 @@ export async function renderCartinhaResetBanner(windowHour?: number | null): Pro
   ctx.restore();
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = font(800, 18);
+  ctx.font = font(800, 17);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('CARTINHA', lx + 48, pillY + 23);
+  ctx.fillText('CARTINHA', x + 46, y + 22);
+}
 
-  // Dynamic Window Pill (e.g. JANELA 08:00 BRT)
+function drawCharacterRightBackdrop(
+  ctx: SKRSContext2D,
+  w: number,
+  h: number,
+  charImg: Image | null,
+  accent: string,
+) {
+  ctx.fillStyle = RC_COLORS.bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle ambient glow behind character
+  const glow = ctx.createRadialGradient(w * 0.8, h * 0.46, 20, w * 0.8, h * 0.48, h * 0.78);
+  glow.addColorStop(0, hexAlpha(accent, 0.24));
+  glow.addColorStop(1, 'rgba(16, 18, 22, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(w * 0.35, 0, w * 0.65, h);
+
+  if (charImg) {
+    const iw = charImg.width || 1;
+    const ih = charImg.height || 1;
+    // Place square character portrait cleanly on right 46% of banner
+    const slotSize = Math.round(h * 1.04);
+    const scale = Math.max(slotSize / iw, slotSize / ih);
+    const dw = iw * scale;
+    const dh = ih * scale;
+    const dx = w - dw + 14;
+    const dy = (h - dh) * 0.24;
+    ctx.drawImage(charImg, dx, dy, dw, dh);
+  }
+
+  // Smooth editorial left scrim for razor-sharp typography
+  const fade = ctx.createLinearGradient(0, 0, w * 0.68, 0);
+  fade.addColorStop(0, '#101216');
+  fade.addColorStop(0.68, 'rgba(16, 18, 22, 0.96)');
+  fade.addColorStop(0.84, 'rgba(16, 18, 22, 0.55)');
+  fade.addColorStop(1, 'rgba(16, 18, 22, 0)');
+  ctx.fillStyle = fade;
+  ctx.fillRect(0, 0, w * 0.7, h);
+
+  // Bottom subtle gradient for crisp right-corner credit tag
+  const bFade = ctx.createLinearGradient(0, h - 72, 0, h);
+  bFade.addColorStop(0, 'rgba(16, 18, 22, 0)');
+  bFade.addColorStop(1, 'rgba(16, 18, 22, 0.82)');
+  ctx.fillStyle = bFade;
+  ctx.fillRect(w * 0.52, h - 72, w * 0.48, 72);
+
+  // Left accent bar
+  const barG = ctx.createLinearGradient(0, 0, 0, h);
+  barG.addColorStop(0, RC_COLORS.cyan);
+  barG.addColorStop(1, accent);
+  ctx.fillStyle = barG;
+  ctx.fillRect(0, 0, 8, h);
+}
+
+export interface RenderedCartinhaAsset {
+  buffer: Buffer;
+  character: { id: string; name: string; work: string; accent: string } | null;
+}
+
+export async function renderCartinhaResetBannerWithMeta(
+  windowHour?: number | null,
+  preferCharId?: string,
+): Promise<RenderedCartinhaAsset> {
+  ensureFontsRegistered();
+  const w = 1200;
+  const h = 520;
+  const canvas = createCanvas(w, h);
+  const ctx = canvas.getContext('2d');
+
+  const picked: LoadedCartinhaCharacter | null = await pickRandomCartinhaCharacter(preferCharId);
+  const charImg = picked?.image || await loadFallbackFrierenImage();
+  const accent = picked?.accent || '#8E8BFF';
+
+  drawCharacterRightBackdrop(ctx, w, h, charImg, accent);
+
+  const lx = 62;
+  const pillY = 48;
+
+  drawCartinhaBadgePill(ctx, lx, pillY, accent);
+
+  // Dynamic Window Pill (e.g. JANELA 08:00)
   const winTxt = typeof windowHour === 'number' && Number.isInteger(windowHour)
     ? `JANELA ${String(windowHour).padStart(2, '0')}:00`
     : 'JANELA LIBERADA';
-  drawPill(ctx, lx + 190, pillY, winTxt, {
+  drawPill(ctx, lx + 186, pillY, winTxt, {
     bg: 'rgba(57, 185, 235, 0.14)',
     border: 'rgba(57, 185, 235, 0.42)',
     color: '#D9F4FF',
     dotColor: RC_COLORS.online,
     fontSize: 16,
     fontWeight: 700,
-    height: 44,
+    height: 42,
     px: 16,
     radius: 10,
   });
@@ -1242,23 +1410,23 @@ export async function renderCartinhaResetBanner(windowHour?: number | null): Pro
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.font = font(800, 84);
-  const hGrad = ctx.createLinearGradient(lx, 120, lx + 420, 120);
+  const hGrad = ctx.createLinearGradient(lx, 120, lx + 440, 120);
   hGrad.addColorStop(0, '#FFFFFF');
   hGrad.addColorStop(0.65, '#E2F5FF');
-  hGrad.addColorStop(1, RC_COLORS.cyan);
+  hGrad.addColorStop(1, accent);
   ctx.fillStyle = hGrad;
-  ctx.fillText('Resetou!', lx, 116);
+  ctx.fillText('Resetou!', lx, 114);
 
   // Main copy
   ctx.font = font(600, 32);
   ctx.fillStyle = '#F1F5F9';
-  ctx.fillText('Vá resgatar os seus pacotes', lx, 226);
+  ctx.fillText('Vá resgatar os seus pacotes', lx, 224);
   ctx.fillStyle = RC_COLORS.cyan;
-  ctx.fillText('e os seus selinhos.', lx, 268);
+  ctx.fillText('e os seus selinhos.', lx, 266);
 
   ctx.font = font(400, 19);
   ctx.fillStyle = RC_COLORS.textDim;
-  ctx.fillText('Os cooldowns da janela acabaram de virar.', lx, 324);
+  ctx.fillText('Os cooldowns da janela acabaram de virar.', lx, 322);
 
   // Official 4-window timeline (00:00 · 08:00 · 14:00 · 20:00)
   const lineY = 408;
@@ -1277,12 +1445,12 @@ export async function renderCartinhaResetBanner(windowHour?: number | null): Pro
     if (active) {
       ctx.beginPath();
       ctx.arc(px, lineY, 13, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(142, 139, 255, 0.28)';
+      ctx.fillStyle = hexAlpha(accent, 0.3);
       ctx.fill();
     }
     ctx.beginPath();
     ctx.arc(px, lineY, active ? 7.5 : 5.5, 0, Math.PI * 2);
-    ctx.fillStyle = active ? '#8E8BFF' : '#2C3140';
+    ctx.fillStyle = active ? accent : '#2C3140';
     ctx.fill();
     ctx.strokeStyle = active ? '#FFFFFF' : 'rgba(255,255,255,0.28)';
     ctx.lineWidth = active ? 2 : 1.5;
@@ -1300,9 +1468,276 @@ export async function renderCartinhaResetBanner(windowHour?: number | null): Pro
   ctx.textBaseline = 'top';
   ctx.font = font(700, 15);
   ctx.fillStyle = RC_COLORS.textMute;
-  ctx.fillText('CARTINHA.NET   ·   HORÁRIO DE BRASÍLIA   ·   RESENHAX', lx, 448);
+  ctx.fillText('CARTINHA.NET   ·   HORÁRIO DE BRASÍLIA   ·   RESENHAX', lx, 450);
 
-  return canvas.toBuffer('image/png');
+  if (picked) {
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'bottom';
+    ctx.font = font(700, 14);
+    ctx.fillStyle = 'rgba(245, 247, 250, 0.78)';
+    ctx.fillText(`${picked.name.toUpperCase()}  ·  ${picked.work.toUpperCase()}`, w - 24, h - 18);
+  }
+
+  return {
+    buffer: canvas.toBuffer('image/png'),
+    character: picked ? { id: picked.id, name: picked.name, work: picked.work, accent: picked.accent } : null,
+  };
+}
+
+export async function renderCartinhaResetBanner(windowHour?: number | null): Promise<Buffer> {
+  const { buffer } = await renderCartinhaResetBannerWithMeta(windowHour);
+  return buffer;
+}
+
+// ============================================================================
+// 5. ANIMATED /JANELA COUNTDOWN & PROPORTIONAL TIMELINE GIF (960x440)
+// ============================================================================
+
+export interface RenderedCartinhaWindowGif extends RenderedCartinhaAsset {
+  status: CartinhaWindowStatus;
+}
+
+export async function renderCartinhaWindowGif(opts?: {
+  now?: Date;
+  preferCharId?: string;
+}): Promise<RenderedCartinhaWindowGif> {
+  ensureFontsRegistered();
+  const w = 960;
+  const h = 440;
+  const status = computeCartinhaWindowStatus(opts?.now || new Date());
+  const picked: LoadedCartinhaCharacter | null = await pickRandomCartinhaCharacter(opts?.preferCharId);
+  const charImg = picked?.image || await loadFallbackFrierenImage();
+  const accent = picked?.accent || '#8E8BFF';
+
+  // Render static base layer ONCE for super-fast 14-frame animation
+  const baseCanvas = createCanvas(w, h);
+  const bctx = baseCanvas.getContext('2d');
+  drawCharacterRightBackdrop(bctx, w, h, charImg, accent);
+
+  const lx = 44;
+  const topY = 32;
+  drawCartinhaBadgePill(bctx, lx, topY, accent);
+
+  drawPill(bctx, lx + 186, topY, `PRÓXIMA · ${status.nextHourLabel}`, {
+    bg: hexAlpha(accent, 0.18),
+    border: hexAlpha(accent, 0.5),
+    color: '#FFFFFF',
+    dotColor: accent,
+    fontSize: 15,
+    fontWeight: 700,
+    height: 42,
+    px: 15,
+    radius: 10,
+  });
+
+  // Eyebrow label
+  bctx.textAlign = 'left';
+  bctx.textBaseline = 'top';
+  bctx.font = font(700, 14);
+  bctx.fillStyle = RC_COLORS.textMute;
+  bctx.fillText('PRÓXIMA JANELA DO CARTINHA EM', lx, 98);
+
+  // Proximity & cycle info below timer
+  bctx.font = font(600, 20);
+  bctx.fillStyle = '#E6ECF5';
+  bctx.fillText(status.proximityLabel, lx, 214);
+
+  bctx.font = font(500, 15.5);
+  bctx.fillStyle = RC_COLORS.textDim;
+  bctx.fillText(
+    `Ciclo ${status.prevHourLabel} → ${status.nextHourLabel}  ·  ${status.percentInSegment}% concluído  ·  Agora ${status.nowTimeStr} BRT`,
+    lx,
+    244,
+  );
+
+  // Footer
+  bctx.font = font(700, 13.5);
+  bctx.fillStyle = RC_COLORS.textMute;
+  bctx.fillText('CARTINHA.NET  ·  00:00 · 08:00 · 14:00 · 20:00  ·  RESENHAX', lx, 398);
+
+  if (picked) {
+    bctx.textAlign = 'right';
+    bctx.textBaseline = 'bottom';
+    bctx.font = font(700, 13);
+    bctx.fillStyle = 'rgba(245, 247, 250, 0.8)';
+    bctx.fillText(`${picked.name.toUpperCase()}  ·  ${picked.work.toUpperCase()}`, w - 20, h - 14);
+  }
+
+  // Timeline geometry (5 nodes: 00:00, 08:00, 14:00, 20:00, 00:00)
+  const lineStart = lx + 16;
+  const lineEnd = lx + 492;
+  const lineLen = lineEnd - lineStart;
+  const lineY = 342;
+  const nodes = ['00:00', '08:00', '14:00', '20:00', '00:00'];
+  const dotX = lineStart + lineLen * status.timelineFraction;
+  const targetNodeIdx = status.segmentIndex + 1;
+
+  // Render 12 smooth animation frames (125ms each = 1.5s loop)
+  const FRAME_COUNT = 12;
+  const frameCanvas = createCanvas(w, h);
+  const ctx = frameCanvas.getContext('2d');
+  const frames: GifFrameInput[] = [];
+
+  const [hh, mm, ss] = status.remainingClock.split(':');
+
+  // Subtle ambient particles around character side
+  const particles = [
+    { x: 645, y: 120, r: 2.8, ph: 0.0 },
+    { x: 710, y: 270, r: 2.2, ph: 0.28 },
+    { x: 890, y: 150, r: 2.6, ph: 0.52 },
+    { x: 615, y: 310, r: 2.0, ph: 0.74 },
+    { x: 840, y: 325, r: 2.4, ph: 0.16 },
+  ];
+
+  for (let f = 0; f < FRAME_COUNT; f++) {
+    const t = f / FRAME_COUNT; // 0..1 periodic
+    const wave = 0.5 - 0.5 * Math.cos(t * Math.PI * 2); // smooth 0->1->0
+
+    ctx.drawImage(baseCanvas, 0, 0);
+
+    // 1. Subtle animated rim particles on character side
+    for (const pt of particles) {
+      const pPhase = (t + pt.ph) % 1;
+      const alpha = Math.sin(pPhase * Math.PI) * 0.55;
+      const py = pt.y - pPhase * 22;
+      ctx.beginPath();
+      ctx.arc(pt.x, py, pt.r, 0, Math.PI * 2);
+      ctx.fillStyle = hexAlpha(accent, alpha);
+      ctx.fill();
+    }
+
+    // 2. Crisp tabular digital countdown with subtle living pulse on colons
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = font(800, 74);
+    const numGrad = ctx.createLinearGradient(lx, 120, lx + 380, 120);
+    numGrad.addColorStop(0, '#FFFFFF');
+    numGrad.addColorStop(0.65, '#E4F7FF');
+    numGrad.addColorStop(1, RC_COLORS.cyan);
+
+    const colonAlpha = 0.45 + 0.55 * wave;
+    let cx = lx;
+    const ty = 120;
+    const drawSeg = (txt: string, isColon = false) => {
+      ctx.fillStyle = isColon ? hexAlpha(accent, colonAlpha) : numGrad;
+      ctx.fillText(txt, cx, ty);
+      cx += ctx.measureText(txt).width;
+    };
+    drawSeg(hh);
+    drawSeg(':', true);
+    drawSeg(mm);
+    drawSeg(':', true);
+    drawSeg(ss);
+
+    // Small live badge next to clock
+    const liveDotR = 4 + wave * 1.4;
+    const liveX = cx + 22;
+    const liveY = ty + 38;
+    ctx.beginPath();
+    ctx.arc(liveX, liveY, liveDotR + 4, 0, Math.PI * 2);
+    ctx.fillStyle = hexAlpha(RC_COLORS.online, 0.22 * (1 - wave * 0.5));
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(liveX, liveY, liveDotR, 0, Math.PI * 2);
+    ctx.fillStyle = RC_COLORS.online;
+    ctx.fill();
+
+    // 3. Signature Cartinha 4-window progress track
+    // Background track
+    fillRoundRect(ctx, lineStart, lineY - 3, lineLen, 6, 3, 'rgba(255, 255, 255, 0.12)');
+
+    // Filled progress bar up to current exact position dotX
+    const fillW = Math.max(6, dotX - lineStart);
+    const fillG = ctx.createLinearGradient(lineStart, lineY, dotX, lineY);
+    fillG.addColorStop(0, RC_COLORS.cyan);
+    fillG.addColorStop(1, accent);
+    fillRoundRect(ctx, lineStart, lineY - 3, fillW, 6, 3, fillG);
+
+    // Animated light shimmer traveling smoothly along the filled portion
+    if (fillW > 24) {
+      ctx.save();
+      roundRectPath(ctx, lineStart, lineY - 3, fillW, 6, 3);
+      ctx.clip();
+      const beamX = lineStart - 40 + (fillW + 80) * t;
+      const beamG = ctx.createLinearGradient(beamX - 38, lineY, beamX + 38, lineY);
+      beamG.addColorStop(0, 'rgba(255,255,255,0)');
+      beamG.addColorStop(0.5, 'rgba(255,255,255,0.82)');
+      beamG.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = beamG;
+      ctx.fillRect(beamX - 40, lineY - 4, 80, 8);
+      ctx.restore();
+    }
+
+    // Window milestone nodes (00:00, 08:00, 14:00, 20:00, 00:00)
+    nodes.forEach((label, idx) => {
+      const nx = lineStart + (lineLen * idx) / 4;
+      const isPassed = idx <= status.segmentIndex;
+      const isTarget = idx === targetNodeIdx;
+
+      if (isTarget) {
+        const haloR = 11 + wave * 6;
+        ctx.beginPath();
+        ctx.arc(nx, lineY, haloR, 0, Math.PI * 2);
+        ctx.fillStyle = hexAlpha(accent, 0.32 * (1 - wave * 0.45));
+        ctx.fill();
+      }
+
+      ctx.beginPath();
+      ctx.arc(nx, lineY, isTarget ? 7.5 : 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = isTarget ? accent : isPassed ? RC_COLORS.cyan : '#272B38';
+      ctx.fill();
+      ctx.strokeStyle = isTarget || isPassed ? '#FFFFFF' : 'rgba(255,255,255,0.28)';
+      ctx.lineWidth = isTarget ? 2.2 : 1.5;
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.font = font(isTarget ? 800 : 600, isTarget ? 14.5 : 13.5);
+      ctx.fillStyle = isTarget ? '#FFFFFF' : isPassed ? RC_COLORS.textDim : RC_COLORS.textMute;
+      ctx.fillText(label, nx, lineY + 13);
+    });
+
+    // 4. Live pulsing position marker at exact dotX
+    const pulseR = 9 + t * 14;
+    const pulseAlpha = Math.max(0, (1 - t) * 0.65);
+    ctx.beginPath();
+    ctx.arc(dotX, lineY, pulseR, 0, Math.PI * 2);
+    ctx.strokeStyle = hexAlpha('#FFFFFF', pulseAlpha);
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(dotX, lineY, 8.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(dotX, lineY, 4.8, 0, Math.PI * 2);
+    ctx.fillStyle = accent;
+    ctx.fill();
+
+    // Floating current-time capsule right above the live marker dot
+    const capW = 64;
+    const capH = 26;
+    const capX = Math.max(lx, Math.min(lineEnd - capW + 18, Math.round(dotX - capW / 2)));
+    const capY = lineY - 40;
+    fillRoundRect(ctx, capX, capY, capW, capH, 7, '#1B1F2A');
+    strokeRoundRect(ctx, capX, capY, capW, capH, 7, hexAlpha(accent, 0.72), 1.5);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = font(800, 13.5);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(status.nowTimeStr, capX + capW / 2, capY + capH / 2 + 0.5);
+
+    const imgData = ctx.getImageData(0, 0, w, h);
+    frames.push({ rgba: imgData.data, delayMs: 120 });
+  }
+
+  const gifBuffer = encodeAnimatedGif(w, h, frames);
+  return {
+    buffer: gifBuffer,
+    status,
+    character: picked ? { id: picked.id, name: picked.name, work: picked.work, accent: picked.accent } : null,
+  };
 }
 
 // Keep CallWidget export for backward compatibility in tests while /call now renders natively in Components V2!

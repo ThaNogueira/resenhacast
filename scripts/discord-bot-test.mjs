@@ -16,8 +16,12 @@ const {
   renderCallWidget,
   renderCartinhaWidget,
   renderCartinhaResetBanner,
+  renderCartinhaResetBannerWithMeta,
+  renderCartinhaWindowGif,
+  computeCartinhaWindowStatus,
   renderResenhaPromoWidget,
 } = await import('../server/dist/discordRender.js');
+const { listCartinhaCharacters } = await import('../server/dist/cartinhaCharacters.js');
 import { createRequire } from 'node:module';
 const serverRequire = createRequire(path.join(rootDir, 'server', 'package.json'));
 const { createCanvas } = serverRequire('@napi-rs/canvas');
@@ -223,6 +227,36 @@ fs.writeFileSync(path.join(renderDir, '05-resenha-promo.png'), promoPng);
 const resetBannerPng = await renderCartinhaResetBanner(8);
 assert.ok(resetBannerPng.length > 20000, 'resetBannerPng rendered');
 fs.writeFileSync(path.join(renderDir, '06-cartinha-reset-08h.png'), resetBannerPng);
+
+// Verify multi-franchise character gallery + non-repeating shuffle + animated /janela GIF
+const chars = listCartinhaCharacters();
+assert.ok(chars.length >= 20, `expected >= 20 characters in cartinha-chars gallery, got ${chars.length}`);
+const resetA = await renderCartinhaResetBannerWithMeta(14);
+const resetB = await renderCartinhaResetBannerWithMeta(20);
+assert.ok(resetA.character && resetB.character, 'random characters picked for reset alerts');
+assert.notEqual(resetA.character.id, resetB.character.id, 'consecutive reset alerts do not repeat the same character');
+
+// Verify proportional timeline positions across BRT times (01:50, 04:00, 13:50)
+const st0150 = computeCartinhaWindowStatus(new Date('2027-01-02T01:50:00-03:00'));
+assert.equal(st0150.prevHour, 0);
+assert.equal(st0150.nextHour, 8);
+assert.ok(st0150.segmentProgress > 0.2 && st0150.segmentProgress < 0.26, '01:50 sits near start of 00->08 segment');
+
+const st0400 = computeCartinhaWindowStatus(new Date('2027-01-02T04:00:00-03:00'));
+assert.ok(Math.abs(st0400.segmentProgress - 0.5) < 0.01, '04:00 sits dead-center of 00->08 segment');
+
+const st1350 = computeCartinhaWindowStatus(new Date('2027-01-02T13:50:00-03:00'));
+assert.equal(st1350.prevHour, 8);
+assert.equal(st1350.nextHour, 14);
+assert.ok(st1350.segmentProgress > 0.96, '13:50 sits right next to 14:00');
+
+const t0 = Date.now();
+const janelaGif = await renderCartinhaWindowGif({ now: new Date('2027-01-02T13:50:15-03:00') });
+const gifMs = Date.now() - t0;
+assert.equal(janelaGif.buffer.subarray(0, 6).toString('ascii'), 'GIF89a', 'valid GIF89a header');
+assert.ok(janelaGif.buffer.length > 25000 && janelaGif.buffer.length < 4_000_000, `reasonable animated GIF size (${janelaGif.buffer.length} bytes)`);
+fs.writeFileSync(path.join(renderDir, '07-cartinha-janela-13h50.gif'), janelaGif.buffer);
+console.log(`JANELA_GIF_OK ${janelaGif.buffer.length} bytes in ${gifMs}ms (${janelaGif.character?.name} · ${janelaGif.character?.work})`);
 
 // 2. End-to-End Server HTTP Tests for Smart Launcher, Discord Link API & Standalone Internal Bridge
 const { createRemoteAsyncBridge } = await import('../server/dist/discordRemoteBridge.js');

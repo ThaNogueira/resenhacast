@@ -1,0 +1,184 @@
+[
+  {
+    "id": "frieren",
+    "name": "Frieren",
+    "work": "Frieren",
+    "file": "frieren.png",
+    "accent": "#39B9EB"
+  },
+  {
+    "id": "jojo-jotaro",
+    "name": "Jotaro Kujo",
+    "work": "JoJo's Bizarre Adventure",
+    "file": "jojo-jotaro.png",
+    "accent": "#8E8BFF"
+  },
+  {
+    "id": "jojo-dio",
+    "name": "DIO Brando",
+    "work": "JoJo's Bizarre Adventure",
+    "file": "jojo-dio.png",
+    "accent": "#FBBF24"
+  },
+  {
+    "id": "jojo-giorno",
+    "name": "Giorno Giovanna",
+    "work": "JoJo's Bizarre Adventure",
+    "file": "jojo-giorno.png",
+    "accent": "#F472B6"
+  },
+  {
+    "id": "lol-jinx",
+    "name": "Jinx",
+    "work": "League of Legends",
+    "file": "lol-jinx.png",
+    "accent": "#39B9EB"
+  },
+  {
+    "id": "lol-ahri",
+    "name": "Ahri",
+    "work": "League of Legends",
+    "file": "lol-ahri.png",
+    "accent": "#EC4899"
+  },
+  {
+    "id": "op-luffy",
+    "name": "Monkey D. Luffy",
+    "work": "One Piece",
+    "file": "op-luffy.png",
+    "accent": "#F43F5E"
+  },
+  {
+    "id": "op-zoro",
+    "name": "Roronoa Zoro",
+    "work": "One Piece",
+    "file": "op-zoro.png",
+    "accent": "#39D89B"
+  },
+  {
+    "id": "op-law",
+    "name": "Trafalgar Law",
+    "work": "One Piece",
+    "file": "op-law.png",
+    "accent": "#38BDF8"
+  },
+  {
+    "id": "aot-levi",
+    "name": "Levi Ackerman",
+    "work": "Attack on Titan",
+    "file": "aot-levi.png",
+    "accent": "#34D399"
+  },
+  {
+    "id": "aot-eren",
+    "name": "Eren Yeager",
+    "work": "Attack on Titan",
+    "file": "aot-eren.png",
+    "accent": "#F59E0B"
+  },
+  {
+    "id": "aot-mikasa",
+    "name": "Mikasa Ackerman",
+    "work": "Attack on Titan",
+    "file": "aot-mikasa.png",
+    "accent": "#F43F5E"
+  },
+  {
+    "id": "cp-lucy",
+    "name": "Lucy",
+    "work": "Cyberpunk: Edgerunners",
+    "file": "cp-lucy.png",
+    "accent": "#E879F9"
+  },
+  {
+    "id": "cp-johnny",
+    "name": "Johnny Silverhand",
+    "work": "Cyberpunk 2077",
+    "file": "cp-johnny.png",
+    "accent": "#FACC15"
+  },
+  {
+    "id": "lol-yasuo",
+    "name": "Yasuo",
+    "work": "League of Legends",
+    "file": "lol-yasuo.png",
+    "accent": "#38BDF8"
+  },
+  {
+    "id": "lol-ekko",
+    "name": "Ekko",
+    "work": "League of Legends",
+    "file": "lol-ekko.png",
+    "accent": "#39D89B"
+  },
+  {
+    "id": "lol-vi",
+    "name": "Vi",
+    "work": "League of Legends",
+    "file": "lol-vi.png",
+    "accent": "#FB7185"
+  },
+  {
+    "id": "jojo-joseph",
+    "name": "Joseph Joestar",
+    "work": "JoJo's Bizarre Adventure",
+    "file": "jojo-joseph.png",
+    "accent": "#34D399"
+  },
+  {
+    "id": "jojo-josuke",
+    "name": "Josuke Higashikata",
+    "work": "JoJo's Bizarre Adventure",
+    "file": "jojo-josuke.png",
+    "accent": "#A78BFA"
+  },
+  {
+    "id": "overlord-ainz",
+    "name": "Ainz Ooal Gown",
+    "work": "Overlord",
+    "file": "overlord-ainz.png",
+    "accent": "#C084FC"
+  },
+  {
+    "id": "dn-light",
+    "name": "Light Yagami",
+    "work": "Death Note",
+    "file": "dn-light.png",
+    "accent": "#F43F5E"
+  },
+  {
+    "id": "dn-l",
+    "name": "L Lawliet",
+    "work": "Death Note",
+    "file": "dn-l.png",
+    "accent": "#38BDF8"
+  },
+  {
+    "id": "overlord-albedo",
+    "name": "Albedo",
+    "work": "Overlord",
+    "file": "overlord-albedo.png",
+    "accent": "#FBBF24"
+  },
+  {
+    "id": "overlord-shalltear",
+    "name": "Shalltear Bloodfallen",
+    "work": "Overlord",
+    "file": "overlord-shalltear.png",
+    "accent": "#F43F5E"
+  },
+  {
+    "id": "fnaf-freddy",
+    "name": "Freddy Fazbear",
+    "work": "Five Nights at Freddy's",
+    "file": "fnaf-freddy.png",
+    "accent": "#F59E0B"
+  },
+  {
+    "id": "fnaf-foxy",
+    "name": "Foxy & Fazbear Crew",
+    "work": "Five Nights at Freddy's",
+    "file": "fnaf-foxy.png",
+    "accent": "#F43F5E"
+  }
+]

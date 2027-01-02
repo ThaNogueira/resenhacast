@@ -1,5 +1,14 @@
 # Histórico
 
+## 02/01/2027 — Comando `/janela` animado (GIF89a + timer em tempo real) e acervo aleatório de 26 personagens no ResenhaX
+
+- **Novo comando `/janela` (`server/src/gifEncoder.ts`, `server/src/discordRender.ts`, `server/src/discordBot.ts`):**
+  - Gera um **GIF89a animado** (`960×440`, 12 quadros com codificação dirty-rect e paleta Median-Cut) exibindo a contagem regressiva, a janela mais próxima e a barra de progresso oficial do Cartinha (`00:00 → 08:00 → 14:00 → 20:00 → 00:00`) com o marcador pulsante posicionado proporcionalmente à hora exata de Brasília.
+  - Combina o GIF animado com atualização automática em tempo real do contador `HH:MM:SS` e timestamp relativo nativo `<t:...:R>`, além dos botões **Atualizar** e **Outro personagem** (com novos ícones minimalistas `rc_clock` e `rc_sparkle`, totalizando 20 ícones da aplicação).
+- **Acervo aleatório de 26 personagens em PNG (`server/assets/cartinha-chars/`, `server/src/cartinhaCharacters.ts`):**
+  - Rotação aleatória sem repetição imediata (shuffle bag) usada tanto em cada aviso automático de reset (`/cartinha-aviso`) quanto no `/janela`, reunindo personagens de **Frieren**, **JoJo's Bizarre Adventure** (5), **League of Legends** (5), **One Piece** (3), **Overlord** (3), **Attack on Titan** (3), **Death Note** (2), **Cyberpunk 2077 / Edgerunners** (2) e **Five Nights at Freddy's** (2).
+  - Deploy exclusivo do contêiner independente `resenhax` — sem reiniciar `resenhacast` nem desconectar chamadas de voz.
+
 ## 02/01/2027 — ResenhaX em contêiner independente (`resenhax`) + avisos automáticos do Cartinha (`/cartinha-aviso`)
 
 - **Desacoplamento total do bot (`Dockerfile.bot`, `vps/compose.bot.yml`, `server/src/discordInternalApi.ts`, `server/src/discordRemoteBridge.ts`, `server/src/discordBotMain.ts`):**
