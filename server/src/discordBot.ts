@@ -43,7 +43,6 @@ import {
 } from './discordIcons.js';
 import {
   CARTINHA_RESET_HOURS,
-  computeCartinhaWindowStatus,
   renderCartinhaResetBannerWithMeta,
   renderCartinhaWidget,
   renderCartinhaWindowGif,
@@ -210,7 +209,6 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
   let icons: IconRegistry = createEmptyIconRegistry();
   const shareSessions = new Map<string, ActiveShareSession>();
   const callWidgets = new Map<string, ActiveCallWidget>();
-  const liveJanelaTimers = new Map<string, ReturnType<typeof setInterval>>();
   let promoBufferCache: Buffer | null = null;
 
   const ic = (name: IconName): string => {
@@ -335,7 +333,7 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
             label: 'Ver próxima janela',
             icon: 'rc_clock',
             style: ButtonStyle.Secondary,
-            customId: 'rcx:jan:reroll',
+            customId: 'rcx:jan:open',
           }),
           makeBtn({
             label: 'Abrir ResenhaCast',
@@ -418,7 +416,7 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
   }
 
   async function buildJanelaV2Payload(preferCharId?: string) {
-    const rendered = await renderCartinhaWindowGif({ preferCharId, durationSec: 60 });
+    const rendered = await renderCartinhaWindowGif({ preferCharId });
     const fileName = `cartinha-janela-${Date.now()}.gif`;
     const file = new AttachmentBuilder(rendered.buffer, { name: fileName });
     const container = buildJanelaContainer({
@@ -435,54 +433,6 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
       fileName,
       character: rendered.character,
     };
-  }
-
-  function startJanelaLiveTicker(
-    channelId: string,
-    messageId: string,
-    _fileName: string,
-    character: { id: string; name: string; work: string; accent: string } | null,
-  ) {
-    const prev = liveJanelaTimers.get(messageId);
-    if (prev) clearInterval(prev);
-
-    // Every 58s (right as the 60-second ticking GIF finishes), seamlessly push the next 60s live GIF
-    // for up to 5 continuous minutes! Meanwhile Discord's <t:nextUnix:R> text timer stays live forever.
-    let rounds = 0;
-    const MAX_ROUNDS = 4; // initial 1m + 4 auto-renewals = 5 full minutes of live second-by-second countdown
-    const timer = setInterval(() => {
-      rounds++;
-      if (rounds > MAX_ROUNDS) {
-        clearInterval(timer);
-        liveJanelaTimers.delete(messageId);
-        return;
-      }
-      void (async () => {
-        try {
-          const ch = await client.channels.fetch(channelId).catch(() => null);
-          if (!ch || !ch.isTextBased() || !('messages' in ch)) {
-            clearInterval(timer);
-            liveJanelaTimers.delete(messageId);
-            return;
-          }
-          const msg = await ch.messages.fetch(messageId).catch(() => null);
-          if (!msg) {
-            clearInterval(timer);
-            liveJanelaTimers.delete(messageId);
-            return;
-          }
-          const built = await buildJanelaV2Payload(character?.id || undefined);
-          await msg.edit(built.payload);
-        } catch (err: any) {
-          if (err?.code === 10008 || err?.code === 10003 || err?.code === 50001) {
-            clearInterval(timer);
-            liveJanelaTimers.delete(messageId);
-          }
-        }
-      })();
-    }, 58_000);
-    timer.unref?.();
-    liveJanelaTimers.set(messageId, timer);
   }
 
   async function buildCartinhaAlertConfigV2(guild: Guild, fallbackChannelId: string): Promise<ContainerBuilder> {
@@ -1534,8 +1484,7 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
     if (name === 'janela') {
       await interaction.deferReply();
       const built = await buildJanelaV2Payload();
-      const sent = await interaction.editReply(built.payload);
-      startJanelaLiveTicker(interaction.channelId, sent.id, built.fileName, built.character);
+      await interaction.editReply(built.payload);
       return;
     }
 
@@ -1756,22 +1705,21 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
       return;
     }
 
+    if (id === 'rcx:jan:open') {
+      await interaction.deferReply();
+      const built = await buildJanelaV2Payload();
+      await interaction.editReply(built.payload);
+      return;
+    }
+
     if (id === 'rcx:jan:reroll' || id.startsWith('rcx:jan:refresh:')) {
       const preferCharId = id.startsWith('rcx:jan:refresh:') ? id.slice('rcx:jan:refresh:'.length) : '';
-      // If clicked from a reset alert ("Ver próxima janela"), reply with a new /janela card;
-      // if clicked on an existing /janela card, update it in place!
-      const isExistingJanela = interaction.message.attachments.some(a => a.name.startsWith('cartinha-janela-'));
-      if (isExistingJanela) {
-        await interaction.deferUpdate();
-        const built = await buildJanelaV2Payload(preferCharId || undefined);
-        await interaction.editReply(built.payload);
-        startJanelaLiveTicker(interaction.channelId, interaction.message.id, built.fileName, built.character);
-      } else {
-        await interaction.deferReply();
-        const built = await buildJanelaV2Payload();
-        const sent = await interaction.editReply(built.payload);
-        startJanelaLiveTicker(interaction.channelId, sent.id, built.fileName, built.character);
-      }
+      await interaction.deferUpdate();
+      const built = await buildJanelaV2Payload(preferCharId || undefined);
+      await interaction.editReply({
+        ...built.payload,
+        attachments: [],
+      });
       return;
     }
 
@@ -2003,10 +1951,8 @@ export function startDiscordBot(bridge: AsyncDiscordBridge): { stop: () => Promi
       unsubscribeBridge();
       for (const s of shareSessions.values()) if (s.timer) clearTimeout(s.timer);
       for (const w of callWidgets.values()) if (w.timer) clearTimeout(w.timer);
-      for (const t of liveJanelaTimers.values()) clearInterval(t);
       shareSessions.clear();
       callWidgets.clear();
-      liveJanelaTimers.clear();
       await client.destroy();
     },
   };

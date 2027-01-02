@@ -1,12 +1,13 @@
 # Histórico
 
-## 02/01/2027 — Comando `/janela` animado (GIF89a de 60s reais + timer integrado) e acervo 100% gerado no ResenhaX
+## 02/01/2027 — Comando `/janela` animado leve + timer nativo em texto + 26 personagens 100% gerados no ResenhaX
 
-- **Novo comando `/janela` (`server/src/gifEncoder.ts`, `server/src/discordRender.ts`, `server/src/discordBot.ts`):**
-  - Gera um **GIF89a animado de 60 segundos reais** (`960×440`, 120 quadros de `500 ms` com paleta Median-Cut de 255 cores + transparência delta no índice 255) com os **segundos diminuindo em tempo real** (`:59 → :58 → :57...`), pulso de batimento e barra de progresso proporcional à hora exata de Brasília (`00:00 → 08:00 → 14:00 → 20:00 → 00:00`).
-  - Integra também timer em tempo real em texto nativo do Discord (`<t:...:R>` + `<t:...:t>` + barra textual proporcional) e renova automaticamente o bloco de 60s por até 5 minutos contínuos, com botões **Atualizar**, **Outro personagem** e **Abrir Cartinha** (novos ícones `rc_clock` e `rc_sparkle`, totalizando 20 ícones).
-- **Acervo 100% gerado em PNG (`server/assets/cartinha-chars/`, `server/src/cartinhaCharacters.ts`):**
-  - Mantidos exclusivamente os **14 retratos gerados no mesmo estilo editorial escuro** (Frieren, JoJo, LoL, One Piece, Attack on Titan e Cyberpunk), mantendo `characters.json` pré-configurado para carregar automaticamente os 12 personagens complementares (extras de JoJo/LoL, Overlord, Death Note e FNAF) assim que seus PNGs forem colocados na pasta.
+- **Comando `/janela` otimizado (`server/src/gifEncoder.ts`, `server/src/discordRender.ts`, `server/src/discordBot.ts`):**
+  - GIF89a animado leve em loop (12 quadros suaves com feixe luminoso na barra, radar pulsante no marcador proporcional de Brasília e partículas, sem loop automático em segundo plano no servidor).
+  - Timer funcional em tempo real integrado nativamente no texto do widget (`<t:...:R>` + `<t:...:t>` + barra textual proporcional).
+  - Botões **Atualizar** e **Outro personagem** agora editam a própria mensagem no lugar (`deferUpdate` + substituição limpa do anexo), sem gerar mensagens duplicadas; o botão **Ver próxima janela** nos avisos de reset usa `rcx:jan:open` dedicado.
+- **Acervo completo com 26 personagens 100% gerados em PNG (`server/assets/cartinha-chars/`):**
+  - Incorporados os 12 personagens gerados em `personagens.zip` (com `jojo-joseph.png` atualizado), fechando todos os 26 retratos no mesmo padrão editorial escuro (Frieren, JoJo 5, LoL 5, One Piece 3, Overlord 3, Attack on Titan 3, Death Note 2, Cyberpunk 2 e FNAF 2).
   - Deploy exclusivo do contêiner independente `resenhax` — sem reiniciar `resenhacast` nem desconectar chamadas de voz.
 
 ## 02/01/2027 — ResenhaX em contêiner independente (`resenhax`) + avisos automáticos do Cartinha (`/cartinha-aviso`)
